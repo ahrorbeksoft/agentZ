@@ -103,6 +103,7 @@ impl AgentThread {
             entry.tool_name = entry.tool_name.or(existing.tool_name.take());
             entry.folder = entry.folder.or(existing.folder.take());
             entry.exit_code = entry.exit_code.or(existing.exit_code);
+            entry.task_id = existing.task_id.take().or(entry.task_id);
             entry.sent = std::mem::take(&mut existing.sent);
             sent::keep_sent(&mut entry, message);
             note_end(&mut entry);

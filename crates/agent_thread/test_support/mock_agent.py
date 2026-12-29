@@ -2507,6 +2507,13 @@ for message in incoming():
                                     "text": f"Command running in background with ID: {task_id}"}}]})
             stop = threading.Event()
             background_tasks[task_id] = (stop, name, tool_call_id)
+            if v2 and "server" in words:
+                # What it prints takes the text's place, as Claude Agent's v2 surface has it.
+                update(session_id, {"sessionUpdate": "tool_call_update",
+                                    "toolCallId": tool_call_id, "content": [
+                                        {"type": "content", "content": {
+                                            "type": "text",
+                                            "text": "```console\nready in 212 ms\n```"}}]})
             update(session_id, text_chunk("agent_message_chunk", "Started in the background."))
             if runs_into_limit and USAGE_FILE:
                 with open(USAGE_FILE, "w") as file:

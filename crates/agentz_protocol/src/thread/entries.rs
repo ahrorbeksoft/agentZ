@@ -157,6 +157,10 @@ pub struct ToolCall {
     /// `terminal_exit`, Claude Agent's on its terminal output, Antigravity's `rawOutput`.
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// The agent's own id for what the call left running in the background, by which it speaks
+    /// of it later. Kept from the call's first answer, which its output can take the place of.
+    #[serde(default)]
+    pub task_id: Option<String>,
     /// Files and pages the tool gave back as links (ACP's `resource_link`).
     #[serde(default)]
     pub links: Vec<ToolLink>,
@@ -253,6 +257,7 @@ impl ToolCall {
             tool_name: None,
             folder: None,
             exit_code: None,
+            task_id: None,
             links: Vec::new(),
             sent: Vec::new(),
         }

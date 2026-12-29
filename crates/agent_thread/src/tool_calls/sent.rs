@@ -68,6 +68,44 @@ pub(crate) fn read_meta(
     {
         tool_call.exit_code = Some(code);
     }
+    if tool_call.task_id.is_none() {
+        tool_call.task_id = meta
+            .and_then(task_id_in_meta)
+            .or_else(|| {
+                (tool_call.kind == acp::ToolKind::Execute)
+                    .then(|| task_id_in_text(tool_call.text.first()?))?
+            })
+            .map(str::to_string);
+    }
+}
+
+/// Claude Code's id for the task a call left running, from its structured result, which Claude
+/// Agent passes on over v1 only.
+fn task_id_in_meta(meta: &acp::Meta) -> Option<&str> {
+    let response = meta.get("claudeCode")?.get("toolResponse")?;
+    ["backgroundTaskId", "taskId"]
+        .iter()
+        .find_map(|key| response.get(key)?.as_str())
+}
+
+/// That id in the words a command's result has in place of its output, in a code block. A
+/// command can print the same words, so only where the text starts with them.
+fn task_id_in_text(text: &str) -> Option<&str> {
+    let text = match text.strip_prefix("```") {
+        Some(block) => block.split_once('\n')?.1,
+        None => text,
+    };
+    let rest = [
+        "Command running in background with ID: ",
+        "Command was manually backgrounded by user with ID: ",
+        "Command was moved to the background (ID: ",
+    ]
+    .iter()
+    .find_map(|words| text.strip_prefix(words))?;
+    let end = rest
+        .find(|character: char| !(character.is_ascii_alphanumeric() || "-_".contains(character)))
+        .unwrap_or(rest.len());
+    (end > 0).then_some(&rest[..end])
 }
 
 /// The agent's own name for the tool: Claude Agent's `claudeCode.toolName`, Devin's
@@ -229,6 +267,36 @@ mod tests {
         tool_call.text = vec!["```\nFinished\n```".into()];
         read_meta(&mut tool_call, Some(&chunk("late")), None);
         assert_eq!(tool_call.text, vec!["```\nFinished\n```"]);
+    }
+
+    #[test]
+    fn keeps_the_id_of_what_a_command_left_running() {
+        for text in [
+            "```console\nCommand running in background with ID: b3k9x2. Output is being written \
+             to: /tmp/b3k9x2.output\n```",
+            "Command was manually backgrounded by user with ID: b3k9x2",
+            "```\nCommand was moved to the background (ID: b3k9x2). Its output so far:\n```",
+        ] {
+            let mut tool_call = call();
+            tool_call.text = vec![text.into()];
+            read_meta(&mut tool_call, None, None);
+            assert_eq!(tool_call.task_id.as_deref(), Some("b3k9x2"), "{text}");
+            // Its output takes the text's place.
+            tool_call.text = vec!["```console\n   Compiling app\n```".into()];
+            read_meta(&mut tool_call, None, None);
+            assert_eq!(tool_call.task_id.as_deref(), Some("b3k9x2"));
+        }
+        let mut printed = call();
+        printed.text = vec!["$ log\nCommand running in background with ID: b3k9x2".into()];
+        read_meta(&mut printed, None, None);
+        assert_eq!(printed.task_id, None);
+
+        let mut structured = call();
+        let response = serde_json::json!({
+            "claudeCode": {"toolResponse": {"backgroundTaskId": "b7", "stdout": ""}},
+        });
+        read_meta(&mut structured, Some(&meta(response)), None);
+        assert_eq!(structured.task_id.as_deref(), Some("b7"));
     }
 
     #[test]

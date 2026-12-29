@@ -317,12 +317,13 @@ impl AgentThread {
     }
 }
 
-/// Whether the agent's id names the tool call: its own id, or in its title, input or output,
-/// where an agent names the task it started ("running in background with ID: b3k9").
+/// Whether the agent's id names the tool call: the one it gave the task as it started
+/// ([`ToolCall::task_id`]), the call's own, or one in its title, input or output.
 fn names(tool_call: &ToolCall, id: &str) -> bool {
     let id = id.trim();
     !id.is_empty()
-        && (tool_call.id.0.as_ref() == id
+        && (tool_call.task_id.as_deref() == Some(id)
+            || tool_call.id.0.as_ref() == id
             || tool_call.title.contains(id)
             || tool_call
                 .raw_input

@@ -125,8 +125,15 @@ impl Translator {
             id: id.to_string(),
             content,
         });
-        while self.tool_calls.len() > TOOL_CALLS_KEPT {
-            self.tool_calls.pop_front();
+        // One the agent lets the client cancel, a dev server say, is found by its content for as
+        // long as it runs: the agent takes that back once it ends.
+        while self.tool_calls.len() > TOOL_CALLS_KEPT
+            && let Some(oldest) = self
+                .tool_calls
+                .iter()
+                .position(|call| self.cancel_request(&call.session, &call.id).is_none())
+        {
+            self.tool_calls.remove(oldest);
         }
         v1_content
     }
@@ -253,8 +260,13 @@ impl Translator {
             keep_end(&mut terminal.text, TERMINAL_OUTPUT_KEPT);
         }
         self.terminals.push_back(terminal);
-        while self.terminals.len() > TERMINALS_KEPT {
-            self.terminals.pop_front();
+        while self.terminals.len() > TERMINALS_KEPT
+            && let Some(oldest) = self
+                .terminals
+                .iter()
+                .position(|terminal| !self.cancelable_terminals.contains(&terminal.id))
+        {
+            self.terminals.remove(oldest);
         }
         self.tool_calls
             .iter()
