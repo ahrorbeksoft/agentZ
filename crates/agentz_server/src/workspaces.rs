@@ -45,7 +45,7 @@ pub(crate) use pastures::{clean_build_output, is_build_output};
 pub(crate) use removal::{
     delete, delete_leftovers, is_leftover, is_whole_or_cleared, may_be_away, remove, why_ask,
 };
-use removal::{forget_deleted_worktree_of, forget_worktree};
+use removal::{forget_deleted_worktree_of, forget_worktree, set_aside};
 use setup_commands::PostClone;
 pub(crate) use setup_commands::{CommandProgress, CommandsStopped, SetupCommands};
 pub(crate) use sync::{bring_back, sync};
@@ -125,7 +125,7 @@ pub(crate) async fn create_with(new: NewWorkspace, commands: &SetupCommands) -> 
         WorkspaceKind::Worktree => create_worktree(repo, &path, &branch, &base).await?,
         WorkspaceKind::Pasture => {
             if let Err(error) = create_pasture(repo, &path, &branch, &base, commands).await {
-                remove_folder(&path).await.ok();
+                discard(&path).await;
                 return Err(error);
             }
         }
@@ -289,7 +289,7 @@ pub(crate) async fn recreate(
                 finish_pasture(path, post_clone, commands).await
             };
             if let Err(error) = made.await {
-                remove_folder(path).await.ok();
+                discard(path).await;
                 return Err(error);
             }
             Ok(branch.map(str::to_string))
@@ -377,6 +377,17 @@ async fn remove_folder(path: &Path) -> Result<()> {
     tokio::fs::remove_dir_all(path)
         .await
         .with_context(|| format!("removing {}", path.display()))
+}
+
+/// Deletes what was made of a workspace that couldn't be finished. Its name is free at once,
+/// for the next try; what can't be deleted now, as something still writes there, is with the
+/// hourly leftovers.
+async fn discard(path: &Path) {
+    if path.exists()
+        && let Some(aside) = set_aside(path).await.log_err()
+    {
+        remove_folder(&aside).await.log_err();
+    }
 }
 
 fn short_id() -> String {
