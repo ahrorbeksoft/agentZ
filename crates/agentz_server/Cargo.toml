@@ -59,6 +59,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
+socket2 = "0.6"
 sysinfo.workspace = true
 tempfile.workspace = true
 toml.workspace = true
@@ -104,4 +105,4 @@ windows-sys = { workspace = true, features = [
 flate2 = "1.1"
 http_client = { workspace = true, features = ["test-support"] }
 releases = { workspace = true, features = ["test-support"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "test-util", "time"] }

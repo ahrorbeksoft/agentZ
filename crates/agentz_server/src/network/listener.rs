@@ -22,6 +22,10 @@ use super::{Network, pages_proxy, websocket};
 
 /// How long a connection has to say who it is.
 pub(super) const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a connection may be silent before the other side is asked whether it's still
+/// there, and how long between the asks it doesn't answer.
+const KEEPALIVE_TIME: Duration = Duration::from_secs(60);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 /// The first byte of a TLS handshake record.
 const TLS_HANDSHAKE: u8 = 0x16;
 /// The longest HTTP request line taken: a page's path and query are far shorter.
@@ -68,6 +72,13 @@ async fn connection(
         bail!("refused: it came in at {}", local.ip());
     };
     stream.set_nodelay(true).ok();
+    // A device that went away without a word is found out while nothing is sent to it, too.
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_TIME)
+        .with_interval(KEEPALIVE_INTERVAL);
+    if let Err(error) = socket2::SockRef::from(&stream).set_tcp_keepalive(&keepalive) {
+        log::debug!("no keepalive for the connection from {peer}: {error}");
+    }
     let mut first = [0; 1];
     let peeked = tokio::time::timeout(HELLO_TIMEOUT, stream.peek(&mut first))
         .await

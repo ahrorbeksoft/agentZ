@@ -314,3 +314,37 @@ async fn deleting_a_terminal_thread_ends_everything_it_started() {
     .await;
     assert!(ended.is_ok(), "process {pid} outlived its terminal");
 }
+
+/// A client that can't keep up with a terminal's output gets its newest screen once it has
+/// taken the ones on their way, not every one since.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_client_gets_the_newest_screen() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = TestClient::connect_through(&server.handle, 1024).await;
+    let thread_id = client.create_thread(&server).await;
+    let key = TerminalKey::Drawer(thread_id);
+    client.subscribe_terminal(key.clone()).await;
+    // The screen changes about a hundred times while the client reads nothing.
+    client
+        .type_into(
+            &key,
+            "for i in $(seq 100); do seq $i 300; sleep 0.02; done; echo it''s-all; touch printed\n",
+        )
+        .await;
+    client.events.clear();
+    let printed = server.project_dir.path().join("printed");
+    let deadline = Instant::now() + TIMEOUT;
+    while !printed.exists() {
+        assert!(Instant::now() < deadline, "the command never ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    client.wait_for_screen(&key, "its-all").await;
+    let screens = client
+        .events
+        .iter()
+        .filter(|event| matches!(event, Event::TerminalFrame { .. }))
+        .count();
+    assert!(screens < 10, "{screens} screens for one that was read");
+}

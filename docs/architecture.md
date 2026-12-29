@@ -172,6 +172,10 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   4 MB thread 4.4× (a stream of its entries as events: 3.0× each alone, 4.4× through one
   context), and streamed 40-character text deltas 1.2× each alone, 3.8× through one
   context.
+- A client that takes nothing of what waits for it for 30 seconds is let go (`connection.rs`'
+  `EndsWhenStalled`), and a device's TCP connection is asked whether it's there after a minute of
+  silence (`network/listener.rs`): a phone that slept or changed networks never says it's gone, and
+  what's sent meanwhile was kept for it for a quarter of an hour. It connects again and resumes.
 - Requests have ids; the server sends a request's changes before its response, so after
   `CreateThread` returns, the client already has the thread (`agentz_client`).
 - The session subscription (projects, threads, states) is always on; thread details and

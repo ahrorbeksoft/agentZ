@@ -286,7 +286,21 @@ impl TestClient {
         protocol_version: u32,
         client_kind: ClientKind,
     ) -> Self {
-        let (client, server_side) = tokio::io::duplex(1 << 20);
+        Self::connect_on(server, protocol_version, client_kind, 1 << 20).await
+    }
+
+    /// Connects on a pipe that holds `buffer` bytes, as a slow link does.
+    async fn connect_through(server: &ServerHandle, buffer: usize) -> Self {
+        Self::connect_on(server, PROTOCOL_VERSION, ClientKind::App, buffer).await
+    }
+
+    async fn connect_on(
+        server: &ServerHandle,
+        protocol_version: u32,
+        client_kind: ClientKind,
+        buffer: usize,
+    ) -> Self {
+        let (client, server_side) = tokio::io::duplex(buffer);
         server.serve(server_side);
         let (mut reader, mut writer) = tokio::io::split(client);
         let hello = ClientHello {

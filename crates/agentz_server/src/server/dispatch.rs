@@ -70,6 +70,7 @@ impl Server {
             Input::Connected {
                 client,
                 outgoing,
+                screens,
                 hello,
             } => {
                 self.clients.insert(
@@ -85,6 +86,8 @@ impl Server {
                         catching_up: HashSet::default(),
                         subscribing: HashMap::default(),
                         terminals: HashMap::default(),
+                        screens,
+                        late_terminals: HashSet::default(),
                         machine_load: false,
                         thread_frames: Default::default(),
                         copies: HashMap::default(),

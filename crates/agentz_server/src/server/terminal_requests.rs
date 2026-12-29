@@ -704,7 +704,19 @@ impl Server {
         }
     }
 
-    /// Sends watchers what changed on their terminals, at most once per [`FRAME_INTERVAL`].
+    /// Sends the client the newest screens of the terminals it was too slow for, now that it
+    /// has taken the ones before.
+    pub(crate) fn draw_late_terminals(&mut self, client: ClientId) {
+        let Some(client) = self.clients.get_mut(&client) else {
+            return;
+        };
+        for key in std::mem::take(&mut client.late_terminals) {
+            self.terminal_changed(key);
+        }
+    }
+
+    /// Sends watchers what changed on their terminals, at most once per [`FRAME_INTERVAL`], and
+    /// a client that can't keep up the newest screen once it has taken the ones before.
     pub(super) fn send_terminal_frames(&mut self) {
         if self.terminals.dirty.is_empty() {
             return;
@@ -735,20 +747,19 @@ impl Server {
                 continue;
             };
             running.terminal.take_wakeup();
-            if !self
-                .clients
-                .values()
-                .any(|client| client.terminals.contains_key(&key))
-            {
-                continue;
-            }
-            let frame = running.terminal.frame();
+            let mut frame = None;
             for client in self.clients.values_mut() {
                 let Some(sent) = client.terminals.get_mut(&key) else {
                     continue;
                 };
-                if let Some(changes) = frame_changes(sent, &frame) {
+                if client.screens.is_full() {
+                    client.late_terminals.insert(key.clone());
+                    continue;
+                }
+                let frame = frame.get_or_insert_with(|| running.terminal.frame());
+                if let Some(changes) = frame_changes(sent, frame) {
                     *sent = frame.clone();
+                    client.screens.sent();
                     send_to(
                         &client.outgoing,
                         ServerMessage::Event(Event::TerminalFrame {
