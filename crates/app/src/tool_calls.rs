@@ -461,22 +461,6 @@ pub fn display_path(path: &str, folder: Option<&Path>) -> String {
         .to_string()
 }
 
-/// How a command ended, when its output says: Claude Agent's "Exit code 1", Devin's "Exited
-/// with code 1", or "Process exited with code 1" as agentZ's commands print it.
-pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
-    tool_call.text.iter().rev().find_map(|text| {
-        text.lines().rev().find_map(|line| {
-            let line = line.trim().trim_start_matches('[').trim_end_matches(']');
-            let lowered = line.to_ascii_lowercase();
-            let rest = lowered
-                .strip_prefix("exit code")
-                .or_else(|| lowered.strip_prefix("exited with code"))
-                .or_else(|| lowered.strip_prefix("process exited with code"))?;
-            rest.trim_start_matches([':', ' ']).trim().parse().ok()
-        })
-    })
-}
-
 /// Where a command ran, when its input says.
 pub fn command_folder(tool_call: &ToolCall) -> Option<String> {
     let input = raw_input(tool_call)?;

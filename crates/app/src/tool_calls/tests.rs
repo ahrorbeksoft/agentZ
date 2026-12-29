@@ -799,6 +799,28 @@ fn agentzs_tools_say_what_came_of_them() {
 }
 
 #[test]
+fn a_running_tool_says_what_its_doing() {
+    let sentence = |tool: OwnTool, output: Option<&Value>, state| {
+        let sentence = tool.sentence(&json!({}), output, state, &|_| None, &|_| None);
+        let subject = sentence.subject.map(|subject| subject.text.to_string());
+        (sentence.verb, subject)
+    };
+    for tool in OwnTool::ALL {
+        let (verb, _) = sentence(tool, None, CallState::Running);
+        assert!(!verb.contains("……"), "{tool:?}: {verb}");
+    }
+    assert_eq!(
+        sentence(OwnTool::ArtifactRead, None, CallState::Running),
+        ("Reading".into(), Some("an artifact".into()))
+    );
+    let read = json!({"artifactId": "a1", "title": "Plan", "version": 3});
+    assert_eq!(
+        sentence(OwnTool::ArtifactRead, Some(&read), CallState::Done),
+        ("Read".into(), Some("Plan".into()))
+    );
+}
+
+#[test]
 fn a_finished_publish_names_its_artifact_and_version() {
     let published = tool_call(
         "mcp__agentz__agentz_design_publish",
@@ -961,16 +983,7 @@ fn subagents_read_as_what_they_do() {
 }
 
 #[test]
-fn commands_say_how_they_ended() {
-    let mut claude = tool_call("npm test", None, Some("FAIL src/cart\nExit code 1"));
-    claude.kind = acp::ToolKind::Execute;
-    assert_eq!(exit_code(&claude), Some(1));
-    let mut agentz = tool_call("npm test", None, Some("ok\n[Process exited with code 0]"));
-    agentz.kind = acp::ToolKind::Execute;
-    assert_eq!(exit_code(&agentz), Some(0));
-    let mut devin = tool_call("Ran git", None, Some("Exited with code 1"));
-    devin.kind = acp::ToolKind::Execute;
-    assert_eq!(exit_code(&devin), Some(1));
+fn commands_say_where_they_ran() {
     let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
     cwd.kind = acp::ToolKind::Execute;
     assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));

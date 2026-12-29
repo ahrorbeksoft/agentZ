@@ -432,17 +432,18 @@ impl OwnTool {
                 None,
             ),
             Self::ArtifactList => (
-                verbs("List artifacts", "Listing artifacts…", "Listed artifacts"),
+                verbs("List artifacts", "Listing artifacts", "Listed artifacts"),
                 None,
                 None,
             ),
             Self::ArtifactRead => (
-                verbs(
-                    "Read an artifact",
-                    "Reading an artifact…",
-                    "Read an artifact",
+                verbs("Read", "Reading", "Read"),
+                Some(
+                    match output.and_then(|output| text_in(output.get("title"))) {
+                        Some(title) => Subject::title(title),
+                        None => Subject::plain("an artifact"),
+                    },
                 ),
-                None,
                 None,
             ),
             Self::Usage => (

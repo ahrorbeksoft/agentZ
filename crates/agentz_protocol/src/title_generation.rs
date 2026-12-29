@@ -117,16 +117,22 @@ pub struct TitleGenerationPatch {
 }
 
 impl TitleGenerationPatch {
-    /// `base` with the fields the patch sets.
+    /// `base` with the fields the patch sets. Another provider starts from its own defaults:
+    /// it hasn't the model and effort chosen for the one before.
     pub fn applied_to(&self, base: &TitleGeneration) -> TitleGeneration {
+        let provider = self.provider.as_ref().unwrap_or(&base.provider);
+        let kept = (*provider == base.provider).then_some(base);
         TitleGeneration {
             enabled: self.enabled.unwrap_or(base.enabled),
-            provider: self
-                .provider
+            provider: provider.clone(),
+            model: self
+                .model
                 .clone()
-                .unwrap_or_else(|| base.provider.clone()),
-            model: self.model.clone().or_else(|| base.model.clone()),
-            effort: self.effort.clone().or_else(|| base.effort.clone()),
+                .or_else(|| kept.and_then(|base| base.model.clone())),
+            effort: self
+                .effort
+                .clone()
+                .or_else(|| kept.and_then(|base| base.effort.clone())),
         }
     }
 }
@@ -153,5 +159,46 @@ pub fn effort_label(effort: &str) -> String {
         "max" => "Max".to_string(),
         "ultra" => "Ultra".to_string(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_provider_doesnt_get_the_old_ones_model() {
+        let base = TitleGeneration {
+            enabled: true,
+            provider: TitleProvider::Codex,
+            model: Some("gpt-6-luna".into()),
+            effort: Some("high".into()),
+        };
+        let claude = TitleGenerationPatch {
+            provider: Some(TitleProvider::Claude),
+            ..Default::default()
+        };
+        assert_eq!(
+            claude.applied_to(&base),
+            TitleGeneration {
+                enabled: true,
+                provider: TitleProvider::Claude,
+                model: None,
+                effort: None,
+            }
+        );
+        let with_model = TitleGenerationPatch {
+            model: Some("claude-haiku-4-5".into()),
+            ..claude
+        };
+        assert_eq!(with_model.applied_to(&base).model(), "claude-haiku-4-5");
+
+        let same = TitleGenerationPatch {
+            provider: Some(TitleProvider::Codex),
+            effort: Some("low".into()),
+            ..Default::default()
+        };
+        let same = same.applied_to(&base);
+        assert_eq!((same.model(), same.effort()), ("gpt-6-luna", Some("low")));
     }
 }

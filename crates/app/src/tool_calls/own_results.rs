@@ -498,7 +498,7 @@ impl OwnTool {
                 })
                 .collect(),
             Self::ArtifactRead => text_in(output.get("text"))
-                .map(|text| OwnPart::Printed(text.chars().take(2000).collect::<String>()))
+                .map(OwnPart::Printed)
                 .into_iter()
                 .collect(),
             Self::ProjectList => output

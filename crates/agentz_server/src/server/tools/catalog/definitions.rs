@@ -1047,7 +1047,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Set how thread titles are made: which provider and model, or off.",
             json!({
                 "enabled": boolean(),
-                "provider": text(),
+                "provider": str_enum(&["codex", "claude"]),
                 "model": text(),
                 "effort": text(),
                 "scope": scope(),
@@ -1087,7 +1087,7 @@ impl Tool {
 
 #[cfg(test)]
 mod tests {
-    use agentz_protocol::setup::CATALOG_WORDINGS;
+    use agentz_protocol::setup::{CATALOG_WORDINGS, SettingsPlace, settings_place};
 
     use super::*;
 
@@ -1117,6 +1117,53 @@ mod tests {
                 assert!(!argument.is_null(), "{name} has no argument {key}");
             }
         }
+    }
+
+    /// The link beside a change opens the page the setting is on: a new one has to be placed,
+    /// or named here as one that no page has.
+    #[test]
+    fn every_setting_and_section_opens_its_page() {
+        let choices = |tool: &str, argument: &str| -> Vec<Value> {
+            let tool = tool_named(tool).expect("the tool");
+            tool.schema["properties"][argument]["enum"]
+                .as_array()
+                .expect("choices")
+                .clone()
+        };
+        let place = |tool: &str, argument: &str, choice: &Value| {
+            let arguments = json!({argument: choice});
+            settings_place(tool, arguments.as_object().expect("arguments"))
+        };
+        let without_page: Vec<Value> = choices("agentz_settings_set", "key")
+            .into_iter()
+            .filter(|key| place("agentz_settings_set", "key", key).is_none())
+            .collect();
+        assert_eq!(
+            json!(without_page),
+            json!([
+                "is_sidebar_hidden",
+                "last_editor",
+                "scope",
+                "stats_filters",
+                "thread_panel_items",
+                "thread_panel_order",
+                "thread_panel_parts",
+                "usage_filters",
+            ])
+        );
+        let sections: Vec<Option<SettingsPlace>> = choices("agentz_shared_use", "section")
+            .iter()
+            .map(|section| place("agentz_shared_use", "section", section))
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                Some(SettingsPlace::ThreadTitles),
+                Some(SettingsPlace::Storage),
+                Some(SettingsPlace::Skills),
+                Some(SettingsPlace::McpServers),
+            ]
+        );
     }
 
     /// The declared definitions together fit a `tools/list` bound the agents' own tools

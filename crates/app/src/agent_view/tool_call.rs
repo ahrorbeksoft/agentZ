@@ -109,7 +109,7 @@ impl AgentView {
                 .iter()
                 .find_map(|terminal| terminal.read(cx).frame()?.exited.as_ref()?.code)
                 .and_then(|code| i32::try_from(code).ok())
-                .or_else(|| commands::exit_code(tool_call))
+                .or_else(|| tool_call.command_exit_code())
         });
         let shows_lines = read_lines::opens_to_lines(tool_call, folder.as_deref());
         let has_output = tool_call

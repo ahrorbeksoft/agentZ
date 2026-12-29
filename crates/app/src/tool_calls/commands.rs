@@ -188,23 +188,10 @@ fn place_of(dir: &str, folder: Option<&Path>) -> Option<String> {
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-/// How a command ended: as the agent said apart from its output, or as its output says it
-/// (Claude Agent's "Exit code 1", Antigravity's "Command exited with code 1.").
-pub fn exit_code(tool_call: &ToolCall) -> Option<i32> {
-    tool_call
-        .exit_code
-        .or_else(|| tool_call.text.iter().find_map(|text| output_parts(text).1))
-        .or_else(|| super::exit_code(tool_call))
-}
-
 /// A command's output as printed, without what each agent wraps it in: a code block's fence,
 /// Claude Agent's "Exit code 1" line, Antigravity's "Command exited with code 0." and
 /// "Command output:", and CRLF line ends.
 pub fn output(text: &str) -> String {
-    output_parts(text).0
-}
-
-fn output_parts(text: &str) -> (String, Option<i32>) {
     let text = text.replace("\r\n", "\n");
     let mut body = text.trim_end();
     if let Some(fenced) = body.strip_prefix("```") {
@@ -214,24 +201,21 @@ fn output_parts(text: &str) -> (String, Option<i32>) {
             .unwrap_or(rest)
             .trim_end_matches('\n');
     }
-    let mut code = None;
     if let Some(rest) = body.strip_prefix("Exit code ") {
         let (number, after) = rest.split_once('\n').unwrap_or((rest, ""));
-        if let Ok(number) = number.trim().parse() {
-            code = Some(number);
+        if number.trim().parse::<i32>().is_ok() {
             body = after;
         }
     }
     if let Some(rest) = body.strip_prefix("Command exited with code ") {
         let (number, after) = rest.split_once('.').unwrap_or((rest, ""));
-        if let Ok(number) = number.trim().parse() {
-            code = Some(number);
+        if number.trim().parse::<i32>().is_ok() {
             let after = after.trim_start_matches('\n');
             body = after.strip_prefix("Command output:").unwrap_or(after);
             body = body.strip_prefix('\n').unwrap_or(body);
         }
     }
-    (body.trim_end().to_string(), code)
+    body.trim_end().to_string()
 }
 
 /// Devin's read with sed, an Execute call titled "Read lines 20-45 in crates/app/src/main.rs":
@@ -390,17 +374,17 @@ mod tests {
     }
 
     #[test]
-    fn reads_every_agents_output_and_exit_code() {
+    fn reads_every_agents_output() {
         assert_eq!(
-            output_parts("```\nExit code 101\nerror: build failed\n```"),
-            ("error: build failed".to_string(), Some(101))
+            output("```\nExit code 101\nerror: build failed\n```"),
+            "error: build failed"
         );
         assert_eq!(
-            output_parts("Command exited with code 1.\r\n\r\nCommand output:\r\nno such file\r\n"),
-            ("no such file".to_string(), Some(1))
+            output("Command exited with code 1.\r\n\r\nCommand output:\r\nno such file\r\n"),
+            "no such file"
         );
-        assert_eq!(output_parts("```\nok\n```"), ("ok".to_string(), None));
-        assert_eq!(output_parts("```live\nCompiling\n```").0, "Compiling");
+        assert_eq!(output("```\nok\n```"), "ok");
+        assert_eq!(output("```live\nCompiling\n```"), "Compiling");
     }
 
     #[test]

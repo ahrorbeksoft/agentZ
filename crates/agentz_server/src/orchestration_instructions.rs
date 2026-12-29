@@ -65,6 +65,9 @@ and answer it only when the answer follows from the user's instructions; otherwi
 for a new thread. \"Subthread\", \"subagent\", \"delegate\" and \"parallel\" never mean one. \
 Worktree or pasture thread: set `workspaceStrategy`, and honor a requested `baseRef`. No \
 `workspaceStrategy`: the project's own checkout, not your worktree.
+- \"Create a new worktree (or pasture) and do X there\" moves this project thread: \
+`agentz_workspace_handoff` before you edit anything, with X as `continuationPrompt`, not \
+`git worktree add` (only if this thread is already in one, or for an extra checkout).
 - Given a thread id, `agentz_thread_read` it before you answer about it. A subagent your agent \
 runs is read-only: read it, and message its parent to change its work.
 - Another machine: `orchestrator_capabilities` lists `otherMachines`. Pass its name as `machine` \
