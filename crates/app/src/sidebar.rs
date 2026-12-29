@@ -91,7 +91,7 @@ use selection::CardSelection;
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
-pub(crate) use thread_menu::delete_thread_detail;
+pub(crate) use thread_menu::{add_project, delete_thread_detail, terminal_project_to_add};
 use undo::{RefusalNotice, UndoNotice};
 
 /// How often relative activity times ("5m") are re-rendered.
@@ -105,7 +105,7 @@ pub(crate) const SUBTHREADS_INITIAL_COUNT: usize = 6;
 pub(crate) const SUBTHREADS_PAGE_COUNT: usize = 12;
 pub(crate) const DETAILS_DELAY: Duration = Duration::from_millis(500);
 pub const SIDEBAR_WIDTH: Pixels = px(290.);
-const RENAME_KEY_CONTEXT: &str = "SidebarRename";
+pub(crate) const RENAME_KEY_CONTEXT: &str = "SidebarRename";
 pub(crate) const SEARCH_KEY_CONTEXT: &str = "SidebarSearch";
 pub(crate) const ARCHIVED_ROW_HEIGHT: Rems = rems(2.25);
 /// t3code pages its settled shelf: recent history is the common lookup, the deep tail stays
@@ -205,6 +205,8 @@ pub struct Sidebar {
     /// Raised when Machines or the app settings say the threads may have changed.
     threads_data_revision: u64,
     archived_shown: usize,
+    /// The phone's Archived is open: folded each time the app starts, as Snoozed is.
+    phone_archived_expanded: bool,
     /// Whether the Terminals shelf is open. This window's alone.
     shells_expanded: bool,
     /// Whether the Working group is open. This window's alone.
@@ -333,6 +335,7 @@ impl Sidebar {
             search_results_cache: std::cell::RefCell::new(None),
             threads_data_revision: 0,
             archived_shown: ARCHIVED_INITIAL_COUNT,
+            phone_archived_expanded: false,
             shells_expanded: true,
             working_expanded: true,
             snoozed_expanded: false,

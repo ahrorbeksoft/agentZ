@@ -610,7 +610,7 @@ impl SettingsPage {
                     .debug_selector(|| "models-no-match".into())
                     .px_4()
                     .py_3()
-                    .child(Label::new("No models match.").color(Color::Muted))
+                    .child(Label::new(crate::controls::NO_MATCHES).color(Color::Muted))
                     .into_any_element(),
             );
         }

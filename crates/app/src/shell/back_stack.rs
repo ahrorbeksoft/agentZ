@@ -7,7 +7,7 @@
 use gpui::{Context, Window};
 
 use super::Shell;
-use crate::tabbed_panel::PanelTab;
+use super::mobile_layers::MobileLayer;
 use crate::web_routes::Route;
 
 /// One thing going back leaves.
@@ -22,8 +22,12 @@ pub(super) enum BackEntry {
 /// What can be over a page, from the bottom up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
+    /// The thread's terminals in its place.
+    Terminals,
     /// The thread's Changes in its place.
     Changes,
+    /// A file over the thread, or over its changes.
+    File,
     /// A page of Settings pushed over its list.
     SettingsPage,
     /// The thread's own sheet: its menu, its settings, what to add, a message's actions.
@@ -82,9 +86,22 @@ impl Shell {
         if self.mobile_showing_thread
             && let Some(thread) = self.active_thread
         {
-            stack.push(BackEntry::Page(Route::Thread(thread)));
-            if self.shows_phone_changes(cx) {
-                stack.push(BackEntry::Layer(Layer::Changes));
+            // A subthread's thread is under it, as Back goes there.
+            let ancestors = self.mobile_ancestors(cx);
+            stack.extend(
+                ancestors
+                    .into_iter()
+                    .rev()
+                    .chain([thread])
+                    .map(|thread| BackEntry::Page(Route::Thread(thread))),
+            );
+            match self.mobile_layer_under_file(cx) {
+                Some(MobileLayer::Changes(_)) => stack.push(BackEntry::Layer(Layer::Changes)),
+                Some(MobileLayer::Terminals(_)) => stack.push(BackEntry::Layer(Layer::Terminals)),
+                Some(MobileLayer::File(_)) | None => {}
+            }
+            if self.mobile_file().is_some() {
+                stack.push(BackEntry::Layer(Layer::File));
             }
         }
         if let Some((page, _)) = &self.settings_page {
@@ -104,13 +121,6 @@ impl Shell {
             stack.push(BackEntry::Layer(Layer::Menu));
         }
         stack
-    }
-
-    fn shows_phone_changes(&self, cx: &gpui::App) -> bool {
-        self.diff_panel.is_some()
-            && self
-                .shown_panel(cx)
-                .is_some_and(|(_, tabs)| tabs.shows(&PanelTab::Changes))
     }
 
     /// The open thread's view, while it shows a sheet of its own.
@@ -143,14 +153,12 @@ impl Shell {
                     page.update(cx, |page, cx| page.mobile_back(window, cx));
                 }
             }
-            Some(BackEntry::Layer(Layer::Changes)) => {
-                self.toggle_diff(&crate::ToggleDiff, window, cx);
-            }
+            Some(BackEntry::Layer(Layer::Changes | Layer::Terminals | Layer::File))
+            | Some(BackEntry::Page(Route::Thread(_))) => self.mobile_back(window, cx),
             Some(BackEntry::Page(Route::Settings)) => self.close_settings(window, cx),
             Some(BackEntry::Page(Route::Usage | Route::Stats)) => {
                 self.close_usage_sheet(window, cx);
             }
-            Some(BackEntry::Page(Route::Thread(_))) => self.mobile_go_back(window, cx),
             Some(BackEntry::Page(Route::Home)) | None => return false,
         }
         cx.notify();

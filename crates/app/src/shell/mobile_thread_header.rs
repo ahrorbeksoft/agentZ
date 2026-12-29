@@ -1,47 +1,62 @@
 //! The phone's thread header (`design/mobile-view`, topics 3 B and 11 A, mock
 //! `conversation-A`): Back, the thread's title over its status and where it runs, and the ⋯
-//! opening the thread's sheet — then the slim attention banner when another thread waits.
+//! opening the thread's sheet — and the slim attention banner under it when another thread waits.
 
-use gpui::{AnyElement, App, Context, Hsla, px};
+use gpui::{AnyElement, App, Context, px};
+use projects::Thread;
 use ui::prelude::*;
 
-use super::{Shell, ThreadView};
-use crate::machines::ThreadKey;
+use super::Shell;
+use super::mobile_header::chrome_icon_size;
+use super::mobile_layers::MobileLayer;
+use crate::machines::{MachineId, ThreadKey};
 use crate::project_store::ThreadStatus;
-use crate::responsive::SafeAreaInsets;
+use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
 use crate::status_marks::render_status_icon;
 
 impl Shell {
-    /// The header over a pushed thread: 52 px bar, panel-coloured as every phone mock's
-    /// header, then the attention banner.
+    /// The header over a pushed thread, or over the `layer` in its place: a 52 px bar in the
+    /// panel's color, higher where larger text needs it. A layer names itself, with the thread
+    /// it's of under its name.
     pub(super) fn render_mobile_thread_header(
         &self,
-        bg: Hsla,
-        attention_banner: Option<AnyElement>,
+        layer: Option<&MobileLayer>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors();
+        let colors = cx.theme().colors().clone();
         let border = colors.border;
         let hover = colors.element_hover;
         let insets = SafeAreaInsets::current();
-        let has_diff = self.diff_panel.is_some();
         let key = self.active_thread;
         let thread = key.and_then(|key| self.thread(key, cx));
 
-        // The title column: the thread's title over its status, agent, project and machine;
-        // with the changes open, "Changes" over the title.
-        let title = thread
+        let title: SharedString = thread
             .as_ref()
             .map(|thread| thread.title.clone())
-            .unwrap_or_else(|| "Thread".into());
-        let (heading, subline): (SharedString, SharedString) = if has_diff {
-            ("Changes".into(), title.into())
-        } else {
-            (title.into(), self.thread_subline(key, cx))
+            .unwrap_or_else(|| "Thread".into())
+            .into();
+        let (heading, subline): (SharedString, SharedString) = match layer {
+            Some(MobileLayer::File(viewer)) => {
+                let viewer = viewer.read(cx);
+                let folder = viewer.shown_folder(cx).filter(|folder| !folder.is_empty());
+                (viewer.shown_name(), folder.unwrap_or(title))
+            }
+            Some(MobileLayer::Changes(_)) => ("Changes".into(), title),
+            Some(MobileLayer::Terminals(_)) => ("Terminal".into(), title),
+            None => {
+                let parent = self.mobile_parent(cx).and_then(|key| self.thread(key, cx));
+                let subline = match (parent, key.zip(thread.as_ref())) {
+                    (Some(parent), _) => format!("Subthread of {}", parent.title).into(),
+                    (None, Some((key, thread))) => self.thread_subline(key.machine, thread, cx),
+                    (None, None) => SharedString::default(),
+                };
+                (title, subline)
+            }
         };
-        let status = key.and_then(|key| self.thread_status(key, cx));
+        let status = key
+            .filter(|_| layer.is_none())
+            .and_then(|key| self.thread_status(key, cx));
 
-        // Back closes the changes while they're open instead of leaving the thread.
         let back = div()
             .id("mobile-back-button")
             .debug_selector(|| "mobile-back-button".into())
@@ -55,67 +70,76 @@ impl Shell {
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(hover))
-            .on_click(cx.listener(|this, _, window, cx| {
-                if this.diff_panel.is_some() {
-                    this.toggle_diff(&crate::ToggleDiff, window, cx);
-                } else {
-                    this.mobile_go_back(window, cx);
-                }
-            }))
+            .on_click(cx.listener(|this, _, window, cx| this.mobile_back(window, cx)))
             .child(
                 Icon::new(IconName::ChevronLeft)
-                    .size(IconSize::Medium)
+                    .size(chrome_icon_size())
                     .color(Color::Accent),
             );
 
-        // The ⋯ opens the thread's sheet. A terminal thread has none, and the changes have
-        // their own chrome.
-        let menu = key
-            .and_then(|key| self.open_threads.get(&key))
-            .and_then(|open| match &open.view {
-                ThreadView::Agent(view) => Some(view.clone()),
-                ThreadView::Terminal(_) => None,
-            })
-            .filter(|_| !has_diff)
-            .map(|view| {
-                div()
-                    .id("mobile-thread-menu")
-                    .debug_selector(|| "mobile-thread-menu".into())
-                    .w(px(44.))
-                    .h(px(44.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |_, _, window, cx| {
-                        view.update(cx, |view, cx| {
-                            view.open_phone_sheet(
-                                crate::agent_view::PhoneSheet::ThreadMenu,
-                                window,
-                                cx,
-                            );
-                        });
-                    }))
-                    .child(
-                        Icon::new(IconName::Ellipsis)
-                            .size(IconSize::Medium)
-                            .color(Color::Muted),
-                    )
-            });
+        let icon_button = |id: &'static str, label: &'static str, icon: IconName| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .size(TOUCH_TARGET_MIN)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .active(move |style| style.bg(hover))
+                .child(Icon::new(icon).size(chrome_icon_size()).color(Color::Muted))
+        };
+        // The thread's changes and its sheet. A terminal thread has no sheet, and what covers a
+        // thread has its own buttons.
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        match (layer, self.active_agent_view()) {
+            (Some(MobileLayer::File(viewer)), _) => {
+                let tools = viewer.update(cx, |viewer, cx| viewer.render_tools(true, cx));
+                buttons.push(tools);
+            }
+            (Some(_), _) => {}
+            (None, view) => {
+                if key.is_some_and(|key| self.has_changes(key, cx)) {
+                    buttons.push(
+                        icon_button("mobile-changes", "Review Changes", IconName::Diff)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_diff(&crate::ToggleDiff, window, cx)
+                            }))
+                            .into_any_element(),
+                    );
+                }
+                if let Some(view) = view {
+                    buttons.push(
+                        icon_button("mobile-thread-menu", "Thread Menu", IconName::Ellipsis)
+                            .on_click(cx.listener(move |_, _, window, cx| {
+                                view.update(cx, |view, cx| {
+                                    view.open_phone_sheet(
+                                        crate::agent_view::PhoneSheet::ThreadMenu,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            }))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
 
         v_flex()
             .id("mobile-thread-header")
             .debug_selector(|| "mobile-thread-header".into())
             .flex_none()
             .w_full()
-            .bg(bg)
+            .bg(colors.panel_background)
             .pt(insets.top)
             .child(
                 h_flex()
-                    .h(px(52.))
+                    .min_h(px(52.))
                     .px(px(8.))
                     .gap(px(4.))
                     .items_center()
@@ -131,7 +155,7 @@ impl Shell {
                                 div()
                                     .w_full()
                                     .truncate()
-                                    .text_size(px(16.))
+                                    .text_size(rems_from_px(16_f32))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(heading),
                             )
@@ -140,56 +164,80 @@ impl Shell {
                                     .w_full()
                                     .gap(px(4.))
                                     .items_center()
-                                    .text_size(px(11.))
+                                    .text_size(rems_from_px(11_f32))
                                     .text_color(colors.text_muted)
                                     .children(status.map(|status| render_status_icon(status)))
                                     .child(div().flex_1().min_w_0().truncate().child(subline)),
                             ),
                     )
-                    .children(menu),
+                    .children(buttons),
             )
-            .children(attention_banner)
             .into_any_element()
     }
 
-    /// "{agent name} · {project name} · {machine label}" — the agent's display name, the
-    /// project only for a thread in one.
-    fn thread_subline(&self, key: Option<ThreadKey>, cx: &App) -> SharedString {
-        let Some(key) = key else {
-            return SharedString::default();
-        };
-        let machines = self.machines.read(cx);
-        let agent = machines
-            .client(key.machine, cx)
-            .and_then(|client| {
-                let thread = self.thread(key, cx)?;
-                let agent_id = thread.agent_id?;
-                client
-                    .read(cx)
-                    .registry()
-                    .read(cx)
-                    .agent(&agentz_protocol::agents::AgentId::new(agent_id))
-                    .map(|agent| agent.name().clone())
-            })
-            .unwrap_or_else(|| "Agent".into());
-        let store = machines.projects(key.machine, cx);
-        let project_label = store.and_then(|store| {
-            let store = store.read(cx);
-            let thread = store.thread(key.thread)?;
-            let project = store.project(thread.project_id)?;
-            Some(
-                crate::machines::Machines::global(cx)
-                    .read(cx)
-                    .project_label(key.machine, project, cx),
+    /// The bar of the thread under the one the edge swipe moves: its title alone.
+    pub(super) fn render_mobile_bar_under(&self, title: SharedString, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors();
+        div()
+            .w_full()
+            .flex_none()
+            .bg(colors.panel_background)
+            .pt(SafeAreaInsets::current().top)
+            .child(
+                h_flex()
+                    .min_h(px(52.))
+                    .pl(px(60.))
+                    .pr(px(16.))
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(rems_from_px(16_f32))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    ),
             )
-        });
-        let machine_label = machines.label(key.machine, cx);
-        let mut parts = vec![agent.to_string()];
-        if let Some(project) = project_label {
-            parts.push(project.to_string());
-        }
-        parts.push(machine_label.to_string());
+            .into_any_element()
+    }
+
+    /// "{agent name} · {project name} · {machine label}": the agent only once it's known, and
+    /// the project only for a thread in one, and the machine only among several.
+    pub(super) fn thread_subline(
+        &self,
+        machine: MachineId,
+        thread: &Thread,
+        cx: &App,
+    ) -> SharedString {
+        let machines = self.machines.read(cx);
+        let project = machines
+            .thread_project(machine, thread, cx)
+            .and_then(|project| {
+                let store = machines.projects(machine, cx)?;
+                let project = store.read(cx).project(project)?;
+                Some(machines.project_label(machine, project, cx))
+            });
+        let parts: Vec<SharedString> = [self.who_runs_in(machine, thread, cx), project]
+            .into_iter()
+            .flatten()
+            .chain((machines.clients().len() > 1).then(|| machines.label(machine, cx)))
+            .collect();
         parts.join(" · ").into()
+    }
+
+    /// The name of the thread's agent, or of the CLI running in its terminal, else "Terminal".
+    fn who_runs_in(&self, machine: MachineId, thread: &Thread, cx: &App) -> Option<SharedString> {
+        let client = self.machines.read(cx).client(machine, cx)?;
+        let client = client.read(cx);
+        if thread.terminal.is_some() {
+            let store = client.projects().read(cx);
+            let agent = store.terminal_agent(thread.id);
+            return Some(agent.map_or("Terminal".into(), |name| name.to_string().into()));
+        }
+        let agent_id = agentz_protocol::agents::AgentId::new(thread.agent_id.clone()?);
+        let registry = client.registry().read(cx);
+        Some(registry.agent(&agent_id)?.name().clone())
     }
 
     /// The thread's status, for the icon under its title.
@@ -215,7 +263,7 @@ impl Shell {
                 .id("mobile-attention-banner")
                 .debug_selector(|| "mobile-attention-banner".into())
                 .w_full()
-                .h(px(40.))
+                .min_h(px(40.))
                 .px(px(14.))
                 .gap(px(8.))
                 .items_center()
@@ -232,7 +280,7 @@ impl Shell {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(rems_from_px(13_f32))
                         .text_color(colors.text)
                         .child(text),
                 )
@@ -245,13 +293,10 @@ impl Shell {
         )
     }
 
-    /// Another thread (not the currently visible one) that needs approval or input, for the
+    /// Another thread than the open one that needs approval or input, for the
     /// slim banner under the mobile header (`design/mobile-view`, topic 11 A): "{agent name}
     /// on {machine label} needs approval" / "… needs input".
-    pub(super) fn other_waiting_thread(
-        &self,
-        cx: &App,
-    ) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
+    fn other_waiting_thread(&self, cx: &App) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
         let machines = self.machines.read(cx);
         let mut best: Option<(ThreadKey, ThreadStatus, SharedString)> = None;
         for (machine, thread) in machines.active_threads(cx) {
@@ -259,7 +304,7 @@ impl Shell {
                 machine,
                 thread: thread.id,
             };
-            if self.mobile_showing_thread && self.active_thread == Some(key) {
+            if self.active_thread == Some(key) {
                 continue;
             }
             let Some(status) = machines
@@ -278,19 +323,8 @@ impl Shell {
                 ThreadStatus::PendingApproval => "needs approval",
                 _ => "needs input",
             };
-            let agent = thread
-                .agent_id
-                .as_deref()
-                .and_then(|agent_id| {
-                    machines.client(machine, cx).and_then(|client| {
-                        client
-                            .read(cx)
-                            .registry()
-                            .read(cx)
-                            .agent(&agentz_protocol::agents::AgentId::new(agent_id))
-                            .map(|agent| agent.name().to_string())
-                    })
-                })
+            let agent = self
+                .who_runs_in(machine, &thread, cx)
                 .unwrap_or_else(|| "Agent".into());
             let machine_label = machines.label(machine, cx);
             let text: SharedString = format!("{agent} on {machine_label} {verb}").into();

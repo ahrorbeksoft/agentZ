@@ -1,8 +1,8 @@
-//! The sidebar drawn as the phone's home screen (`design/mobile-view`, topic 4 C; the mock is
-//! `thread-list-C`): the same threads the desktop's cards show, as flat rows in Needs you,
-//! Working and Recent, then its Terminals and Workspaces shelves, behind the phone's own search
-//! field. Rows are a wrapper and their content as separate elements, so the row swipe can slide
-//! the content sideways while a revealed action stays put underneath.
+//! The sidebar drawn as the phone's home screen (`design/phone`): the same threads the desktop's
+//! cards show, as flat rows in Needs you, Working and Recent, then its shelves, Terminals,
+//! Workspaces, Snoozed and Archived, the last two folded with a count. The search field scrolls
+//! away with the list. Rows are a wrapper and their content as separate elements, so the row
+//! swipe can slide the content sideways while a revealed action stays put underneath.
 
 use gpui::{
     Animation, AnimationExt as _, App, Context, FontWeight, ScrollSource, SharedString, TouchPhase,
@@ -12,15 +12,25 @@ use projects::Thread;
 use ui::prelude::*;
 use ui::rems_from_px;
 
-use super::parts::{format_relative_time, thread_agent_icon};
-use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
+use super::parts::{format_relative_time, subthread_states, thread_agent_icon};
+use super::{ARCHIVED_PAGE_COUNT, SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
-use crate::machines::{MachineId, Machines, ThreadKey};
+use crate::controls::fold_arrow;
+use crate::machines::{MachineId, Machines, Scope, ThreadKey};
+use crate::project_info::render_project_icon;
 use crate::project_store::ThreadStatus;
-use crate::responsive::SafeAreaInsets;
-use crate::status_marks::{CornerMark, render_status_icon};
-use crate::touch_controls::phone_search_field;
+use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
+use crate::show_more::show_more_parts;
+use crate::status_marks::render_status_icon;
+use crate::times::format_time_left;
+use crate::touch_controls::{phone_search_field, touch_button};
 use crate::touch_pan::long_press_layer;
+
+/// What the New Thread button over the list's end takes, with its margins.
+const NEW_BUTTON_ROOM: gpui::Pixels = px(88.);
+/// A row in the sections, and one on the Snoozed and Archived shelves.
+const ROW_HEIGHT: gpui::Pixels = px(68.);
+const SHELF_ROW_HEIGHT: gpui::Pixels = px(52.);
 
 /// What a row needs beyond the thread itself, gathered once so the row draws the same whether
 /// it sits in a section or in the search results.
@@ -30,6 +40,14 @@ pub(super) struct PhoneRow {
     pub(super) thread: Thread,
     pub(super) status: Option<ThreadStatus>,
     pub(super) typed_draft: bool,
+    pub(super) is_snoozed: bool,
+}
+
+impl PhoneRow {
+    /// Out of the way on a shelf, where one line says enough.
+    fn is_shelved(&self) -> bool {
+        self.is_snoozed || self.thread.archived_at.is_some()
+    }
 }
 
 impl Sidebar {
@@ -42,11 +60,27 @@ impl Sidebar {
         let query = self.search_query(cx);
         let has_query = !query.is_empty();
 
-        let body = if has_query {
+        let search = self.render_phone_search_row(cx);
+        let rows = if has_query {
             self.render_phone_search_results(window, cx)
         } else {
             self.render_phone_sections(window, cx)
         };
+        // The field is in the list either way, so it keeps its focus as the results replace it.
+        let body = div()
+            .id("phone-home-scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.phone_home_scroll)
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_h_full()
+                    .pb(NEW_BUTTON_ROOM + insets.bottom)
+                    .on_scroll(cx.listener(Self::phone_list_pan))
+                    .child(search)
+                    .child(rows),
+            );
 
         let notices: Vec<_> = self
             .render_refusal_notice(cx)
@@ -62,7 +96,6 @@ impl Sidebar {
             .relative()
             .size_full()
             .bg(colors.panel_background)
-            .child(self.render_phone_search_row(cx))
             .children(self.render_phone_pull_band(cx))
             .child(div().flex_1().min_h_0().relative().child(body).when(
                 !notices.is_empty(),
@@ -73,7 +106,8 @@ impl Sidebar {
                             .bottom_0()
                             .left_0()
                             .right_0()
-                            .pb(insets.bottom)
+                            // Clear of the New Thread button.
+                            .pb(insets.bottom + NEW_BUTTON_ROOM)
                             .children(notices),
                     )
                 },
@@ -117,7 +151,7 @@ impl Sidebar {
                 .flex_1()
                 .p_4()
                 .child(
-                    Label::new("No threads match")
+                    Label::new(crate::controls::NO_MATCHES)
                         .size(LabelSize::Custom(rems_from_px(14_f32)))
                         .color(Color::Muted),
                 )
@@ -127,28 +161,15 @@ impl Sidebar {
             .iter()
             .filter_map(|(machine, thread)| self.phone_row(*machine, thread.clone(), cx))
             .collect();
-        let list = rows
+        let rows = rows
             .into_iter()
             .map(|row| self.render_phone_row(row, window, cx))
             .collect::<Vec<_>>();
-        div()
-            .id("phone-home-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.phone_home_scroll)
-            .child(
-                v_flex()
-                    .w_full()
-                    .on_scroll(cx.listener(Self::phone_list_pan))
-                    .children(list),
-            )
-            .into_any_element()
+        v_flex().w_full().children(rows).into_any_element()
     }
 
     /// The three sections (`thread-list-C`), each only while it has rows.
     fn render_phone_sections(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let insets = SafeAreaInsets::current();
-
         // Drafts are the desktop list's too: typed ones first in Recent, then the cards' threads
         // bucketed by what they need.
         let mut needs_you: Vec<PhoneRow> = Vec::new();
@@ -190,23 +211,41 @@ impl Sidebar {
         let machines = self.machines.read(cx);
         let shells = shelf(machines.shell_threads(cx));
         let workspaces = shelf(machines.workspaces_threads(cx));
+        let (snoozed_count, snoozed) = self.snoozed_shelf_entries(cx);
+        let snoozed: Vec<PhoneRow> = snoozed
+            .into_iter()
+            .filter_map(|(store, thread)| self.phone_row(store.read(cx).machine(), thread, cx))
+            .collect();
+        let (archived_count, archived) = machines.archived_page(
+            if self.phone_archived_expanded {
+                self.archived_shown
+            } else {
+                0
+            },
+            cx,
+        );
+        let archived: Vec<PhoneRow> = archived
+            .into_iter()
+            .filter_map(|(machine, thread)| self.phone_row(machine, thread, cx))
+            .collect();
+        let has_shelves = snoozed_count > 0 || archived_count > 0;
 
-        if [&needs_you, &working, &recent_rows, &shells, &workspaces]
+        let is_empty = [&needs_you, &working, &recent_rows, &shells, &workspaces]
             .iter()
-            .all(|rows| rows.is_empty())
-        {
+            .all(|rows| rows.is_empty());
+        if is_empty && !has_shelves {
             // The machine filter leaves out every thread there'd be, as the desktop's list says.
-            let hides_machines = machines.hides_machines(cx);
+            let hides_machines = self.machines.read(cx).hides_machines(cx);
             let (words, button) = if hides_machines {
                 (
                     "No threads on the selected machines",
-                    ui::Button::new("phone-show-all-machines", "Show All Machines")
+                    touch_button("phone-show-all-machines", "Show All Machines", false, cx)
                         .on_click(|_, _, cx| Machines::show_all_machines(cx)),
                 )
             } else {
                 (
                     "No threads yet",
-                    ui::Button::new("phone-new-thread-empty", "New Thread")
+                    touch_button("phone-new-thread-empty", "New Thread", true, cx)
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx)),
                 )
             };
@@ -219,16 +258,16 @@ impl Sidebar {
                     };
                     format!("phone-{name}")
                 })
-                .size_full()
+                .w_full()
+                .pt(px(120.))
                 .items_center()
-                .justify_center()
-                .gap_3()
+                .gap_4()
                 .child(
                     Label::new(words)
-                        .size(LabelSize::Custom(rems_from_px(15_f32)))
+                        .size(LabelSize::Custom(rems_from_px(16_f32)))
                         .color(Color::Muted),
                 )
-                .child(button.style(ui::ButtonStyle::Outlined))
+                .child(button)
                 .into_any_element();
         }
 
@@ -251,10 +290,7 @@ impl Sidebar {
                 .into_any_element()
         };
 
-        let mut list = v_flex()
-            .w_full()
-            .pb(px(24.) + insets.bottom)
-            .on_scroll(cx.listener(Self::phone_list_pan));
+        let mut list = v_flex().w_full();
         if !needs_you.is_empty() {
             list = list.child(heading(
                 format!("Needs you · {}", needs_you.len()).into(),
@@ -289,12 +325,107 @@ impl Sidebar {
             }
         }
 
-        div()
-            .id("phone-home-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.phone_home_scroll)
-            .child(list)
+        if has_shelves {
+            list = list.child(div().h(px(18.)));
+        }
+        if snoozed_count > 0 {
+            list = list.child(self.render_phone_shelf_header(
+                "phone-shelf-snoozed",
+                IconName::AlarmClock,
+                "Snoozed",
+                snoozed_count,
+                self.snoozed_expanded,
+                |this, _| this.snoozed_expanded = !this.snoozed_expanded,
+                cx,
+            ));
+            for row in snoozed {
+                list = list.child(self.render_phone_row(row, window, cx));
+            }
+        }
+        if archived_count > 0 {
+            list = list.child(self.render_phone_shelf_header(
+                "phone-shelf-archived",
+                IconName::Archive,
+                "Archived",
+                archived_count,
+                self.phone_archived_expanded,
+                |this, _| this.phone_archived_expanded = !this.phone_archived_expanded,
+                cx,
+            ));
+            for row in archived {
+                list = list.child(self.render_phone_row(row, window, cx));
+            }
+            let hidden = archived_count.saturating_sub(self.archived_shown);
+            if self.phone_archived_expanded && hidden > 0 {
+                list = list.child(
+                    h_flex()
+                        .id("phone-show-more-archived")
+                        .debug_selector(|| "phone-show-more-archived".into())
+                        .h(SHELF_ROW_HEIGHT)
+                        .px_4()
+                        .gap_3()
+                        .cursor_pointer()
+                        .children(show_more_parts(
+                            hidden,
+                            ARCHIVED_PAGE_COUNT,
+                            IconSize::Small,
+                            LabelSize::Custom(rems_from_px(15_f32)),
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.archived_shown += ARCHIVED_PAGE_COUNT;
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        list.into_any_element()
+    }
+
+    /// Snoozed's and Archived's one row while folded: its name, how many it has, and the arrow.
+    fn render_phone_shelf_header(
+        &self,
+        id: &'static str,
+        icon: IconName,
+        label: &'static str,
+        count: usize,
+        is_expanded: bool,
+        toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .id(id)
+            .debug_selector(move || id.into())
+            .w_full()
+            .h(TOUCH_TARGET_MIN)
+            .px_4()
+            .gap_3()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                toggle(this, cx);
+                cx.notify();
+            }))
+            .child(
+                h_flex()
+                    .w(px(28.))
+                    .justify_center()
+                    .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted)),
+            )
+            .child(
+                Label::new(label)
+                    .size(LabelSize::Custom(rems_from_px(15_f32)))
+                    .color(Color::Muted),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .debug_selector(move || format!("{id}-count-{count}"))
+                    .child(
+                        Label::new(count.to_string())
+                            .size(LabelSize::Custom(rems_from_px(13_f32)))
+                            .color(Color::Muted),
+                    ),
+            )
+            .child(fold_arrow(is_expanded).color(Color::Muted))
             .into_any_element()
     }
 
@@ -303,6 +434,9 @@ impl Sidebar {
         let store = self.store(machine, cx)?;
         let status = store.read(cx).thread_status(thread.id);
         let typed_draft = thread.is_draft && thread.unsent_text.is_some();
+        let is_snoozed = store
+            .read(cx)
+            .is_thread_snoozed(thread.id, crate::clock::now());
         Some(PhoneRow {
             key: ThreadKey {
                 machine,
@@ -311,6 +445,7 @@ impl Sidebar {
             thread,
             status,
             typed_draft,
+            is_snoozed,
         })
     }
 
@@ -325,6 +460,11 @@ impl Sidebar {
         let key = row.key;
         let width = window.viewport_size().width;
         let press_row = row.clone();
+        let height = if row.is_shelved() {
+            SHELF_ROW_HEIGHT
+        } else {
+            ROW_HEIGHT
+        };
         let content = self.render_phone_row_content(row, false, cx);
         let swipe = self.phone_row_offset(key);
         let sidebar = cx.entity().downgrade();
@@ -333,7 +473,7 @@ impl Sidebar {
             .debug_selector(move || format!("phone-row-{}-{}", key.machine.slug(), key.thread.0))
             .relative()
             .overflow_hidden()
-            .h(px(68.))
+            .h(height)
             .flex_none()
             .on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, _| {
                 if event.source == ScrollSource::Touch && event.touch_phase == TouchPhase::Started {
@@ -443,58 +583,71 @@ impl Sidebar {
             colors.panel_background
         };
 
-        let tile = {
-            let icon = thread_agent_icon(machine, thread, Color::Default, cx)
-                .size(ui::IconSize::Custom(rems_from_px(17_f32)));
-            let mark = row
-                .status
-                .map(|status| CornerMark::of_thread(status, background));
-            div()
-                .relative()
-                .flex_none()
-                .child(
-                    div()
-                        .size(px(28.))
-                        .rounded(px(5.))
-                        .bg(colors.element_background)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon),
-                )
-                .children(mark)
-        };
-
-        // The right end of the title line says what the thread needs; a thread at rest shows
-        // when it last did something.
-        let right = match row.status {
-            Some(status) => {
-                let words = status.label();
-                h_flex()
-                    .debug_selector(move || format!("phone-row-status-{}-{words}", key.thread.0))
-                    .flex_none()
-                    .gap_1()
-                    .child(render_status_icon(status))
-                    .child(
-                        Label::new(words)
-                            .size(LabelSize::Custom(rems_from_px(11_f32)))
-                            .color(status.color()),
+        let is_shelved = row.is_shelved();
+        // With all projects listed the project tells rows apart, its agent small at the end of
+        // the second line, as on the desktop's cards; in one project the agent does.
+        let shows_project = machines.read(cx).scope(cx) == Scope::All;
+        let tile = div()
+            .flex_none()
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .map(|tile| {
+                if shows_project {
+                    let project = self.row_project(machine, thread, cx);
+                    tile.child(self.render_phone_tile(machine, thread, project.as_ref(), cx))
+                } else {
+                    tile.child(
+                        thread_agent_icon(machine, thread, Color::Default, cx)
+                            .size(IconSize::Custom(rems_from_px(20_f32))),
                     )
-                    .into_any_element()
-            }
-            None if row.typed_draft => Label::new("draft")
-                .size(LabelSize::Custom(rems_from_px(11_f32)))
-                .color(Color::Muted)
-                .into_any_element(),
-            None => Label::new(
-                thread
-                    .last_activity_at
-                    .map(|time| format_relative_time(time, crate::clock::now()))
-                    .unwrap_or_default(),
+                }
+            })
+            .when(is_shelved, |tile| tile.opacity(0.6));
+
+        let words = |words: SharedString, color: Color| {
+            Label::new(words)
+                .size(LabelSize::Custom(rems_from_px(12_f32)))
+                .color(color)
+        };
+        let now = crate::clock::now();
+        let age: SharedString = thread
+            .last_activity_at
+            .map(|time| format_relative_time(time, now))
+            .unwrap_or_default()
+            .into();
+        // The right end of the title line says what the thread needs; a thread at rest shows
+        // when it last did something, and one on a shelf when it comes back or went there.
+        let right = if row.is_snoozed {
+            let wakes = thread
+                .snoozed_until
+                .map(|until| format_time_left(until, now))
+                .unwrap_or_default();
+            words(wakes.into(), Color::Accent).into_any_element()
+        } else if let Some(archived_at) = thread.archived_at {
+            words(
+                format_relative_time(archived_at, now).into(),
+                Color::Placeholder,
             )
-            .size(LabelSize::Custom(rems_from_px(11_f32)))
-            .color(Color::Placeholder)
-            .into_any_element(),
+            .into_any_element()
+        } else {
+            match row.status {
+                Some(status) => {
+                    let label = status.label();
+                    h_flex()
+                        .debug_selector(move || {
+                            format!("phone-row-status-{}-{label}", key.thread.0)
+                        })
+                        .flex_none()
+                        .gap_1()
+                        .child(render_status_icon(status))
+                        .child(words(label.into(), status.color()))
+                        .into_any_element()
+                }
+                None if row.typed_draft => words("draft".into(), Color::Muted).into_any_element(),
+                None => words(age.clone(), Color::Placeholder).into_any_element(),
+            }
         };
 
         let title_line = if is_renaming {
@@ -507,7 +660,8 @@ impl Sidebar {
                 .child(
                     div().flex_1().min_w_0().overflow_hidden().child(
                         Label::new(thread.title.clone())
-                            .size(LabelSize::Custom(rems_from_px(15_f32)))
+                            .size(LabelSize::Custom(rems_from_px(16_f32)))
+                            .when(is_shelved, |title| title.color(Color::Muted))
                             .weight(if row.status == Some(ThreadStatus::Completed) {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -522,6 +676,68 @@ impl Sidebar {
         };
 
         let detail = phone_detail_line(machines.read(cx), machine, thread, cx);
+        let working_subthreads = self
+            .store(machine, cx)
+            .map(|store| {
+                subthread_states(store.read(cx), thread.id)
+                    .iter()
+                    .filter(|state| state.is_live())
+                    .count()
+            })
+            .unwrap_or_default();
+        let detail_line = h_flex()
+            .w_full()
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .overflow_hidden()
+                    .when(is_offline, |line| {
+                        line.child(
+                            div()
+                                .debug_selector(move || {
+                                    format!("phone-row-offline-{}", key.thread.0)
+                                })
+                                .flex_none()
+                                .child(
+                                    Icon::new(IconName::Disconnected)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Muted),
+                                ),
+                        )
+                    })
+                    .child(
+                        Label::new(detail)
+                            .size(LabelSize::Custom(rems_from_px(13_f32)))
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+            )
+            .when(working_subthreads > 0, |line| {
+                line.child(
+                    h_flex()
+                        .debug_selector(move || format!("phone-row-subthreads-{}", key.thread.0))
+                        .flex_none()
+                        .gap_1()
+                        .child(
+                            Icon::new(IconName::Bot)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
+                        .child(words(working_subthreads.to_string().into(), Color::Muted)),
+                )
+            })
+            // Its status has the first line's end.
+            .when(row.status.is_some() && !age.is_empty(), |line| {
+                line.child(words(age, Color::Placeholder))
+            })
+            .when(shows_project, |line| {
+                line.child(div().flex_none().child(
+                    thread_agent_icon(machine, thread, Color::Default, cx).size(IconSize::Small),
+                ))
+            });
 
         let content = h_flex()
             .id(thread_element_id("phone-row-content", key))
@@ -563,40 +779,31 @@ impl Sidebar {
                     .when(is_offline, |lines| lines.opacity(0.5))
                     .gap(px(3.))
                     .child(title_line)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_1()
-                            .overflow_hidden()
-                            .when(is_offline, |line| {
-                                line.child(
-                                    div()
-                                        .debug_selector(move || {
-                                            format!("phone-row-offline-{}", key.thread.0)
-                                        })
-                                        .flex_none()
-                                        .child(
-                                            Icon::new(IconName::Disconnected)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Muted),
-                                        ),
-                                )
-                            })
-                            .child(
-                                Label::new(detail)
-                                    .size(LabelSize::Custom(rems_from_px(12_f32)))
-                                    .color(Color::Muted)
-                                    .truncate(),
-                            ),
-                    ),
+                    .when(!is_shelved, |lines| lines.child(detail_line)),
             );
 
         content.into_any_element()
     }
+
+    /// The project's icon as large as the phone's tile, a folder's or a chat's in its place.
+    fn render_phone_tile(
+        &self,
+        machine: MachineId,
+        thread: &Thread,
+        project: Option<&projects::Project>,
+        cx: &App,
+    ) -> AnyElement {
+        match project {
+            Some(project) if !thread.is_chat() => {
+                render_project_icon(machine, project, px(26.), cx)
+            }
+            _ => self.render_row_icon(machine, thread, project, cx),
+        }
+    }
 }
 
-/// "<project> · <machine>" for a row's second line; a chat's project is Chat, and the machine
-/// always names itself.
+/// "<project> · <machine>" for a row's second line; a chat's project is Chat, and the machine is
+/// named once there are several to tell apart.
 fn phone_detail_line(
     machines: &Machines,
     machine: MachineId,
@@ -604,8 +811,13 @@ fn phone_detail_line(
     cx: &App,
 ) -> SharedString {
     let machine_label = machines.label(machine, cx);
+    let names_machine = machines.clients().len() > 1;
+    let place = |project: SharedString| match names_machine {
+        true => format!("{project} · {machine_label}").into(),
+        false => project,
+    };
     if thread.is_chat() {
-        return format!("Chat · {machine_label}").into();
+        return place("Chat".into());
     }
     let project = machines
         .thread_project(machine, thread, cx)
@@ -616,7 +828,7 @@ fn phone_detail_line(
                 .map(|project| machines.project_label(machine, project, cx))
         });
     match project {
-        Some(project) => format!("{project} · {machine_label}").into(),
+        Some(project) => place(project),
         None => machine_label,
     }
 }

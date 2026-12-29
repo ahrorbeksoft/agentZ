@@ -357,3 +357,38 @@ fn opening_an_existing_thread_cancels_an_in_flight_draft(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(active_thread(&shell, cx), Some(5));
 }
+
+/// With a project but no agent on any machine, Welcome shows how to install one: a draft has
+/// nothing to start in.
+#[gpui::test]
+fn the_welcome_page_stays_until_an_agent_is_installed(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[], &[]), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Install an Agent…").is_some());
+    cx.update(|_, cx| install_mock_agent(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("welcome-Install an Agent…").is_none());
+    assert_eq!(active_thread(&shell, cx), Some(9));
+}
+
+/// Asked for a thread that's gone, as from an old notification, what's shown stays.
+#[gpui::test]
+fn opening_a_deleted_thread_leaves_settings_open(cx: &mut TestAppContext) {
+    let (store, _) = init_for_drafts(cx);
+    cx.update(install_mock_agent);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    store.update(cx, |store, cx| {
+        store.set_snapshot(demo_snapshot(&[7], &[]), cx)
+    });
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_settings(&OpenSettings, window, cx);
+        shell.open_thread(local_thread(7), window, cx);
+        assert!(shell.settings_page.is_some());
+        assert_eq!(shell.active_thread, Some(local_thread(9)));
+    });
+}

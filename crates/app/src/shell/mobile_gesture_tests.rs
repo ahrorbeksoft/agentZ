@@ -124,3 +124,52 @@ fn the_settings_edge_swipe_returns_to_the_root_list(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("mobile-settings-root-header").is_some());
     assert!(cx.debug_bounds("mobile-settings-back").is_none());
 }
+
+/// A swipe goes where the header's Back does: from the changes to their thread, which shows
+/// underneath, and only from there to the list.
+#[gpui::test]
+fn the_edge_swipe_from_changes_returns_to_the_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = pushed_thread(cx);
+    shell.update_in(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx)
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(crate::ToggleDiff);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("diff-panel").is_some());
+
+    touch_scroll(cx, TouchPhase::Started, 10., 30., ScrollSource::Touch);
+    touch_scroll(cx, TouchPhase::Moved, 10., 200., ScrollSource::Touch);
+    assert!(cx.debug_bounds("mobile-home").is_none());
+    touch_scroll(cx, TouchPhase::Ended, 10., 0., ScrollSource::Touch);
+    settle_edge_swipe(cx);
+    assert!(cx.debug_bounds("diff-panel").is_none());
+    assert!(cx.debug_bounds("mobile-thread-header").is_some());
+    assert!(cx.debug_bounds("mobile-home").is_none());
+
+    edge_pan(cx, 10., &[30., 100., 100.], ScrollSource::Touch);
+    settle_edge_swipe(cx);
+    assert!(cx.debug_bounds("mobile-home").is_some());
+}
+
+/// Under a page Back leaves for another than the root list, the swipe shows that page's bar.
+#[gpui::test]
+fn the_settings_edge_swipe_shows_the_page_it_returns_to(cx: &mut TestAppContext) {
+    let _ = init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_agent_registry(MachineId::Local, window, cx);
+    });
+    cx.run_until_parked();
+
+    touch_scroll(cx, TouchPhase::Started, 10., 30., ScrollSource::Touch);
+    touch_scroll(cx, TouchPhase::Moved, 10., 200., ScrollSource::Touch);
+    assert!(cx.debug_bounds("mobile-settings-page-under").is_some());
+    assert!(cx.debug_bounds("mobile-settings-root-header").is_none());
+    touch_scroll(cx, TouchPhase::Ended, 10., 0., ScrollSource::Touch);
+    settle_edge_swipe(cx);
+    assert!(cx.debug_bounds("mobile-settings-back").is_some());
+    assert!(cx.debug_bounds("mobile-settings-root-header").is_none());
+}

@@ -8,7 +8,6 @@ use gpui::{
     ScrollSource, Subscription, Task, TouchPhase, Window, anchored, black, deferred, div, point,
     px,
 };
-use projects::Thread;
 use ui::prelude::*;
 use ui::utils::calculate_contrast_ratio;
 use ui::{ContextMenu, rems_from_px};
@@ -66,14 +65,33 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// How wide the row's revealed actions are. Snooze is offered only where the thread menu
-    /// offers snoozing rather than Wake Now.
+    /// How wide the row's revealed actions are: Snooze, or Wake Now for a snoozed thread, where
+    /// the thread menu offers it, and Archive, or Unarchive for an archived one.
     pub(super) fn phone_action_width(&self, key: ThreadKey, cx: &App) -> Pixels {
-        let tiles = 1 + usize::from(matches!(
-            self.snooze_item(key, cx),
-            Some(SnoozeItem::Snooze(_))
-        ));
+        let tiles = 1 + usize::from(self.snooze_item(key, cx).is_some());
         TILE_WIDTH * tiles as f32
+    }
+
+    fn is_phone_row_archived(&self, key: ThreadKey, cx: &App) -> bool {
+        self.store(key.machine, cx).is_some_and(|store| {
+            store
+                .read(cx)
+                .thread(key.thread)
+                .is_some_and(|thread| thread.archived_at.is_some())
+        })
+    }
+
+    /// The action at the row's end, which a full swipe takes: Archive, or for an archived thread
+    /// the way back.
+    fn take_phone_row_action(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
+        if !self.is_phone_row_archived(key, cx) {
+            return self.archive_phone_row(key, cx);
+        }
+        if let Some(store) = self.store(key.machine, cx) {
+            store.update(cx, |store, cx| store.unarchive_thread(key.thread, cx));
+        }
+        self.phone_row_swipe = None;
+        cx.notify();
     }
 
     pub(super) fn phone_row_offset(&self, key: ThreadKey) -> Option<(Pixels, Option<Pixels>, u64)> {
@@ -121,7 +139,7 @@ impl Sidebar {
                 && self
                     .store(key.machine, cx)
                     .and_then(|store| store.read(cx).thread(key.thread))
-                    .is_some_and(Thread::can_snooze)
+                    .is_some_and(|thread| thread.can_snooze() || thread.archived_at.is_some())
         });
         match step {
             PanStep::Moved => {
@@ -153,7 +171,7 @@ impl Sidebar {
                 let tiles = self.phone_action_width(key, cx);
                 let swiped = -travel;
                 if swiped > width * 0.6 {
-                    self.archive_phone_row(key, cx);
+                    self.take_phone_row_action(key, cx);
                     return;
                 }
                 let open = swiped > tiles * 0.5;
@@ -334,13 +352,28 @@ impl Sidebar {
                         .color(Color::Custom(text)),
                 )
         };
-        let snooze = matches!(self.snooze_item(key, cx), Some(SnoozeItem::Snooze(_))).then(|| {
-            tile(
+        let snooze_background = colors.panel_background.blend(status.info.opacity(0.7));
+        let snooze = self.snooze_item(key, cx).map(|item| match item {
+            SnoozeItem::WakeNow => tile(
+                "phone-row-wake",
+                "phone-row-wake",
+                IconName::AlarmClockOff,
+                "Wake Now",
+                snooze_background,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.phone_row_swipe = None;
+                this.wake_thread(key, cx);
+                cx.notify();
+            }))
+            .into_any_element(),
+            SnoozeItem::Snooze(_) => tile(
                 "phone-row-snooze",
                 "phone-row-snooze",
                 IconName::AlarmClock,
                 "Snooze",
-                colors.panel_background.blend(status.info.opacity(0.7)),
+                snooze_background,
             )
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
@@ -349,18 +382,23 @@ impl Sidebar {
                     this.open_snooze_menu(key, event.position(), window, cx);
                 }),
             )
-            .into_any_element()
+            .into_any_element(),
         });
+        let is_archived = self.is_phone_row_archived(key, cx);
         let archive = tile(
             "phone-row-archive",
             "phone-row-archive",
-            IconName::Archive,
-            "Archive",
+            if is_archived {
+                IconName::Undo
+            } else {
+                IconName::Archive
+            },
+            if is_archived { "Unarchive" } else { "Archive" },
             colors.panel_background.blend(status.warning.opacity(0.7)),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.archive_phone_row(key, cx);
+            this.take_phone_row_action(key, cx);
         }));
         h_flex()
             .absolute()

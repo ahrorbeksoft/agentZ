@@ -123,7 +123,7 @@ impl AgentView {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(16.))
+                                .text_size(rems_from_px(16_f32))
                                 .text_color(placeholder_color)
                                 .child(placeholder),
                         )
@@ -140,7 +140,10 @@ impl AgentView {
                 .into_any_element();
         }
 
-        // Typing: the full composer over the keyboard.
+        // Typing: the full composer over the keyboard. Smaller text would have iOS zoom in on it.
+        let field_size = rems_from_px(16_f32)
+            .to_pixels(window.rem_size())
+            .max(px(16.));
         let plan_pill = self
             .current_mode_id_and_name(cx)
             .filter(|(id, name)| is_plan_mode(id, name))
@@ -173,8 +176,8 @@ impl AgentView {
                     .child(
                         self.render_composer_input(cx)
                             .min_h(px(24.))
-                            .text_size(px(16.))
-                            .line_height(px(22.)),
+                            .text_size(field_size)
+                            .line_height(field_size * 1.375),
                     )
                     .child(
                         h_flex()
@@ -324,7 +327,7 @@ impl AgentView {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(rems_from_px(13_f32))
                     .text_color(colors.text_muted)
                     .child(text),
             )

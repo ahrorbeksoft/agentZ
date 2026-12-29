@@ -108,6 +108,8 @@ pub(crate) use format::diff_stat;
 pub(crate) use header::confirm_delete_thread;
 use images::{ComposerImage, HoveredImage};
 pub use key_bindings::init;
+pub(crate) use notices::unreachable_text;
+pub(crate) use panes::render_resize_edge;
 pub(crate) use rendered_markdown::chat_style as chat_markdown_style;
 pub(crate) use terminal_place::TerminalPlace;
 pub(crate) use thread_media::{MediaPlace, ThreadMedia};
@@ -214,9 +216,6 @@ const MAX_CONTENT_WIDTH: Pixels = px(736.);
 /// Every header along the top of a view: the thread, terminal and diff toolbars, and the
 /// sidebars' search and settings rows, so their bottom borders line up.
 pub(crate) const TOOLBAR_HEIGHT: Pixels = px(36.);
-
-/// The strip along a panel's edge that drags to resize it.
-pub(crate) const RESIZE_EDGE_SIZE: Pixels = px(6.);
 
 /// Identifies one rendered piece of markdown: an entry, and which part of it.
 type MarkdownKey = (usize, usize);
@@ -337,6 +336,8 @@ pub struct AgentView {
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
+    /// Whether those are its changes against the base branch, as its Details row has them.
+    is_diff_against_base: bool,
     thread: Entity<AgentThread>,
     title: SharedString,
     /// The thread's machine.
@@ -791,6 +792,7 @@ impl AgentView {
             phone_sheet_scroll: ScrollHandle::new(),
             is_kept: false,
             is_diff_open: false,
+            is_diff_against_base: false,
             client,
             store,
             registry,

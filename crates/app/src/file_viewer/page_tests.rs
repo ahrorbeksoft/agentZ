@@ -121,6 +121,10 @@ fn the_name_leads_and_its_folder_gives_way(cx: &mut TestAppContext) {
     cx.simulate_click(line, gpui::Modifiers::none());
     assert!(cx.debug_bounds("file-viewer-folder").is_none());
     assert!(bounds("file-viewer-more", cx).right() <= px(320.));
+    // In a group of a split panel too.
+    resize(px(216.), cx);
+    assert!(cx.debug_bounds("file-viewer-add-to-prompt").is_some());
+    assert!(bounds("file-viewer-more", cx).right() <= px(216.));
     resize(ULTRAWIDE_PANEL, cx);
     assert!(cx.debug_bounds("file-viewer-folder").is_some());
 }

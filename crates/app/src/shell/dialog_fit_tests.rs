@@ -9,7 +9,7 @@ use crate::confirm_dialog::ConfirmRequest;
 use crate::dialog_layout::{DIALOG_MARGIN, SHEET_TOP_GAP};
 use crate::server_client::ServerClient;
 use crate::user_account_modal::UserAccountModalMode;
-use crate::{ShowShortcuts, ToggleCommandPalette};
+use crate::{GoTo, ShowShortcuts, ToggleCommandPalette};
 
 fn init_shell_with_thread(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -84,6 +84,13 @@ impl ShellWindow<'_> {
     fn open_palette(&mut self) {
         self.shell.update_in(self.cx, |shell, window, cx| {
             shell.toggle_command_palette(&ToggleCommandPalette, window, cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn open_go_to(&mut self) {
+        self.shell.update_in(self.cx, |shell, window, cx| {
+            shell.toggle_go_to(&GoTo, window, cx);
         });
         self.cx.run_until_parked();
     }
@@ -310,10 +317,14 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
     assert_eq!(modal.size.width, rems(36.).to_pixels(rem_size));
     shell_window.dismiss();
 
-    // Command palette: rems(38.).
+    // Command palette and Go To: as wide as New Thread.
     shell_window.open_palette();
     let palette = shell_window.bounds("command-palette");
-    assert_eq!(palette.size.width, rems(38.).to_pixels(rem_size));
+    assert_eq!(palette.size.width, rems(36.).to_pixels(rem_size));
+    shell_window.dismiss();
+    shell_window.open_go_to();
+    let go_to = shell_window.bounds("go-to-picker");
+    assert_eq!(go_to.size.width, rems(36.).to_pixels(rem_size));
     shell_window.dismiss();
 
     // Confirm: 380 px, centered.

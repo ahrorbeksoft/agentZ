@@ -55,7 +55,7 @@ fn shown_sheet(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'st
 
 /// The sidebar ends in a 44 px foot with two labelled 32 px buttons, Settings and Usage
 /// (`design/usage-panel` topic 8 A); Stats has no button of its own, being the Usage sheet's
-/// "Activity & Cost". Usage opens its own sheet the size of Settings', almost the whole window,
+/// "Activity & Cost". Usage opens its own sheet the size of Settings',
 /// whose switch goes to Stats and back, Escape closes it, and a click on the dimmed app closes
 /// Stats.
 #[gpui::test]
@@ -365,4 +365,43 @@ fn the_empty_stats_page_starts_a_thread(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(shown_sheet(&shell, cx), Some("settings"));
+}
+
+/// The browser's Back from a sheet leaves the thread under it as it was, a file in its place or
+/// the phone's changes over it, as closing the sheet does. To another thread, it opens that.
+#[gpui::test]
+fn going_back_from_a_sheet_keeps_what_was_under_it(cx: &mut TestAppContext) {
+    use super::full_place::tests::{is_shown, key, open_file, open_five, press};
+    use crate::web_routes::Route;
+
+    let (shell, cx) = open_five(cx);
+    let show = |route: Route, cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| shell.show_route(route, window, cx));
+        cx.run_until_parked();
+    };
+    open_file(&shell, "/tmp/demo/src/pay.ts", cx);
+    assert!(is_shown("full-place", cx));
+    show(Route::Settings, cx);
+    show(Route::Thread(key(5)), cx);
+    assert!(!shell.read_with(cx, |shell, _| shell.has_sheet()));
+    assert!(is_shown("full-place", cx));
+
+    show(Route::Usage, cx);
+    show(Route::Thread(key(6)), cx);
+    assert!(!shell.read_with(cx, |shell, _| shell.has_sheet()));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.active_thread),
+        Some(key(6))
+    );
+
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
+    shell.update_in(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx)
+    });
+    cx.run_until_parked();
+    press(crate::ToggleDiff, cx);
+    assert!(is_shown("diff-panel", cx));
+    show(Route::Settings, cx);
+    show(Route::Thread(key(6)), cx);
+    assert!(is_shown("diff-panel", cx));
 }

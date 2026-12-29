@@ -59,8 +59,8 @@ pub(super) fn watch_storage(cx: &mut Context<UserAccountStore>) -> Option<Task<(
     }
 
     let window = web_sys::window()?;
-    let session_key = crate::storage::storage_key(&super::session_path());
-    let settings_key = crate::storage::storage_key(&paths::settings_file());
+    let session_key = crate::storage::key(&super::session_path());
+    let settings_key = crate::storage::key(&paths::settings_file());
     let (sender, mut heard) = futures::channel::mpsc::unbounded::<Heard>();
     let on_storage =
         Closure::<dyn FnMut(web_sys::StorageEvent)>::new(move |event: web_sys::StorageEvent| {

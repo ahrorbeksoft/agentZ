@@ -323,6 +323,7 @@ impl Server {
     /// session. From now on this server keeps the state files.
     pub(crate) fn continue_after_restart(&mut self) {
         self.finish_keeping_shells();
+        self.take_over_workspace_setups();
         #[cfg(unix)]
         self.tell_of_unanswered_cards();
         self.restarts.active = true;
@@ -414,7 +415,9 @@ impl Server {
             {
                 continue;
             }
-            let working = self.projects.is_thread_working(thread_id);
+            // While its workspace is made no turn runs: its message is kept to be sent then.
+            let working =
+                self.projects.is_thread_working(thread_id) && !self.has_workspace_setup(thread_id);
             let previous = self.restarts.work.get(&thread_id);
             let continuing = !working
                 && previous.is_some_and(|work| work.continuing)

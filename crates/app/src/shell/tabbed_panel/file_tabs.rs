@@ -3,9 +3,9 @@
 //! tab, so coming back finds it where it was, and the lines a viewer sends go to that thread's
 //! composer. With the panel closed the one open has the thread's place (`full_place.rs`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use gpui::{App, AppContext as _, Context, Entity, Window};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
 
 use super::super::Shell;
 use crate::file_viewer::{FileViewer, FileViewerEvent};
@@ -14,8 +14,8 @@ use crate::panel_layouts::PanelLayouts;
 use crate::tabbed_panel::PanelTab;
 
 impl Shell {
-    /// Opens a file as a tab beside the active thread, at `line` (from 1). A phone has no
-    /// panel: the file opens as it did before, with the system.
+    /// Opens a file as a tab beside the active thread, at `line` (from 1), or on a phone over
+    /// the thread. With no thread open, with the system.
     pub(in crate::shell) fn open_file_in_panel(
         &mut self,
         machine: MachineId,
@@ -24,13 +24,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let host = self
-            .active_thread
-            .filter(|_| !crate::responsive::has_phone_chrome(window));
-        let Some(host) = host else {
+        let Some(host) = self.active_thread else {
             crate::machine_files::open_and_log(machine, path, cx);
             return;
         };
+        if crate::responsive::has_phone_chrome(window) {
+            return self.open_mobile_file(host, machine, path, line, window, cx);
+        }
         let tab = PanelTab::file(machine, path);
         let was_open = self.panel_files.contains_key(&(host, tab.clone()));
         self.open_in_panel(tab.clone(), window, cx);
@@ -60,11 +60,26 @@ impl Shell {
             return Some(viewer.clone());
         }
         let (machine, path) = tab.file_place()?;
+        let made = self.make_file_viewer(place.0, machine, path, window, cx)?;
+        let viewer = made.0.clone();
+        self.panel_files.insert(place, made);
+        Some(viewer)
+    }
+
+    /// A viewer of a file for `host`, whose composer the lines it sends go to.
+    pub(in crate::shell) fn make_file_viewer(
+        &self,
+        host: ThreadKey,
+        machine: MachineId,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(Entity<FileViewer>, Subscription)> {
         let client = self.machines.read(cx).client(machine, cx)?;
         // The host's turns end with what its agent wrote, which the viewer reads again.
-        let thread = (place.0.machine == machine).then_some(place.0.thread);
+        let thread = (host.machine == machine).then_some(host.thread);
         let view = thread
-            .and_then(|_| self.agent_view(place.0))
+            .and_then(|_| self.agent_view(host))
             .map(|view| view.downgrade());
         let viewer = cx.new(|cx| FileViewer::new(client, thread, path, view, cx));
         let subscription = cx.subscribe_in(
@@ -73,6 +88,7 @@ impl Shell {
             |this, _, event: &FileViewerEvent, window, cx| match event {
                 FileViewerEvent::AddToPrompt { path, lines, text } => {
                     if let Some(view) = this.active_agent_view() {
+                        this.uncover_mobile_thread(window, cx);
                         this.show_own_thread(cx);
                         view.update(cx, |view, cx| {
                             view.mention_lines(path, lines.clone(), text, window, cx)
@@ -83,9 +99,7 @@ impl Shell {
                 FileViewerEvent::ShownChanged => cx.notify(),
             },
         );
-        self.panel_files
-            .insert(place, (viewer.clone(), subscription));
-        Some(viewer)
+        Some((viewer, subscription))
     }
 
     /// The viewer of a file tab of the active thread's, once made.
@@ -123,11 +137,15 @@ impl Shell {
     pub(super) fn show_panel_files(&self, shown: &[PanelTab], cx: &mut Context<Self>) {
         let active = self.active_thread;
         let is_in_place = self.opens_in_place(cx);
+        let has_composer = self
+            .active_agent_view()
+            .is_some_and(|view| view.read(cx).has_composer(cx));
         for ((host, tab), (viewer, _)) in &self.panel_files {
             let is_shown = active == Some(*host) && shown.contains(tab);
             viewer.update(cx, |viewer, cx| {
                 viewer.set_shown(is_shown, cx);
                 viewer.set_in_place(is_in_place, cx);
+                viewer.set_has_composer(has_composer);
             });
         }
     }

@@ -229,6 +229,46 @@ fn cmd_j_goes_to_the_terminal_shown_last(cx: &mut TestAppContext) {
     assert_eq!(closes(cx), 0);
 }
 
+/// A terminal's own keys leave the app one that puts it away, where the shell has Ctrl-J.
+#[gpui::test]
+fn a_terminal_has_a_key_back_to_the_thread(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    list(5, &[(1, None)], cx);
+    set_panel(&shell, PanelState::Open, cx);
+    press(ToggleTerminal, cx);
+    assert!(has_focus(&shell, &terminal(5, 1), cx));
+    cx.simulate_keystrokes("ctrl-`");
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(shown(&shell, cx), Vec::<PanelTab>::new());
+    assert!(thread_has_focus(&shell, cx));
+    cx.simulate_keystrokes("ctrl-`");
+    cx.run_until_parked();
+    settle(cx);
+    assert!(has_focus(&shell, &terminal(5, 1), cx));
+}
+
+/// New Terminal says why nothing opened, by the composer, until one is asked for again.
+#[gpui::test]
+fn a_terminal_that_cannot_start_says_why(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    list(5, &[(1, None)], cx);
+    set_panel(&shell, PanelState::Open, cx);
+    cx.update(|_, cx| {
+        Machines::local(cx).update(cx, |client, _| client.answer_for_test(|_| None));
+    });
+    for _ in 0..2 {
+        shell.update(cx, |shell, cx| shell.open_terminal(key(5), None, cx));
+        cx.run_until_parked();
+        settle(cx);
+        assert!(is_shown("composer-error", cx));
+        // Dismissed, the same failure shows again the next time.
+        click("dismiss-error", cx);
+        assert!(!is_shown("composer-error", cx));
+    }
+    assert_eq!(shown(&shell, cx), Vec::<PanelTab>::new());
+}
+
 /// Two terminals split are both on screen, their rows lit, and only what's on screen streams.
 #[gpui::test]
 fn only_terminals_on_screen_stream(cx: &mut TestAppContext) {

@@ -15,10 +15,11 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Window,
 };
 use projects::ThreadId;
+use ui::utils::has_touch_sizes;
 use ui::{Tooltip, prelude::*};
-use util::ResultExt as _;
 
-use crate::followed_tab::FollowedTab;
+use crate::followed_tab::{Follow, FollowedTab};
+use crate::responsive::TOUCH_TARGET_MIN;
 use crate::server_client::ServerClient;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
@@ -34,6 +35,10 @@ pub enum TerminalDrawerEvent {
     ToggleFullScreen,
     /// Its last terminal closed.
     Empty,
+    /// Another terminal was asked for.
+    Starting,
+    /// It couldn't start, and why.
+    CouldNotStart(SharedString),
 }
 
 struct DrawerTerminal {
@@ -211,15 +216,22 @@ impl TerminalDrawer {
     /// Starts another shell in the thread's folder and shows it, focused.
     pub(crate) fn new_terminal(&mut self, cx: &mut Context<Self>) {
         self.starting += 1;
+        cx.emit(TerminalDrawerEvent::Starting);
         let started = thread_terminals::start_terminal(&self.client, self.thread_id, cx);
         cx.spawn(async move |this, cx| {
-            let number = started.await.log_err();
+            let started = started.await;
             this.update(cx, |this, cx| {
                 this.starting -= 1;
-                if let Some(number) = number {
-                    this.closing.remove(&number);
-                    this.add_view(number, cx);
-                    this.show(number, cx);
+                match started {
+                    Ok(number) => {
+                        this.closing.remove(&number);
+                        this.add_view(number, cx);
+                        this.show(number, cx);
+                    }
+                    Err(error) => {
+                        let reason = format!("{error:#}").into();
+                        cx.emit(TerminalDrawerEvent::CouldNotStart(reason));
+                    }
                 }
                 this.emit_if_empty(cx);
             })
@@ -339,7 +351,10 @@ impl TerminalDrawer {
             )
             .child(
                 div()
-                    .when(!is_active, |close| close.visible_on_hover(group))
+                    .when(!is_active, |close| {
+                        // Fingers don't hover: only the tab in front has its ×.
+                        close.visible_on_hover(group)
+                    })
                     .child(
                         IconButton::new(("drawer-close-tab", number as usize), IconName::Close)
                             .icon_size(IconSize::XSmall)
@@ -363,7 +378,11 @@ impl TerminalDrawer {
             .collect::<Vec<_>>();
         let colors = cx.theme().colors();
         h_flex()
-            .h(STRIP_HEIGHT)
+            .h(if has_touch_sizes(cx) {
+                TOUCH_TARGET_MIN
+            } else {
+                STRIP_HEIGHT
+            })
             .flex_none()
             .w_full()
             .bg(colors.panel_background)
@@ -424,7 +443,10 @@ impl Render for TerminalDrawer {
             .iter()
             .position(|terminal| terminal.number == self.active)
         {
-            self.shown_tab.follow(&self.tab_scroll, self.active, index);
+            let follow = self.shown_tab.follow(&self.tab_scroll, self.active, index);
+            if follow != Follow::Not {
+                self.tab_scroll.scroll_to_item(index);
+            }
         }
         if self.interim_focus.is_focused(window)
             || (std::mem::take(&mut self.takes_focus) && !self.terminals.is_empty())

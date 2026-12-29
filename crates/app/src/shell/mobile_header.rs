@@ -10,13 +10,14 @@ use ui::{ButtonLike, ContextMenu, PopoverMenu, prelude::*};
 use util::ResultExt as _;
 
 use super::Shell;
+use crate::controls::ActionStyle;
 use crate::project_info::render_project_icon;
 use crate::project_switcher::ProjectSwitcher;
 use crate::theme_colors::words_on_tint;
 use crate::{NewThread, responsive};
 
 /// The icon size the mocks draw the phone chrome's icons at (`top-nav-B`, `home-screen-A`).
-fn chrome_icon_size() -> ui::IconSize {
+pub(super) fn chrome_icon_size() -> ui::IconSize {
     ui::IconSize::Custom(rems_from_px(20_f32))
 }
 
@@ -60,7 +61,9 @@ impl Shell {
             ),
         };
 
+        // Its name gives way, so New and the avatar, the only way to Settings, stay in the window.
         let switcher = PopoverMenu::new("mobile-project-switcher")
+            .shrinkable_trigger()
             .with_handle(self.switcher_handle.clone())
             .menu(move |window, cx| {
                 let shell = shell.clone();
@@ -74,49 +77,35 @@ impl Shell {
                 Some(cx.new(|cx| ProjectSwitcher::new(open_project_settings, window, cx)))
             })
             .trigger(
-                ButtonLike::new("mobile-project-switcher-trigger").child(
-                    h_flex()
-                        .h(px(36.))
-                        .px_2()
-                        .gap_1p5()
-                        .items_center()
-                        .rounded(px(10.))
-                        .child(scope_icon)
-                        .child(
-                            Label::new(scope_label)
-                                .size(LabelSize::Custom(rems_from_px(16_f32)))
-                                .weight(FontWeight::SEMIBOLD)
-                                .truncate(),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronDown)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        ),
-                ),
+                ButtonLike::new("mobile-project-switcher-trigger")
+                    .height(responsive::TOUCH_TARGET_MIN.into())
+                    .flex_shrink()
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .px_2()
+                            .gap_1p5()
+                            .items_center()
+                            .child(div().flex_none().child(scope_icon))
+                            .child(
+                                div().min_w_0().child(
+                                    Label::new(scope_label)
+                                        .size(LabelSize::Custom(rems_from_px(16_f32)))
+                                        .weight(FontWeight::SEMIBOLD)
+                                        .truncate(),
+                                ),
+                            )
+                            .child(
+                                div().flex_none().child(
+                                    Icon::new(IconName::ChevronDown)
+                                        .size(IconSize::XSmall)
+                                        .color(Color::Muted),
+                                ),
+                            ),
+                    ),
             )
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
-
-        // The hit area is the Apple HIG's 44 px though the mock's touch target reads smaller
-        // (topic 16 D).
-        let new_button = div()
-            .id("mobile-new-button")
-            .debug_selector(|| "mobile-new-button".into())
-            .size(responsive::TOUCH_TARGET_MIN)
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .cursor_pointer()
-            .hover(|style| style.bg(colors.element_hover))
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx))
-            .child(
-                Icon::new(IconName::Plus)
-                    .size(chrome_icon_size())
-                    .color(Color::Muted),
-            );
 
         v_flex()
             .id("mobile-home-header")
@@ -134,10 +123,45 @@ impl Shell {
                     .items_center()
                     .border_b_1()
                     .border_color(border)
-                    .child(switcher)
-                    .child(div().flex_1().min_w_0())
-                    .child(new_button)
+                    .child(
+                        div()
+                            .debug_selector(|| "mobile-project-switcher".into())
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .child(switcher),
+                    )
+                    .child(div().flex_1())
                     .child(self.render_mobile_avatar(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// New Thread, over the end of the list where the thumb that scrolls it is.
+    pub(super) fn render_mobile_new_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let look = ActionStyle::Primary.look(cx);
+        let insets = responsive::SafeAreaInsets::current();
+        div()
+            .id("mobile-new-button")
+            .debug_selector(|| "mobile-new-button".into())
+            .role(gpui::Role::Button)
+            .aria_label("New Thread")
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.) + insets.bottom)
+            .size(px(56.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(look.background)
+            .shadow_lg()
+            .cursor_pointer()
+            .active(move |style| style.bg(look.pressed))
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(NewThread), cx))
+            .child(
+                Icon::new(IconName::Plus)
+                    .size(ui::IconSize::Custom(rems_from_px(24_f32)))
+                    .color(Color::Custom(look.text)),
             )
             .into_any_element()
     }
@@ -151,7 +175,7 @@ impl Shell {
         let shell = cx.entity().downgrade();
 
         let trigger_person = || {
-            ButtonLike::new("mobile-avatar-trigger").child(
+            avatar_button().child(
                 div()
                     .size(px(30.))
                     .rounded_full()
@@ -180,6 +204,7 @@ impl Shell {
             let has_account = store.is_some();
             return div()
                 .debug_selector(|| "mobile-avatar".into())
+                .flex_none()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     PopoverMenu::new("mobile-avatar-popover")
@@ -240,6 +265,7 @@ impl Shell {
 
         div()
             .debug_selector(|| "mobile-avatar".into())
+            .flex_none()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 PopoverMenu::new("mobile-avatar-popover")
@@ -285,7 +311,7 @@ impl Shell {
                         }))
                     })
                     .trigger(
-                        ButtonLike::new("mobile-avatar-trigger").child(
+                        avatar_button().child(
                             div()
                                 .relative()
                                 .size(px(30.))
@@ -320,6 +346,14 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+/// The avatar's trigger, a finger's size round its smaller circle.
+fn avatar_button() -> ButtonLike {
+    ButtonLike::new("mobile-avatar-trigger")
+        .style(ButtonStyle::Transparent)
+        .width(responsive::TOUCH_TARGET_MIN)
+        .height(responsive::TOUCH_TARGET_MIN.into())
 }
 
 /// Settings and Usage, the entries the phone's header has no room for, in the avatar's menu.

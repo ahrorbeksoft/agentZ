@@ -179,6 +179,7 @@ pub(crate) struct SubthreadMark {
     state: SubthreadState,
     logo: Icon,
     mark: CornerMark,
+    is_small: bool,
 }
 
 impl SubthreadMark {
@@ -187,7 +188,14 @@ impl SubthreadMark {
             state,
             logo,
             mark: CornerMark::of_subthread(state, background),
+            is_small: false,
         }
+    }
+
+    /// As big as any tab's icon, for a tab, with nothing round it.
+    pub(crate) fn small(mut self) -> Self {
+        self.is_small = true;
+        self
     }
 
     /// Its row, a `group`, is drawn over with `hover` while the pointer is on it.
@@ -200,14 +208,19 @@ impl SubthreadMark {
 impl RenderOnce for SubthreadMark {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let state = self.state;
-        let logo = self.logo.size(IconSize::Medium);
+        let (size, logo) = if self.is_small {
+            (14_f32, IconSize::Small)
+        } else {
+            (22_f32, IconSize::Medium)
+        };
+        let logo = self.logo.size(logo);
         div()
             .debug_selector(move || format!("subthread-mark-{state:?}"))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .size(rems_from_px(22_f32))
+            .size(rems_from_px(size))
             .child(
                 div()
                     .relative()
