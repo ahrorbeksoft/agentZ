@@ -339,6 +339,7 @@ impl StatsBody {
                         filters.range,
                         &names,
                         self.hovered_bar,
+                        is_phone,
                         cx,
                     )))
                     .child(dim(div(), 0.55).child(render_share(

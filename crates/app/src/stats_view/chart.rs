@@ -70,8 +70,9 @@ fn axis_label(metric: StatsMetric, value: f64, step: f64) -> String {
 }
 
 /// X-axis tick indexes: every 4 hours on 24 h (`00:00, 04:00, ..., 23:00`), or ~6 evenly spaced
-/// ticks across multi-day ranges.
-fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
+/// ticks across multi-day ranges. On a phone, where their labels would run into each other, half
+/// as many.
+fn x_tick_indexes(count: usize, range: StatsRange, is_phone: bool) -> Vec<usize> {
     if count == 0 {
         return Vec::new();
     }
@@ -79,12 +80,16 @@ fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
         return vec![0];
     }
     if range == StatsRange::Day && count == 24 {
-        return vec![0, 4, 8, 12, 16, 20, 23];
+        return if is_phone {
+            vec![0, 8, 16, 23]
+        } else {
+            vec![0, 4, 8, 12, 16, 20, 23]
+        };
     }
-    if count <= 7 {
+    if count <= 7 && !is_phone {
         return (0..count).collect();
     }
-    let steps = 5.min(count - 1);
+    let steps = if is_phone { 3 } else { 5 }.min(count - 1);
     let mut indexes: Vec<usize> = (0..=steps)
         .map(|i| (i * (count - 1) + steps / 2) / steps)
         .collect();
@@ -98,6 +103,7 @@ pub(super) fn render_chart(
     range: StatsRange,
     names: &Names,
     hovered: Option<usize>,
+    is_phone: bool,
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
@@ -210,7 +216,7 @@ pub(super) fn render_chart(
             .children(segments)
     });
 
-    let ticks = x_tick_indexes(count, range)
+    let ticks = x_tick_indexes(count, range, is_phone)
         .into_iter()
         .filter_map(|index| Some((index, merged.chart.get(index)?)))
         .map(|(index, bar)| {
@@ -419,8 +425,12 @@ mod tests {
     #[test]
     fn hourly_chart_has_four_hour_ticks() {
         assert_eq!(
-            x_tick_indexes(24, StatsRange::Day),
+            x_tick_indexes(24, StatsRange::Day, false),
             vec![0, 4, 8, 12, 16, 20, 23]
+        );
+        assert_eq!(
+            x_tick_indexes(30, StatsRange::Month, true),
+            vec![0, 10, 20, 29]
         );
     }
 }

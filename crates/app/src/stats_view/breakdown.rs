@@ -205,6 +205,8 @@ pub(super) fn render_breakdown(
             .weight(FontWeight::SEMIBOLD)
             .color(Color::Muted)
     };
+    // A phone's columns are as wide as their figures, for the names to have the rest.
+    let (cost_width, tokens_width) = if is_phone { (76., 60.) } else { (98., 88.) };
     let head = h_flex()
         .h(px(38.))
         .px(CARD_INSET)
@@ -218,17 +220,21 @@ pub(super) fn render_breakdown(
             head.child(div().w(px(176.)).flex_none().child(column("Share")))
         })
         .children(
-            [(98., "Cost"), (88., "Tokens"), (82., "Cache hit")]
-                .into_iter()
-                .take(if is_phone { 2 } else { 3 })
-                .map(|(width, label)| {
-                    div()
-                        .w(px(width))
-                        .flex_none()
-                        .flex()
-                        .justify_end()
-                        .child(column(label))
-                }),
+            [
+                (cost_width, "Cost"),
+                (tokens_width, "Tokens"),
+                (82., "Cache hit"),
+            ]
+            .into_iter()
+            .take(if is_phone { 2 } else { 3 })
+            .map(|(width, label)| {
+                div()
+                    .w(px(width))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .child(column(label))
+            }),
         );
     let rows = lines.iter().enumerate().map(|(index, line)| {
         let value = format::value(metric, &line.figures);
@@ -340,10 +346,10 @@ pub(super) fn render_breakdown(
                 )
             })
             .child(if unpriced {
-                cell(98., "Unpriced".into(), Color::Warning, true)
+                cell(cost_width, "Unpriced".into(), Color::Warning, true)
             } else {
                 cell(
-                    98.,
+                    cost_width,
                     format::money(line.figures.cost_usd).into(),
                     Color::Default,
                     true,
@@ -351,7 +357,7 @@ pub(super) fn render_breakdown(
             })
             .child(
                 cell(
-                    88.,
+                    tokens_width,
                     format::tokens(line.figures.tokens.total()).into(),
                     Color::Muted,
                     false,

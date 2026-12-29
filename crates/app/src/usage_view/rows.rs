@@ -42,8 +42,9 @@ const AVATAR_SIZE: Pixels = px(24.);
 pub(super) const CARD_INSET: Pixels = px(16.);
 const METER_GAP: Pixels = px(8.);
 const METER_HEIGHT: Pixels = px(6.);
-/// A window card's narrowest, before the next goes to a line of its own.
-const WINDOW_MIN_WIDTH: Pixels = px(132.);
+/// A window card's narrowest, with its name and "38% left" whole, before the next goes to a line
+/// of its own.
+const WINDOW_MIN_WIDTH: Pixels = px(148.);
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
