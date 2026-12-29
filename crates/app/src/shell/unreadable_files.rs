@@ -57,7 +57,7 @@ impl Shell {
             // to it with the prompt still there.
             for _ in 0..LANDING_CHECKS {
                 let has_landed = this.read_with(cx, |this, _| {
-                    this.pending_draft.is_none() && this._starting_draft.is_none()
+                    this.pending_draft.is_none() && this.starting_draft.is_none()
                 });
                 if has_landed.unwrap_or(true) {
                     break;

@@ -386,7 +386,7 @@ impl Shell {
         let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
         // A modal has the keys, and Go To opened as a file goes would lose them to the thread
         // behind it: what's to have them waits until it closes.
-        let has_modal = self.shown_modal().is_some();
+        let has_modal = self.shown_modal(cx).is_some();
         if !has_modal && let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             self.focus_tab(&tab, window, cx);
             // Something new is known to be in its group, for the outline, only once drawn.
