@@ -272,3 +272,38 @@ async fn asks_a_subagents_permission_in_the_thread() {
             .any(|entry| matches!(entry, Entry::ToolCall(_)))
     );
 }
+
+/// The agent's own subagents stop with a turn the agent doesn't stop when asked: it won't say
+/// that they ended either.
+#[tokio::test(flavor = "multi_thread")]
+async fn subagents_end_with_a_turn_the_agent_doesnt_stop() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("subagents standard 60".into()));
+    thread
+        .wait_until(|thread| {
+            thread
+                .subagent_sessions
+                .values()
+                .filter(|running| **running)
+                .count()
+                == 2
+        })
+        .await;
+    thread.update(AgentThread::cancel);
+    thread
+        .wait_up_to(STOP_TIMEOUT + Duration::from_secs(5), |thread| {
+            !thread.is_working()
+        })
+        .await;
+    let ends: Vec<projects::TaskEnd> = subagents_ended(&thread)
+        .into_iter()
+        .map(|(_, end)| end)
+        .collect();
+    assert_eq!(ends, [projects::TaskEnd::Interrupted; 2]);
+}
