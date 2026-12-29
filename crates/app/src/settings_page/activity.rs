@@ -245,7 +245,13 @@ impl SettingsPage {
                         .iter()
                         .any(|t| t == tool)
                 });
-                let title = catalog_wording(tool).map_or(*tool, |wording| wording.base);
+                let title: SharedString = match catalog_wording(tool) {
+                    Some(wording) => match wording.stand_in {
+                        Some(stand_in) => format!("{} {stand_in}", wording.base).into(),
+                        None => wording.base.into(),
+                    },
+                    None => (*tool).into(),
+                };
                 let clients = clients.clone();
                 render_row(
                     title,
