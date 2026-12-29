@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>Let an app use agentZ</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <style>
+      @font-face {
+        font-family: "IBM Plex Sans";
+        src: url("/fonts/IBMPlexSans-Regular.ttf");
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "IBM Plex Sans";
+        font-weight: 600;
+        src: url("/fonts/IBMPlexSans-SemiBold.ttf");
+        font-display: swap;
+      }
+      /* The colors of `index.html`'s skeleton; the app's own theme takes their place
+         (`authorize.js`). */
+      :root {
+        --bg: #131417;
+        --card: #272b33;
+        --box: #1f2228;
+        --field: #191b1f;
+        --border: rgba(241, 243, 247, 0.1);
+        --fg: #f1f3f7;
+        --muted: #a5acb9;
+        --button: #4f86f7;
+        --on-button: #ffffff;
+        --warning: #e0a458;
+        --error: #f07f7f;
+        color-scheme: dark;
+      }
+      :root[data-appearance="light"] {
+        --bg: #f1efe9;
+        --card: #ffffff;
+        --box: #f9f8f5;
+        --field: #f9f8f5;
+        --border: rgba(28, 27, 24, 0.14);
+        --fg: #1c1b18;
+        --muted: #6d6a62;
+        --button: #3b6ce2;
+        --warning: #95560b;
+        --error: #b3362c;
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+        background: var(--bg);
+        color: var(--fg);
+        font: 14px/20px "IBM Plex Sans", system-ui, sans-serif;
+        overflow-wrap: anywhere;
+      }
+      main {
+        width: 100%;
+        max-width: 430px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+      }
+      .inside {
+        padding: 24px 22px 20px;
+      }
+      header {
+        display: flex;
+        gap: 14px;
+        align-items: center;
+      }
+      header img {
+        width: 34px;
+        height: 34px;
+        flex: none;
+      }
+      h1 {
+        margin: 0;
+        font-size: 16px;
+        line-height: 22px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .small {
+        font-size: 12px;
+        line-height: 18px;
+      }
+      dl {
+        margin: 18px 0;
+        display: grid;
+        grid-template-columns: 88px 1fr;
+        gap: 2px 12px;
+        font-size: 13px;
+      }
+      dt {
+        color: var(--muted);
+      }
+      dd {
+        margin: 0;
+      }
+      dd b {
+        font-weight: 600;
+      }
+      fieldset {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        min-width: 0;
+      }
+      legend,
+      .label {
+        display: block;
+        padding: 0;
+        margin-bottom: 4px;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 18px;
+      }
+      #levels {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--box);
+        overflow: hidden;
+      }
+      .level {
+        display: grid;
+        grid-template-columns: 16px 1fr;
+        gap: 0 10px;
+        padding: 10px 12px;
+        cursor: pointer;
+      }
+      .level + .level {
+        border-top: 1px solid var(--border);
+      }
+      .level:has(input:checked) {
+        background: color-mix(in srgb, var(--button) 14%, var(--box));
+      }
+      .level:has(input:focus-visible) {
+        outline: 2px solid var(--button);
+        outline-offset: -2px;
+        border-radius: 8px;
+      }
+      .level input {
+        appearance: none;
+        width: 16px;
+        height: 16px;
+        margin: 2px 0 0;
+        border: 1px solid var(--muted);
+        border-radius: 50%;
+        outline: none;
+        cursor: pointer;
+      }
+      .level input:checked {
+        border: 5px solid var(--button);
+        background: var(--on-button);
+      }
+      .level .small {
+        grid-column: 2;
+      }
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin: 16px 0 14px;
+      }
+      .field {
+        display: flex;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--field);
+      }
+      .field:focus-within {
+        border-color: var(--button);
+        box-shadow: 0 0 0 1px var(--button);
+      }
+      .field input {
+        flex: 1;
+        min-width: 0;
+        height: 34px;
+        padding: 0 10px;
+        border: 0;
+        outline: none;
+        background: none;
+        color: inherit;
+        font: inherit;
+      }
+      .field button {
+        width: 34px;
+        display: grid;
+        place-items: center;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .note {
+        display: flex;
+        gap: 8px;
+        margin-top: 6px;
+        color: var(--muted);
+      }
+      .note svg {
+        flex: none;
+        margin-top: 2px;
+      }
+      #warning {
+        color: var(--warning);
+      }
+      #error {
+        color: var(--error);
+      }
+      svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.3;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--border);
+      }
+      footer button {
+        height: 30px;
+        padding: 0 12px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        background: none;
+        color: var(--fg);
+        font: inherit;
+        cursor: pointer;
+      }
+      footer button:hover {
+        background: color-mix(in srgb, var(--fg) 8%, transparent);
+      }
+      footer button.main {
+        background: var(--button);
+        color: var(--on-button);
+      }
+      footer button.main:hover {
+        background: color-mix(in srgb, var(--button) 88%, var(--fg));
+      }
+      footer button:disabled {
+        background: none;
+        border-color: var(--border);
+        color: var(--muted);
+        cursor: default;
+      }
+      button:focus-visible {
+        outline: 2px solid var(--button);
+        outline-offset: 2px;
+      }
+      @media (max-width: 420px) {
+        .fields {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        /* Under 16 pixels, iOS zooms the page as a field is tapped. */
+        .field input {
+          font-size: 16px;
+          height: 40px;
+        }
+      }
+    </style>
+    <script type="module" src="/oauth/authorize.js"></script>
+  </head>
+  <body>
+    <noscript>This page needs JavaScript, to keep your password on this computer.</noscript>
+    <main id="card" hidden>
+      <form id="form" novalidate>
+        <div class="inside">
+          <header>
+            <img src="/icon.svg" alt="" />
+            <div>
+              <h1 id="title"></h1>
+              <p id="subtitle" class="muted small"></p>
+            </div>
+          </header>
+          <div id="asked" hidden>
+            <dl>
+              <dt>App</dt>
+              <dd><bdi id="app"></bdi> <span class="muted">· the name it gave itself</span></dd>
+              <dt>Access goes to</dt>
+              <dd><span id="goes-to"></span> <span id="whose" class="muted"></span></dd>
+              <dt>Machines</dt>
+              <dd>All with Cloud Relay on, later ones too</dd>
+            </dl>
+            <fieldset>
+              <legend>What it may do</legend>
+              <div id="levels"></div>
+            </fieldset>
+            <div class="fields">
+              <div>
+                <label class="label" for="username">Username</label>
+                <div class="field">
+                  <input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" />
+                </div>
+              </div>
+              <div>
+                <label class="label" for="password">Password</label>
+                <div class="field">
+                  <input id="password" type="password" autocomplete="current-password" />
+                  <button id="reveal" type="button" aria-label="Show Password" aria-pressed="false">
+                    <svg viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p id="error" class="small" role="alert" hidden></p>
+            <p id="warning" class="note small" role="status" hidden>
+              <svg viewBox="0 0 16 16"><path d="M8 2.2 14.3 13H1.7L8 2.2Z" /><path d="M8 6.5v3M8 11.2v.1" /></svg>
+              <span></span>
+            </p>
+            <p class="note small">
+              <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" /><path d="M8 7.5v3.2M8 5.2v.1" /></svg>
+              <span>Only allow what you just started yourself. It lasts until you remove it, or don’t use it for 30 days.</span>
+            </p>
+            <p id="over-ssh" class="note small" hidden>
+              <svg viewBox="0 0 16 16"><rect x="1.8" y="2.3" width="12.4" height="11.4" rx="1.5" /><path d="m4.8 6 2 2-2 2M8.5 10h2.7" /></svg>
+              <span>If the next page doesn’t open, paste its address only into the terminal you started this from.</span>
+            </p>
+          </div>
+        </div>
+        <footer id="buttons">
+          <button id="deny" type="button">Don’t Allow</button>
+          <button id="allow" class="main" type="submit" disabled>Allow</button>
+        </footer>
+      </form>
+    </main>
+  </body>
+</html>
