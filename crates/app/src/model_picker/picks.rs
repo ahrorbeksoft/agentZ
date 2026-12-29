@@ -57,10 +57,8 @@ impl TabPicks {
         set_choice(picks, id, value);
     }
 
-    pub(super) fn forget(&mut self, target: &PickerTarget) -> ModelChoices {
-        self.0
-            .remove(&(target.agent_id.clone(), target.account))
-            .unwrap_or_default()
+    pub(super) fn forget(&mut self, target: &PickerTarget) {
+        self.0.remove(&(target.agent_id.clone(), target.account));
     }
 
     /// The target as its tab shows it: with what was picked there.
@@ -74,8 +72,9 @@ impl TabPicks {
         target
     }
 
-    /// `choices` with what was picked on the target's tab, which goes with them now. An effort
-    /// the picked model doesn't offer stays behind.
+    /// `choices` with what was picked on the target's tab, which goes with them now, and on the
+    /// composer's own agent with what its next session starts with already: a model picked
+    /// after an effort keeps it. An effort the picked model doesn't offer stays behind.
     pub(crate) fn go_with(
         &mut self,
         target: &PickerTarget,
@@ -83,7 +82,8 @@ impl TabPicks {
         client: &Entity<ServerClient>,
         cx: &App,
     ) -> ModelChoices {
-        let picks = self.forget(target);
+        let picks = self.over(target).pending_choices;
+        self.forget(target);
         if target.has_session {
             return choices;
         }

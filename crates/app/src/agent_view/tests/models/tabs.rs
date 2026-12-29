@@ -4,7 +4,7 @@
 use super::*;
 
 use crate::model_picker::{
-    devin, model_and_effort, select_choices, session_start_options,
+    TabPicks, devin, model_and_effort, select_choices, session_start_options,
     session_start_options_with_overrides,
 };
 use agentz_protocol::agents::AgentSettings;
@@ -388,4 +388,34 @@ fn a_tabs_picks_go_with_the_model_picked_there(cx: &mut TestAppContext) {
             .default_config_options
     });
     assert_eq!(defaults.get("effort"), Some(&effort("high")));
+}
+
+/// A model picked for an agent whose session hasn't opened yet keeps the effort picked for it
+/// before, over the default Settings has: the draft made again with the model started on that.
+#[gpui::test]
+fn a_model_keeps_the_effort_picked_before_its_session_opens(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = install_picker_agents(&view, cx);
+    let targets = view.read_with(cx, |view, cx| {
+        view.model_picker_targets(crate::agent_view::agent_picker::PickerFor::NewThread, cx)
+    });
+    let mut codex = targets
+        .into_iter()
+        .find(|target| target.agent_id == AgentId::new("codex"))
+        .expect("Codex is offered");
+    codex.pending_choices = vec![
+        ("model".to_string(), "café-ultra".into()),
+        ("effort".to_string(), "low".into()),
+    ];
+    let choices = cx.update(|_, cx| {
+        let picked = vec![("model".to_string(), "gpt-5".into())];
+        TabPicks::default().go_with(&codex, picked, &client, cx)
+    });
+    assert_eq!(
+        choices,
+        [
+            ("model".to_string(), "gpt-5".into()),
+            ("effort".to_string(), "low".into()),
+        ]
+    );
 }

@@ -9,8 +9,8 @@ use gpui::{App, Context, Window};
 
 use crate::app_settings::AppSettingsStore;
 use crate::model_picker::{
-    FavoriteEntry, ModelChoices, PickerTarget, TargetData, config_option_value, has_value,
-    resolve_favorite_entries,
+    FavoriteEntry, ModelChoices, PickerTarget, TabPicks, TargetData, config_option_value,
+    has_value, resolve_favorite_entries,
 };
 use crate::settings_page::{account_entries, account_entry};
 
@@ -323,12 +323,9 @@ impl AgentView {
         else {
             return;
         };
-        self.pick_model_target(
-            picker,
-            target,
-            vec![(model_option.0.to_string(), (&*entry.value.0).into())],
-            cx,
-        );
+        let choices = vec![(model_option.0.to_string(), (&*entry.value.0).into())];
+        let choices = TabPicks::default().go_with(&target, choices, &self.client, cx);
+        self.pick_model_target(picker, target, choices, cx);
     }
 
     /// ⌘1–⌘9 picks the favorite with that number, without opening the menu.

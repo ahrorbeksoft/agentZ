@@ -204,6 +204,7 @@ impl AgentView {
                 };
                 // Exactly as `ModelPicker::choose_model` builds the choice.
                 let choices = vec![(model_option.0.to_string(), (&*value.0).into())];
+                let choices = TabPicks::default().go_with(&target, choices, &this.client, cx);
                 this.pick_model_target(picker, target.clone(), choices, cx);
             }))
             .child(
