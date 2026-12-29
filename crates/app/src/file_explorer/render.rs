@@ -16,10 +16,10 @@ use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
 
-const ROW_HEIGHT: Pixels = px(24.);
+pub(crate) const ROW_HEIGHT: Pixels = px(24.);
 const INDENT: Pixels = px(20.);
 /// The rows' left padding: the top folder's icon lines up with the panel's other rows.
-const LEFT_PADDING: Pixels = px(10.);
+pub(crate) const LEFT_PADDING: Pixels = px(10.);
 const ICON_WIDTH: Pixels = px(16.);
 
 impl Render for FileExplorer {
@@ -254,7 +254,7 @@ fn files_line(cx: &App) -> AnyElement {
 }
 
 /// A file's or a folder's icon, in git's color if it has one.
-fn render_icon(path: Option<SharedString>, status: Option<Color>) -> AnyElement {
+pub(crate) fn render_icon(path: Option<SharedString>, status: Option<Color>) -> AnyElement {
     let color = status.unwrap_or(Color::Muted);
     match path {
         Some(path) => Icon::from_path(path)

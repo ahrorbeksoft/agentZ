@@ -1,18 +1,20 @@
 //! Drawing the side panel: its groups split as panes are, each with its line of tabs
 //! (`crate::tab_line`) and its buttons, the dividers between them, its left edge, and what a
-//! dragged tab would do. The thread's own tab shows the view the thread has beside the panel,
-//! and has what its header had: its tools at the end of the line, its menu on the tab.
+//! dragged tab would do. `menus.rs` has the menus. The thread's own tab shows the view the
+//! thread has beside the panel, and has what its header had: its tools at the end of the line,
+//! its menu on the tab.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, DragMoveEvent, ElementId, Entity, MouseButton, Window,
-    anchored, container_query, deferred,
+    AnyElement, App, ClickEvent, Context, DragMoveEvent, ElementId, MouseButton, Window, anchored,
+    container_query, deferred,
 };
-use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use web_time::Instant;
 
 use super::super::Shell;
+use super::keys;
 use super::tab_drag::DraggedPanelTab;
-use crate::ToggleDiff;
+use crate::ToggleFullScreen;
 use crate::agent_view::render_resize_edge;
 use crate::file_viewer::file_name;
 use crate::machines::ThreadKey;
@@ -51,9 +53,9 @@ impl Render for DraggedPanelDivider {
 pub(in crate::shell) struct TabLabel {
     pub(in crate::shell) icon: Icon,
     /// A thread's state, or a running terminal's, as the mark at the icon's corner.
-    state: Option<ThreadStatus>,
+    pub(super) state: Option<ThreadStatus>,
     /// How a subthread stands, whose mark takes the icon's place and says its state.
-    subthread: Option<SubthreadState>,
+    pub(super) subthread: Option<SubthreadState>,
     pub(in crate::shell) title: SharedString,
 }
 
@@ -102,7 +104,12 @@ impl Shell {
         };
         div()
             .debug_selector(|| "tabbed-panel".into())
+            .key_context(keys::KEY_CONTEXT)
             .track_focus(&self.panel_focus)
+            .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(Self::next_tab))
+            .on_action(cx.listener(Self::previous_tab))
+            .on_action(cx.listener(Self::toggle_full_screen))
             .relative()
             .map(|this| {
                 if placement.is_full_screen {
@@ -257,8 +264,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
-        let shows_focus = tabs.visible_groups().len() > 1;
-        let is_focused = self.outlined_group(tabs, window, cx) == Some(id);
+        let is_outlined = self.outlined_group(tabs, window, cx) == Some(id);
         let content = match tabs.selected_tab(id) {
             Some(PanelTab::Own) => self
                 .active_thread
@@ -295,13 +301,6 @@ impl Shell {
             .debug_selector(move || format!("panel-group-{id}"))
             .relative()
             .size_full()
-            .when(shows_focus, |this| {
-                this.border_1().border_color(if is_focused {
-                    colors.border_focused
-                } else {
-                    gpui::transparent_black()
-                })
-            })
             .capture_any_mouse_down(
                 cx.listener(move |this, _, _, cx| this.focus_panel_group(id, cx)),
             )
@@ -323,6 +322,17 @@ impl Shell {
                     .children(content)
                     .children(target.map(|drop| render_tab_target(drop, cx))),
             )
+            // Over what it shows, so a group's tabs line up with the headers beside it.
+            .when(is_outlined, |this| {
+                this.child(
+                    div()
+                        .debug_selector(move || format!("panel-outline-{id}"))
+                        .absolute()
+                        .inset_0()
+                        .border_1()
+                        .border_color(colors.border_focused),
+                )
+            })
             .into_any_element()
     }
 
@@ -376,11 +386,16 @@ impl Shell {
         if is_sliding {
             window.request_animation_frame();
         }
-        let scroll = self
+        let (scroll, fit, follow) = self
             .panel_bars
             .get(&id)
-            .map(|bar| bar.scroll.clone())
+            .map(|bar| (bar.scroll.clone(), bar.fit.clone(), bar.follow))
             .unwrap_or_default();
+        let own_view = self
+            .active_thread
+            .filter(|_| tabs.selected_tab(id) == Some(&PanelTab::Own))
+            .and_then(|key| self.open_threads.get(&key))
+            .map(|open_thread| open_thread.view.clone());
         let raised = drag.and_then(|drag| {
             let tab = group.tabs.get(drag.index)?;
             let origin = drag.origin(scroll.bounds());
@@ -409,8 +424,12 @@ impl Shell {
                 TabLine::new(
                     ElementId::Name(format!("panel-tabs-{id}").into()),
                     &scroll,
+                    &fit,
                     elements,
                 )
+                .follow(follow)
+                .tools(own_view.map(|view| view.render_tab_tools(cx)))
+                .list(fit.shows_list().then(|| self.render_tab_list(id, tabs, cx)))
                 .end(self.render_bar_buttons(id, tabs, placement, cx)),
             )
             .when(is_bar_target, |this| {
@@ -557,76 +576,6 @@ impl Shell {
         .menu(self.panel_tab_menu(group, index, tabs, cx))
     }
 
-    /// A tab's right-click menu, which has what the bar has no buttons for: Split Right and
-    /// Split Down (a tab alone in its group has nothing to split from), and Zoom with several
-    /// groups. The thread's own tab has its title's menu too, and doesn't close.
-    fn panel_tab_menu(
-        &self,
-        group: u64,
-        index: usize,
-        tabs: &PanelTabs,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(&mut Window, &mut App) -> Entity<ContextMenu> + 'static {
-        let this = cx.entity().downgrade();
-        let is_alone = tabs.drawn_tabs(group).len() < 2;
-        let tab = tabs.group(group).and_then(|group| group.tabs.get(index));
-        let is_own = tab == Some(&PanelTab::Own);
-        let own_view = is_own
-            .then(|| self.open_threads.get(&self.active_thread?))
-            .flatten()
-            .map(|open_thread| open_thread.view.clone());
-        let zoom = (tabs.group_count() > 1).then(|| {
-            if tabs.zoomed() == Some(group) {
-                ("Zoom Out", IconName::Minimize)
-            } else {
-                ("Zoom In", IconName::Maximize)
-            }
-        });
-        move |window, cx| {
-            let act = |action: fn(&mut Self, u64, usize, &mut Context<Self>)| {
-                let this = this.clone();
-                move |_: &mut Window, cx: &mut App| {
-                    this.update(cx, |this, cx| action(this, group, index, cx))
-                        .ok();
-                }
-            };
-            let split_right = act(|this, group, index, cx| {
-                this.split_panel_tab(group, index, Direction::Horizontal, cx)
-            });
-            let split_down = act(|this, group, index, cx| {
-                this.split_panel_tab(group, index, Direction::Vertical, cx)
-            });
-            let toggle_zoom = act(|this, group, _, cx| this.toggle_panel_zoom(group, cx));
-            let close = act(|this, group, index, cx| this.close_panel_tab(group, index, cx));
-            let own_view = own_view.clone();
-            // Its title's items have icons, which these would otherwise start short of.
-            let entry = |label: &'static str, icon: IconName| {
-                let entry = ContextMenuEntry::new(label);
-                if is_own {
-                    entry.icon(icon).icon_color(Color::Muted)
-                } else {
-                    entry
-                }
-            };
-            let split_right = entry("Split Right", IconName::SquareSplitHorizontal)
-                .disabled(is_alone)
-                .handler(split_right);
-            let split_down = entry("Split Down", IconName::SquareSplitVertical)
-                .disabled(is_alone)
-                .handler(split_down);
-            let zoom = zoom.map(|(label, icon)| entry(label, icon).handler(toggle_zoom));
-            ContextMenu::build(window, cx, move |menu, _, cx| {
-                menu.when_some(own_view, |menu, view| view.add_title_items(menu, cx))
-                    .item(split_right)
-                    .item(split_down)
-                    .when_some(zoom, |menu, zoom| menu.item(zoom))
-                    .when(!is_own, |menu| {
-                        menu.separator().entry("Close Tab", None, close)
-                    })
-            })
-        }
-    }
-
     /// A dragged tab, raised above the bar.
     fn render_raised_panel_tab(
         &self,
@@ -646,8 +595,8 @@ impl Shell {
             .raised(width)
     }
 
-    /// A group's buttons: what the thread's header had while its own tab shows there, +, with
-    /// several groups Close, and at the end the one that makes it large. Its way back is then
+    /// A group's buttons, after what the thread's header had while its own tab shows there: +,
+    /// with several groups Close, and at the end the one that makes it large. Its way back is then
     /// in the same place, though the thread joined as another group: Close there would take the
     /// tabs of a second click. Large is the whole panel over the thread; where it already is,
     /// for want of room beside it, one group over the others.
@@ -665,11 +614,6 @@ impl Shell {
             && tabs
                 .group(id)
                 .is_some_and(|group| group.tabs.iter().any(|tab| *tab != PanelTab::Own));
-        let own_view = self
-            .active_thread
-            .filter(|_| tabs.selected_tab(id) == Some(&PanelTab::Own))
-            .and_then(|key| self.open_threads.get(&key))
-            .map(|open_thread| open_thread.view.clone());
         let large = if is_zoomed {
             Some((IconName::Minimize, "Zoom Out"))
         } else if placement.fits_beside && placement.is_full_screen {
@@ -679,11 +623,9 @@ impl Shell {
         } else {
             has_groups.then_some((IconName::Maximize, "Zoom In"))
         };
-        let fits_beside = placement.fits_beside;
         let element_id = |name: &str| ElementId::Name(format!("panel-{name}-{id}").into());
         h_flex()
             .gap_0p5()
-            .children(own_view.map(|view| view.render_tab_tools(cx)))
             .child(self.render_new_tab_menu(id, cx))
             .when(can_close, |buttons| {
                 buttons.child(
@@ -707,85 +649,12 @@ impl Shell {
                         IconButton::new(element_id("full-screen"), icon)
                             .icon_size(IconSize::Small)
                             .icon_color(Color::Muted)
-                            .tooltip(Tooltip::text(title))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if is_zoomed || !fits_beside {
-                                    this.toggle_panel_zoom(id, cx)
-                                } else {
-                                    this.toggle_panel_full_screen(cx)
-                                }
-                            })),
+                            .tooltip(move |_, cx| Tooltip::for_action(title, &ToggleFullScreen, cx))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.toggle_panel_large(id, cx)),
+                            ),
                     )
             }))
-    }
-
-    /// The bar's +: a menu of what opens as a tab.
-    fn render_new_tab_menu(&self, id: u64, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.entity().downgrade();
-        let can_subchat = self.can_start_subchat_in_panel(cx);
-        let host = self.active_thread;
-        let has_changes = host.is_some_and(|key| self.has_changes(key, cx));
-        let can_add_terminal = host.is_some_and(|key| self.can_have_terminals(key, cx));
-        div()
-            .debug_selector(move || format!("panel-new-tab-{id}"))
-            .child(
-                PopoverMenu::new(ElementId::Name(format!("panel-new-tab-menu-{id}").into()))
-                    .trigger_with_tooltip(
-                        IconButton::new(
-                            ElementId::Name(format!("panel-new-tab-button-{id}").into()),
-                            IconName::Plus,
-                        )
-                        .icon_size(IconSize::Small)
-                        .icon_color(Color::Muted),
-                        Tooltip::text("Open in Panel"),
-                    )
-                    .anchor(gpui::Anchor::TopRight)
-                    .menu(move |window, cx| {
-                        let this = this.clone();
-                        Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                            let changes = {
-                                let this = this.clone();
-                                move |window: &mut Window, cx: &mut App| {
-                                    this.update(cx, |this, cx| {
-                                        this.go_to_panel_group(id, cx);
-                                        this.open_in_panel(PanelTab::Changes, window, cx)
-                                    })
-                                    .ok();
-                                }
-                            };
-                            let new_terminal = {
-                                let this = this.clone();
-                                move |_: &mut Window, cx: &mut App| {
-                                    this.update(cx, |this, cx| {
-                                        this.go_to_panel_group(id, cx);
-                                        if let Some(host) = host {
-                                            this.open_terminal(host, None, cx);
-                                        }
-                                    })
-                                    .ok();
-                                }
-                            };
-                            let subchat = {
-                                let this = this.clone();
-                                move |_: &mut Window, cx: &mut App| {
-                                    this.update(cx, |this, cx| {
-                                        this.go_to_panel_group(id, cx);
-                                        this.new_subchat_in_panel(cx)
-                                    })
-                                    .ok();
-                                }
-                            };
-                            // A chat has neither changes nor a folder for terminals.
-                            menu.when(has_changes, |menu| {
-                                menu.entry("Changes", Some(Box::new(ToggleDiff)), changes)
-                            })
-                            .when(can_add_terminal, |menu| {
-                                menu.entry("New Terminal", None, new_terminal)
-                            })
-                            .when(can_subchat, |menu| menu.entry("New Subchat", None, subchat))
-                        }))
-                    }),
-            )
     }
 
     /// The space between two halves: dragging it shares them out, a double-click evenly.

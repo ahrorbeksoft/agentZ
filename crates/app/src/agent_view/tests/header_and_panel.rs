@@ -1019,7 +1019,7 @@ fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
     };
     let parent = bounds("thread-header-parent-label", cx);
     let slash = bounds("thread-header-crumb-slash", cx);
-    let child = bounds("thread-header-child-title-label", cx);
+    let child = bounds("thread-header-title-label", cx);
     assert_eq!(
         slash.left() - parent.right(),
         child.left() - slash.right(),

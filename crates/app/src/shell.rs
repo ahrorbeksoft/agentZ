@@ -78,6 +78,8 @@ mod panel_places_tests;
 mod panel_resize_tests;
 mod panel_sizes;
 #[cfg(test)]
+mod panel_tab_tests;
+#[cfg(test)]
 mod panel_tests;
 mod routes;
 #[cfg(test)]
@@ -112,6 +114,7 @@ use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
 pub use full_place::KEY_CONTEXT as FULL_PLACE_KEY_CONTEXT;
+pub use tabbed_panel::{KEY_CONTEXT as SIDE_PANEL_KEY_CONTEXT, init_keys as init_side_panel_keys};
 
 /// The project a draft opens in when there's no thread to show.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,7 +186,7 @@ impl ThreadView {
     fn add_title_items(&self, menu: ContextMenu, cx: &mut Context<ContextMenu>) -> ContextMenu {
         match self {
             Self::Agent(view) => AgentView::add_title_items(view, menu, cx),
-            Self::Terminal(view) => TerminalThreadView::add_title_items(view, menu),
+            Self::Terminal(view) => TerminalThreadView::add_title_items(view, menu, cx),
         }
     }
 

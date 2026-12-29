@@ -11,8 +11,8 @@ use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
 use super::super::{Shell, ThreadView};
 use super::{KEY_CONTEXT, Shown};
 use crate::agent_view::header::{
-    MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, render_crumb_slash, render_home_crumb,
-    render_thread_crumb,
+    MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, fits_project_name, render_crumb_slash,
+    render_home_crumb, render_thread_crumb,
 };
 use crate::agent_view::{TOOLBAR_HEIGHT, render_resize_edge};
 use crate::back_line::render_back_line;
@@ -321,7 +321,7 @@ impl Shell {
                     .update(cx, |this, cx| this.start_draft(project, window, cx))
                     .ok();
             };
-            render_home_crumb(&store, top.thread, width, new_thread, cx)
+            render_home_crumb(&store, top.thread, fits_project_name(width), new_thread, cx)
         });
         let parent = parent.map(|(parent, title)| {
             render_thread_crumb("full-place-parent", None, title, cx)

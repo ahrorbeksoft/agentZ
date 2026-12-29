@@ -4,7 +4,8 @@
 
 use std::time::Duration;
 
-use agentz_protocol::Request;
+use agentz_protocol::terminal::{TerminalExit, TerminalFrame};
+use agentz_protocol::{Request, Response};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
 use projects::{ProjectId, Thread, ThreadId};
 
@@ -976,8 +977,8 @@ fn changes_do_not_open_under_settings(cx: &mut TestAppContext) {
     assert!(!shell.read_with(cx, |shell, cx| shell.shows_changes_for_test(cx)));
 }
 
-/// A terminal thread is a tab too: Restart is at the end of the tabs, and its × is Close
-/// Terminal in the tab's menu.
+/// A terminal thread is a tab too: once its shell has ended Restart is at the end of the tabs,
+/// and its name's menu, with Restart and Close Terminal, is in the tab's.
 #[gpui::test]
 fn a_terminal_threads_tab_has_its_tools(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
@@ -985,17 +986,44 @@ fn a_terminal_threads_tab_has_its_tools(cx: &mut TestAppContext) {
         [serde_json::json!({"id": 9, "project_id": 1, "title": "Build", "terminal": {}})],
         cx,
     );
+    let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| {
+            matches!(request, Request::SubscribeTerminal(_)).then(|| {
+                Response::TerminalFrame(TerminalFrame {
+                    exited: Some(TerminalExit {
+                        code: Some(1),
+                        signal: None,
+                    }),
+                    ..Default::default()
+                })
+            })
+        })
+    });
     open(&shell, 9, cx);
-    assert!(is_shown("close-terminal", cx));
+    click("thread-header-title", cx);
+    assert!(is_shown("MENU_ITEM-Close Terminal", cx));
+    cx.simulate_keystrokes("escape");
     set_panel(&shell, PanelState::FullScreen, cx);
     press(ToggleDiff, cx);
     click("panel-tab-own", cx);
-    assert!(!is_shown("close-terminal", cx));
+    assert!(!is_shown("terminal-thread-header", cx));
+    assert!(is_shown("restart-terminal", cx));
     let tools = bounds("own-tab-tools", cx);
     assert!(tools.size.width > px(40.), "Restart");
     assert!(tools.right() <= bounds("panel-new-tab-1", cx).left());
+    let tab = bounds("panel-tab-own", cx).center();
+    cx.simulate_mouse_down(tab, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(tab, MouseButton::Right, Modifiers::none());
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert!(is_shown("MENU_ITEM-Restart", cx));
+    assert!(is_shown("MENU_ITEM-Close Terminal", cx));
+    cx.simulate_keystrokes("escape");
     set_panel(&shell, PanelState::Open, cx);
-    assert!(is_shown("close-terminal", cx));
+    assert!(is_shown("terminal-thread-header", cx));
 }
 
 /// A phone has no panel, whatever a wider window left it at: its key does nothing, and changes

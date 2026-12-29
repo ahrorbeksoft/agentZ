@@ -11,7 +11,9 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
 use crate::controls::{nothing_listed, picker_note};
-use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::dialog_layout::{
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, picker_head,
+};
 
 const KEY_CONTEXT: &str = "CommandPalette";
 
@@ -167,7 +169,6 @@ impl CommandPalette {
                     h_flex()
                         .debug_selector(|| format!("command-{}", command.name))
                         .w_full()
-                        .py_px()
                         .justify_between()
                         .gap_2()
                         .child(
@@ -192,28 +193,20 @@ impl CommandPalette {
 
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let divider = cx.theme().colors().border;
         // Touch layouts have no keyboard to speak of (design/mobile-view, topic 16 B).
         let touch_layout = crate::responsive::is_touch_layout(window);
         let rows: Vec<AnyElement> = (0..self.matches.len())
             .filter_map(|index| self.render_match(index, touch_layout, cx))
             .collect();
 
-        dialog_surface(DialogFrame::Picker, rems(38.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "command-palette".into())
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(self.search.clone()),
-            )
+            .child(picker_head(&self.search, cx))
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
                 div()
@@ -221,7 +214,7 @@ impl Render for CommandPalette {
                     .child(
                         v_flex()
                             .id("command-palette-entries")
-                            .max_h(rems(24.))
+                            .max_h(PICKER_LIST_HEIGHT)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                             .p_1()

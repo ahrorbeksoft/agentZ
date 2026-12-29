@@ -6,11 +6,12 @@
 //! And what a dialog is made of, the same for every one (`design/consistency`, topic 12):
 //! [`dialog_surface`] in [`DialogFrame::Card`] around a [`dialog_body`], with its
 //! [`dialog_heading`] and [`dialog_field`]s, and a [`dialog_footer`] of [`footer_button`]s.
-//! The pickers (Go To, New Thread, the command palette) keep Zed's frame.
+//! The pickers (Go To, New Thread, the command palette) keep Zed's frame, and are one window:
+//! [`PICKER_WIDTH`] wide, a [`picker_head`] over a list up to [`PICKER_LIST_HEIGHT`] tall.
 
 use gpui::{
     AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, FontWeight, Pixels,
-    SharedString, Window, div, px,
+    Rems, SharedString, Window, div, px, rems,
 };
 use text_input::TextInput;
 use ui::prelude::*;
@@ -187,6 +188,29 @@ pub(crate) fn sheet_search_field(
                 .into_any_element()
         }))
         .child(div().flex_1().min_w_0().child(input))
+}
+
+/// How wide Go To, the command palette and New Thread are, one window for one job: type, pick,
+/// Enter (`design/december-29`, topic 10.3).
+pub(crate) const PICKER_WIDTH: Rems = rems(36.);
+/// How tall their lists get before they scroll.
+pub(crate) const PICKER_LIST_HEIGHT: Rems = rems(24.);
+
+/// Their top line: the magnifier and what's typed, over a rule.
+pub(crate) fn picker_head(search: &Entity<TextInput>, cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .gap_2()
+        .border_b_1()
+        .border_color(cx.theme().colors().border)
+        .child(
+            Icon::new(IconName::MagnifyingGlass)
+                .size(IconSize::Small)
+                .color(Color::Muted),
+        )
+        .child(search.clone())
 }
 
 /// What the shell's modal container draws around `modal` under the phone breakpoint.

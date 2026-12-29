@@ -20,7 +20,7 @@ use crate::sidebar::{
     Direction, NextThread, OpenCard, PreviousThread, RENAME_KEY_CONTEXT, SEARCH_KEY_CONTEXT,
 };
 use crate::tabbed_panel::PanelTab;
-use crate::terminal_thread_view::TerminalThreadView;
+use crate::terminal_thread_view::{TerminalThreadEvent, TerminalThreadView};
 use crate::terminal_view;
 use crate::thread_entity::AgentThread;
 use crate::{BrowseFiles, OpenInEditor, OpenSettings, ToggleSidebar};
@@ -421,9 +421,28 @@ impl Shell {
                 view.set_has_agent(has_agent, cx);
                 view
             });
+            let subscription =
+                cx.subscribe_in(
+                    &view,
+                    window,
+                    move |this, _, event, window, cx| match event {
+                        TerminalThreadEvent::NewThreadInProject(project) => this.start_draft(
+                            ProjectKey {
+                                machine: key.machine,
+                                project: *project,
+                            },
+                            window,
+                            cx,
+                        ),
+                        TerminalThreadEvent::Renaming if this.active_thread == Some(key) => {
+                            this.show_own_thread(cx)
+                        }
+                        TerminalThreadEvent::Renaming => {}
+                    },
+                );
             return Some(OpenThread {
                 view: ThreadView::Terminal(view),
-                _subscriptions: Vec::new(),
+                _subscriptions: vec![subscription],
             });
         }
         let agent_id = thread.agent_id.clone().map(AgentId::new);

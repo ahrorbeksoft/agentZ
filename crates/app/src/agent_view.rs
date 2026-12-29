@@ -334,6 +334,8 @@ pub struct AgentView {
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
     is_diff_open: bool,
+    /// Whether those are its changes against the base branch, as its Details row has them.
+    is_diff_against_base: bool,
     thread: Entity<AgentThread>,
     title: SharedString,
     /// The thread's machine.
@@ -786,6 +788,7 @@ impl AgentView {
             phone_sheet_scroll: ScrollHandle::new(),
             is_kept: false,
             is_diff_open: false,
+            is_diff_against_base: false,
             client,
             store,
             registry,

@@ -17,7 +17,7 @@ use gpui::{
 use projects::ThreadId;
 use ui::{Tooltip, prelude::*};
 
-use crate::followed_tab::FollowedTab;
+use crate::followed_tab::{Follow, FollowedTab};
 use crate::server_client::ServerClient;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
@@ -434,7 +434,10 @@ impl Render for TerminalDrawer {
             .iter()
             .position(|terminal| terminal.number == self.active)
         {
-            self.shown_tab.follow(&self.tab_scroll, self.active, index);
+            let follow = self.shown_tab.follow(&self.tab_scroll, self.active, index);
+            if follow != Follow::Not {
+                self.tab_scroll.scroll_to_item(index);
+            }
         }
         if self.interim_focus.is_focused(window)
             || (std::mem::take(&mut self.takes_focus) && !self.terminals.is_empty())

@@ -2,7 +2,7 @@
 //! the changes under it.
 
 use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
-use gpui::{AnyElement, Context, Window};
+use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
 use super::DiffPanel;
@@ -14,26 +14,39 @@ use crate::times::format_moment;
 
 impl DiffPanel {
     /// t3code's names for the scopes.
-    fn scope_label(&self) -> SharedString {
+    fn scope_label(&self, cx: &App) -> SharedString {
         match self.scope {
             DiffScope::WorkingTree => "Working tree".into(),
             DiffScope::Branch => "Branch changes".into(),
-            DiffScope::AgainstBase => {
-                match self.diff.as_ref().and_then(|diff| diff.base_ref.as_ref()) {
-                    Some(base) => format!("Changes vs {base}").into(),
-                    None => "Changes vs base".into(),
-                }
-            }
+            DiffScope::AgainstBase => self.base_label(cx),
             DiffScope::LatestTurn | DiffScope::All => "Latest turn".into(),
             DiffScope::Turn(turn) => format!("Turn {turn}").into(),
         }
     }
 
-    /// t3code's scope menu: the folder's working tree and branch changes, the latest turn, and
-    /// any finished turn.
+    /// "Changes vs main", as Details' row says it.
+    fn base_label(&self, cx: &App) -> SharedString {
+        let store = self.client.read(cx).projects().read(cx);
+        let base = self.base_ref.as_ref().or_else(|| {
+            // Details may have asked already.
+            store
+                .last_base_changes(self.thread_id)
+                .and_then(|changes| changes.base_ref.as_ref())
+        });
+        match base {
+            Some(base) => format!("Changes vs {base}").into(),
+            None => "Changes vs base".into(),
+        }
+    }
+
+    /// t3code's scope menu: what's different from the base branch, the folder's working tree and
+    /// branch changes, the latest turn, and any finished turn. The turns are left out until one
+    /// has finished.
     fn render_scope_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.entity().downgrade();
         let scope = self.scope;
+        let base_label = self.base_label(cx);
+        let has_turns = !self.has_no_turns || scope.is_turns();
         let finished_turns = self
             .diff
             .as_ref()
@@ -41,7 +54,7 @@ impl DiffPanel {
             .unwrap_or_else(|| self.finished_turns.clone());
         PopoverMenu::new("diff-scope-menu")
             .trigger(
-                Button::new("diff-scope", self.scope_label())
+                Button::new("diff-scope", self.scope_label(cx))
                     .label_size(LabelSize::Small)
                     .style(ButtonStyle::Filled)
                     .end_icon(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)),
@@ -50,8 +63,9 @@ impl DiffPanel {
             .menu(move |window, cx| {
                 let panel = panel.clone();
                 let finished_turns = finished_turns.clone();
+                let base_label = base_label.clone();
                 Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                    let entry = |menu: ContextMenu, label: &'static str, target: DiffScope| {
+                    let entry = |menu: ContextMenu, label: SharedString, target: DiffScope| {
                         let panel = panel.clone();
                         let selected = scope == target
                             || (target == DiffScope::LatestTurn && scope == DiffScope::All);
@@ -65,9 +79,13 @@ impl DiffPanel {
                             },
                         )
                     };
-                    let menu = entry(menu, "Working tree", DiffScope::WorkingTree);
-                    let menu = entry(menu, "Branch changes", DiffScope::Branch);
-                    let menu = entry(menu, "Latest turn", DiffScope::LatestTurn);
+                    let menu = entry(menu, base_label, DiffScope::AgainstBase);
+                    let menu = entry(menu, "Working tree".into(), DiffScope::WorkingTree);
+                    let menu = entry(menu, "Branch changes".into(), DiffScope::Branch);
+                    if !has_turns {
+                        return menu;
+                    }
+                    let menu = entry(menu, "Latest turn".into(), DiffScope::LatestTurn);
                     let panel = panel.clone();
                     let finished_turns = finished_turns.clone();
                     menu.submenu("Turn", move |mut menu, _, _| {
@@ -256,12 +274,16 @@ impl DiffPanel {
         let additions: u32 = diff.files.iter().map(|file| file.additions).sum();
         let deletions: u32 = diff.files.iter().map(|file| file.deletions).sum();
         let count = diff.files.len();
-        let turns = match self.scope {
+        let compared = match self.scope {
             DiffScope::LatestTurn => format!("Turn {}", diff.turns),
             DiffScope::Turn(turn) => format!("Turn {turn}"),
             DiffScope::All if diff.turns == 1 => "1 turn".to_string(),
             DiffScope::All => format!("{} turns", diff.turns),
             DiffScope::WorkingTree => "Uncommitted".to_string(),
+            // Why it isn't at the latest turn, which nobody left.
+            DiffScope::AgainstBase if self.is_latest_turn_empty => {
+                "The latest turn changed no files.".to_string()
+            }
             DiffScope::Branch | DiffScope::AgainstBase => match &diff.base_ref {
                 Some(base) => format!("Against {base}"),
                 None => String::new(),
@@ -283,7 +305,13 @@ impl DiffPanel {
                 )
                 .child(line_stat(additions, deletions))
                 .child(div().flex_1())
-                .child(Label::new(turns).size(LabelSize::Small).color(Color::Muted))
+                .child(
+                    div().debug_selector(|| "diff-summary-end".into()).child(
+                        Label::new(compared)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
+                )
                 .into_any_element(),
         )
     }

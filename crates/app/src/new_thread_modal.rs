@@ -12,7 +12,8 @@ use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelud
 
 use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
-    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_search_field,
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, in_sheet, picker_head,
+    sheet_header, sheet_search_field,
 };
 use crate::project_info::render_project_icon;
 use crate::project_switcher::{compact_path, match_group};
@@ -63,7 +64,7 @@ impl Focusable for NewThreadModal {
 impl NewThreadModal {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let machines = Machines::global(cx);
-        let search = cx.new(|cx| TextInput::new("Search projects…", cx));
+        let search = cx.new(|cx| TextInput::new(placeholder(window), cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
                 this.selected_index = 0;
@@ -71,6 +72,11 @@ impl NewThreadModal {
                 this.update_rows(cx);
             }),
             cx.observe(&machines, |this, _, cx| this.update_rows(cx)),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.search.update(cx, |search, cx| {
+                    search.set_placeholder(placeholder(window), cx)
+                });
+            }),
         ];
         window.focus(&search.focus_handle(cx), cx);
         let mut this = Self {
@@ -230,7 +236,7 @@ impl NewThreadModal {
             .toggle_state(index == self.selected_index)
             .when(sheet, |item| item.height(px(44.)))
             .disabled(is_offline)
-            .start_slot(render_project_icon(machine, project, px(16.), cx))
+            .start_slot(render_project_icon(machine, project, px(14.), cx))
             .child(
                 h_flex()
                     .min_w_0()
@@ -257,7 +263,6 @@ impl NewThreadModal {
 
 impl Render for NewThreadModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let divider = cx.theme().colors().border;
         let sheet = in_sheet(window);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, row) in self.rows.clone().into_iter().enumerate() {
@@ -286,7 +291,7 @@ impl Render for NewThreadModal {
                         if sheet {
                             list.size_full()
                         } else {
-                            list.max_h(rems(26.))
+                            list.max_h(PICKER_LIST_HEIGHT)
                         }
                     })
                     .overflow_y_scroll()
@@ -303,16 +308,10 @@ impl Render for NewThreadModal {
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 
-        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "new-thread-modal".into())
-            .map(|root| {
-                if sheet {
-                    root.flex_1().min_h_0()
-                } else {
-                    root.max_h(rems(34.))
-                }
-            })
+            .when(sheet, |root| root.flex_1().min_h_0())
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
@@ -332,23 +331,18 @@ impl Render for NewThreadModal {
                     )))
                     .child(rows_list)
                 } else {
-                    root.child(
-                        h_flex()
-                            .px_3()
-                            .py_2p5()
-                            .gap_3()
-                            .border_b_1()
-                            .border_color(divider)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .child(Label::new("New thread in…").color(Color::Muted)),
-                            )
-                            .child(div().flex_1().min_w_0().child(self.search.clone())),
-                    )
-                    .child(rows_list)
+                    root.child(picker_head(&self.search, cx)).child(rows_list)
                 }
             })
+    }
+}
+
+/// What the picker is for, unless a sheet's header says it.
+fn placeholder(window: &Window) -> &'static str {
+    if in_sheet(window) {
+        "Search projects…"
+    } else {
+        "New thread in…"
     }
 }
 

@@ -30,9 +30,10 @@ use crate::terminal_view::{
     ScrollToBottom, ScrollToTop, SelectNextMatch, SelectPreviousMatch,
 };
 use crate::{
-    BrowseFiles, GoTo, NewChat, NewThread, OpenFolder, OpenInEditor, OpenSettings, Quit,
-    ShowShortcuts, ToggleCommandPalette, ToggleDiff, ToggleProjectSwitcher, ToggleSidePanel,
-    ToggleSidebar, ToggleTerminal, diff_panel, file_viewer, shell, sidebar, text_size,
+    BrowseFiles, CloseTab, GoTo, NewChat, NewThread, NextTab, OpenFolder, OpenInEditor,
+    OpenSettings, PreviousTab, Quit, ShowShortcuts, ToggleCommandPalette, ToggleDiff,
+    ToggleFullScreen, ToggleProjectSwitcher, ToggleSidePanel, ToggleSidebar, ToggleTerminal,
+    diff_panel, file_viewer, shell, sidebar, text_size,
 };
 use search_folding::{SearchText as _, fold_search_text};
 
@@ -234,6 +235,17 @@ fn shortcut_groups(context_stack: &[KeyContext], cx: &App) -> Vec<ShortcutGroup>
                 entry("Previous Result", &menu::SelectPrevious),
                 entry("Open Result", &menu::Confirm),
                 entry("Clear Search", &menu::Cancel),
+            ],
+        ));
+    }
+    if has(shell::SIDE_PANEL_KEY_CONTEXT) {
+        groups.push((
+            "Side Panel",
+            vec![
+                entry("Close Tab", &CloseTab),
+                entry("Next Tab", &NextTab),
+                entry("Previous Tab", &PreviousTab),
+                entry("Full Screen", &ToggleFullScreen),
             ],
         ));
     }
@@ -587,6 +599,37 @@ mod tests {
                 let has_label = |shortcut: &Shortcut| shortcut.label == label;
                 assert!(groups[0].shortcuts.iter().any(has_label), "{label}");
             }
+        });
+    }
+
+    /// The side panel's tabs have their keys there, others in a terminal, whose shell has the
+    /// plain ones on Linux, and the thread's own tab leaves Close Terminal its key.
+    #[gpui::test]
+    fn the_side_panel_names_its_keys(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init_for_test(cx);
+            let close_tab = |contexts: &[&str], cx: &App| {
+                let contexts = stack(contexts);
+                shortcut_groups(&contexts, cx)
+                    .iter()
+                    .find(|group| group.title == "Side Panel")
+                    .and_then(|group| {
+                        let mut shortcuts = group.shortcuts.iter();
+                        shortcuts.find(|shortcut| shortcut.label == "Close Tab")
+                    })
+                    .map(|shortcut| {
+                        shortcut.bindings[0].keystrokes()[0].unparse(cx.platform_info().os)
+                    })
+            };
+            let plain = crate::platform_keys("cmd-w", "ctrl-w");
+            let in_terminal = crate::platform_keys("cmd-w", "ctrl-shift-w");
+            let changes = close_tab(&["Shell", "SidePanel", "DiffPanel"], cx);
+            assert_eq!(changes.as_deref(), Some(plain));
+            let terminal = close_tab(&["Shell", "SidePanel", "Terminal"], cx);
+            assert_eq!(terminal.as_deref(), Some(in_terminal));
+            let own = ["Shell", "SidePanel", "TerminalThread", "Terminal"];
+            assert_eq!(close_tab(&own, cx), None);
+            assert_eq!(close_tab(&["Shell", "DiffPanel"], cx), None);
         });
     }
 

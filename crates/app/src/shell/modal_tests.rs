@@ -3,6 +3,7 @@
 //! their own, in `draft_tests`.
 
 use agentz_protocol::artifacts::Artifact;
+use agentz_protocol::diff::DiffScope;
 use gpui::{Modifiers, TestAppContext, point};
 use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
 
@@ -545,7 +546,8 @@ fn cmd_b_hides_and_shows_the_sidebar(cx: &mut TestAppContext) {
 }
 
 /// A narrow thread's panel floats from its header's button, and its changes row shows and
-/// hides the Changes panel.
+/// hides the changes against the base in the Changes panel. With another scope there it shows
+/// them instead of closing the panel.
 #[gpui::test]
 fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -606,6 +608,17 @@ fn a_narrow_threads_panel_shows_its_changes(cx: &mut TestAppContext) {
     click("thread-header-details", cx);
     click("inspector-changes", cx);
     assert!(cx.debug_bounds("tabbed-panel").is_some());
+
+    let changes = shell
+        .read_with(cx, |shell, _| shell.diff_panel.clone())
+        .expect("Changes");
+    let scope = |cx: &mut gpui::VisualTestContext| changes.read_with(cx, |panel, _| panel.scope());
+    assert_eq!(scope(cx), DiffScope::AgainstBase);
+    changes.update(cx, |panel, cx| panel.set_scope(DiffScope::LatestTurn, cx));
+    cx.run_until_parked();
+    click("inspector-changes", cx);
+    assert!(cx.debug_bounds("tabbed-panel").is_some());
+    assert_eq!(scope(cx), DiffScope::AgainstBase);
     click("inspector-changes", cx);
     assert!(cx.debug_bounds("tabbed-panel").is_none());
 }

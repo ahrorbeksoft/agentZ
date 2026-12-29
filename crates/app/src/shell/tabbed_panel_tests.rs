@@ -144,7 +144,7 @@ fn a_subthreads_tab_has_its_mark(cx: &mut TestAppContext) {
     let title = cx
         .debug_bounds("panel-tab-local-6-title")
         .expect("its title");
-    assert_eq!(icon.size.width, px(22.));
+    assert_eq!(icon.size.width, px(14.), "as any tab's");
     assert!(tab.left() < icon.left() && icon.right() <= title.left());
     assert!(cx.debug_bounds("panel-tab-local-6-state").is_none());
     assert!(cx.debug_bounds("subthread-mark-Working").is_some());
@@ -356,7 +356,7 @@ fn a_held_tab_scrolls_its_bar(cx: &mut TestAppContext) {
         .center();
     let start = point(group.left() + px(4.), last.y);
     drag_to(last, start, false, cx);
-    for _ in 0..100 {
+    for _ in 0..200 {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(16));
         cx.run_until_parked();
@@ -429,7 +429,8 @@ fn a_terminal_moves_into_a_tab_and_back(cx: &mut TestAppContext) {
 }
 
 /// In a bar too narrow for its tabs a long title gives way first: a short one beside it is
-/// whole, two long ones share what's left, and every tab keeps its icon, the selected its ×.
+/// whole, a long one keeps room for a few words, the selected one for all a tab gets, and past
+/// that the bar scrolls, every tab with its icon and the selected with its ×.
 #[gpui::test]
 fn long_titles_give_way_before_short_ones(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
@@ -456,25 +457,14 @@ fn long_titles_give_way_before_short_ones(cx: &mut TestAppContext) {
 
     shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(460.)), cx));
     cx.run_until_parked();
-    assert_eq!(width("panel-tab-changes", cx), changes);
-    assert!(width(one, cx) > changes);
-    assert!(width(two, cx) < px(220.));
-    // The selected one is wider by its ×: as much of both titles shows.
-    let titles =
-        |cx: &mut VisualTestContext| [one, two].map(|tab| width(format!("{tab}-title").leak(), cx));
-    let [first, second] = titles(cx);
-    assert!((first - second).abs() <= px(1.));
+    let widths =
+        |cx: &mut VisualTestContext| ["panel-tab-changes", one, two].map(|tab| width(tab, cx));
+    assert_eq!(widths(cx), [changes, px(128.), px(220.)]);
 
-    // Too narrow for that too: no title is cut shorter than another.
     cx.simulate_resize(gpui::size(px(1440.), px(900.)));
     shell.update(cx, |shell, cx| shell.set_panel_width(Some(px(360.)), cx));
     cx.run_until_parked();
-    let short = width("panel-tab-changes-title", cx);
-    assert!(
-        titles(cx)
-            .iter()
-            .all(|long| (*long - short).abs() <= px(1.))
-    );
+    assert_eq!(widths(cx), [changes, px(128.), px(220.)]);
 
     // Far too narrow for them: the icons and the × still show, in a bar that scrolls.
     for name in ["three", "four", "five", "six", "seven"] {
@@ -488,6 +478,7 @@ fn long_titles_give_way_before_short_ones(cx: &mut TestAppContext) {
             .expect("a part of the tab");
         assert!(bounds.left() <= part.left() && part.right() <= bounds.right());
     }
-    let buttons = cx.debug_bounds("panel-new-tab-1").expect("+");
-    assert!(bounds.right() <= buttons.left());
+    let list = cx.debug_bounds("panel-tab-list-1").expect("the list");
+    let new_tab = cx.debug_bounds("panel-new-tab-1").expect("+");
+    assert!(bounds.right() <= list.left() && list.right() <= new_tab.left());
 }

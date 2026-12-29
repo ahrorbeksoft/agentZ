@@ -11,6 +11,8 @@ mod render;
 mod tests;
 mod tree;
 
+pub(crate) use render::{LEFT_PADDING, ROW_HEIGHT, render_icon};
+
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 

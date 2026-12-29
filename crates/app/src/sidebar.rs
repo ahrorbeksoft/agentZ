@@ -90,7 +90,7 @@ use subthreads_menu::SubthreadsMenu;
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
-pub(crate) use thread_menu::delete_thread_detail;
+pub(crate) use thread_menu::{add_project, delete_thread_detail, terminal_project_to_add};
 use undo::UndoNotice;
 
 /// How often relative activity times ("5m") are re-rendered.

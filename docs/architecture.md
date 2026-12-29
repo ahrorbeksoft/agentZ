@@ -859,7 +859,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`controls::error_line`). A switch between a few choices is `controls::choice_switch`, everywhere:
   28 px, as the buttons and fields beside it. In a sheet the same parts draw at touch size, and a
   phone's docks' buttons (`touch_controls.rs`) have the same looks. The pickers (Go To, New Thread, Add Project, worktrees, the command palette,
-  shortcuts) keep Zed's frame.
+  shortcuts) keep Zed's frame. Go To, the palette and New Thread are one window (`PICKER_WIDTH`,
+  `picker_head`, `PICKER_LIST_HEIGHT`; `design/december-29`, topic 10.3): 36 rem wide, the
+  magnifier and what to type on top, and rows of one height.
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
   `shell/mobile_pages.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
@@ -2326,7 +2328,8 @@ thread, or closing its last tab (`shell/side_panel.rs`).
   goes: its tab has its name, with the title's menu in the tab's own (`AgentView::title_items`),
   Rename opens where the header was, the thread coming to the front for it, and what else the header had is at the end of its group's
   tabs while its tab shows, Details first of all (`render_tab_tools`; a terminal thread's
-  Restart). The tab that was selected stays in front (`PanelTabs::keep_selected`), and shows
+  Restart once its shell has ended, and its changes). A subthread or subchat keeps its breadcrumb
+  line under the tabs, its menu there. The tab that was selected stays in front (`PanelTabs::keep_selected`), and shows
   beside the thread again though the thread was in front meanwhile. It's the same
   view in both places, so its draft, its place, a dictation and the focus go along. A panel that's
   open where it has no room beside the thread fills its place the same way
@@ -2398,7 +2401,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   it is and how far it has faded in (`Shell::place_terminal`).
   Beside a file or the changes the thread panel's column stays, as wide, with the thing's own
   list: the explorer, opened to the file (the thread panel's own explorer,
-  `AgentView::set_explorer_beside_file`), or the changed files (`diff_panel/file_list.rs`, whose
+  `AgentView::set_explorer_beside_file`), or the changed files (`diff_panel/file_list.rs`, rows
+  like the explorer's in git's colors with their counts, whose
   click goes to the file in the changes). It starts with the line back (‹, the agent's logo in its
   color with its state's mark, the thread's name), and Escape goes back too;
   a search or menu open there closes first. Where the column has no 240 px beside 560 px of
@@ -2408,8 +2412,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   covers keeps its view, so its place and draft are there on the way back.
 
 - **The side panel's tabs** (`tabbed_panel.rs` for their model, `shell/tabbed_panel.rs` with
-  `render.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11; t3code's right panel, Zed's
-  panes): Changes (the `DiffPanel`, kept hidden while its thread's view is, with its scope and
+  `render.rs`, `menus.rs`, `keys.rs` and `tab_drag.rs`; `design/panels`, topics 6 to 11;
+  `design/december-29`, topic 8 A; t3code's right panel, Zed's panes): Changes (the `DiffPanel`, kept hidden while its thread's view is, with its scope and
   what's viewed, when it loads nothing (`shell/changes_panel.rs`); ⌘D and the thread panel's
   Changes row open or select it, or close it when it shows) and threads, each a live `AgentView`
   with its own composer (`show_in_panel_tab`), the one view the thread has anywhere (Kept
@@ -2426,19 +2430,29 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`tabbed_panel/layout.rs`, its `TileLayout` with its tests): each group has a line of boxed tabs
   (`tab_line.rs`, `design/small-and-wide`, topic 5 B): a tab's
   icon with its state's mark at the corner (How a thread stands), its title, and × on the selected one and on
-  hover; a middle click closes it too. What's opened is a tab of the
+  hover, whose room every tab keeps; a middle click closes it too. What's opened is a tab of the
   focused group (`PanelTabs::open`, the one place that says): a tab
   gets a column of its own only by Split Right or by being dragged out (the user's word of
   December 22, 2026). In a bar narrower than its tabs
-  the longest titles give way first, down to as wide as the next, never an icon or ×; past
-  that the bar scrolls, with the selected one in view, whole, and
+  the longest titles give way first, down to as wide as the next and to 128 px a tab (220 the
+  selected one, 240 the thread's own; `Sizes`, which follow the text size), so a cut name still
+  says what it is; past that the bar scrolls, its ends fading, with the selected one in view,
+  whole, with a little of the next, and
   staying there as the bar narrows, until the user scrolls it away (`followed_tab.rs`, also for
   a phone's strip of terminals; Zed's `scroll_to_item`, t3code's `scrollIntoView`).
-  Its buttons follow: + (Changes, New Terminal, New Subchat), with several groups Close (the
+  Its buttons follow: while the bar scrolls ⌄, a list of its tabs with a file's folder and a
+  check on the one that shows (`render_tab_list`; neither Zed's bar nor t3code's has one,
+  browsers do); + (Changes, File…, which is Browse Files, New Terminal, New Subchat), with several groups Close (the
   group with its tabs, but the thread's own), and at the end the one that makes it large (Full
   Screen while there's room beside the thread, else Zoom with several groups), whose way back is
   in the same place though the thread joined as another group. A tab's right-click menu has Split Right and
-  Split Down (that tab to a new group beside), Zoom with several groups and Close Tab. A closed
+  Split Down (that tab to a new group beside), Zoom with several groups, Close Tab, Close Others and Close All (its group's; the
+  thread's own tab stays through each). Zed's keys act on the focused group while the panel has
+  the keys (the `SidePanel` context): ⌘W, ⇧⌘] and ⇧⌘[, or on Linux Ctrl-W, Ctrl-PageDown and
+  Ctrl-PageUp, with Shift in a terminal, whose shell has the plain ones; Shift-Escape is Full
+  Screen and back. The web app leaves all but the last to the browser. A terminal thread in a tab
+  leaves Close Terminal's key to Close Tab, its shell running on
+  (`TerminalThreadView::set_panel_tab`). A closed
   tab gives way to the one that was in front before it (`TabGroup::shown_before`, not kept), so
   ⌘D twice leaves you where you were. Dividers drag, and a double-click on one shares its room
   evenly; a group above or below others keeps 200 px, or an equal share where there's less
@@ -2896,7 +2910,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs origin/main"
   with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
   which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
-  `DiffPanel::set_scope`), or with the diff panel open hides it (`ToggleDiff`); and t3code's
+  `DiffPanel::set_scope`), or while that's what it shows hides it (`ToggleDiff`;
+  `Shell::tell_changes_scope`); and t3code's
   lineage (`ThreadRelationshipsControl` and `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`,
   `thread_inspector/lineage_tree.rs`; `design/composer-subthreads`, topic 7 A), only when there is
   one: "Lineage" over the parent (t3code's corner-up arrow, a one-line row), then this thread's
@@ -3968,6 +3983,12 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   A thread in no project has its folder (icon and name, the path in its tooltip) where the project
   goes, and no Archive. A chat has Chat there (a click starts another), and only the toggle at the
   right.
+  Every thread's header starts so (`design/december-29`, topic 9 A): a terminal thread's (Where
+  they appear, under Terminals) and, in a tab, which has no header, a breadcrumb line under the
+  tabs of the same height (`render_crumb_line`, `agent_view/subthread_head.rs`), with the parent
+  of a subthread or subchat in the project's place. Under 380 px the project there shows only its
+  icon. A subthread's and a subchat's title opens a menu of their own, without Pin and Archive,
+  and Delete… only for a subchat, as a subthread goes with its parent.
 - **Open in Editor** (`open_in_editor.rs`, `agentz_protocol::editors`, `agentz_server::editors`;
   t3code's OpenInPicker and `launchEditor`; design round `design/open-in-editor/`, 1 A, 2 B,
   3 C, 4 B; `design/thread-panel`, 3 A): a row in the thread's panel under the machine,
@@ -5852,9 +5873,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   click opens, "/", and its own title with a pill for its kind — "Subthread", "Subagent" for an
   agent's own (`Task::is_agents_own`, topic 10 A), or "Subchat". It has no mark, time or Stop (the
   user's word of December 26, 2026, in place of `design/small-and-wide`, topic 42 A): the
-  conversation says how long it has worked, and the composer stops it. In a tab,
-  which has no header, the parent and the title are a line over the conversation
-  (`render_crumb_line`, `agent_view/subthread_head.rs`). Under it is the
+  conversation says how long it has worked, and the composer stops it. In a tab
+  the parent and the title are in the breadcrumb line (Thread header), without the pill. Under it is the
   conversation as any other's: its task is the first message and its result the last, where it
   opens. As t3code's subagent (the user's screenshot of December 8, 2026), the conversation opens
   with t3code's divider (`TimelineSystemDivider`, `render_parent_divider`): "Subthread of ·
@@ -6010,12 +6030,17 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   does both). An agent CLI's activity is its turns, since its screen also changes while it only
   waits, as a focused prompt blinks.
 - **Diff panel** (`diff_panel.rs` with `diff_panel/header.rs`, `diff_panel/rows.rs` and
-  `diff_panel/actions.rs`, Cmd-D; t3code's scope menu, as the user picked): Working
+  `diff_panel/actions.rs`, Cmd-D; t3code's scope menu, as the user picked): Changes vs main (see
+  Changes vs base), Working
   tree (everything uncommitted, untracked files too, through a private index), Branch changes
   (`base...HEAD`, the base being the branch's `gh-merge-base`, the remote's default branch, or
   `main`/`master`, as t3code finds it), Latest turn, and Turn ▸ any finished turn with when it
-  finished. The working tree and branch changes are fetched again every 5 seconds while shown,
-  t3code's 5-second staleness. Before the first answer, up to four 32-pixel file-header
+  finished. Until one is picked there or by Details' Changes row, the scope is the latest turn if
+  it changed files, or else Changes vs main, whose summary says why (`DiffPanel::choose_scope`;
+  `design/december-29`, topic 10.1). That's chosen as the panel loads and as a turn ends, with
+  what was shown staying until it's known; a picked scope is kept while the thread's panel is.
+  Before a turn has finished the menu has no turns. The changes that aren't turns' are fetched
+  again every 5 seconds while shown, t3code's 5-second staleness, in the scope they're in. Before the first answer, up to four 32-pixel file-header
   placeholders pulse in t3code's stepped 2.4-second cycle (`diff_panel/loading.rs`). Files and
   hunks, Viewed (a file reopens when it changes). With the panel focused, ⌥↓ marks the current
   file Viewed, collapses it and puts the next unviewed file at the top, ⇧⌥↓ only moves on, and
@@ -6203,8 +6228,14 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   it. A plain click opens a link the program set.
 - **Where they appear**: terminal threads (`terminal_thread_view.rs`, a login shell from New
   Thread; Cmd-W closes one, deleting the thread and asking first
-  while a program runs in front of its shell, as Ghostty does; so does the × at the right end of its header,
-  "Close Terminal", and Restart asks as well while something runs in a plain shell); a thread's own terminals (below); ACP client terminals, shown live in tool
+  while a program runs in front of its shell, as Ghostty does; so does
+  Close Terminal in the menu on its name, and Restart there asks as well while something runs in a
+  plain shell). Its header is a thread's: its project, or the folder it's in, then its name with
+  the menu (Rename, Restart unless an agent CLI runs, Changes, Add Project where its folder is in
+  no project, Close Terminal). A shell named only after what the header starts with reads
+  "Terminal" there. The command, a program's window title and the folder are in the name's
+  tooltip, and at the right are how its shell ended, with Restart, and the lines its agent CLIs
+  changed, each only once there is one; a thread's own terminals (below); ACP client terminals, shown live in tool
   calls; terminal logins, under the login buttons.
 - **Where a thread's terminals show** (`shell/terminals.rs`; `design/december-26`, topics 7 A and
   8 A): each is a tab of its own in the side panel, or with that closed has the thread's place

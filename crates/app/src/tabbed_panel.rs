@@ -557,6 +557,43 @@ impl PanelTabs {
         self.drop_if_empty(group);
     }
 
+    /// Whether a group has a tab to close beside this one: not the thread's own.
+    pub fn has_others(&self, group: u64, index: usize) -> bool {
+        self.group(group).is_some_and(|group| {
+            group
+                .tabs
+                .iter()
+                .enumerate()
+                .any(|(other, tab)| other != index && *tab != PanelTab::Own)
+        })
+    }
+
+    /// Closes a group's other tabs, but for the thread's own, and shows this one.
+    pub fn close_others(&mut self, group: u64, index: usize) {
+        let Some(shown) = self.group_mut(group) else {
+            return;
+        };
+        let Some(kept) = shown.tabs.get(index).cloned() else {
+            return;
+        };
+        shown.select(index);
+        for other in (0..shown.tabs.len()).rev() {
+            if shown.tabs[other] != kept && shown.tabs[other] != PanelTab::Own {
+                shown.remove(other);
+            }
+        }
+        self.focus = PaneId(group);
+    }
+
+    /// The tab after a group's selected one in its bar, or before it, after the last the first.
+    pub fn next_tab(&self, group: u64, forward: bool) -> Option<usize> {
+        let drawn = self.drawn_tabs(group);
+        let selected = self.selected(group)?;
+        let place = drawn.iter().position(|index| *index == selected)?;
+        let by = if forward { 1 } else { drawn.len() - 1 };
+        drawn.get((place + by) % drawn.len()).copied()
+    }
+
     /// Takes `tab` out wherever it is: its thread is gone.
     pub fn remove(&mut self, tab: &PanelTab) {
         if *tab == PanelTab::Own {

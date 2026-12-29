@@ -234,15 +234,8 @@ impl Sidebar {
                         let can_mark_unread = !is_archived
                             && sidebar.active_thread != Some(thread_id)
                             && store.read(cx).can_mark_unread(thread.id);
-                        // Where a terminal is, when that's in no project yet.
                         let new_project = is_terminal
-                            .then(|| {
-                                let store = store.read(cx);
-                                let folder = store.terminal_folder(thread.id)?;
-                                project_at(store.projects(), &folder.path)
-                                    .is_none()
-                                    .then(|| folder.path.clone())
-                            })
+                            .then(|| terminal_project_to_add(store.read(cx), thread.id))
                             .flatten();
                         Some((
                             project_id,
@@ -581,16 +574,9 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(store) = self.store(machine, cx) else {
-            return;
-        };
-        let added = store.update(cx, |store, cx| store.add_project(path, cx));
-        cx.spawn_in(window, async move |_, cx| {
-            if let Err(error) = added.await {
-                show_error("Couldn't add the project", error, cx).await;
-            }
-        })
-        .detach();
+        if let Some(store) = self.store(machine, cx) {
+            add_project(&store, path, window, cx);
+        }
     }
 
     fn confirm_delete_thread(
@@ -618,6 +604,31 @@ impl Sidebar {
         })
         .detach();
     }
+}
+
+/// Where a terminal is, when that's in no project yet: what its menu's Add Project adds.
+pub(crate) fn terminal_project_to_add(store: &ProjectStore, thread: ThreadId) -> Option<PathBuf> {
+    let folder = store.terminal_folder(thread)?;
+    project_at(store.projects(), &folder.path)
+        .is_none()
+        .then(|| folder.path.clone())
+}
+
+/// Adds a folder on the store's machine as a project, or says why it couldn't.
+pub(crate) fn add_project(
+    store: &Entity<ProjectStore>,
+    path: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let added = store.update(cx, |store, cx| store.add_project(path, cx));
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = added.await {
+                show_error("Couldn't add the project", error, cx).await;
+            }
+        })
+        .detach();
 }
 
 /// Says why what the menu was asked for failed.

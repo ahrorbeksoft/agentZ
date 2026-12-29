@@ -49,10 +49,15 @@ impl AgentView {
         )
     }
 
+    /// Whether it has files to show.
+    pub(crate) fn has_files(&self, cx: &App) -> bool {
+        self.has_own_panel() && !self.is_chat(cx)
+    }
+
     /// Shows the panel, beside the conversation or over it, as the files. A chat has no folder,
     /// and a thread in a tab no panel.
     pub(crate) fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_own_panel() || self.is_chat(cx) {
+        if !self.has_files(cx) {
             return;
         }
         if self.is_inspector_inline() {

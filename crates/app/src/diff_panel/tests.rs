@@ -1,6 +1,9 @@
 //! Tests of the diff panel: its rows, and opening a file in the editor.
 
+use std::cell::RefCell;
+
 use agentz_protocol::diff::RestoreAvailability;
+use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::quick_loading::LOADING_SHOWS_AFTER;
@@ -60,8 +63,6 @@ diff --git a/b.txt b/b.txt
 /// collapsing it, and a deleted file has none.
 #[gpui::test]
 fn a_file_opens_in_the_editor_at_its_first_change(cx: &mut gpui::TestAppContext) {
-    use std::cell::RefCell;
-
     let patch = "\
 diff --git a/src/a.rs b/src/a.rs
 --- a/src/a.rs
@@ -206,6 +207,241 @@ fn patch_for(paths: &[&str]) -> String {
             )
         })
         .collect()
+}
+
+/// A client whose thread 2 has `latest_turn` and `against_base`, each read as it is when asked
+/// for, or unanswered while it's `None`.
+struct ScopedDiffs {
+    client: Entity<ServerClient>,
+    latest_turn: Rc<RefCell<Option<ThreadDiff>>>,
+    against_base: Rc<RefCell<Option<ThreadDiff>>>,
+}
+
+impl ScopedDiffs {
+    fn new(latest_turn: ThreadDiff, against_base: ThreadDiff, cx: &mut TestAppContext) -> Self {
+        let diffs = Self {
+            client: test_client(cx),
+            latest_turn: Rc::new(RefCell::new(Some(latest_turn))),
+            against_base: Rc::new(RefCell::new(Some(against_base))),
+        };
+        let latest_turn = diffs.latest_turn.clone();
+        let against_base = diffs.against_base.clone();
+        diffs.client.update(cx, |client, _| {
+            client.answer_for_test(move |request| {
+                let Request::ThreadDiff { scope, .. } = request else {
+                    return None;
+                };
+                let diff = match scope {
+                    DiffScope::LatestTurn => latest_turn.borrow().clone(),
+                    DiffScope::AgainstBase => against_base.borrow().clone(),
+                    _ => None,
+                };
+                diff.map(Response::ThreadDiff)
+            });
+            client.hold_unanswered_for_test();
+        });
+        diffs
+    }
+
+    fn open<'a>(
+        &self,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<DiffPanel>, &'a mut VisualTestContext) {
+        let client = self.client.clone();
+        let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client, ThreadId(2), cx));
+        cx.run_until_parked();
+        (panel, cx)
+    }
+
+    /// The thread finishes a turn at `seconds`, which changed `latest_turn`.
+    fn finish_turn(&self, seconds: u64, latest_turn: ThreadDiff, cx: &mut VisualTestContext) {
+        self.latest_turn.replace(Some(latest_turn));
+        let mut thread: projects::Thread = serde_json::from_value(serde_json::json!({
+            "id": 2,
+            "project_id": 1,
+            "title": "Fix it",
+            "agent_id": "mock",
+        }))
+        .expect("a thread");
+        thread.completed_at =
+            Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+        // One without its project isn't kept.
+        let project = serde_json::from_value(serde_json::json!({"id": 1, "path": "/tmp/demo"}))
+            .expect("a project");
+        let store = self
+            .client
+            .read_with(cx, |client, _| client.projects().clone());
+        store.update(cx, |store, cx| {
+            let snapshot = projects::ProjectsSnapshot {
+                projects: vec![project],
+                threads: vec![thread],
+                ..Default::default()
+            };
+            store.set_snapshot(snapshot, cx)
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn against_base(paths: &[&str], base: Option<&str>) -> ThreadDiff {
+    ThreadDiff {
+        base_ref: base.map(str::to_string),
+        ..ready_diff(&patch_for(paths), false)
+    }
+}
+
+/// The scope shown, and the files in it once it's loaded.
+fn shown(
+    panel: &Entity<DiffPanel>,
+    cx: &mut VisualTestContext,
+) -> (DiffScope, Option<Vec<String>>) {
+    panel.read_with(cx, |panel, _| {
+        let files = panel.diff.as_ref().map(|diff| {
+            let files = diff.files.iter();
+            files.map(|file| file.path.clone()).collect()
+        });
+        (panel.scope, files)
+    })
+}
+
+/// Until a scope is picked it's the latest turn's changes, or where that has none, those
+/// against the base, chosen as Changes loads and as a turn ends. The refresh every few seconds
+/// leaves it alone.
+#[gpui::test]
+fn the_scope_is_chosen_as_a_turn_ends(cx: &mut TestAppContext) {
+    let diffs = ScopedDiffs::new(
+        ready_diff("", false),
+        against_base(&["cart.ts"], Some("main")),
+        cx,
+    );
+    let (panel, cx) = diffs.open(cx);
+    let base = (DiffScope::AgainstBase, Some(vec!["cart.ts".to_string()]));
+    let turn = (DiffScope::LatestTurn, Some(vec!["pay.ts".to_string()]));
+    assert_eq!(shown(&panel, cx), base);
+    assert!(panel.read_with(cx, |panel, _| panel.is_latest_turn_empty));
+    assert!(cx.debug_bounds("diff-summary-end").is_some());
+
+    let changed = ready_diff(&patch_for(&["pay.ts"]), false);
+    diffs.latest_turn.replace(Some(changed.clone()));
+    let asked = |cx: &mut VisualTestContext| {
+        diffs
+            .client
+            .read_with(cx, |client, _| client.sent_for_test().len())
+    };
+    let before = asked(cx);
+    cx.executor().advance_clock(LIVE_REFRESH_INTERVAL);
+    cx.run_until_parked();
+    assert_eq!(asked(cx), before + 1, "it refreshed");
+    assert_eq!(shown(&panel, cx), base);
+
+    diffs.finish_turn(1, changed, cx);
+    assert_eq!(shown(&panel, cx), turn);
+    diffs.finish_turn(2, ready_diff("", false), cx);
+    assert_eq!(shown(&panel, cx), base);
+
+    // Hidden meanwhile, it chooses once it shows again.
+    panel.update(cx, |panel, cx| panel.set_hidden(true, cx));
+    diffs.finish_turn(3, ready_diff(&patch_for(&["pay.ts"]), false), cx);
+    assert_eq!(shown(&panel, cx), base);
+    panel.update(cx, |panel, cx| panel.set_hidden(false, cx));
+    cx.run_until_parked();
+    assert_eq!(shown(&panel, cx), turn);
+}
+
+/// Latest turn stays once it's picked, empty or not, and so do the changes against the base,
+/// which then don't say why they're shown.
+#[gpui::test]
+fn a_picked_scope_stays(cx: &mut TestAppContext) {
+    let diffs = ScopedDiffs::new(
+        ready_diff("", false),
+        against_base(&["cart.ts"], Some("main")),
+        cx,
+    );
+    let (panel, cx) = diffs.open(cx);
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::LatestTurn, cx));
+    cx.run_until_parked();
+    assert_eq!(shown(&panel, cx), (DiffScope::LatestTurn, Some(vec![])));
+    diffs.finish_turn(1, ready_diff("", false), cx);
+    assert_eq!(shown(&panel, cx), (DiffScope::LatestTurn, Some(vec![])));
+
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::AgainstBase, cx));
+    cx.run_until_parked();
+    diffs.finish_turn(2, ready_diff(&patch_for(&["pay.ts"]), false), cx);
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.scope),
+        DiffScope::AgainstBase
+    );
+
+    // Picking what was chosen by itself keeps it too.
+    diffs.latest_turn.replace(Some(ready_diff("", false)));
+    let client = diffs.client.clone();
+    let panel = cx.update(|_, cx| cx.new(|cx| DiffPanel::new(client, ThreadId(2), cx)));
+    cx.run_until_parked();
+    assert!(panel.read_with(cx, |panel, _| panel.is_latest_turn_empty));
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::AgainstBase, cx));
+    assert!(!panel.read_with(cx, |panel, _| panel.is_latest_turn_empty));
+    diffs.finish_turn(3, ready_diff(&patch_for(&["pay.ts"]), false), cx);
+    assert_eq!(
+        panel.read_with(cx, |panel, _| panel.scope),
+        DiffScope::AgainstBase
+    );
+}
+
+/// The empty turn never shows on the way to the changes against the base: the first load keeps
+/// its skeleton, and a turn's end what was there.
+#[gpui::test]
+fn an_empty_turn_does_not_flash(cx: &mut TestAppContext) {
+    let base = against_base(&["cart.ts"], Some("main"));
+    let diffs = ScopedDiffs::new(ready_diff("", false), base.clone(), cx);
+    diffs.against_base.replace(None);
+    let (panel, cx) = diffs.open(cx);
+    cx.executor().advance_clock(LOADING_SHOWS_AFTER);
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    assert!(cx.debug_bounds("diff-loading-header-0").is_some());
+    assert_eq!(shown(&panel, cx).1, None);
+
+    let turn = (DiffScope::LatestTurn, Some(vec!["pay.ts".to_string()]));
+    diffs.finish_turn(1, ready_diff(&patch_for(&["pay.ts"]), false), cx);
+    assert_eq!(shown(&panel, cx), turn);
+    diffs.finish_turn(2, ready_diff("", false), cx);
+    assert_eq!(shown(&panel, cx), turn);
+
+    diffs.against_base.replace(Some(base));
+    panel.update(cx, |panel, cx| panel.reload(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(&panel, cx).0, DiffScope::AgainstBase);
+}
+
+/// With no base to compare with, an empty latest turn is all there is; before any turn has
+/// finished there's no turn to show or pick. A revert to undo keeps the turns' scope, whose
+/// header has Undo Revert.
+#[gpui::test]
+fn the_scope_without_a_base_a_turn_or_with_a_revert(cx: &mut TestAppContext) {
+    let diffs = ScopedDiffs::new(ready_diff("", false), against_base(&[], None), cx);
+    let (panel, cx) = diffs.open(cx);
+    assert_eq!(shown(&panel, cx).0, DiffScope::LatestTurn);
+
+    diffs
+        .against_base
+        .replace(Some(against_base(&["cart.ts"], Some("main"))));
+    diffs.finish_turn(1, ready_diff("", true), cx);
+    assert_eq!(shown(&panel, cx).0, DiffScope::LatestTurn);
+    assert!(cx.debug_bounds("diff-header-undo-revert").is_some());
+
+    let no_turns = |diff: ThreadDiff| ThreadDiff { turns: 0, ..diff };
+    diffs
+        .against_base
+        .replace(Some(no_turns(against_base(&[], None))));
+    let latest_turn = ThreadDiff {
+        status: DiffStatus::NoTurns,
+        ..no_turns(ready_diff("", false))
+    };
+    diffs.finish_turn(2, latest_turn, cx);
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.scope, DiffScope::AgainstBase);
+        assert!(panel.has_no_turns && !panel.is_latest_turn_empty);
+    });
 }
 
 /// Line numbers past 9,999 stay on their one line, at any text size.

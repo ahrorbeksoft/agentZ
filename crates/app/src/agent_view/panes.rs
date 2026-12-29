@@ -317,6 +317,13 @@ impl AgentView {
         }
     }
 
+    pub(crate) fn set_diff_against_base(&mut self, is_against_base: bool, cx: &mut Context<Self>) {
+        if self.is_diff_against_base != is_against_base {
+            self.is_diff_against_base = is_against_base;
+            cx.notify();
+        }
+    }
+
     /// A phone's Open Terminal: opens the thread's terminals under it, focused, or closes them.
     pub(crate) fn toggle_terminal_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_drawer_open {

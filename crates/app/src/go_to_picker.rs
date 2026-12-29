@@ -18,7 +18,9 @@ use ui::{
 };
 
 use crate::controls::{AgentIcon, nothing_listed, picker_note};
-use crate::dialog_layout::{DialogFrame, dialog_surface};
+use crate::dialog_layout::{
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, picker_head,
+};
 use crate::machines::{Machines, ThreadKey};
 use crate::quick_loading::loading_line;
 use crate::sidebar::thread_agent_icon;
@@ -325,27 +327,14 @@ impl Render for GoToPicker {
         }
         let is_searching = self.messages.waiting > 0;
 
-        dialog_surface(DialogFrame::Picker, rems(34.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "go-to-picker".into())
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(picker_head(&self.search, cx))
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
                 div()
@@ -353,7 +342,7 @@ impl Render for GoToPicker {
                     .child(
                         v_flex()
                             .id("go-to-entries")
-                            .max_h(rems(24.))
+                            .max_h(PICKER_LIST_HEIGHT)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                             .p_1()

@@ -172,6 +172,14 @@ actions!(
         ToggleSidebar,
         /// Shows or hides the side panel, which what's opened then goes to as a tab.
         ToggleSidePanel,
+        /// Closes the tab that shows in the side panel's focused group.
+        CloseTab,
+        /// Shows the next tab of the side panel's focused group.
+        NextTab,
+        /// Shows the tab before in the side panel's focused group.
+        PreviousTab,
+        /// Shows the side panel over the thread's place, or beside it again.
+        ToggleFullScreen,
         /// Shows the open thread's files in its panel.
         BrowseFiles,
         /// Shows the open thread's terminal, or leaves it running and goes back.
@@ -290,6 +298,7 @@ pub(crate) fn platform_keys(mac: &'static str, linux: &'static str) -> &'static 
 fn bind_keys(cx: &mut App) {
     let context = Some(shell::KEY_CONTEXT);
     text_size::bind_keys(context, cx);
+    shell::init_side_panel_keys(cx);
     #[cfg(windows)]
     cx.bind_keys([KeyBinding::new("alt-f4", Quit, None)]);
     cx.bind_keys([
