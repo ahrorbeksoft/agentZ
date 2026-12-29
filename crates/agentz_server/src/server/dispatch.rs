@@ -362,6 +362,16 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request:
+                    Request::AnswerSecretRequest {
+                        connection,
+                        request,
+                        answer,
+                    },
+            } => self.take_secret_answer(client, id, connection, request, answer),
+            Input::Request {
+                client,
+                id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
             Input::Request {
@@ -748,11 +758,9 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
-            Request::AnswerSecretRequest {
-                connection,
-                request,
-                answer,
-            } => self.answer_secret_request(connection, request, answer),
+            Request::AnswerSecretRequest { .. } => {
+                Err(anyhow!("answering a secret is handled separately"))
+            }
             Request::SaveMessageSecret { connection, value } => {
                 self.save_message_secret(connection, &value)
             }

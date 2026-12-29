@@ -37,7 +37,8 @@ impl SettingsPage {
         let command = agent
             .and_then(|agent| agent.custom_command.clone())
             .unwrap_or_default();
-        // Its own variables, and those its Environment tab added, which win when it starts.
+        // Its command's variables, and those an earlier save left in the agent's own settings,
+        // which reach its sessions once this form is saved.
         let mut env: BTreeMap<String, String> = command.env.into_iter().collect();
         if let Some(agent) = agent {
             env.extend(
