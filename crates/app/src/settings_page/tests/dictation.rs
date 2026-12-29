@@ -147,6 +147,7 @@ fn adding_a_language_downloads_its_pack(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_http_client(client));
     let models = tempfile::tempdir().expect("temporary directory");
     let (page, cx) = open_dictation(models.path(), cx);
+    open_all_languages(cx);
     for code in ["en", "ru", "uz", "de"] {
         let selector = format!("dictation-add-{code}");
         assert!(
@@ -430,4 +431,34 @@ fn typing_elsewhere_ends_recording_the_shortcut(cx: &mut TestAppContext) {
         assert!(!page.dictation_key_capture);
         assert_eq!(page.search_input.read(cx).text(), "abc");
     });
+}
+
+fn open_all_languages(cx: &mut gpui::VisualTestContext) {
+    let row = cx
+        .debug_bounds("dictation-all-languages")
+        .expect("All languages");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// All languages is folded as the page opens, and a search looks into it all the same.
+#[gpui::test]
+fn languages_fold_away_and_a_search_finds_them(cx: &mut TestAppContext) {
+    let models = tempfile::tempdir().expect("temporary directory");
+    let (page, cx) = open_dictation(models.path(), cx);
+    assert!(cx.debug_bounds("dictation-add-hu").is_none());
+
+    open_all_languages(cx);
+    assert!(cx.debug_bounds("dictation-add-hu").is_some());
+    open_all_languages(cx);
+    assert!(cx.debug_bounds("dictation-add-hu").is_none());
+
+    page.update_in(cx, |page, window, cx| {
+        window.focus(&page.search_focus_handle(cx), cx);
+    });
+    cx.simulate_input("hungarian");
+    cx.run_until_parked();
+    assert_eq!(shown_section(&page, cx), Section::Dictation);
+    assert!(cx.debug_bounds("dictation-add-hu").is_some());
+    assert!(cx.debug_bounds("dictation-add-de").is_none());
 }

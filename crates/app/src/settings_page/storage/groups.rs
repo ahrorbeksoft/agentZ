@@ -21,6 +21,7 @@ use crate::machines::MachineId;
 use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::show_more::show_more_parts;
 use crate::times::{format_ago, format_relative_time};
 
@@ -364,10 +365,7 @@ impl SettingsPage {
         let major = version_major(version).to_string();
         let name = format!("Node.js {major}");
         let client = client.clone();
-        let button = Button::new("storage-delete-node", "Delete")
-            .style(ButtonStyle::Outlined)
-            .size(ButtonSize::Compact)
-            .label_size(LabelSize::Small)
+        let button = row_button("storage-delete-node", "Delete")
             .disabled(in_use)
             .when(in_use, |button| {
                 button.tooltip(Tooltip::text(
@@ -441,10 +439,7 @@ impl SettingsPage {
             StorageCache::Node => unreachable!("Node.js has a row of its own"),
         };
         let client = client.clone();
-        let button = Button::new(format!("{selector}-clear"), "Clear")
-            .style(ButtonStyle::Outlined)
-            .size(ButtonSize::Compact)
-            .label_size(LabelSize::Small)
+        let button = row_button(format!("{selector}-clear"), "Clear")
             .disabled(bytes == 0)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let size = format_size(bytes);

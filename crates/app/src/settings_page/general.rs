@@ -108,7 +108,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row_with_reset(
             "Privacy mode",
-            "Blurs email addresses across the app. Click any email to reveal or hide it; tooltips show masked addresses.",
+            "Blurs email addresses. Click one to show or hide it.",
             div()
                 .debug_selector(|| "privacy-mode".to_string())
                 .child(
@@ -392,9 +392,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Agents use their own subagents",
-            "On, an agent may use its own subagents (Claude's Agent, Codex's spawn_agent) for \
-             work it splits off by itself. Asking for a subthread, or for background work, \
-             always makes an agentZ subthread.",
+            "An agent may split work among its own subagents. When you ask for a subthread or background work, it's always an agentZ subthread.",
             div()
                 .debug_selector(|| "native-subagents".to_string())
                 .child(
@@ -451,8 +449,7 @@ impl SettingsPage {
             scope,
             "continue-after-restarts",
             "Continue threads after restarts",
-            "When a server restarts (an update, a crash, a reboot), the turns it cut short go \
-             on by themselves. Threads waiting for you, stopped, archived or snoozed don't.",
+            "After an update, a crash or a reboot, agents go on where they were cut off. Threads you stopped, archived or snoozed don't.",
             current,
             |general| &mut general.continue_after_restarts,
             cx,
@@ -470,10 +467,7 @@ impl SettingsPage {
             scope,
             "approve-in-bypass",
             "Approve everything in Bypass permissions",
-            "Claude still asks in that mode where your own “ask” rules or its safety checks say \
-             so. On, those are allowed without asking, in subthreads too, as is what Codex asks \
-             in Full access. Questions, plans and forms still come to you, and deletes Claude \
-             Code finds dangerous are refused.",
+            "In Bypass permissions Claude still asks about some things, and so does Codex in Full access. On, those are allowed too. Questions and plans still come to you, and dangerous deletes are still refused.",
             current,
             |general| &mut general.approve_in_bypass,
             cx,
@@ -491,8 +485,7 @@ impl SettingsPage {
             scope,
             "acp-v2",
             "ACP v2",
-            "Asks agents for the draft ACP v2 before v1. Most agents' v2 isn't stable yet. \
-             Agents started after it changes use it.",
+            "Tries the new version of the protocol agents speak. Most agents don't support it well yet. Applies to agents started after you change it.",
             current,
             |general| &mut general.acp_v2,
             cx,
@@ -510,9 +503,7 @@ impl SettingsPage {
             scope,
             "prompt-suggestions",
             "Suggest next prompt",
-            "Show a predicted next message in the empty composer after a turn. Tab uses it. \
-             Each is an extra request on your plan. Only Claude Agent sends them; agents \
-             started before the change keep their setting until they restart.",
+            "Suggests your next message once an agent is done; Tab takes it. Only Claude Agent does this, and each one uses a little of your plan. Applies to agents started after you change it.",
             current,
             |general| &mut general.prompt_suggestions,
             cx,
@@ -524,7 +515,7 @@ impl SettingsPage {
         render_row_with_reset(
             "Use modifier to send",
             format!(
-                "Whether to always use {} to send messages.",
+                "Enter starts a new line, and {} sends.",
                 if cx.platform_info().is_mac() {
                     "Cmd+Enter"
                 } else {
@@ -540,7 +531,7 @@ impl SettingsPage {
     fn render_show_thinking_row(&self, cx: &mut Context<Self>) -> AnyElement {
         render_row_with_reset(
             "Show thinking",
-            "Whether the agent's thoughts show in threads, each as a row that opens to it.",
+            "Shows the agent's thoughts in threads, each as a row you can open.",
             app_setting_switch!(self, cx, "show-thinking", show_thinking),
             reset_app_setting!(self, cx, show_thinking),
             cx,
@@ -551,8 +542,7 @@ impl SettingsPage {
     fn render_working_group_row(&self, cx: &mut Context<Self>) -> AnyElement {
         render_row_with_reset(
             "Group working threads",
-            "Whether the sidebar groups the threads whose agents are working under Working. \
-             Threads waiting for you, and pinned ones, stay where they are.",
+            "Puts threads that are working together under Working. Pinned ones, and ones waiting for you, stay where they are.",
             app_setting_switch!(self, cx, "working-group", working_group),
             reset_app_setting!(self, cx, working_group),
             cx,
@@ -625,9 +615,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Auto-archive threads",
-            "Archives a thread nobody has used for this long, going by its last activity. \
-             Pinned threads, ones that are working or waiting for you, and ones that are open \
-             stay.",
+            "Archives threads not used for this long. Pinned, working, waiting and open ones stay.",
             div()
                 .debug_selector(|| "auto-archive".to_string())
                 .child(
@@ -726,9 +714,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Usage shown in the composer",
-            "The window of an account's limits the composer's gauge and its agent picker \
-             show. The current session is the shortest window, the 5-hour one, unless a longer \
-             window is used up: then that one shows, since nothing works until it resets.",
+            "Which limit the gauge by the message box shows. If another one is used up, that one shows.",
             div()
                 .debug_selector(|| "usage-window".to_string())
                 .child(DropdownMenu::new("usage-window", current.label(), menu).settings_select())
@@ -793,8 +779,7 @@ impl SettingsPage {
         });
         let mut rows = vec![render_row_with_reset(
             "Combine matching repositories across machines",
-            "Checkouts of one repository, on this machine or others, share one entry in the \
-             projects list.",
+            "Copies of one repository, on any machine, show as one project.",
             switch.into_any_element(),
             reset,
             cx,
@@ -839,7 +824,7 @@ impl SettingsPage {
         }
         rows.push(render_row_with_reset(
             "Show repository owner",
-            "Combined projects named by their repository show it as owner/repo.",
+            "Shows owner/repo instead of only the repository's name.",
             app_setting_switch!(self, cx, "show-repository-owner", show_repository_owner),
             reset_app_setting!(self, cx, show_repository_owner),
             cx,

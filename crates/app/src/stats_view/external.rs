@@ -56,16 +56,21 @@ fn folders_note(store: &UsageStatsStore) -> String {
     )
 }
 
+/// What the switch includes, in its tooltip and that of the empty page's button for it.
+pub(super) fn external_note(store: &UsageStatsStore) -> SharedString {
+    format!(
+        "Your agents' use outside agentZ, and threads from before agentZ kept their logins. {}",
+        folders_note(store)
+    )
+    .into()
+}
+
 pub(super) fn render_external_switch(
     store: &Entity<UsageStatsStore>,
     include: bool,
     cx: &App,
 ) -> AnyElement {
-    let note: SharedString = format!(
-        "Your agents' use outside agentZ, and threads from before agentZ kept their logins. {}",
-        folders_note(store.read(cx))
-    )
-    .into();
+    let note = external_note(store.read(cx));
     div()
         .id("stats-external")
         .debug_selector(|| "stats-external".into())

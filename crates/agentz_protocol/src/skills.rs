@@ -162,33 +162,71 @@ pub struct SkillFile {
     pub executable: bool,
 }
 
+/// Why a skill can't have a name. Its words are the ones agents get; a form has its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameProblem {
+    Empty,
+    TooLong,
+    HyphenAtAnEnd,
+    Characters,
+}
+
+impl std::fmt::Display for NameProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Empty => "Skill name cannot be empty",
+            Self::TooLong => "Skill name must be at most 64 characters",
+            Self::HyphenAtAnEnd => "Skill name must not start or end with a hyphen",
+            Self::Characters => {
+                "Skill name must contain only lowercase letters, numbers, and hyphens"
+            }
+        })
+    }
+}
+
+/// Why a skill can't have a description, worded as [`NameProblem`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescriptionProblem {
+    Empty,
+    TooLong,
+}
+
+impl std::fmt::Display for DescriptionProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Empty => "Skill description cannot be empty",
+            Self::TooLong => "Skill description must be at most 1024 characters",
+        })
+    }
+}
+
 /// Zed's rules for a skill's name.
-pub fn validate_name(name: &str) -> Result<(), &'static str> {
+pub fn validate_name(name: &str) -> Result<(), NameProblem> {
     if name.is_empty() {
-        return Err("Skill name cannot be empty");
+        return Err(NameProblem::Empty);
     }
     if name.len() > MAX_NAME_LEN {
-        return Err("Skill name must be at most 64 characters");
+        return Err(NameProblem::TooLong);
     }
     if name.starts_with('-') || name.ends_with('-') {
-        return Err("Skill name must not start or end with a hyphen");
+        return Err(NameProblem::HyphenAtAnEnd);
     }
     if !name
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
-        return Err("Skill name must contain only lowercase letters, numbers, and hyphens");
+        return Err(NameProblem::Characters);
     }
     Ok(())
 }
 
 /// Zed's rules for a description written by its form.
-pub fn validate_description(description: &str) -> Result<(), &'static str> {
+pub fn validate_description(description: &str) -> Result<(), DescriptionProblem> {
     if description.trim().is_empty() {
-        return Err("Skill description cannot be empty");
+        return Err(DescriptionProblem::Empty);
     }
     if description.chars().count() > MAX_DESCRIPTION_LEN {
-        return Err("Skill description must be at most 1024 characters");
+        return Err(DescriptionProblem::TooLong);
     }
     Ok(())
 }

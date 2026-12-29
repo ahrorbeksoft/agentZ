@@ -20,6 +20,7 @@ use super::defaults::reset_app_setting;
 use super::rows::{SettingsSelect as _, render_row, render_row_with_reset, render_section};
 use crate::app_settings::{DictationFinish, DictationSettings, DictationShortcutMode};
 use crate::dictation::{self, Inventory, PermissionStatus};
+use crate::settings_page::rows::row_button;
 
 fn microphone_settings_url() -> &'static str {
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
@@ -147,9 +148,7 @@ fn permission_control(status: PermissionStatus) -> AnyElement {
     div()
         .debug_selector(|| "dictation-microphone-open-settings".into())
         .child(
-            Button::new("microphone", "Open System Settings")
-                .style(ButtonStyle::Outlined)
-                .label_size(LabelSize::Small)
+            row_button("microphone", "Open System Settings")
                 .on_click(move |_, _, cx| cx.open_url(microphone_settings_url())),
         )
         .into_any_element()
@@ -361,7 +360,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "When I finish",
-            "Keep the transcript in the composer to read and edit, or send it as soon as the final words are in.",
+            "Keep the text in the message box to read and edit, or send it right away.",
             div()
                 .debug_selector(|| "dictation-finish".to_string())
                 .child(
@@ -381,7 +380,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row_with_reset(
             "Tones",
-            "A soft rising tone when voice input starts listening and a falling one when it finishes; none when it is cancelled.",
+            "A soft tone when it starts listening, and another when it stops.",
             div()
                 .debug_selector(|| "dictation-sounds".to_string())
                 .child(
@@ -455,7 +454,7 @@ impl SettingsPage {
             if cfg!(target_family = "wasm") {
                 "Automatic uses the browser's default input."
             } else if cfg!(target_os = "macos") {
-                "Automatic follows the system input, avoiding a Bluetooth microphone when another input is there."
+                "Automatic uses the system's input, but not a Bluetooth microphone if there is another."
             } else {
                 "Automatic uses the system's default input."
             },

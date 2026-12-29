@@ -269,6 +269,11 @@ pub(super) fn also_found_by(mut row: AnyElement, words: &[&str], cx: &App) -> An
     row
 }
 
+/// Whether the page renders under a search.
+pub(super) fn is_searching(cx: &App) -> bool {
+    cx.has_global::<SearchScope>()
+}
+
 /// Whether a page is built only to know whether the search matches it, so what a machine hasn't
 /// said yet can stand in as its default.
 pub(super) fn is_only_matching(cx: &App) -> bool {

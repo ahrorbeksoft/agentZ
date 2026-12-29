@@ -34,6 +34,7 @@ mod keep_running;
 mod machine_routes;
 mod machines_page;
 mod mcp_servers;
+mod mistakes;
 mod nav;
 mod network_access;
 mod network_exit;
@@ -269,6 +270,8 @@ pub struct SettingsPage {
     project_skills_error: Option<project_skills::SkillsError>,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
     storage_shared: bool,
+    /// Dictation's All languages is open, while Settings is.
+    shows_all_languages: bool,
     /// The next keystroke becomes Dictation's custom push-to-talk key.
     dictation_key_capture: bool,
     /// Clean-up's custom instructions (`settings_page/dictation/cleanup.rs`).
@@ -472,6 +475,7 @@ impl SettingsPage {
             project_skills_for: None,
             project_skills_error: None,
             storage_shared: false,
+            shows_all_languages: false,
             dictation_key_capture: false,
             cleanup_instructions_input,
             cleanup_try: Default::default(),
@@ -540,6 +544,40 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) {
         self.show_agent_tab(machine, agent_id, AgentTab::Account, window, cx);
+    }
+
+    /// The agents installed on `machine`.
+    pub fn show_machine_agents(
+        &mut self,
+        machine: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_section(Section::Agents, window, cx);
+        self.set_agents_machine(machine, cx);
+    }
+
+    /// The registry, to install an agent on `machine`.
+    pub fn show_agent_registry(
+        &mut self,
+        machine: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_machine_agents(machine, window, cx);
+        self.show_agents_page(AgentsPage::Registry, window, cx);
+    }
+
+    /// The agent's Account tab on `machine`, with Add Account's dialog open.
+    pub fn show_add_account(
+        &mut self,
+        machine: MachineId,
+        agent_id: &AgentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_agent_accounts(machine, agent_id, window, cx);
+        self.add_account(window, cx);
     }
 
     /// The agent's Models tab on `machine`, from the model picker's Manage Models….

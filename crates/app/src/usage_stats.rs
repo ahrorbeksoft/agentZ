@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::usage_stats::{
-    ModelPrice, ScanProgress, UsageRange, UsageStats, UsageStatsQuery,
+    ModelPrice, ScanProgress, UsageAccount, UsageRange, UsageStats, UsageStatsQuery,
 };
 use agentz_protocol::{CAPABILITY_USAGE_STATS, Request, Response};
 use anyhow::{Result, anyhow};
@@ -222,6 +222,27 @@ impl UsageStatsStore {
             })
             .log_err();
         }));
+    }
+
+    /// Whether every machine has answered and none of its agents used anything in the range,
+    /// counting their use outside agentZ or not.
+    pub fn has_no_usage(&self, include_external: bool) -> bool {
+        let counts =
+            |account: &UsageAccount| include_external || *account != UsageAccount::External;
+        !self.machines.is_empty()
+            && self.machines.iter().all(|machine| {
+                machine.state.is_done()
+                    && machine.answer.as_ref().is_none_or(|answer| {
+                        !answer
+                            .buckets
+                            .iter()
+                            .any(|bucket| bucket.calls > 0 && counts(&bucket.account))
+                            && !answer
+                                .sessions
+                                .iter()
+                                .any(|session| counts(&session.account))
+                    })
+            })
     }
 
     /// The answers added up, as `filter` picks.

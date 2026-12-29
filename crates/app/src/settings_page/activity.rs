@@ -14,7 +14,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::setup::{ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Entity, EntityId, Subscription, Task, WeakEntity, Window};
-use ui::{Switch, prelude::*};
+use ui::{Switch, Tooltip, prelude::*};
 
 use super::rows::{
     ContentRow, on_page, render_row, render_section_title, render_section_with_note,
@@ -137,6 +137,39 @@ pub(super) fn activity_details(
     .filter(|detail| !detail.is_empty())
     .collect::<Vec<_>>()
     .join(" · ")
+}
+
+/// What a switch under Always allowed allows. A tool's own wording names the thing its card
+/// shows ("Remove the account"); here there is none yet.
+fn allowed_title(tool: &str) -> &str {
+    match tool {
+        "agentz_agent_uninstall" => "Uninstall an agent",
+        "agentz_custom_agent_remove" => "Remove a custom agent",
+        "agentz_account_use_limit_reset" => "Use a limit reset",
+        "agentz_account_log_out" => "Log out an account",
+        "agentz_account_remove" => "Remove an account",
+        "agentz_skill_delete" => "Delete a skill",
+        "agentz_mcp_server_delete" => "Delete an MCP server",
+        "agentz_account_sync" => "Sync an account",
+        "agentz_account_sync_remove" => "Stop syncing an account",
+        "agentz_account_sync_route" => "Change how an account syncs",
+        "agentz_account_sync_now" => "Sync an account now",
+        "agentz_account_long_lived_login" => "Ask for a long-lived login",
+        "agentz_account_exit" => "Change an account's network exit",
+        "agentz_network_set" => "Change who can connect over the network",
+        "agentz_device_revoke" => "Remove a paired device",
+        "agentz_machine_revoke" => "Remove a paired machine",
+        "agentz_machine_add" => "Add a machine",
+        "agentz_machine_edit" => "Edit a machine",
+        "agentz_machine_remove" => "Remove a machine",
+        "agentz_machine_keep_running" => "Change Keep running",
+        "agentz_machine_restart" => "Restart a machine's server",
+        "agentz_storage_clear" => "Clear stored data",
+        "agentz_workspace_remove" => "Remove a worktree or pasture",
+        "agentz_thread_restore" => "Restore a checkpoint",
+        "agentz_artifact_delete" => "Delete an artifact",
+        tool => catalog_wording(tool).map_or(tool, |wording| wording.base),
+    }
 }
 
 impl SettingsPage {
@@ -342,13 +375,15 @@ impl SettingsPage {
                         .iter()
                         .any(|t| t == tool)
                 });
-                let title = catalog_wording(tool).map_or(*tool, |wording| wording.base);
+                let title = allowed_title(tool);
                 let clients = clients.clone();
                 render_row(
                     title,
-                    *tool,
+                    "",
                     div()
+                        .id(SharedString::from(format!("always-allow-{tool}-name")))
                         .debug_selector(move || format!("always-allow-{tool}"))
+                        .tooltip(Tooltip::text(*tool))
                         .child(
                             Switch::new(
                                 SharedString::from(format!("always-allow-{tool}")),
@@ -370,9 +405,8 @@ impl SettingsPage {
         render_section_with_note(
             "Always allowed",
             rows,
-            "Agents ask in a card before these changes. On, they make them without asking, \
-             on every machine; they still show above. A change sent to another machine always \
-             asks.",
+            "Agents ask before these. On, they don't, on every machine. A change sent to another \
+             machine always asks.",
             cx,
         )
     }

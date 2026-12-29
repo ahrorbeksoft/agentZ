@@ -281,6 +281,11 @@ impl DictationModels {
         self.is_installed(&pack.file)
     }
 
+    /// Whether what every pack shares is kept, so the next one brings only its own file.
+    pub fn has_shared_files(&self) -> bool {
+        SHARED.iter().all(|file| self.is_installed(file))
+    }
+
     /// Downloads what the needed packs need and isn't kept, and removes what none needs.
     fn reconcile(&mut self, cx: &mut Context<Self>) {
         if !self.looked {

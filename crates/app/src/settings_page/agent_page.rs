@@ -28,10 +28,11 @@ use super::{
 use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, failed_badge, icon_tile, status_badge};
+use crate::controls::{failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 use crate::thread_entity::AgentThread;
 
 impl SettingsPage {
@@ -234,8 +235,7 @@ impl SettingsPage {
             )
             .when(update_available, |row| {
                 row.child(
-                    ActionButton::new("agent-update", "Update")
-                        .on_click(self.install_listener(&id, cx)),
+                    row_button("agent-update", "Update").on_click(self.install_listener(&id, cx)),
                 )
             })
             .child(menu)

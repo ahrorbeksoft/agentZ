@@ -72,7 +72,7 @@ impl SettingsPage {
                     self.render_finished_sound_row(when_finished, only_when_needed, window, cx),
                     self.render_sound_row(
                         "Sound when input is needed",
-                        "When to play a sound as an agent asks for a permission or an answer.",
+                        "When an agent needs a yes or an answer from you.",
                         Sound::NeedsInput,
                         true,
                         when_input_needed,
@@ -149,7 +149,7 @@ impl SettingsPage {
             if only_when_needed {
                 "Off while Only when a thread needs you is on."
             } else {
-                "When to play a sound as an agent finishes its turn, and a soft click as it waits on background work."
+                "When an agent is done. A soft click means it waits for background work."
             },
             Sound::Finished,
             false,
@@ -202,7 +202,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row_with_reset(
             "Volume",
-            "How loud agentZ's sounds play. Letting go plays the finished sound.",
+            "How loud agentZ's sounds are.",
             h_flex()
                 .gap_2()
                 .child(

@@ -19,6 +19,7 @@ use util::ResultExt as _;
 
 use super::accounts_menu::{KeptOffItem, account_groups, render_accounts_menu};
 use super::header::PageHeader;
+use super::mistakes::Mistake;
 use super::rows::{render_row_title, render_section_with_note};
 use super::search::searchable;
 use super::sharing::{MachineScope, count_summary};
@@ -57,6 +58,9 @@ pub(super) struct McpServerForm {
     client_secret: Entity<TextInput>,
     /// The "Log out …? Its header will be used instead." answer's been given once.
     static_auth_confirmed: bool,
+    /// What the form itself can tell is wrong, under its field.
+    mistake: Option<Mistake>,
+    /// Why the server couldn't keep it.
     error: Option<SharedString>,
     saving: Option<Task<()>>,
 }

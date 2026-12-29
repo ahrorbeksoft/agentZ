@@ -55,6 +55,7 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
         .cache_hit_rate()
         .map_or("—".to_string(), format::percent);
     let savings_text = format::money(figures.cache_savings_usd);
+    let (hit_color, savings_color) = cache_colors(figures);
 
     let (
         hero_selector,
@@ -140,14 +141,14 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
             "Cache hit",
             hit_text,
             format!("{} cached", format::tokens(figures.tokens.cache_read)),
-            Color::Success,
+            hit_color,
         ),
         (
             "stats-cache-savings",
             "Cache savings",
             savings_text,
             "vs uncached input".to_string(),
-            Color::Success,
+            savings_color,
         ),
     ];
 
@@ -190,6 +191,17 @@ pub(super) fn render_tiles(figures: &Figures, metric: StatsMetric, cx: &App) -> 
                 }),
         )
         .into_any_element()
+}
+
+/// Cache hit's and Cache savings' colors: green for what the cache saved, muted while it saved
+/// nothing.
+pub(super) fn cache_colors(figures: &Figures) -> (Color, Color) {
+    let color = |saves: bool| if saves { Color::Success } else { Color::Muted };
+    (
+        color(figures.tokens.cache_read > 0),
+        // As it's written: less than half a cent is "$0.00".
+        color(format::money(figures.cache_savings_usd) != format::money(0.)),
+    )
 }
 
 /// A figure: its label over its value (used by the Breakdown details dialog too).

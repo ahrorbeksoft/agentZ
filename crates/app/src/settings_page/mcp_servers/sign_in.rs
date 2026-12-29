@@ -17,11 +17,12 @@ use super::super::sharing::MachineScope;
 use super::super::{SettingsPage, SettingsPageEvent, account_tag, render_row, render_section};
 use super::{McpServerForm, McpServersPage, ServerRow};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, text_field};
+use crate::controls::text_field;
 use crate::machines::Machines;
 use crate::mcp_sign_in::McpSignInDialog;
 use crate::names::join_names;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::times::{format_ago, format_moment};
 
 /// What a row's sign-in needs: a small line and a button.
@@ -181,13 +182,9 @@ impl SettingsPage {
             div()
                 .debug_selector(move || format!("mcp-server-sign-out-{server_name}"))
                 .child(
-                    ActionButton::new(format!("mcp-server-sign-out-{}", server.name), "Log Out")
-                        .style(ActionStyle::Outline)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.log_out_mcp_server(&clicked, cx)
-                            }),
-                        ),
+                    row_button(format!("mcp-server-sign-out-{}", server.name), "Log Out").on_click(
+                        cx.listener(move |this, _, _, cx| this.log_out_mcp_server(&clicked, cx)),
+                    ),
                 )
                 .into_any_element(),
         );
@@ -209,11 +206,10 @@ impl SettingsPage {
             div()
                 .debug_selector(move || format!("mcp-server-authenticate-{server_name}"))
                 .child(
-                    ActionButton::new(
+                    row_button(
                         format!("mcp-server-authenticate-{}", server.name),
                         "Authenticate",
                     )
-                    .style(ActionStyle::Outline)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.authenticate_mcp_server(&clicked, None, cx)
                     })),
@@ -288,11 +284,10 @@ impl SettingsPage {
                 div()
                     .debug_selector(move || format!("mcp-server-authenticate-{server_name}"))
                     .child(
-                        ActionButton::new(
+                        row_button(
                             format!("mcp-server-authenticate-{}", server.name),
                             format!("Authenticate on {}", Machines::local(cx).read(cx).label()),
                         )
-                        .style(ActionStyle::Outline)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_mcp_sign_in(Machines::local(cx), &clicked, None, cx)
                         })),
@@ -505,11 +500,9 @@ impl SettingsPage {
                     div()
                         .debug_selector(|| "mcp-sign-in-log-out".into())
                         .child(
-                            ActionButton::new("mcp-sign-in-log-out", "Log Out")
-                                .style(ActionStyle::Outline)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.log_out_mcp_server(&server_name, cx)
-                                })),
+                            row_button("mcp-sign-in-log-out", "Log Out").on_click(cx.listener(
+                                move |this, _, _, cx| this.log_out_mcp_server(&server_name, cx),
+                            )),
                         )
                         .into_any_element(),
                 );
@@ -560,9 +553,8 @@ impl SettingsPage {
                 let action = div()
                     .debug_selector(|| "mcp-sign-in-cancel".into())
                     .child(
-                        ActionButton::new("mcp-sign-in-cancel", "Cancel")
-                            .style(ActionStyle::Outline)
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        row_button("mcp-sign-in-cancel", "Cancel").on_click(cx.listener(
+                            move |this, _, _, cx| {
                                 this.send_mcp_server_request(
                                     Request::McpSignIn(McpSignInRequest::Cancel {
                                         server: server_name.clone(),
@@ -570,7 +562,8 @@ impl SettingsPage {
                                     "Couldn't cancel the sign-in",
                                     cx,
                                 )
-                            })),
+                            },
+                        )),
                     )
                     .into_any_element();
                 rows.push(render_row(
@@ -633,11 +626,11 @@ impl SettingsPage {
         div()
             .debug_selector(|| "mcp-sign-in-authenticate".into())
             .child(
-                ActionButton::new("mcp-sign-in-authenticate", "Authenticate")
-                    .style(ActionStyle::Primary)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                row_button("mcp-sign-in-authenticate", "Authenticate").on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.authenticate_from_form(&server_name, is_shared, secret.clone(), cx)
-                    })),
+                    },
+                )),
             )
             .into_any_element()
     }

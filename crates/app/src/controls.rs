@@ -10,9 +10,9 @@ mod empty_page;
 pub(crate) use empty_page::{EmptyPageButton, empty_page, focus_next_button};
 
 use gpui::{
-    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
-    Hsla, SharedString, TextAlign, TextRun, Window, canvas, div, linear_color_stop,
-    linear_gradient, point,
+    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, ElementId, Entity,
+    Focusable as _, Font, FontWeight, Hsla, SharedString, TextAlign, TextRun, Window, canvas, div,
+    linear_color_stop, linear_gradient, point,
 };
 use text_input::TextInput;
 use ui::{

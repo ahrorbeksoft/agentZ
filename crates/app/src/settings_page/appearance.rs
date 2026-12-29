@@ -40,8 +40,7 @@ pub(super) fn text_size_description(is_mac: bool) -> String {
     }
     .map(|key| shortcut_text(key, is_mac));
     format!(
-        "The size of every text in agentZ, code and terminals in step. {larger} and {smaller} \
-         change it too, and {reset} resets it."
+        "The size of all text, code and terminals too. {larger} and {smaller} change it, {reset} resets it."
     )
 }
 
@@ -135,9 +134,9 @@ impl SettingsPage {
                 render_row_with_reset(
                     "Mode",
                     if cx.platform_info().is_mac() {
-                        "Follow macOS, or always use the light or dark surface."
+                        "Light, dark, or the same as macOS."
                     } else {
-                        "Follow the system, or always use the light or dark surface."
+                        "Light, dark, or the same as your system."
                     },
                     DropdownMenu::new("theme-mode", mode_label, mode_menu)
                         .settings_select()
@@ -163,7 +162,7 @@ impl SettingsPage {
                 ),
                 render_stacked_row(
                     "Accent color",
-                    "Personalize active indicators and buttons without changing surface contrast.",
+                    "The color of buttons, links and what is selected.",
                     &AccentColor::ALL.map(AccentColor::label).join(" "),
                     accents,
                     reset_app_setting!(self, cx, accent_color),
@@ -391,8 +390,7 @@ impl SettingsPage {
     fn render_reduce_motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
         render_row_with_reset(
             "Reduce motion",
-            "Whether to reduce non-essential motion, such as loading spinners, by rendering \
-             them in a static state.",
+            "Keeps spinners and other moving parts still.",
             app_setting_switch!(self, cx, "reduce-motion", reduce_motion),
             reset_app_setting!(self, cx, reduce_motion),
             cx,

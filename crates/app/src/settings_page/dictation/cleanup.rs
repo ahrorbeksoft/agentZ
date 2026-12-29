@@ -20,6 +20,7 @@ use crate::controls::field_frame;
 use crate::dictation::cleanup;
 use crate::dictation::vocabulary::Vocabulary;
 use crate::machines::{MachineId, Machines};
+use crate::settings_page::rows::row_button;
 
 /// Try It's last run.
 #[derive(Default)]
@@ -109,8 +110,7 @@ impl SettingsPage {
             "Clean-up",
             rows,
             format!(
-                "Shorter dictations go in as heard. While it works the words stay dimmed; Skip \
-                 or Escape keeps them as heard, and {} after it brings them back.",
+                "Short ones go in as heard. The words are dimmed while it works; Skip or Escape keeps them as heard, {} brings them back.",
                 shortcut_text("Z", cx.platform_info().is_mac())
             ),
             cx,
@@ -348,12 +348,10 @@ impl SettingsPage {
             CleanupTry::Failed(message) => (message.clone(), Color::Error),
         };
         let cleanup = cleanup.clone();
-        let button = Button::new(
+        let button = row_button(
             "dictation-cleanup-try",
             if trying { "Trying…" } else { "Try It" },
         )
-        .style(ButtonStyle::Outlined)
-        .label_size(LabelSize::Small)
         .disabled(trying)
         .on_click(cx.listener(move |this, _, _, cx| this.try_cleanup(cleanup.clone(), cx)));
         let row = render_row(

@@ -32,6 +32,8 @@ actions!(
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseSheet, Some(KEY_CONTEXT))]);
+    // To the buttons of a page with nothing to show yet.
+    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 /// What a breadcrumb menu leaves out, so anything new (a machine added later) shows: t3code's

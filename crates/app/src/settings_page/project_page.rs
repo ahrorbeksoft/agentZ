@@ -23,6 +23,7 @@ use crate::project_info::{render_project_icon, workspace_icon};
 use crate::project_store::ProjectStore;
 use crate::project_switcher::compact_path;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 
 impl SettingsPage {
     pub(super) fn project(&self, key: ProjectKey, cx: &App) -> Option<Project> {
@@ -436,8 +437,8 @@ impl SettingsPage {
                             ),
                     )
                     .child(
-                        Button::new(("remove-workspace", index), "Remove…")
-                            .style(ButtonStyle::Outlined)
+                        row_button(("remove-workspace", index), "Remove…")
+                            .label_color(Color::Error)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.confirm_remove_workspace(&workspace, window, cx)
                             })),
@@ -567,34 +568,22 @@ impl SettingsPage {
                         cx,
                     )),
             )
-            .child(
-                div().debug_selector(|| "choose-icon".into()).child(
-                    Button::new("choose-icon", "Choose Icon")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_icon_picker(shared_key, window, cx)
-                        })),
-                ),
-            )
-            .child(
-                div().debug_selector(|| "choose-icon-file".into()).child(
-                    Button::new("choose-icon-file", "Choose File")
-                        .style(ButtonStyle::Outlined)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.open_image_picker(shared_key, window, cx)
-                        })),
-                ),
-            )
+            .child(div().debug_selector(|| "choose-icon".into()).child(
+                row_button("choose-icon", "Choose Icon").on_click(cx.listener(
+                    move |this, _, window, cx| this.open_icon_picker(shared_key, window, cx),
+                )),
+            ))
+            .child(div().debug_selector(|| "choose-icon-file".into()).child(
+                row_button("choose-icon-file", "Choose File").on_click(cx.listener(
+                    move |this, _, window, cx| this.open_image_picker(shared_key, window, cx),
+                )),
+            ))
             .when(has_icon, |this| {
-                this.child(
-                    div().debug_selector(|| "reset-icon".into()).child(
-                        Button::new("reset-icon", "Reset")
-                            .style(ButtonStyle::Subtle)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_group_icon(shared_key, None, None, cx)
-                            })),
-                    ),
-                )
+                this.child(div().debug_selector(|| "reset-icon".into()).child(
+                    row_button("reset-icon", "Reset").on_click(cx.listener(
+                        move |this, _, _, cx| this.set_group_icon(shared_key, None, None, cx),
+                    )),
+                ))
             });
         let machine_label = self.machines.read(cx).label(key.machine, cx);
         let mut copy_rows = vec![render_row(
@@ -609,21 +598,15 @@ impl SettingsPage {
         let remove_button = div()
             .debug_selector(|| "remove-project".into())
             .child(
-                Button::new(
+                row_button(
                     "remove-project",
                     if is_combined {
                         "Remove…"
                     } else {
-                        "Remove Project…"
+                        "Remove Project"
                     },
                 )
-                .style(ButtonStyle::Outlined)
-                .color(Color::Error)
-                .start_icon(
-                    Icon::new(IconName::Trash)
-                        .size(IconSize::Small)
-                        .color(Color::Error),
-                )
+                .label_color(Color::Error)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.confirm_remove_project(key, name.clone(), window, cx)
                 })),

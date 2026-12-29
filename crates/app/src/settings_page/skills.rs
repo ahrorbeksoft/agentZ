@@ -29,6 +29,7 @@ use super::{SettingsPage, account_entry, account_tag, on_page, render_section};
 use crate::controls::error_line;
 use crate::machines::MachineId;
 use crate::names::join_names;
+use crate::settings_page::rows::row_button;
 use crate::shared_settings::{self, SharedSection, SharedSkill};
 
 pub(super) use form::SkillForm;
@@ -209,9 +210,7 @@ impl SettingsPage {
                             ),
                     )
                     .child(
-                        Button::new(("skill-open", index), "Open")
-                            .style(ButtonStyle::OutlinedGhost)
-                            .size(ButtonSize::Medium)
+                        row_button(("skill-open", index), "Open")
                             .end_icon(
                                 Icon::new(IconName::ArrowUpRight)
                                     .size(IconSize::Small)
@@ -365,30 +364,25 @@ impl SettingsPage {
                         actions.child(
                             div()
                                 .debug_selector(move || format!("skill-update-{index}"))
-                                .child(
-                                    Button::new(("skill-update", index), "Update")
-                                        .style(ButtonStyle::Outlined)
-                                        .label_size(LabelSize::Small)
-                                        .on_click(move |_, _, cx| {
-                                            page.update(cx, |page, cx| {
-                                                page.update_repo_skill(
-                                                    name.clone(),
-                                                    update.commit.clone(),
-                                                    cx,
-                                                )
-                                            })
-                                            .log_err();
-                                        }),
-                                ),
+                                .child(row_button(("skill-update", index), "Update").on_click(
+                                    move |_, _, cx| {
+                                        page.update(cx, |page, cx| {
+                                            page.update_repo_skill(
+                                                name.clone(),
+                                                update.commit.clone(),
+                                                cx,
+                                            )
+                                        })
+                                        .log_err();
+                                    },
+                                )),
                         )
                     })
                     .when(!is_given, |actions| {
                         actions.child(self.render_skill_menu(skill, index, cx))
                     })
                     .child(
-                        Button::new(("skill-open", index), "Open")
-                            .style(ButtonStyle::OutlinedGhost)
-                            .size(ButtonSize::Medium)
+                        row_button(("skill-open", index), "Open")
                             .end_icon(
                                 Icon::new(IconName::ArrowUpRight)
                                     .size(IconSize::Small)
@@ -569,13 +563,7 @@ fn render_no_skills(message: &'static str, cx: &mut Context<SettingsPage>) -> An
         .child(Label::new(message).color(Color::Muted))
         .child(
             div().debug_selector(|| "skill-create-empty".into()).child(
-                Button::new("skill-create-empty", "Create a Skill")
-                    .style(ButtonStyle::Outlined)
-                    .start_icon(
-                        Icon::new(IconName::Plus)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
+                row_button("skill-create-empty", "Create a Skill")
                     .on_click(cx.listener(|this, _, window, cx| this.open_skill_form(window, cx))),
             ),
         )

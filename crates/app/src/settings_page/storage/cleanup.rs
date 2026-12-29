@@ -18,6 +18,7 @@ use super::{SIZE_WIDTH, format_size, render_tag};
 use crate::controls::fold_arrow;
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::settings_page::rows::{SettingsSelect as _, StepperButton, render_stepper};
 use crate::shared_settings::SharedSection;
 use crate::times::format_ago;
@@ -161,7 +162,7 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "cleanup-now".into())
                 .child(
-                    Button::new(
+                    row_button(
                         "cleanup-now",
                         if is_running {
                             "Cleaning Up…"
@@ -169,9 +170,6 @@ impl SettingsPage {
                             "Clean Up Now"
                         },
                     )
-                    .style(ButtonStyle::Outlined)
-                    .size(ButtonSize::Compact)
-                    .label_size(LabelSize::Small)
                     .disabled(is_running || !rules.any())
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.clean_up_now(machine, &client, cx)),

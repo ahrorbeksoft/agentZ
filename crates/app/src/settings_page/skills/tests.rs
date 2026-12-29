@@ -169,9 +169,9 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     assert_eq!(
         errors(cx),
         (
-            Some("Skill name cannot be empty"),
-            Some("Skill description cannot be empty"),
-            Some("Body is required."),
+            Some("Give it a name."),
+            Some("Say when to use it."),
+            Some("Write what the agent should do."),
         )
     );
     page.update_in(cx, |page, window, cx| {
@@ -182,7 +182,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
     cx.simulate_input("Review");
     assert_eq!(
         errors(cx).0,
-        Some("Skill name must contain only lowercase letters, numbers, and hyphens")
+        Some("Use only lowercase letters, numbers and hyphens.")
     );
     page.update(cx, |page, cx| {
         if let SkillsPage::Create(form) = &page.skills_page {

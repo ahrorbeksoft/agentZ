@@ -122,7 +122,10 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
     let sent = |request: &Request| requests.borrow().contains(request);
     let form = |cx: &mut gpui::VisualTestContext| {
         page.read_with(cx, |page, cx| match &page.mcp_servers_page {
-            McpServersPage::Form(form) => Some((form.server(cx), form.error.clone())),
+            McpServersPage::Form(form) => Some((
+                form.server(cx),
+                form.mistake.as_ref().map(|mistake| mistake.message.clone()),
+            )),
             McpServersPage::List => None,
         })
     };

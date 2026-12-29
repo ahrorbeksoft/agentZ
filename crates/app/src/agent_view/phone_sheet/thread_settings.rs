@@ -11,6 +11,7 @@ use crate::agent_icons::agent_logo_or;
 use crate::controls::{AgentIcon, account_color};
 use crate::model_picker::{ModeSetting, PickerTarget, Setting, SettingKind, TargetData};
 use crate::settings_page::account_entry;
+use crate::usage_limits::model_limits::usage_tone;
 
 use super::super::AgentView;
 use super::super::agent_picker::PickerFor;
@@ -137,15 +138,29 @@ impl AgentView {
             .account_name
             .clone()
             .or_else(|| entry.is_named.then(|| entry.name.clone()));
+        // The small meter's number, in its tone.
         let left = self
             .account_window(&target.agent_id, target.account, cx)
-            .map(|window| window.left_percent());
-        let subtitle = match (account_name, left) {
-            (Some(name), Some(left)) => Some(format!("{name} · {left}% left")),
-            (Some(name), None) => Some(name.to_string()),
-            (None, Some(left)) => Some(format!("{left}% left")),
-            (None, None) => None,
-        };
+            .map(|window| {
+                let words = match window.left_percent() {
+                    0 => "Used up".to_string(),
+                    left => format!("{left}% left"),
+                };
+                let color = usage_tone(&window, crate::clock::now()).hsla(cx);
+                div().flex_none().text_color(color).child(words)
+            });
+        let has_both = account_name.is_some() && left.is_some();
+        let subtitle = (account_name.is_some() || left.is_some()).then(|| {
+            h_flex()
+                .min_w_0()
+                .text_size(px(11.))
+                .text_color(colors.text_muted)
+                .children(account_name.map(|name| div().min_w_0().truncate().child(name)))
+                .when(has_both, |subtitle| {
+                    subtitle.child(div().flex_none().mx_1().child("·"))
+                })
+                .children(left)
+        });
         let selected = target.is_current;
         let agent_name = target.agent_name.clone();
         let target = target.clone();
@@ -163,13 +178,7 @@ impl AgentView {
                     .flex_1()
                     .min_w_0()
                     .child(div().truncate().text_size(px(15.)).child(agent_name))
-                    .children(subtitle.map(|subtitle| {
-                        div()
-                            .truncate()
-                            .text_size(px(11.))
-                            .text_color(colors.text_muted)
-                            .child(subtitle)
-                    })),
+                    .children(subtitle),
             )
             .when(selected, |row| {
                 row.child(

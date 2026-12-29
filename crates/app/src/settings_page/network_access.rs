@@ -27,6 +27,7 @@ use super::{SettingsPage, render_section, render_section_with_actions};
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
 
 /// The QR code's side, with its quiet zone.
@@ -493,20 +494,17 @@ impl SettingsPage {
             .child(
                 div()
                     .debug_selector(move || format!("sharing-revoke-{index}"))
-                    .child(
-                        Button::new(("sharing-revoke", index), "Revoke")
-                            .style(ButtonStyle::Subtle)
-                            .label_size(LabelSize::Small)
-                            .on_click(move |_, _, cx| {
-                                set_network(
-                                    &page,
-                                    &client,
-                                    SharingPart::Devices,
-                                    NetworkRequest::Revoke(id.clone()),
-                                    cx,
-                                )
-                            }),
-                    ),
+                    .child(row_button(("sharing-revoke", index), "Revoke").on_click(
+                        move |_, _, cx| {
+                            set_network(
+                                &page,
+                                &client,
+                                SharingPart::Devices,
+                                NetworkRequest::Revoke(id.clone()),
+                                cx,
+                            )
+                        },
+                    )),
             )
             .into_any_element()
     }

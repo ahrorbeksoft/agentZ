@@ -1395,7 +1395,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `render_filter_menu`) is one pick for both tabs (`sheet_header::machine_filter`, kept in
   `usage_filters`). What only one tab has sits in that tab: each Usage agent card's ↻, and
   Stats' "All agents ⌄" and ↻ in its toolbar.
-- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card}.rs`,
+- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card, empty}.rs`,
   `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A, sized by
   `design/usage-3` topics 1 A, 2 B, 3 B, 4 A): centered in a `960 px` reading column (24 / 20
   in, cards 16 apart) of cards filled as Settings' groups of rows (`panel_background`,
@@ -1418,19 +1418,23 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   again on every machine that's in and spins until they come in (`UsageView::refresh`, the
   user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
   spacious account rows (one row per merged login across machines; not links, since a stray
-  click left the sheet for Settings with no way back, the user's word that day) whose recessed window meter cards adapt cleanly to the account's
-  window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
-  bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
-  `UsageTone::hsla`, shared with the panel: green while there's room, amber
-  at 15% or less or ahead of pace, red at 10% or less; `Used up` a red pill), percentages
-  and pace words in the same tier's color,
-  and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
+  click left the sheet for Settings with no way back, the user's word that day) with a full
+  meter a window (Limit meters below), beside the account, or under it in a narrow window, and
+  at least 132 px wide. The timeline's current bars take the meters' colors.
+  With no limits to show (`empty.rs`; `design/december-29` topic 7b) a message stands in the
+  page's middle (`controls::empty_page`, which the Stats sheet shares: an icon, a title, a
+  sentence and gray buttons, which Tab goes round): "No agents yet" with Install an Agent… (the registry), or
+  "No limits to show yet" with Add Account…, which opens Settings › Agents on the first machine
+  shown, or the agent's page with Add Account's dialog when only one agent can report limits
+  (`Shell::{open_agent_registry, open_add_account}`). While a machine still connects or reads,
+  or none can be reached, only the status line shows; when the machines menu leaves out those
+  with limits, the message says so and has no button. Underneath the cards sits the Limit windows
   timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
   total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
   filled consistently with `% left` inside the visible bar, with a 220 px account column, 44 px
   lanes with 22 px bars and 18 px avatars, and labels placed cleanly beside short bars.
-- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
-  breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A, with
+- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, nothing_yet,
+  figures, chart, breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A, with
   `design/usage-3`'s text, rows and insets): the Usage sheet's header (Usage and Stats
   sheets); the centered `960 px` body (24 / 20 in, cards 16 apart, rounded 12, 16 in) opens
   with a clean toolbar (`StatsView::render_toolbar`: range `24h | 7d | 30d | 90d`, span, "All
@@ -1451,6 +1455,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the toolbar's Refresh icon spins (no partial banner shifts the layout), an empty range says
   "No usage in the past 30 days." in the table, and the foot says the costs are API-equivalent
   estimates with the prices' date (topic 16 C) and which agents' usage isn't counted yet.
+  Before there's been any usage at all, a message stands in place of the toolbar and the page
+  (`nothing_yet.rs`; `design/december-29` topic 7b): "No usage yet", with New Thread and Include
+  Work Outside agentZ; with that included already, the toolbar stays over it, so its switch can
+  be turned off. That takes every machine's answer, every agent shown, and no usage in the range
+  nor in 90 days, which a shorter empty range asks for once, the page dimmed meanwhile. Cache hit
+  and Cache savings are green only when the cache saved something.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
   query. Each word of the query must begin a word (split at anything not a letter or digit)
@@ -1618,7 +1628,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (usage round topic 4): the avatar in the account's color, its name (Rename's, else its
   email), its plan, when its limits were read
   ("read 2m ago") before a ⋯ menu (Rename in place, Use for New Threads, Color, Refresh Usage,
-  Open Usage Page, Show in Finder, Log Out, Remove Account), its limit rows (see Limit rows
+  Open Usage Page, Show in Finder, Log Out, Remove Account), its limits (see Limit meters
   below), and under a hairline its settings as small rows with their menus at the right
   (`render_card_setting`). With several accounts (topic 5), they're lines instead, in the
   order they were added (`SettingsPage::render_account_lines`, each line a row of the page's
@@ -1731,22 +1741,32 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the registry, the custom agent form) adds its crumb to the header's breadcrumb, Agents a
   link back. With more than one machine, a machine picker sits in the header, beside Add Agent. Registry icons are single-color (`currentColor`), so they are
   drawn in the text color on a neutral tile.
-- **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
-  usage round topic 1): one window of an account in the Account tab and (as a cell) the
-  account lines (the usage popover draws the panel's bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
-  of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
-  "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
-  "resetting" until the next read, with no percentage or fill, since the last read's is out of
-  date). The fill is colored by pace (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and
-  `meterState`): what's used so far, projected to the reset at the same rate. Landing with 10%
-  or more to spare is green, as is the percentage; in the last 10% it's yellow, with "~4% spare"
-  under the reset; past the limit it's red, with a flame and "runs out in 9h 12m" (or
-  "runs out at the reset" when it lands right there). There's no pace in the first 1% of the window (at least a
-  minute), with nothing used, or for a warning under 5% used (OpenUsage's guards); then the
-  fill is green, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
-  tooltip adds OpenUsage's projection ("~20% left at reset", "~96% used at reset", "~12% over
-  the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
-  "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
+- **Limit meters** (`usage_limits.rs`; `design/december-29` topic 7a, from t3code's
+  `LimitWindows` and OpenUsage's meters): a window is drawn as one meter in two sizes everywhere.
+  Its bar (`usage_limits/meter.rs`), its number and its warning share `model_limits::usage_tone`:
+  green while it lasts, amber when it's used faster than it lasts (or at 15% or less with no pace
+  to go on, `LOW_PERCENT`), red at 10% or less (`CRITICAL_PERCENT`) and when used up. No place has
+  a color of its own.
+  The full meter (`usage_limits/full_meter.rs`: the Usage sheet, the account's dialog, the account
+  just added) is a card with the window's name, "38% left" (14 semibold; "Used up" as a red pill),
+  a 6 px bar, and under it the warning in the tone, or "On pace", and "resets in 2h 0m"
+  (`format_resets_in`; "resets in under 1m" in the last minute, then "Resetting" until the next
+  read, with no percentage or fill, since the last read's is out of date), which wraps under the
+  warning where they don't fit. `render_full_meters` lays the cards out at one width, 8 px apart:
+  two across for two or four windows, three for three, and fewer where they'd be narrower than
+  160 px (132 in Usage). The small meter is the number and the time: the list of accounts' cell
+  (`render_limit_cell`: "38%" and "↻ 2h 0m" over a 4 px bar), and the thread panel's and the usage
+  popover's rows, with 3 px bars.
+  The warning is the pace's (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and `meterState`):
+  what's used so far, projected to the reset at the same rate. With 10% or more to spare there's
+  none; in the last 10% it's "~4% spare"; past the limit "Runs out in 9h 12m", or "Runs out at
+  reset" when it lands right there. There's no pace in the first 1% of the window (at least a
+  minute), with nothing used, or for a warning under 5% used (OpenUsage's guards). While the
+  window runs out, and only then, its bar has a 1 px mark where even spending would be
+  (`meter::tick`, at `LimitWindow::time_left`), so what's left always ends behind it. The tooltip
+  (`limit_tooltip`) has the exact figures, the pace with OpenUsage's projection ("~20% left at
+  reset", "~96% used at reset", "~12% over the limit at reset"), what the mark is, and the
+  reset's time.
 - **The limit timeline** (`usage_timeline.rs`, CLIProxyAPI's quota chart;
   `design/subscription-timeline/decisions.md`): under the Usage sheet's groups, "Limit windows"
   from today, two weeks a day a cell (Weekly) or three days six hours a cell (5-hour, only
@@ -2939,14 +2959,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   use), laid out in columns as Machine load's so the bars start at one place: the window's name, a
   bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
   `rows::bar_track`; the fill in the theme's green while there's room (`design/december-26` topic 11 C, in place
-  of the rows' text color since December 12), amber or red once it warns; a 1
-  px tick 9 px tall where even spending would be), and "63%" in the same color, in a value column
+  of the rows' text color since December 12), amber or red once it warns; while it runs out
+  before its reset, a 1 px mark 9 px tall where even spending would be), and "63%" in the same color, in a value column
   just wide enough for "100%" (`USAGE_VALUE_WIDTH`, the load's rows' too). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
   less or ahead of pace. A used-up window fades to half with no tick, its reset ("15h 48m") in red
   where the value goes; Use Reset and Switch Account are the popover's and the model picker's, not
   the panel's (the user's word on that round). Past its reset a row says "Resetting" across its
   bar, with no stale figure, until the next read. Hovering a row draws on its bar where spending
-  at this rate lands by the reset (a hatched span over what will be spent, red when it runs out),
+  at this rate lands by the reset (a hatched span over what will be spent, in the bar's color),
   with a short tooltip beside the panel (an anchored element, as GPUI's own follow the pointer
   over the rows): the pace ("Runs out in 1d 12h") and "Resets in 3d 4h · Mon 10:00". A click opens
   the account's windows (`UsagePopover`) beside the panel, its foot at the row's; its Refresh
@@ -4201,8 +4221,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **The usage gauge** (`AgentView::render_usage_gauge`, `usage_limits::UsagePopover`;
   t3code's `ComposerUsageLimits`, accounts topic 16, usage round topic 3): in a tab of the tabbed panel (elsewhere the thread panel's foot has it, Thread panel), beside the agent in
   a started thread's composer card, what's left of one of its account's windows ("62%", leaving out
-  windows past their reset) on a borderless button like the pickers' beside it, yellow at 15%
-  or less and red when used up, with the window's name in its tooltip ("Weekly: 3% left").
+  windows past their reset) on a borderless button like the pickers' beside it, its icon in the
+  meters' amber or red once the window warns, with the window's name in its tooltip ("Weekly: 3% left").
   Which window is Settings › Threads › Usage shown in the composer
   (`AppSettings::usage_window`, `usage_limits::shown_window`), which the agent picker's rows
   follow too: the current session, the account's shortest window (the 5-hour one), unless a
@@ -4212,8 +4232,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   OpenUsage's card (`design/usage-panel-2` topic 6 C, `usage_limits/popover.rs`, 320 px): the
   avatar, name, plan and ↗ for the agent's usage page; pool tabs for an account with several
   (`design/model-picker-4`); a 24 px row a window (its label, the panel's bar, "63%" and
-  its reset lane, "3d 4h"; a used-up one faded with its reset in red, one past its reset
-  "Resetting"), the pace note on a line under a row off pace only; the card's limit resets
+  its reset lane, "↻ 3d 4h"; a used-up one faded with its reset in red, one past its reset
+  "Resetting"), the pace note in the bar's color on a line under a row off pace only; the card's limit resets
   line, whose Use Reset closes it for the thread's question (`usage_limits::LimitResetAction`),
   and extra usage; and a footer with when the account was read ("Updated 2m ago") and Refresh
   (`Request::RefreshUsage`). It redraws every 5 seconds, so its countdowns

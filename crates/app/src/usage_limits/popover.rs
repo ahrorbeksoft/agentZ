@@ -1,8 +1,8 @@
 //! The usage popover, as OpenUsage's card (`design/usage-panel-2`, topic 6 C): the account's
 //! header with its plan and the usage page; segmented pool tabs for an account with several
 //! pools (`design/model-picker-4`, topic 5 B), a red dot on any used up; one 24 px row a window
-//! (label, bar, value, and its reset lane, "3d 4h") drawn as the panel's rows are, the pace
-//! note only under a row off pace; limit resets and extra usage; and a footer saying when it
+//! (label, bar, value, and its reset lane, "↻ 3d 4h") drawn as the panel's rows are, the pace
+//! note only under a row off pace, in its bar's tone; limit resets and extra usage; and a footer saying when it
 //! was read, with Refresh.
 
 use std::rc::Rc;
@@ -22,10 +22,10 @@ use crate::server_client::ServerClient;
 use crate::settings_page::{account_entry, render_entry_avatar};
 use crate::times::format_ago;
 
-use super::meter::{MeterState, meter_state, render_meter_bar, reset_lane};
+use super::meter::{MeterState, meter_state, render_meter_bar};
 use super::model_limits::{Pool, pool_short_name, pools, usage_tone};
 use super::refresh::UsageRefresh;
-use super::{pace, render_extra_usage, render_limit_resets, render_pace_note};
+use super::{format_short_resets_in, pace, pace_note, render_extra_usage, render_limit_resets};
 
 /// OpenUsage's card, about half as tall as the two-line rows were.
 const POPOVER_WIDTH: Pixels = px(320.);
@@ -35,11 +35,11 @@ const POPOVER_RADIUS: Pixels = px(10.);
 const WINDOW_ROW_HEIGHT: Pixels = px(24.);
 /// The pace note's line under a row off pace.
 const NOTE_HEIGHT: Pixels = px(16.);
-/// The value column fits "100%", the reset lane "23h 59m".
+/// The value column fits "100%", the reset lane "↻ 23h 59m".
 const VALUE_WIDTH: Pixels = px(34.);
-const RESET_WIDTH: Pixels = px(44.);
+const RESET_WIDTH: Pixels = px(52.);
 const PADDING: Pixels = px(12.);
-/// The reset lane's and the footer's 11 px.
+/// The reset lane's, the pace note's and the footer's 11 px.
 const SMALL_TEXT: f32 = 11.;
 /// How often the popover redraws, so its countdowns and "Read 2m ago" move on.
 const POPOVER_TICK: Duration = Duration::from_secs(5);
@@ -417,18 +417,21 @@ pub(super) fn pool_tab_label(label: Option<&str>) -> String {
 }
 
 /// OpenUsage's `DashboardMetricRow`s, in columns so the bars start and end together: a row a
-/// window (its label, the panel's bar, what's left, and its reset lane), with the pace note
+/// window (its label, the panel's bar, what's left, and its reset lane, whose ↻ says what the
+/// time is, as in the list of accounts), with the pace note
 /// on a line of its own under a row off pace, starting where the bars do. Past its reset a
 /// row says so across its bar; a used-up one fades, its reset in red.
-fn render_popover_windows(windows: &[LimitWindow], now: SystemTime, cx: &App) -> AnyElement {
+pub(super) fn render_popover_windows(
+    windows: &[LimitWindow],
+    now: SystemTime,
+    cx: &App,
+) -> AnyElement {
     let cell = || h_flex().h(WINDOW_ROW_HEIGHT).flex_none();
     let note_cell = || div().h(NOTE_HEIGHT).flex_none();
     let notes: Vec<Option<AnyElement>> = windows
         .iter()
         .enumerate()
-        .map(|(index, window)| {
-            pace(window, now).and_then(|pace| render_pace_note("gauge", index, pace))
-        })
+        .map(|(index, window)| render_pace_note(index, window, now))
         .collect();
     let mut labels = v_flex().flex_none();
     let mut bars = v_flex().flex_1().min_w_0();
@@ -476,7 +479,7 @@ fn render_popover_windows(windows: &[LimitWindow], now: SystemTime, cx: &App) ->
                 .children(value.map(|value| value.size(LabelSize::Small).single_line())),
         );
         let reset_selector = format!("limit-gauge-reset-{index}");
-        let lane = reset_lane(window, now).map(|lane| {
+        let lane = format_short_resets_in(window, now).map(|lane| {
             Label::new(lane)
                 .size(LabelSize::Custom(rems_from_px(SMALL_TEXT)))
                 .single_line()
@@ -512,4 +515,21 @@ fn render_popover_windows(windows: &[LimitWindow], now: SystemTime, cx: &App) ->
         .child(values)
         .child(resets)
         .into_any_element()
+}
+
+/// `Runs out in 9h 12m` or `~4% spare` in the bar's tone, under a row off pace.
+fn render_pace_note(index: usize, window: &LimitWindow, now: SystemTime) -> Option<AnyElement> {
+    let note = pace_note(pace(window, now)?)?;
+    let selector = format!("limit-gauge-pace-{index}");
+    Some(
+        div()
+            .debug_selector(move || selector)
+            .child(
+                Label::new(note)
+                    .size(LabelSize::Custom(rems_from_px(SMALL_TEXT)))
+                    .color(usage_tone(window, now).text_color())
+                    .single_line(),
+            )
+            .into_any_element(),
+    )
 }

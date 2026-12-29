@@ -18,6 +18,7 @@ use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::account_sync::{connected_client, machine_label};
 use crate::settings_page::rows::render_section;
+use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
 
 /// A machine using this one, as its line says.
@@ -192,9 +193,7 @@ fn render_machine(
             div()
                 .debug_selector(move || format!("sharing-machine-revoke-{index}"))
                 .child(
-                    Button::new(("sharing-machine-revoke", index), "Revoke")
-                        .style(ButtonStyle::Subtle)
-                        .label_size(LabelSize::Small)
+                    row_button(("sharing-machine-revoke", index), "Revoke")
                         .on_click(move |_, _, cx| revoke_machine(&page, &client, &machine_id, cx)),
                 ),
         )

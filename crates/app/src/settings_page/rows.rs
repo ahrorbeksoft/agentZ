@@ -5,13 +5,13 @@
 //! section's title at 14 px semibold, a row's at 14 px regular as the sidebar's card titles at
 //! rest, and descriptions at 12 px in the muted color.
 
-use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, WeakEntity, Window};
+use gpui::{AnyElement, App, ClickEvent, Context, ElementId, FontWeight, WeakEntity, Window};
 use ui::{DropdownMenu, DropdownStyle, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::search::{is_kept, searchable, searched_section, section_rows, wrap_section};
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
-use crate::controls::FIELD_HEIGHT;
+use crate::controls::{ActionButton, FIELD_HEIGHT};
 use crate::quick_loading::loading_line;
 
 /// The narrowest a row's words get beside its control.
@@ -78,12 +78,23 @@ pub(crate) fn render_row_title(title: impl Into<SharedString>) -> Label {
     Label::new(title)
 }
 
-/// A row's description, as t3code's (`text-xs text-muted-foreground`). t3code wraps it
+/// A row's description: one or two short sentences in everyday words that end with a period.
+/// They say what the setting does, or what happens when it's on, and never "Whether to …"; no
+/// code names, and no "surface", "render" or "vault". Zed's own wording isn't copied here.
+///
+/// Drawn as t3code's (`text-xs text-muted-foreground`). t3code wraps it
 /// `text-pretty`, which GPUI's text has no equivalent of, so it wraps greedily.
 pub(crate) fn render_row_description(description: impl Into<SharedString>) -> Label {
     Label::new(description)
         .size(LabelSize::Small)
         .color(Color::Muted)
+}
+
+/// The button at the end of a row, the same one on every page (`design/december-29`, topic
+/// 6a): gray, with words alone. Its words are red ([`ActionButton::label_color`]) only where what
+/// goes doesn't come back, and an icon stays only where it says where a click leads.
+pub(super) fn row_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> ActionButton {
+    ActionButton::new(id, label).touch_on_phone()
 }
 
 /// Every select and picker in Settings looks the same: framed in the theme's line color, with

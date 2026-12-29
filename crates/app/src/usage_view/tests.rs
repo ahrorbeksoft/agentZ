@@ -2,6 +2,8 @@
 //! of tiles over them and the timeline under them, a row's hover card, the status line, and
 //! the machine filter the app's settings keep.
 
+mod empty;
+
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -498,6 +500,40 @@ fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
             assert!(note.right() <= window.right(), "{row} {index}: {note:?}");
         }
     }
+}
+
+/// In a window as narrow as a phone a row's meters go under its account, one under another or
+/// side by side as they fit, none past the row's edge.
+#[gpui::test]
+fn meters_stay_in_a_narrow_window(cx: &mut TestAppContext) {
+    let sam = with_four_windows(account(
+        2,
+        Some("Side"),
+        "sam@example.com",
+        5.,
+        Duration::from_secs(600),
+    ));
+    let (_, cx) = usage_sheet_with(sam, cx);
+    let row = "usage-mock-local-2";
+    for width in [px(320.), px(390.), px(560.)] {
+        cx.simulate_resize(gpui::size(width, px(3000.)));
+        cx.run_until_parked();
+        let edges = bounds(cx, row);
+        assert!(edges.right() <= width, "{edges:?} at {width:?}");
+        for index in 0..4 {
+            let card = bounds(cx, format!("{row}-window-{index}").leak());
+            assert!(
+                card.left() >= edges.left() && card.right() <= edges.right(),
+                "{card:?} in {edges:?} at {width:?}"
+            );
+            assert!(card.size.width >= px(131.), "{card:?} at {width:?}");
+        }
+    }
+    // Under the account at the narrowest.
+    cx.simulate_resize(gpui::size(px(320.), px(3000.)));
+    cx.run_until_parked();
+    let avatar = bounds(cx, "usage-mock-local-2-avatar");
+    assert!(bounds(cx, "usage-mock-local-2-window-0").top() > avatar.bottom());
 }
 
 /// Three windows side by side, the first running out: at the sheet's narrowest and widest its

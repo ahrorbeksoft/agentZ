@@ -20,9 +20,9 @@ use super::account_card::{CARD_INDENT, card_row};
 use super::account_entries::{account_selector, account_tag};
 use super::rows::render_row_title;
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle};
 use crate::machines::Machines;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
@@ -256,7 +256,7 @@ impl SettingsPage {
                 div()
                     .debug_selector(move || format!("long-lived-login-retry-{id}"))
                     .child(
-                        ActionButton::new(
+                        row_button(
                             SharedString::from(format!("long-lived-login-retry-{id}")),
                             "Retry",
                         )
@@ -323,11 +323,9 @@ impl SettingsPage {
                 .debug_selector(move || format!("sync-now-{account}"))
                 .when(!from.stopped, |button| {
                     button.child(
-                        ActionButton::new(SharedString::from(selector), "Sync Now")
-                            .style(ActionStyle::Outline)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.sync_now(account, cx)),
-                            ),
+                        row_button(SharedString::from(selector), "Sync Now").on_click(
+                            cx.listener(move |this, _, _, cx| this.sync_now(account, cx)),
+                        ),
                     )
                 })
                 .into_any_element(),

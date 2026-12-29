@@ -10,6 +10,7 @@ use ui::{Switch, prelude::*};
 use super::SettingsPage;
 use super::rows::{render_row, render_row_with_status, render_section};
 use crate::server_client::VERSION;
+use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
 use crate::updates::{AppUpdate, Updates};
 
@@ -48,9 +49,7 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "check-for-updates".to_string())
                 .child(
-                    Button::new("check-for-updates", "Check Now")
-                        .style(ButtonStyle::Subtle)
-                        .label_size(LabelSize::Small)
+                    row_button("check-for-updates", "Check Now")
                         .disabled(updates.read(cx).is_checking())
                         .on_click(move |_, _, cx| {
                             updates.update(cx, |updates, cx| updates.check(true, cx))

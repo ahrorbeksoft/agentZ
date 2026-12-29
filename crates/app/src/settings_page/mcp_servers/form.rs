@@ -2,12 +2,15 @@
 //! command and variables, or URL and headers, saved to the machine or to Shared.
 
 use agentz_protocol::Request;
-use agentz_protocol::mcp_servers::{McpServer, McpTransport, OAuthClient};
+use agentz_protocol::mcp_servers::{
+    McpServer, McpTransport, OAuthClient, ServerPart, ServerProblem,
+};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::TextInput;
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use super::super::mistakes::{Mistake, mistake_in, row_field, with_mistake};
 use super::super::sharing::MachineScope;
 use super::super::skills::render_error;
 use super::super::{
@@ -93,6 +96,32 @@ impl McpServerForm {
     }
 }
 
+impl McpServerForm {
+    /// Puts what's wrong under its field.
+    fn show_problem(&mut self, problem: ServerProblem, cx: &App) {
+        let input = match problem.part {
+            ServerPart::Name => &self.name,
+            ServerPart::Command => &self.command,
+            ServerPart::Url => &self.url,
+            ServerPart::Client => &self.client_id,
+            ServerPart::Pair(index) => {
+                let rows = if self.remote {
+                    &self.headers
+                } else {
+                    &self.env
+                };
+                // Rows without a name aren't the server's.
+                rows.iter()
+                    .filter(|row| !row.key.read(cx).text().trim().is_empty())
+                    .nth(index)
+                    .map_or(&self.name, |row| &row.key)
+            }
+        };
+        self.mistake = Some(Mistake::new(input, problem.message, cx));
+        self.error = None;
+    }
+}
+
 impl SettingsPage {
     pub(super) fn open_mcp_server_form(
         &mut self,
@@ -167,6 +196,7 @@ impl SettingsPage {
             client_id,
             client_secret,
             static_auth_confirmed: false,
+            mistake: None,
             error: None,
             saving: None,
         });
@@ -184,8 +214,10 @@ impl SettingsPage {
         let (shared, server) = match &mut self.mcp_servers_page {
             McpServersPage::Form(form) if form.saving.is_none() => match form.server(cx) {
                 Ok(server) => (form.scope == MachineScope::Shared, server),
+                // Only its arguments can't be read.
                 Err(error) => {
-                    form.error = Some(error.into());
+                    form.mistake = Some(Mistake::new(&form.args, error, cx));
+                    form.error = None;
                     cx.notify();
                     return;
                 }
@@ -209,7 +241,7 @@ impl SettingsPage {
             .map(|other| other.name.as_str())
             .filter(|other| Some(*other) != form.replacing.as_deref());
         if let Err(error) = server.validate(others) {
-            form.error = Some(error.into());
+            form.show_problem(error, cx);
             cx.notify();
             return;
         }
@@ -217,6 +249,7 @@ impl SettingsPage {
             replacing: form.replacing.clone(),
             server,
         });
+        form.mistake = None;
         form.error = None;
         form.saving = Some(cx.spawn(async move |this, cx| {
             let saved = request.await;
@@ -252,7 +285,7 @@ impl SettingsPage {
             .map(|other| other.name.as_str())
             .filter(|other| Some(*other) != replacing.as_deref());
         if let Err(error) = server.validate(others) {
-            form.error = Some(error.into());
+            form.show_problem(error, cx);
             cx.notify();
             return;
         }
@@ -282,39 +315,31 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let field = |input: &Entity<TextInput>, monospace: bool, cx: &App| {
-            div()
-                .w(px(320.))
-                .max_w_full()
-                .child(
-                    text_field(input, false, window, cx).when(monospace, |field| {
-                        field.font_buffer(cx).text_size(rems_from_px(12_f32))
-                    }),
-                )
-                .into_any_element()
+            row_field(input, form.mistake.as_ref(), monospace, window, cx)
         };
         let mut rows = vec![render_row(
             "Name",
-            "Required. A unique name used to identify this MCP server.",
+            "Required. What you call it.",
             field(&form.name, false, cx),
             cx,
         )];
         if form.remote {
             rows.push(render_row(
                 "URL",
-                "Required. The base URL of the remote MCP server.",
+                "Required. The server's address.",
                 field(&form.url, true, cx),
                 cx,
             ));
         } else {
             rows.push(render_row(
                 "Command",
-                "Required. Path to the executable that launches the server.",
+                "Required. The program to run.",
                 field(&form.command, true, cx),
                 cx,
             ));
             rows.push(render_row(
                 "Arguments",
-                "Space-separated arguments passed to the command. Quote one that has spaces.",
+                "What to pass to it, with spaces between. Quote one that has spaces.",
                 field(&form.args, true, cx),
                 cx,
             ));
@@ -335,8 +360,7 @@ impl SettingsPage {
                 Pairs::Env,
                 "Environment Variables",
                 // The machine's own variables fill `${NAME}` in the pairs (topic 14).
-                "Environment variables provided to the server process. ${NAME} uses the \
-                 machine's own environment variable.",
+                "Variables it gets when it starts. ${NAME} takes the machine's own.",
                 window,
                 cx,
             )
@@ -405,7 +429,8 @@ impl SettingsPage {
             ),
         };
         let field = |input: &Entity<TextInput>, cx: &App| {
-            text_field(input, false, window, cx)
+            let is_wrong = mistake_in(form.mistake.as_ref(), input, cx).is_some();
+            text_field(input, is_wrong, window, cx)
                 .font_buffer(cx)
                 .text_size(rems_from_px(12_f32))
         };
@@ -413,9 +438,7 @@ impl SettingsPage {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                h_flex()
-                    .px_4()
-                    .py_2()
+                let fields = h_flex()
                     .gap_2()
                     .child(div().w(px(180.)).child(field(&row.key, cx)))
                     .child(Label::new("=").color(Color::Muted))
@@ -433,7 +456,11 @@ impl SettingsPage {
                                 }
                                 cx.notify();
                             })),
-                    )
+                    );
+                let message = mistake_in(form.mistake.as_ref(), &row.key, cx);
+                with_mistake(fields, message)
+                    .px_4()
+                    .py_2()
                     .into_any_element()
             })
             .collect();

@@ -301,7 +301,7 @@ fn window_tooltip(window: &LimitWindow, now: SystemTime) -> Vec<(String, Color)>
                     "Runs out {}, at this pace",
                     format_dated_moment(now + runs_out_in)
                 ),
-                Color::Error,
+                usage_tone(window, now).text_color(),
             ));
             lines.push((pace_projection(pace), Color::Muted));
         }

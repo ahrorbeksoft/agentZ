@@ -10,6 +10,7 @@ use super::super::{SettingsPage, render_row};
 use super::{CheckoutKey, CheckoutWork, ROW_GROUP, format_size};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 
 impl SettingsPage {
     /// "Clean build output", with the room it takes now, or what the last Clean Now freed.
@@ -24,8 +25,8 @@ impl SettingsPage {
         let description = match self.storage_page.build_output_freed.get(&machine) {
             Some(freed) => format!("Freed {}.", format_size(*freed)),
             None => format!(
-                "Deletes target, .build, DerivedData and .turbo in every pasture, keeping the \
-                 pastures. {} now.",
+                "Deletes what builds left behind (target, .build, DerivedData, .turbo) in every \
+                 pasture. {} now.",
                 format_size(build_bytes)
             ),
         };
@@ -34,7 +35,7 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "clean-build-output".into())
                 .child(
-                    Button::new(
+                    row_button(
                         "clean-build-output",
                         if is_cleaning {
                             "Cleaning…"
@@ -42,9 +43,6 @@ impl SettingsPage {
                             "Clean Now"
                         },
                     )
-                    .style(ButtonStyle::Outlined)
-                    .size(ButtonSize::Compact)
-                    .label_size(LabelSize::Small)
                     .disabled(is_cleaning)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.clean_every_pasture(machine, &client, cx)

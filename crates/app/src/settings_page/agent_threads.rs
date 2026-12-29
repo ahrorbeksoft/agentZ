@@ -14,10 +14,10 @@ use util::ResultExt as _;
 use super::agent_panel::SessionList;
 use super::rows::{render_loading_row, render_rows, render_section_title, render_status_row};
 use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsPageEvent};
-use crate::controls::{ActionButton, ActionStyle};
 use crate::machines::ThreadKey;
 use crate::quick_loading::ask_again_button;
 use crate::settings_page::rows::SettingsSelect as _;
+use crate::settings_page::rows::row_button;
 use crate::show_more::show_more_parts;
 use crate::status_marks::render_failed_icon;
 use crate::times::format_ago;
@@ -151,7 +151,7 @@ impl SettingsPage {
                 format!("Couldn't list {agent_name}'s threads").into(),
                 Some((error.clone(), Color::Error)),
                 vec![
-                    ActionButton::new("sessions-retry", "Retry")
+                    row_button("sessions-retry", "Retry")
                         .on_click(cx.listener(|this, _, _, cx| this.list_agent_sessions(cx)))
                         .into_any_element(),
                 ],
@@ -380,7 +380,7 @@ impl SettingsPage {
             )
             .when(import_count > 1, |toolbar| {
                 toolbar.child(
-                    ActionButton::new("sessions-import-all", format!("Import All {import_count}"))
+                    row_button("sessions-import-all", format!("Import All {import_count}"))
                         .disabled(is_importing)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.import_agent_sessions(to_import.clone(), cx)
@@ -450,11 +450,10 @@ impl SettingsPage {
                     )
                     .child(
                         div().debug_selector(move || open_selector).child(
-                            ActionButton::new(
+                            row_button(
                                 SharedString::from(format!("session-open-{session_id}")),
                                 "Open",
                             )
-                            .style(ActionStyle::Ghost)
                             .on_click(cx.listener(
                                 move |_, _, _, cx| {
                                     cx.emit(SettingsPageEvent::OpenThread(ThreadKey {
@@ -473,7 +472,7 @@ impl SettingsPage {
                 .into_any_element(),
             None => {
                 let session = session.clone();
-                ActionButton::new(
+                row_button(
                     SharedString::from(format!("session-import-{session_id}")),
                     "Import",
                 )

@@ -10,6 +10,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_env::{EnvRow, new_text_input, new_variable_row};
+use super::mistakes::{Mistake, mistake_in, row_field, with_mistake};
 use super::rows::{render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
 use crate::command_args;
@@ -50,6 +51,7 @@ impl SettingsPage {
                 .iter()
                 .map(|(key, value)| new_variable_row(key, value, cx))
                 .collect(),
+            mistake: None,
             error: None,
             saving: None,
         };
@@ -83,7 +85,8 @@ impl SettingsPage {
         }
         let path = form.command.read(cx).text().trim().to_string();
         if path.is_empty() {
-            form.error = Some("Command is required.".into());
+            form.mistake = Some(Mistake::new(&form.command, "Command is required.", cx));
+            form.error = None;
             cx.notify();
             return;
         }
@@ -97,7 +100,9 @@ impl SettingsPage {
                 .insert(key.clone(), row.value.read(cx).text().to_string())
                 .is_some()
             {
-                form.error = Some(format!("Duplicate environment variable “{key}”.").into());
+                let message = format!("Duplicate environment variable “{key}”.");
+                form.mistake = Some(Mistake::new(&row.key, message, cx));
+                form.error = None;
                 cx.notify();
                 return;
             }
@@ -105,7 +110,8 @@ impl SettingsPage {
         let args = match command_args::split(form.args.read(cx).text()) {
             Ok(args) => args,
             Err(error) => {
-                form.error = Some(error.into());
+                form.mistake = Some(Mistake::new(&form.args, error, cx));
+                form.error = None;
                 cx.notify();
                 return;
             }
@@ -121,6 +127,7 @@ impl SettingsPage {
             },
         };
         let save = registry.read(cx).save_custom_agent(change, cx);
+        form.mistake = None;
         form.error = None;
         form.saving = Some(cx.spawn_in(window, async move |this, cx| {
             let saved = save.await;
@@ -154,7 +161,8 @@ impl SettingsPage {
             return Vec::new();
         };
         let field = |input: &Entity<TextInput>, cx: &App| {
-            text_field(input, false, window, cx)
+            let is_wrong = mistake_in(form.mistake.as_ref(), input, cx).is_some();
+            text_field(input, is_wrong, window, cx)
                 .font_buffer(cx)
                 .text_size(rems_from_px(12_f32))
         };
@@ -164,31 +172,19 @@ impl SettingsPage {
                 render_row(
                     "Name",
                     "Optional. Left blank, it's the name the agent gives itself.",
-                    div()
-                        .w(px(320.))
-                        .max_w_full()
-                        .child(text_field(&form.name, false, window, cx))
-                        .into_any_element(),
+                    row_field(&form.name, form.mistake.as_ref(), false, window, cx),
                     cx,
                 ),
                 render_row(
                     "Command",
-                    "Required. Path to the executable that launches the agent.",
-                    div()
-                        .w(px(320.))
-                        .max_w_full()
-                        .child(field(&form.command, cx))
-                        .into_any_element(),
+                    "Required. The program to run.",
+                    row_field(&form.command, form.mistake.as_ref(), true, window, cx),
                     cx,
                 ),
                 render_row(
                     "Arguments",
-                    "Space-separated arguments passed to the command. Quote one that has spaces.",
-                    div()
-                        .w(px(320.))
-                        .max_w_full()
-                        .child(field(&form.args, cx))
-                        .into_any_element(),
+                    "What to pass to it, with spaces between. Quote one that has spaces.",
+                    row_field(&form.args, form.mistake.as_ref(), true, window, cx),
                     cx,
                 ),
             ],
@@ -200,9 +196,7 @@ impl SettingsPage {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                h_flex()
-                    .px_4()
-                    .py_2()
+                let fields = h_flex()
                     .gap_2()
                     .child(div().w(px(180.)).child(field(&row.key, cx)))
                     .child(Label::new("=").color(Color::Muted))
@@ -219,7 +213,11 @@ impl SettingsPage {
                                 }
                                 cx.notify();
                             })),
-                    )
+                    );
+                let message = mistake_in(form.mistake.as_ref(), &row.key, cx);
+                with_mistake(fields, message)
+                    .px_4()
+                    .py_2()
                     .into_any_element()
             })
             .collect();
@@ -259,7 +257,7 @@ impl SettingsPage {
                 cx,
             ))
             .child(
-                Label::new("Environment variables provided to the agent process.")
+                Label::new("Variables it gets when it starts.")
                     .size(LabelSize::Small)
                     .color(Color::Muted),
             )
@@ -311,9 +309,11 @@ pub(super) struct CustomAgentForm {
     pub(super) agent_id: Option<AgentId>,
     pub(super) name: Entity<TextInput>,
     pub(super) command: Entity<TextInput>,
-    /// Split on spaces, as Zed's form does.
+    /// Split as `command_args` does.
     pub(super) args: Entity<TextInput>,
     pub(super) env: Vec<EnvRow>,
+    /// What the form itself can tell is wrong, under its field.
+    pub(super) mistake: Option<Mistake>,
     pub(super) error: Option<SharedString>,
     /// The server is starting the agent to check it.
     saving: Option<Task<()>>,

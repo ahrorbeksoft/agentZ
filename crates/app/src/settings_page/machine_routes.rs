@@ -19,6 +19,7 @@ use super::{SettingsPage, SettingsPageEvent};
 use crate::discovery::FoundMachine;
 use crate::machines::{LOCAL_MACHINE_IN_SENTENCE, MachineId};
 use crate::server_client::{RouteStatus, ServerClient, route_icon};
+use crate::settings_page::rows::row_button;
 
 /// "3 ms", or "<1 ms" on this machine's own network.
 pub(super) fn round_trip_text(round_trip: Duration) -> String {
@@ -234,17 +235,11 @@ impl SettingsPage {
                 div()
                     .debug_selector(move || format!("machines-found-add-{index}"))
                     .child(
-                        Button::new(("machines-found-add", index), "Add")
-                            .style(ButtonStyle::Subtle)
-                            .label_size(LabelSize::Small)
-                            .start_icon(
-                                Icon::new(IconName::Plus)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                        row_button(("machines-found-add", index), "Add").on_click(cx.listener(
+                            move |_, _, _, cx| {
                                 cx.emit(SettingsPageEvent::PairMachine(found.clone()))
-                            })),
+                            },
+                        )),
                     ),
             )
             .into_any_element()
