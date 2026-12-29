@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Request;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{ConnectionStatus, Entry, LostHistory, SessionRestore};
 use gpui::{
     AnyElement, App, ClickEvent, Context, DismissEvent, Focusable, Window, anchored, deferred,
@@ -40,6 +41,7 @@ impl AgentView {
     ) -> Vec<ComposerNotice> {
         self.render_limit_notice(cx)
             .into_iter()
+            .chain(self.render_account_notice(cx))
             .chain(self.render_login_notice(has_rows, cx))
             .chain(self.render_lost_history_notice(cx))
             .chain(self.render_session_notices(cx))
@@ -191,6 +193,41 @@ impl AgentView {
                     ),
                 )
                 .into_any_element(),
+        )
+    }
+
+    /// The agent of a new thread that waits for the agent's first account: agentZ runs an agent
+    /// only on accounts it keeps, and a just-installed one has none.
+    pub(super) fn waits_for_account(&self, cx: &App) -> Option<AgentId> {
+        let agent_id = self.agent_id.clone()?;
+        let store = self.store.read(cx);
+        let thread = store.thread(self.thread_id)?;
+        let keeps_accounts = self
+            .registry
+            .read(cx)
+            .agent(&agent_id)
+            .is_some_and(|agent| agent.accounts.is_some());
+        (thread.is_draft
+            && thread.account.is_none()
+            && keeps_accounts
+            && self.client.read(cx).accounts(&agent_id).listed().is_empty())
+        .then_some(agent_id)
+    }
+
+    pub(super) fn render_account_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
+        let agent_id = self.waits_for_account(cx)?;
+        let title = format!("{} needs an account", self.agent_name(cx));
+        Some(
+            ComposerNotice::new("account-notice", Severity::Info, title).button(
+                "account-notice-add",
+                Button::new("account-notice-add", "Add Account…").on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(AgentViewEvent::AddAccount {
+                            agent_id: agent_id.clone(),
+                        })
+                    },
+                )),
+            ),
         )
     }
 
@@ -505,7 +542,9 @@ impl AgentView {
         // A failed turn says so where its reply stopped (`failed_turns.rs`), one whose agent
         // stopped in the middle of it too.
         let start_error = match self.thread.read(cx).status() {
-            ConnectionStatus::Failed(error) if !self.agent_stopped_mid_turn(cx) => {
+            ConnectionStatus::Failed(error)
+                if !self.agent_stopped_mid_turn(cx) && self.waits_for_account(cx).is_none() =>
+            {
                 Some(error.clone())
             }
             _ => None,

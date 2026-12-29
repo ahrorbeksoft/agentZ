@@ -683,3 +683,59 @@ fn the_picker_offers_one_terminal(cx: &mut TestAppContext) {
             .any(|request| matches!(request, Request::CreateTerminalThread { .. }))
     );
 }
+
+/// An agent with no account yet (one just installed) asks for its first over the composer, in
+/// place of the server's error, and its panel has no usage to wait for.
+#[gpui::test]
+fn an_agent_without_an_account_asks_for_one(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (view, cx) = open(3, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let set_account = |accounts, account, cx: &mut VisualTestContext| {
+        client.update(cx, |client, cx| {
+            client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx);
+            let mut snapshot = snapshot(None);
+            for thread in &mut snapshot.threads {
+                thread.account = account;
+            }
+            client
+                .projects()
+                .clone()
+                .update(cx, |store, cx| store.set_snapshot(snapshot, cx))
+        });
+        cx.run_until_parked();
+    };
+    cx.update(|_, cx| {
+        install_agents(&client, &[("mock", "Mock")], cx);
+        let registry = client.read(cx).registry().clone();
+        registry.update(cx, |registry, cx| {
+            let mut snapshot = (**registry).clone();
+            snapshot.agents[0].accounts = Some(Default::default());
+            registry.set_snapshot(snapshot, cx);
+        });
+        let thread = view.read(cx).thread.clone();
+        thread.update(cx, |thread, cx| {
+            thread.set_status_for_test(ConnectionStatus::Failed("no account".into()), cx)
+        });
+    });
+    set_account(Default::default(), None, cx);
+    let asked: Rc<RefCell<Vec<AgentId>>> = Rc::default();
+    let _subscription = cx.update(|_, cx| {
+        let asked = asked.clone();
+        cx.subscribe(&view, move |_, event, _| {
+            if let AgentViewEvent::AddAccount { agent_id } = event {
+                asked.borrow_mut().push(agent_id.clone());
+            }
+        })
+    });
+    assert!(cx.debug_bounds("error-text").is_none());
+    click_on("account-notice-add", cx);
+    assert_eq!(*asked.borrow(), [AgentId::new("mock")]);
+
+    // On an account, what fails is an error again.
+    set_account(first_account(None), Some(AccountId(1)), cx);
+    assert!(cx.debug_bounds("account-notice-add").is_none());
+    assert!(cx.debug_bounds("error-text").is_some());
+}
