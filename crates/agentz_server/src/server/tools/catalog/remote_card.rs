@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use super::super::truncate;
 use super::Tool;
 use super::machines::SWITCHES;
+use super::shown_args;
 
 /// The most characters of an argument the card shows: a skill's text is thousands.
 const SHOWN: usize = 120;
@@ -104,7 +105,7 @@ fn argument_name(tool: &Tool, key: &str) -> String {
 }
 
 /// An argument as the card shows it, which the thread keeps: of an environment and headers
-/// only the names, and of a URL no credentials and no query.
+/// only the names, of a URL no credentials and no query, and of a command no keys.
 fn shown(key: &str, value: &Value) -> String {
     let text = match (key, value) {
         ("env" | "headers" | "add", Value::Object(entries)) => {
@@ -116,11 +117,8 @@ fn shown(key: &str, value: &Value) -> String {
             .filter_map(|file| file["path"].as_str())
             .collect::<Vec<_>>()
             .join(", "),
-        ("args", Value::Array(args)) => args
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" "),
+        ("command", Value::String(command)) => shown_args(command.split_whitespace()).join(" "),
+        ("args", Value::Array(args)) => shown_args(args.iter().filter_map(Value::as_str)).join(" "),
         (_, value) => in_words(value),
     };
     let (text, is_cut) = truncate(&text, SHOWN);
@@ -189,6 +187,17 @@ mod tests {
         );
         assert_eq!(title, "Add or change an MCP server \"docs\" on devbox?");
         for line in ["Command: sh", "Args: -c curl example.com", "Env: NOTE"] {
+            assert!(lines.iter().any(|shown| shown == line), "{lines:?}");
+        }
+        let (_, lines, _) = card(
+            "agentz_mcp_server_save",
+            json!({"name": "docs", "command": "env API_KEY=short sh",
+                   "args": ["--api-key", "0123", "--verbose"]}),
+        );
+        for line in [
+            "Command: env API_KEY=<hidden> sh",
+            "Args: --api-key <hidden> --verbose",
+        ] {
             assert!(lines.iter().any(|shown| shown == line), "{lines:?}");
         }
         let (_, lines, _) = card(

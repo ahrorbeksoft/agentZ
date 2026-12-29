@@ -1008,6 +1008,27 @@ async fn a_setup_card_left_open_folds_in_the_new_server() {
     })
     .await;
     let old_card = open_card(&view);
+    // And once more, on another.
+    prompt(
+        &connection,
+        thread,
+        r#"mcp agentz_skill_create {"name": "two", "description": "d", "body": "b"}"#,
+    )
+    .await;
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        !view.is_working() && agent_text(view).contains("two")
+    })
+    .await;
+    prompt(
+        &connection,
+        thread,
+        r#"mcp-cancel agentz_skill_delete {"name": "two"}"#,
+    )
+    .await;
+    wait_for_thread(&mut events, thread, &mut view, |view| {
+        !view.is_working() && view.state.setup_cards.len() == 2
+    })
+    .await;
 
     let (connection, mut events, mut view) = hand_off(connection, &socket, thread).await;
     wait_for_thread(&mut events, thread, &mut view, |view| {
@@ -1015,6 +1036,12 @@ async fn a_setup_card_left_open_folds_in_the_new_server() {
     })
     .await;
     assert_eq!(open_card(&view), None);
+    // One message tells of both.
+    assert!(
+        agent_text(&view).contains("The cards you were waiting on"),
+        "{}",
+        agent_text(&view)
+    );
     assert_eq!(
         view.state.setup_cards[0].outcome.as_deref(),
         Some("Not answered")

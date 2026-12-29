@@ -28,11 +28,19 @@ pub fn secret_refused(name: &str) -> Failure {
 /// parameter, or a long key-like value under `env`/`headers`-like maps. Ordinary paths,
 /// setting keys, account and machine ids pass.
 pub fn reject_secrets(arguments: &Map<String, Value>) -> Result<(), Failure> {
-    /// Inside `env`, `headers` and the like, where values are what they say they are.
+    /// Inside `env`, `headers` and the like (`add` is `agentz_account_env`'s), where values are
+    /// what they say they are.
     fn is_secret_map(key: &str) -> bool {
         matches!(
             key.to_lowercase().as_str(),
-            "env" | "environment" | "headers" | "variables" | "secrets" | "credentials" | "auth"
+            "env"
+                | "add"
+                | "environment"
+                | "headers"
+                | "variables"
+                | "secrets"
+                | "credentials"
+                | "auth"
         )
     }
     /// A string under `key`, which may be a secret-named field (an array's elements share
@@ -79,8 +87,72 @@ pub fn reject_secrets(arguments: &Map<String, Value>) -> Result<(), Failure> {
 
 /// Text that holds a secret wherever it stands: a known key prefix, a bearer token, or a URL's
 /// credentials.
-pub fn text_looks_secret(text: &str) -> bool {
+fn text_looks_secret(text: &str) -> bool {
     has_known_prefix(text) || has_bearer_token(text) || has_url_secret(text)
+}
+
+const HIDDEN: &str = "<hidden>";
+
+/// A command's arguments as an agent or a card may show them: of a key among them only that
+/// it's there, whether it stands alone, follows a flag that names one (`--api-key …`) or the
+/// name itself (`API_KEY=…`, `X-Api-Key: …`).
+pub fn shown_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut shown = Vec::new();
+    let mut hides_next = false;
+    for arg in args {
+        let is_flag = arg.starts_with('-');
+        shown.push(if hides_next && !is_flag {
+            HIDDEN.to_string()
+        } else {
+            shown_arg(arg)
+        });
+        hides_next = is_flag && !arg.contains(['=', ':']) && is_secret_named(arg);
+    }
+    shown
+}
+
+fn shown_arg(arg: &str) -> String {
+    if arg.contains(char::is_whitespace) {
+        return shown_words(arg);
+    }
+    let Some(separator) = arg.find(['=', ':']) else {
+        // A long flag is made of the same characters as a key.
+        return if looks_secret(arg) && !arg.starts_with('-') {
+            HIDDEN.to_string()
+        } else {
+            arg.to_string()
+        };
+    };
+    let (name, value) = arg.split_at(separator + 1);
+    if is_secret_named(&arg[..separator]) && !value.is_empty() {
+        format!("{name}{HIDDEN}")
+    } else if text_looks_secret(arg) {
+        HIDDEN.to_string()
+    } else {
+        format!("{name}{}", shown_arg(value))
+    }
+}
+
+/// An argument of several words, a header or a script (`sh -c`): each as an argument is, and
+/// nothing after a name with a space before its value (`Authorization: Bearer …`).
+fn shown_words(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let secret_at = words.iter().position(|word| {
+        word.ends_with(['=', ':']) && is_secret_named(word.trim_end_matches(['=', ':']))
+    });
+    let shown_until = secret_at.map_or(words.len(), |index| index + 1);
+    let mut shown = shown_args(words[..shown_until].iter().copied());
+    if shown_until < words.len() {
+        shown.push(HIDDEN.to_string());
+    }
+    let shown = shown.join(" ");
+    if text_looks_secret(&shown) {
+        HIDDEN.to_string()
+    } else if shown == words.join(" ") {
+        text.to_string()
+    } else {
+        shown
+    }
 }
 
 /// A field whose value would be a secret: tokens, secrets, passwords, credentials, and
@@ -152,17 +224,17 @@ fn has_known_prefix(text: &str) -> bool {
 }
 
 /// A `Bearer` followed by a key itself, rather than by what stands for one in instructions
-/// (`Bearer $TOKEN`, `Bearer <token>`).
+/// (`Bearer $TOKEN`, `Bearer <token>`) or by a word (`Bearer tokens`). Keys come in any length
+/// and with any punctuation (`12|…`), so whatever else has a digit counts.
 fn has_bearer_token(text: &str) -> bool {
     text.match_indices("Bearer ").any(|(index, bearer)| {
         let token = text[index + bearer.len()..]
             .trim_start()
-            .split(|character: char| {
-                !(character.is_ascii_alphanumeric() || "_-.~+/=".contains(character))
-            })
+            .split(|character: char| character.is_whitespace() || "\"'`".contains(character))
             .next()
             .unwrap_or_default();
-        token.len() >= KEY_LENGTH
+        !token.starts_with(['$', '<', '{', '%'])
+            && (token.len() >= KEY_LENGTH || token.contains(|digit: char| digit.is_ascii_digit()))
     })
 }
 
@@ -459,6 +531,7 @@ mod tests {
         for arguments in [
             json!({"body": "curl -H \"Authorization: Bearer $TOKEN\" https://api.example.com"}),
             json!({"body": "Send `Bearer <token>`, or Bearer {token}."}),
+            json!({"body": "Bearer tokens (RFC 6750): `Bearer ${TOKEN_1}` or Bearer %TOKEN_1%."}),
             json!({"body": "Run it at http://localhost:3000 and mail ops@example.com"}),
             json!({"body": "See (http://localhost:3000), then ask ops@example.com?token=no"}),
             json!({"add": {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "32000", "MAX_THINKING_TOKENS": "1"}}),
@@ -492,6 +565,12 @@ mod tests {
                 json!({"add": {"GITHUB_TOKENS": format!("a,{key}")}}),
                 "GITHUB_TOKENS",
             ),
+            (
+                json!({"body": "-H 'Authorization: Bearer abc123def456'"}),
+                "body",
+            ),
+            (json!({"body": format!("Bearer 12|{key}")}), "body"),
+            (json!({"add": {"GITHUB_PAT": key}}), "GITHUB_PAT"),
             (json!({"env": {"NOTE": key}}), "NOTE"),
             (json!({"env": {"API": {"ask": true}}}), "API"),
         ] {
@@ -500,6 +579,46 @@ mod tests {
             assert!(refusal.contains("Settings"), "{refusal}");
             assert!(!refusal.contains(key), "{refusal}");
         }
+    }
+
+    #[test]
+    fn a_commands_arguments_show_without_their_keys() {
+        let key = "0123456789abcdef0123456789abcdef";
+        for (args, shown) in [
+            (
+                vec![format!("DEVIN_API_KEY={key}"), "agent".into(), "acp".into()],
+                vec!["DEVIN_API_KEY=<hidden>", "agent", "acp"],
+            ),
+            (vec![key.into()], vec!["<hidden>"]),
+            (vec![format!("--note={key}")], vec!["--note=<hidden>"]),
+            (
+                vec!["--header".into(), "X-Api-Key: short".into()],
+                vec!["--header", "X-Api-Key: <hidden>"],
+            ),
+            (
+                vec!["--header=Authorization: Bearer short".into()],
+                vec!["--header=Authorization: <hidden>"],
+            ),
+            (
+                vec!["--api-key".into(), "short".into(), "--verbose".into()],
+                vec!["--api-key", "<hidden>", "--verbose"],
+            ),
+            (
+                vec!["-c".into(), "run --token short now".into()],
+                vec!["-c", "run --token <hidden> now"],
+            ),
+        ] {
+            assert_eq!(shown_args(args.iter().map(String::as_str)), shown);
+        }
+        let ordinary = [
+            "--dangerously-skip-permissions",
+            "MOCK_AGENT_VERSION=2.0.0",
+            "/usr/lib/agent/server.py",
+            "-c",
+            "echo a  b;\necho c",
+            "http://localhost:3000/mcp",
+        ];
+        assert_eq!(shown_args(ordinary), ordinary);
     }
 
     #[test]

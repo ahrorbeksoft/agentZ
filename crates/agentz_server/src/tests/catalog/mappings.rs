@@ -113,6 +113,100 @@ async fn a_custom_agent_saves_a_string_command() {
     assert_eq!(agent["env"], json!(["FIRST", "SECOND", "THIRD"]));
 }
 
+/// A change keeps the variables `custom.json` gives the agent's command, and a session gets
+/// them and the ones it adds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_agents_variables_reach_its_sessions() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    command
+        .env
+        .insert("http_proxy".into(), "http://127.0.0.1:9".into());
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let control = crate::AgentControl {
+        executable: PathBuf::from("/bin/false"),
+        socket: data_dir.path().join("server.sock"),
+    };
+    let path = command.path.to_string_lossy().into_owned();
+    let Some(server) = TestServer::start_with_control(
+        data_dir,
+        tempfile::tempdir().expect("temp dir"),
+        command,
+        mock_accounts(),
+        Some(control),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let saved = client
+        .call_tool(
+            caller,
+            "agentz_custom_agent_save",
+            json!({"agentId": "mock", "name": "Mock", "command": path,
+                   "env": {"HTTP_PROXY": "http://127.0.0.1:8"}}),
+        )
+        .await;
+    assert!(!saved.is_error, "{}", saved.value);
+
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client.prompt_and_wait(thread_id, "proxy").await;
+    let answer = agent_text(client.thread(connection));
+    assert!(
+        answer.contains("http://127.0.0.1:8") && answer.contains("http://127.0.0.1:9"),
+        "{answer}"
+    );
+}
+
+/// Calls the server takes up together each add to what the one before left.
+#[tokio::test(flavor = "multi_thread")]
+async fn environment_changes_made_together_all_stay() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let names = ["FIRST", "SECOND", "THIRD"];
+    // The server is busy while they arrive, so it finds all of them waiting.
+    let (_, calls) = tokio::join!(
+        server
+            .handle
+            .on_server(|_| std::thread::sleep(Duration::from_millis(500))),
+        async {
+            let mut calls = Vec::new();
+            for name in names {
+                let arguments = json!({"agentId": "mock", "account": 1, "add": {name: "1"}});
+                calls.push(
+                    call_started(&mut client, caller.clone(), "agentz_account_env", arguments)
+                        .await,
+                );
+            }
+            calls
+        }
+    );
+    for id in calls {
+        let result = call_answered(&mut client, id).await;
+        assert!(!result.is_error, "{}", result.value);
+    }
+    client
+        .wait_until(|client| {
+            let accounts = client.accounts("mock");
+            let own = accounts
+                .account(AccountId(1))
+                .map(|account| account.settings.clone())
+                .unwrap_or_default();
+            let env = accounts.with_shared(Some(AccountId(1)), own).env;
+            names.iter().all(|name| env.contains_key(*name))
+        })
+        .await;
+}
+
 /// The server-kept settings read from the server itself, and `cleanup_rules` without a
 /// scope writes this machine's rules — not Shared's.
 #[tokio::test(flavor = "multi_thread")]

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use agentz_protocol::{Event, ServerMessage};
+use agentz_protocol::{Event, RELAYED_COMMAND, ServerMessage};
 use futures::channel::oneshot;
 use futures::future::{self, BoxFuture, Either};
 use futures::{FutureExt as _, StreamExt as _};
@@ -31,9 +31,6 @@ const MAX_OUTPUT_BYTES: usize = 50_000;
 const OUTPUT_AFTER_EXIT: Duration = Duration::from_millis(200);
 /// How long a stopped command gets to exit.
 const STOP_WAIT: Duration = Duration::from_secs(5);
-/// The argument a relayed command's key comes in, which the calling machine's server adds and
-/// names again to stop it. Not one agents are offered.
-const RELAYED_COMMAND: &str = "relayedCommand";
 
 impl Server {
     pub(super) fn command_run(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {

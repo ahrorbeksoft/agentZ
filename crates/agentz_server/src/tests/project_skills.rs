@@ -536,4 +536,19 @@ async fn the_page_hears_why_a_projects_skills_were_not_linked() {
             "{found:?}"
         );
     }
+
+    // Outside a repository nothing can be linked, so there's nothing to take away either.
+    let plain = tempfile::tempdir().expect("a plain folder");
+    skill(plain.path(), ".claude/skills", "deploy", "Ship it.");
+    let project_id = client.add_project(plain.path()).await;
+    for (on, fails) in [(true, true), (false, false)] {
+        client
+            .ok(Request::SetProjectSkills { project_id, on })
+            .await;
+        let Response::ProjectSkills(found) = client.ok(Request::ProjectSkills(project_id)).await
+        else {
+            panic!("expected the project's skills");
+        };
+        assert_eq!(found.error.is_some(), fails, "{found:?}");
+    }
 }

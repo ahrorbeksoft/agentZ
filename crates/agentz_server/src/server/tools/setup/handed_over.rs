@@ -1,6 +1,8 @@
 //! The setup cards of the threads another server handed over: what an open one would do is a
 //! closure that stayed there, so its card folds unanswered and the agent hears of it.
 
+use std::collections::BTreeMap;
+
 use agent_thread::AgentThread;
 use agentz_protocol::thread::SetupKind;
 use projects::ThreadId;
@@ -20,19 +22,28 @@ impl Server {
         for card in &thread.state.setup_cards {
             self.setup.next_id = self.setup.next_id.max(card.id + 1);
             if card.outcome.is_none() {
-                open.push((card.id, card_title(&card.kind)));
+                let title = card.kind.tells_agent().then(|| card_title(&card.kind));
+                open.push((card.id, title));
             }
         }
         for (card_id, title) in open {
             thread.answer_setup_card(card_id, "Not answered");
-            self.setup.unanswered.push((thread_id, title));
+            if let Some(title) = title {
+                self.setup.unanswered.push((thread_id, title));
+            }
         }
     }
 
     /// Tells the agents whose cards [`Server::adopt_setup_cards`] folded, as an expired card
-    /// does. One in a turn isn't told: a call that waited on the card asks anew by itself.
+    /// does: each in one notice, as the first starts a turn. One in a turn isn't told. A call
+    /// of its that still waited on the card is received again and asks anew; of a card whose
+    /// call had answered `waiting_for_user`, only the folded card tells.
     pub(in crate::server) fn tell_of_unanswered_cards(&mut self) {
+        let mut unanswered: BTreeMap<ThreadId, Vec<String>> = BTreeMap::new();
         for (thread_id, title) in std::mem::take(&mut self.setup.unanswered) {
+            unanswered.entry(thread_id).or_default().push(title);
+        }
+        for (thread_id, titles) in unanswered {
             let is_idle = self
                 .threads
                 .get(&thread_id)
@@ -42,11 +53,15 @@ impl Server {
                 .thread(thread_id)
                 .is_none_or(|thread| thread.archived_at.is_some());
             if is_idle && !is_archived {
+                let cards = match titles.as_slice() {
+                    [title] => format!("The card you were waiting on — {title} —"),
+                    titles => format!("The cards you were waiting on — {} —", titles.join("; ")),
+                };
                 self.wake_setup_thread(
                     thread_id,
                     format!(
-                        "The card you were waiting on — {title} — closed unanswered as agentZ's \
-                         server updated. Ask again if it's still needed."
+                        "{cards} closed unanswered as agentZ's server updated. Ask again for \
+                         what's still needed."
                     ),
                 );
             }

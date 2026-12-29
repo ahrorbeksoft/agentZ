@@ -105,6 +105,8 @@ impl Server {
         self.spawn_then(
             title_generation::generate(settings, title_generation::prompt(&message), search_path),
             move |server, result| match result {
+                // The user had the thread titled again meanwhile, and that title stays.
+                _ if !server.is_asking_for_title(thread_id) => {}
                 Ok(title) => {
                     server.title_tries.remove(&thread_id);
                     // Kept as the automatic title, so it never replaces the user's own.
@@ -120,6 +122,12 @@ impl Server {
                 }
             },
         );
+    }
+
+    fn is_asking_for_title(&self, thread_id: ThreadId) -> bool {
+        self.title_tries
+            .get(&thread_id)
+            .is_some_and(|title_try| title_try.asking)
     }
 
     /// The CLI gave no title: the agent's shows, now or when it gives one, and the CLI is asked
@@ -182,6 +190,9 @@ impl Server {
             },
             move |server, result| {
                 let result = result.map(|title| {
+                    // It has its title now, whatever came of the one after its first turn.
+                    server.generated_titles.insert(thread_id);
+                    server.title_tries.remove(&thread_id);
                     server.projects.rename_thread(thread_id, title);
                     // Asked for, the new title shows even over a name the user gave.
                     if server

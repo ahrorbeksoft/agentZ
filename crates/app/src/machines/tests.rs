@@ -538,3 +538,80 @@ fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui:
         );
     }
 }
+
+/// An agent's command on another machine is stopped there when the agent's own machine drops
+/// off, as nobody is left to say its call is gone.
+#[gpui::test]
+fn a_dropped_machines_commands_elsewhere_are_stopped(cx: &mut gpui::TestAppContext) {
+    use agentz_protocol::{
+        CAPABILITY_RELAY, PeerMachine, Peers, RELAYED_COMMAND, RelayToolCall, Request,
+    };
+
+    use crate::server_client::{MachineStatus, ServerClient, ServerClientEvent};
+
+    let (source, target) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let source = ServerClient::new_for_test(MachineId::Remote(1), "devbox".into(), cx);
+        let target = ServerClient::new_for_test(MachineId::Remote(2), "builder".into(), cx);
+        for client in [&source, &target] {
+            client.update(cx, |client, cx| {
+                client.hold_unanswered_for_test();
+                client.set_online_for_test(cx);
+            });
+        }
+        super::init_for_test(vec![source.clone(), target.clone()], cx);
+        (source, target)
+    });
+    cx.run_until_parked();
+    source.update(cx, |client, cx| {
+        client.add_capability_for_test(CAPABILITY_RELAY);
+        client.set_peers(
+            Peers {
+                this_machine: "devbox".into(),
+                is_remote: true,
+                machines: vec![PeerMachine {
+                    name: "builder".into(),
+                    online: true,
+                }],
+                checkouts: Vec::new(),
+            },
+            cx,
+        );
+        cx.emit(ServerClientEvent::RelayToolCall(RelayToolCall {
+            relay_id: 1,
+            machine: "builder".into(),
+            path: None,
+            from_chat: false,
+            name: "agentz_command_run".into(),
+            arguments: serde_json::json!({"command": "make", RELAYED_COMMAND: "key-1"}),
+        }));
+    });
+    cx.run_until_parked();
+    let stopped = |cx: &mut gpui::TestAppContext| {
+        target.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter(|request| {
+                    matches!(request, Request::StopRelayedCommand { command } if command == "key-1")
+                })
+                .count()
+        })
+    };
+    // Other news of the machine leaves the command running.
+    source.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(stopped(cx), 0);
+    assert!(target.read_with(cx, |client, _| {
+        client
+            .sent_for_test()
+            .iter()
+            .any(|request| matches!(request, Request::CallTool { .. }))
+    }));
+
+    source.update(cx, |client, cx| {
+        client.set_status_for_test(MachineStatus::Connecting, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(stopped(cx), 1);
+}

@@ -13,10 +13,11 @@ use agentz_protocol::agents::select_offers;
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::setup::{AppCall, ThreadCall};
 use agentz_protocol::{ConnectionId, Request, Response};
-use projects::{ThreadId, ThreadSection, order_key};
+use projects::{ThreadCreator, ThreadId, ThreadSection, order_key};
 
 use super::{
-    CatalogAction, Failure, Server, Tool, agent, answered, arg, bare, invalid, request, via_app,
+    CatalogAction, Failure, Input, Server, Start, Tool, agent, answered, arg, bare, failure,
+    invalid, request, via_app,
 };
 
 /// The threads tools' [`CatalogAction`], or `None` for another area's.
@@ -24,6 +25,7 @@ pub(super) fn action(
     server: &Server,
     tool: &Tool,
     arguments: &Map<String, Value>,
+    changed_by: Option<ThreadId>,
 ) -> Option<Result<CatalogAction, Failure>> {
     match tool.name {
         "agentz_thread_snooze" => Some(thread_snooze(server, arguments)),
@@ -33,7 +35,7 @@ pub(super) fn action(
         "agentz_thread_fork" => Some(thread_fork(server, arguments)),
         "agentz_thread_fork_subchat" => Some(thread_fork_subchat(server, arguments)),
         "agentz_thread_merge_back" => Some(thread_merge_back(server, arguments)),
-        "agentz_thread_edit" => Some(thread_edit(server, arguments)),
+        "agentz_thread_edit" => Some(thread_edit(server, arguments, changed_by)),
         "agentz_thread_switch_agent" => Some(thread_switch_agent(server, arguments)),
         "agentz_thread_config" => Some(thread_config(server, arguments)),
         "agentz_thread_mode" => Some(thread_mode(server, arguments)),
@@ -285,12 +287,43 @@ fn thread_merge_back(
     ))
 }
 
-fn thread_edit(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+/// The new message is marked as the asking thread's, as those of `agentz_thread_send` are, or
+/// as a command's when another machine asks.
+fn thread_edit(
+    server: &Server,
+    arguments: &Map<String, Value>,
+    changed_by: Option<ThreadId>,
+) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
     let entry = arg::int(arguments, "entry")? as usize;
     let prompt = arg::text(arguments, "prompt");
     let put_files_back = arg::boolean(arguments, "putFilesBack");
     let title = thread_title(server, thread_id);
+    let from = changed_by.map_or(ThreadCreator::Command, ThreadCreator::Thread);
+    let start: Start = Box::new(move |server, finish| {
+        server.run_catalog_input(
+            |client| {
+                Input::Run(Box::new(move |server: &mut Server| {
+                    let prompt = vec![PromptPart::Text(prompt)];
+                    server.edit_message(
+                        client,
+                        0,
+                        thread_id,
+                        entry,
+                        prompt,
+                        put_files_back,
+                        Some(from),
+                    );
+                }))
+            },
+            move |server, result| {
+                let result = result
+                    .map(|_| json!({"edited": true}))
+                    .map_err(|error| failure("orchestration_error", error.to_string()));
+                finish(server, result);
+            },
+        );
+    });
     let mut action = bare(
         format!("Edit the thread \"{title}\"'s message {entry}"),
         vec![
@@ -305,15 +338,7 @@ fn thread_edit(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .filter(|line| !line.is_empty())
         .collect(),
         format!("agentz_thread_edit:{thread_id:?}:{entry}"),
-        request(
-            Request::EditMessage {
-                thread_id,
-                entry,
-                prompt: vec![PromptPart::Text(prompt)],
-                put_files_back,
-            },
-            json!({"edited": true}),
-        ),
+        start,
     );
     // Putting files back discards uncommitted work — always confirmed.
     action.must_ask = put_files_back;

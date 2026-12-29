@@ -2125,7 +2125,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`Platform::reduce_motion` and `on_reduce_motion_change`, agentZ's additions to GPUI, beside
   each platform's window appearance): macOS's Reduce motion, Windows' Animation effects, on
   Linux the settings portal's `reduced-motion`, else GNOME's `enable-animations`
-  (`xdg_desktop_portal.rs`), and a browser's `prefers-reduced-motion`. It's synced as a choice;
+  (`xdg_desktop_portal.rs`), and a browser's `prefers-reduced-motion`. The web's wheel, which glides a notch, is told by `Platform::set_reduce_motion`. It's synced as a choice;
   a file from when it was a switch loads as On if it was on, else System.
 
 ### Phone layout
@@ -4106,7 +4106,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   "Edited · 2 messages replaced" (`ThreadState::edits`, which holds only where and how many)
   opens to the replaced messages, read from the server then (`ReplacedEntries`), dimmed and
   read-only above the edited message. Editing the message again replaces the earlier edit's
-  part. The files go back to the checkpoint the message's turn started from (Diffs, below);
+  part. An agent's edit (`agentz_thread_edit`) marks the message as that agent's, as any it
+  sends (`prompts_from_agents`), so it isn't the user's to edit again nor quoted by a card as
+  what they asked. The files go back to the checkpoint the message's turn started from (Diffs,
+  below);
   messages sent before these marks have none, so they offer no box.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
   `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
@@ -4355,6 +4358,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
+  The form keeps the variables with the agent's settings; `agentz_custom_agent_save` keeps them
+  on the command, which sessions start from, but for one that logs the agent in
+  (`Server::check_and_keep_agent`).
 - **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the
   agents agentZ knows show t3code's logos (`Icons.tsx`, MIT, noted in
   `assets/icons/LICENSES`), bundled in `assets/icons/agents/`, in t3code's colors
@@ -5504,7 +5510,8 @@ for `t3_`.
   which that machine's server lets reach nothing of a project). A command relayed without a
   `folder` gets the project's checkout there, when there is one, else runs in the home folder.
   It carries a key, and once its call here is gone the app tells that machine to stop it
-  (`Event::StopRelayedCommand`, `Request::StopRelayedCommand`).
+  (`Event::StopRelayedCommand`, `Request::StopRelayedCommand`), as it does by itself when the
+  caller's machine disconnects (`Machines::stop_commands_of_disconnected`).
   So an agent can open a terminal there, clone the repository
   and add it; when that's the caller's repository, the answer waits up to 10 seconds for the app
   to combine them and says whether it did (`combinedWithThisProject`).

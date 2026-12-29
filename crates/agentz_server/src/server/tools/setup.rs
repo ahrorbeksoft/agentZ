@@ -106,13 +106,14 @@ impl Server {
     /// action — refused when the user already declined this tool on this target and hasn't
     /// had a real say since. An open card for the same ask isn't raised again: the caller
     /// waiting on the duplicate hears it's `waiting_for_user` on the card already up.
-    /// `start` is `None` for the interactive kinds, which their answers drive.
+    /// `start` is `None` for the interactive kinds, which their answers drive, and `waiting`
+    /// for a card no call waits on.
     pub(in crate::server) fn raise_setup_card(
         &mut self,
         thread_id: ThreadId,
         prompt: SetupPrompt,
         start: Option<Start>,
-        waiting: (ClientId, u64),
+        waiting: Waiting,
     ) -> Result<(), Failure> {
         let tool = prompt.tool;
         let title = prompt.title.clone();
@@ -124,8 +125,9 @@ impl Server {
         });
         if let Some(card_id) = duplicate {
             // The ask is already up; a second call waits on it rather than raising another.
-            let (client, call) = waiting;
-            self.send_tool_result(client, call, waiting_for_user(thread_id, card_id, tool));
+            if let Some((client, call)) = waiting {
+                self.send_tool_result(client, call, waiting_for_user(thread_id, card_id, tool));
+            }
             return Ok(());
         }
         if let Some(refusal) = self.setup.refusals.get(&(thread_id, tool, target.clone()))
@@ -160,7 +162,7 @@ impl Server {
         self.setup.pending.insert(
             (thread_id, id),
             PendingSetup {
-                waiting: Some(waiting),
+                waiting,
                 title,
                 kind,
                 tool,

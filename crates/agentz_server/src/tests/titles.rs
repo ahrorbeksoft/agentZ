@@ -388,7 +388,16 @@ async fn a_failed_title_leaves_the_agents_own() {
     let claude = clis.path().join("claude");
     std::fs::write(
         &claude,
-        "#!/bin/sh\ncat > /dev/null\necho call >> \"$(dirname \"$0\")/calls\"\nexit 1\n",
+        r#"#!/bin/sh
+prompt=$(cat)
+echo call >> "$(dirname "$0")/calls"
+case "$prompt" in
+  *"Regenerate the title"*)
+    echo '{"type":"result","structured_output":{"title":"Login Redirect Fix"}}'
+    exit 0;;
+esac
+exit 1
+"#,
     )
     .expect("fake CLI");
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -451,6 +460,26 @@ async fn a_failed_title_leaves_the_agents_own() {
     assert_eq!(
         thread_title(&client, thread_id).as_deref(),
         Some("Checkout page with pay button")
+    );
+
+    // A title the user asked for after a failure stays, over the agent's and the CLI's next.
+    let regenerated = client.create_thread(&server).await;
+    prompt_and_wait(&mut client, regenerated, "hello").await;
+    for _ in 0..100 {
+        if calls() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    client.ok(Request::RegenerateTitle(regenerated)).await;
+    assert_eq!(calls(), 4);
+    prompt_and_wait(&mut client, regenerated, "demo").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    prompt_and_wait(&mut client, regenerated, "hello").await;
+    assert_eq!(calls(), 4);
+    assert_eq!(
+        thread_title(&client, regenerated).as_deref(),
+        Some("Login Redirect Fix")
     );
 }
 

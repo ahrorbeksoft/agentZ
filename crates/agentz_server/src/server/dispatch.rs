@@ -151,7 +151,7 @@ impl Server {
                         prompt,
                         put_files_back,
                     },
-            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back),
+            } => self.edit_message(client, id, thread_id, entry, prompt, put_files_back, None),
             Input::Request {
                 client,
                 id,

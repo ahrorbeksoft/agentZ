@@ -48,7 +48,7 @@ use super::{
 };
 
 use self::arguments::{
-    check_arguments, is_secret_named, reject_secrets, secret_refused, text_looks_secret,
+    check_arguments, is_secret_named, reject_secrets, secret_refused, shown_args,
 };
 
 pub(super) use self::arguments::arg;
@@ -491,7 +491,7 @@ impl Server {
             let machine = machine.to_string();
             return self.catalog_remote(changed_by, tool, arguments, machine, waiting);
         }
-        let action = match self.catalog_request(tool, arguments) {
+        let action = match self.catalog_request(tool, arguments, changed_by) {
             Ok(action) => action,
             Err(failure) => return Some(Err(failure)),
         };
@@ -695,7 +695,7 @@ impl Server {
                 target: action.target,
                 machine,
             };
-            self.raise_setup_card(thread_id, prompt, Some(start), waiting)
+            self.raise_setup_card(thread_id, prompt, Some(start), Some(waiting))
                 .err()
                 .map(Err)
         } else {
@@ -761,7 +761,7 @@ impl Server {
                 return self.respond(client, id, Err(anyhow!(failure.message)));
             }
         };
-        let action = match self.catalog_request(tool, &arguments) {
+        let action = match self.catalog_request(tool, &arguments, None) {
             Ok(action) => action,
             Err(failure) => {
                 return self.respond(client, id, Err(anyhow!(failure.message)));
@@ -787,18 +787,20 @@ impl Server {
 
     /// The action's [`CatalogAction`], built by the area its tool belongs to — checked
     /// against what exists, dispatched by [`Server::run_catalog_request`] or the app's
-    /// [`Server::send_app_call`].
+    /// [`Server::send_app_call`]. `changed_by` is the thread asking, `None` for a read or a
+    /// call from another machine.
     fn catalog_request(
         &self,
         tool: &Tool,
         arguments: &Map<String, Value>,
+        changed_by: Option<ThreadId>,
     ) -> Result<CatalogAction, Failure> {
         agents::action(self, tool, arguments)
             .or_else(|| accounts::action(self, tool, arguments))
             .or_else(|| skills::action(self, tool, arguments))
             .or_else(|| machines::action(self, tool, arguments))
             .or_else(|| settings::action(self, tool, arguments))
-            .or_else(|| threads::action(self, tool, arguments))
+            .or_else(|| threads::action(self, tool, arguments, changed_by))
             .unwrap_or_else(|| {
                 Err(failure(
                     "orchestration_error",
@@ -824,6 +826,21 @@ impl Server {
         request: Request,
         done: impl FnOnce(&mut Server, anyhow::Result<Response>) + Send + 'static,
     ) {
+        let input = |client| Input::Request {
+            client,
+            id: 0,
+            request,
+        };
+        self.run_catalog_input(input, done);
+    }
+
+    /// [`Server::run_catalog_request`], for work whose request leaves out what only the server
+    /// knows: `input` is given the client to answer, its request's id 0.
+    pub(in crate::server) fn run_catalog_input(
+        &mut self,
+        input: impl FnOnce(ClientId) -> Input,
+        done: impl FnOnce(&mut Server, anyhow::Result<Response>) + Send + 'static,
+    ) {
         let client = self.next_client_id.fetch_add(1, Ordering::Relaxed);
         let (outgoing, mut messages) = mpsc::unbounded();
         self.clients.insert(client, Client::internal(outgoing));
@@ -846,12 +863,6 @@ impl Server {
                 })))
                 .ok();
         });
-        self.inputs
-            .unbounded_send(Input::Request {
-                client,
-                id: 0,
-                request,
-            })
-            .ok();
+        self.inputs.unbounded_send(input(client)).ok();
     }
 }

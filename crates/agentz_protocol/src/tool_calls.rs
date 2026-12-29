@@ -60,6 +60,10 @@ pub struct RelayToolCall {
     pub arguments: serde_json::Value,
 }
 
+/// The argument the calling machine's server gives a relayed `agentz_command_run`: the command's
+/// key, which [`crate::Request::StopRelayedCommand`] names. Not one agents are offered.
+pub const RELAYED_COMMAND: &str = "relayedCommand";
+
 /// The environment variable that carries a session's tool credential to its agent's shell, for
 /// `agentz-server call` run there to pass as [`ToolCaller::Session`]. The bridge and
 /// MCP-over-ACP carry the same credential their own way.

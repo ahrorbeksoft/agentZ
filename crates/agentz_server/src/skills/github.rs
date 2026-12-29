@@ -24,6 +24,7 @@ use agentz_protocol::skills::{
 };
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
+use util::ResultExt as _;
 
 pub(crate) use spec::RepoSpec;
 pub(crate) use spec::parse as parse_repository;
@@ -584,12 +585,12 @@ impl Fetch {
 
     /// What the sources of the skills in `sources`, by name, moved to at `commit`, the one
     /// fetched: `None` where the folder's tree still is what was added, else the commit with how
-    /// many commits it is ahead.
+    /// many commits it is ahead. Then whether the commits could be fetched to count them.
     pub(crate) async fn check(
         &self,
         commit: &str,
         sources: &[(String, SkillSource)],
-    ) -> Vec<(String, Result<Option<SkillUpdate>>)> {
+    ) -> (Vec<(String, Result<Option<SkillUpdate>>)>, bool) {
         let mut checked = Vec::new();
         let mut moved = Vec::new();
         for (name, source) in sources {
@@ -602,16 +603,13 @@ impl Fetch {
             }
         }
         if moved.is_empty() {
-            return checked;
+            return (checked, true);
         }
-        // The history only now that there's something to count, and only its commits.
-        let commits: BTreeSet<&str> = moved
-            .iter()
-            .map(|(_, source)| source.commit.as_str())
-            .chain([commit])
-            .collect();
+        // The history only now that there's something to count, and only its commits. It holds
+        // the sources' own, except one the branch was rewritten without.
+        const HISTORY: [&str; 2] = ["--depth=2147483647", "--filter=tree:0"];
         let has_history = match self
-            .fetch_objects(&[], &["--depth=2147483647", "--filter=tree:0"], &commits)
+            .fetch_objects(&[], &HISTORY, &BTreeSet::from([commit]))
             .await
         {
             Ok(()) => true,
@@ -622,7 +620,20 @@ impl Fetch {
         };
         for (name, source) in moved {
             let behind = if has_history {
-                self.rev_count(&source.commit, commit).await
+                match self.rev_count(&source.commit, commit).await {
+                    Some(behind) => Some(behind),
+                    None => {
+                        // On its own, as git refuses a whole request for one commit it lacks.
+                        self.fetch_objects(
+                            &[],
+                            &HISTORY,
+                            &BTreeSet::from([source.commit.as_str()]),
+                        )
+                        .await
+                        .log_err();
+                        self.rev_count(&source.commit, commit).await
+                    }
+                }
             } else {
                 None
             };
@@ -634,6 +645,6 @@ impl Fetch {
                 })),
             ));
         }
-        checked
+        (checked, has_history)
     }
 }

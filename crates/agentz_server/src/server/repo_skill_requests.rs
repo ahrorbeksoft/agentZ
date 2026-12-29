@@ -54,8 +54,8 @@ enum Staged {
 #[derive(Clone)]
 struct CheckedSkill {
     name: String,
-    /// The commit its source's ref is at now.
-    commit: String,
+    /// The commit its source's ref is at now, unless the next check should look at it again.
+    looked_at: Option<String>,
     update: Option<SkillUpdate>,
 }
 
@@ -215,7 +215,11 @@ impl Server {
             .filter_map(|(name, source)| {
                 let commit = match self.repo_skills_looked_at.get(name) {
                     Some((looked, commit)) if looked == source => commit.clone(),
-                    _ => choices.remove(name)?.update?.commit,
+                    _ => {
+                        let update = choices.remove(name)?.update?;
+                        // An offer with no count is looked at again, to count it.
+                        (update.behind > 0).then_some(update.commit)?
+                    }
                 };
                 Some((name.clone(), commit))
             })
@@ -285,7 +289,7 @@ impl Server {
             Staged::Checked { sources, updates } => {
                 for CheckedSkill {
                     name,
-                    commit,
+                    looked_at,
                     update,
                 } in updates
                 {
@@ -300,8 +304,12 @@ impl Server {
                     });
                     match result {
                         Ok(()) => {
-                            self.repo_skills_looked_at
-                                .insert(name, (source.clone(), commit));
+                            if let Some(commit) = looked_at {
+                                self.repo_skills_looked_at
+                                    .insert(name, (source.clone(), commit));
+                            } else {
+                                self.repo_skills_looked_at.remove(&name);
+                            }
                         }
                         Err(error) => log::error!("noting {name}'s update: {error:#}"),
                     }
@@ -487,7 +495,7 @@ async fn check_ref(
         .into_iter()
         .map(|(name, _)| CheckedSkill {
             name,
-            commit: commit.clone(),
+            looked_at: Some(commit.clone()),
             update: None,
         })
         .collect();
@@ -495,11 +503,13 @@ async fn check_ref(
         return Ok(checked);
     }
     let fetch = github::fetch(data_dir, &spec, &commit).await?;
-    for (name, update) in fetch.check(&commit, &moved).await {
+    let (found, has_history) = fetch.check(&commit, &moved).await;
+    for (name, update) in found {
         match update {
             Ok(update) => checked.push(CheckedSkill {
                 name,
-                commit: commit.clone(),
+                // An offer whose commits couldn't be counted is counted by the next check.
+                looked_at: (has_history || update.is_none()).then(|| commit.clone()),
                 update,
             }),
             Err(error) => log::error!("checking {name} in {repo}: {error:#}"),

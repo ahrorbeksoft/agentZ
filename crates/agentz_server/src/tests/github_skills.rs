@@ -323,6 +323,31 @@ async fn a_check_fetches_only_what_moved() {
     let update = update_offer(data_dir, "pdf").expect("the update stays on offer");
     assert_eq!((update.commit, update.behind), (moved, 2));
     assert!(update_offer(data_dir, "review").is_none());
+
+    // One skill's commit is gone from the repository: only its own count goes with it.
+    crate::skills::change_choices(data_dir, "review", |choices| {
+        if let Some(source) = &mut choices.source {
+            source.commit = "1234567890".repeat(4);
+        }
+    })
+    .expect("change the source");
+    commit(
+        &repo,
+        &[
+            ("skills/pdf/SKILL.md", &skill_md("pdf", "Make them all.")),
+            ("skills/review/SKILL.md", &skill_md("review", "Review it.")),
+        ],
+    )
+    .await;
+    check(&mut client).await;
+    assert_eq!(
+        update_offer(data_dir, "pdf").map(|update| update.behind),
+        Some(3)
+    );
+    assert_eq!(
+        update_offer(data_dir, "review").map(|update| update.behind),
+        Some(0)
+    );
 }
 
 /// A SKILL.md over Zed's size limit, or one that isn't UTF-8, is left out without failing the

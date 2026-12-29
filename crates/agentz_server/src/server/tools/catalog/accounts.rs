@@ -2,6 +2,8 @@
 //! an agent, their names, colors, defaults and settings — through `Request::*`, plus the
 //! login flows that start a session only to log in or out.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value, json};
 
 use agent_client_protocol::v1::schema as acp;
@@ -582,29 +584,46 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .collect();
     let summary = format!("Change {agent_id}'s environment");
     let refusal_target = format!("agentz_account_env:{agent_id}");
-    // The request takes the whole Environment, so the change lands on the one the account runs
-    // with now, Shared's where it uses that: its own copy is stale then, and a card may have
-    // been answered late.
+    // Merged and kept in one step, rather than sent as a request with the whole Environment: a
+    // second call would read it before the first one's request was handled, and drop its
+    // variables. It lands on the one the account runs with, Shared's where it uses that.
     let start: Start = Box::new(move |server, finish| {
-        let mut env = match &target {
-            SettingsTarget::Account(account) => server.account_settings(&agent_id, *account).env,
-            SettingsTarget::Shared => server
-                .accounts
-                .get(&agent_id)
-                .shared
-                .map(|shared| shared.env)
-                .unwrap_or_default(),
-        };
-        for key in &remove {
-            env.remove(key);
-        }
-        for (key, value) in &add {
-            if let Some(value) = value.as_str() {
-                env.insert(key.clone(), value.to_string());
+        let change = move |env: &mut BTreeMap<String, String>| {
+            for key in &remove {
+                env.remove(key);
             }
-        }
-        let change = settings_request(agent_id, target, AgentSettingsChange::SetEnv(env));
-        request(change, json!({"env": true}))(server, finish);
+            for (key, value) in &add {
+                if let Some(value) = value.as_str() {
+                    env.insert(key.clone(), value.to_string());
+                }
+            }
+        };
+        let accounts = server.accounts.get(&agent_id);
+        let changed = match target {
+            SettingsTarget::Account(Some(id)) if accounts.account(id).is_none() => {
+                Err(anyhow::anyhow!("there's no such account"))
+            }
+            SettingsTarget::Account(account) => {
+                server.change_account_choices(&agent_id, account, |settings| {
+                    change(&mut settings.env)
+                });
+                Ok(())
+            }
+            SettingsTarget::Shared => {
+                let mut env = accounts.shared.map(|shared| shared.env).unwrap_or_default();
+                change(&mut env);
+                server
+                    .account_request(Request::UpdateSharedAccountSettings {
+                        agent_id,
+                        change: AgentSettingsChange::SetEnv(env),
+                    })
+                    .map(|_| ())
+            }
+        };
+        let result = changed
+            .map(|()| json!({"env": true}))
+            .map_err(|error| failure("orchestration_error", format!("{error:#}")));
+        finish(server, result);
     });
     Ok(bare(
         summary,

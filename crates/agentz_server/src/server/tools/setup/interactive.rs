@@ -70,7 +70,7 @@ impl Server {
                 )));
             }
         };
-        self.raise_setup_card(thread_id, prompt, None, waiting)
+        self.raise_setup_card(thread_id, prompt, None, Some(waiting))
             .err()
             .map(Err)
     }

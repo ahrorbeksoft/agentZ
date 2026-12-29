@@ -97,6 +97,14 @@ impl Server {
                 tail.await;
             }
             let result = async {
+                // Nothing was ever linked outside a repository, whose exclude file names the links.
+                if !share
+                    && !checkout
+                        .ancestors()
+                        .any(|folder| folder.join(".git").exists())
+                {
+                    return Ok(());
+                }
                 let (common_dir, prefix) = project_skills::repo(&checkout).await?;
                 let checkout = checkout.clone();
                 tokio::task::spawn_blocking(move || {

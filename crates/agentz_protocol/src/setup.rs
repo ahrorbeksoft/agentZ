@@ -1,5 +1,5 @@
-//! What a server's setup catalog asks the app for ([`AppCall`]), and
-//! the log of the changes agents made ([`Activity`]) — `design/agent-control-everything`.
+//! What a server's setup catalog asks the app for ([`AppCall`]), and the log of the
+//! changes agents made ([`Activity`]) — `design/agent-control-everything`.
 //!
 //! The flow: a catalog action the server can't do itself sends [`crate::Event::AppCall`] to
 //! the app, which answers [`crate::Request::AppCallResult`]. A change meant for another

@@ -13,7 +13,7 @@ use agentz_protocol::{Request, Response};
 
 use super::{
     CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, failure, invalid,
-    is_secret_named, request, secret_refused, text_looks_secret,
+    is_secret_named, request, secret_refused, shown_args,
 };
 
 /// The agents tools' [`CatalogAction`], or `None` for another area's.
@@ -62,7 +62,7 @@ fn agent_list() -> Result<CatalogAction, Failure> {
                 "name": custom.name.to_string(),
                 "custom": true,
                 "command": custom.command.path.display().to_string(),
-                "args": shown_args(&custom.command.args),
+                "args": shown_args(custom.command.args.iter().map(String::as_str)),
                 "env": env.keys().collect::<Vec<_>>(),
             }));
         }
@@ -81,27 +81,6 @@ fn custom_agent_env(
     let mut env: BTreeMap<String, String> = command.env.clone().into_iter().collect();
     env.extend(server.account_settings(agent_id, None).env);
     env
-}
-
-/// A custom agent's arguments as an agent may read them: a key among them is only said to be
-/// there, whether it stands alone or follows a flag that names one.
-fn shown_args(args: &[String]) -> Vec<String> {
-    let names_secret = |flag: &str| flag.starts_with('-') && is_secret_named(flag);
-    args.iter()
-        .enumerate()
-        .map(|(index, arg)| {
-            let follows_flag = index
-                .checked_sub(1)
-                .and_then(|before| args.get(before))
-                .is_some_and(|before| !before.contains('=') && names_secret(before));
-            match arg.split_once('=') {
-                _ if follows_flag && !arg.starts_with('-') => "<hidden>".to_string(),
-                Some((flag, _)) if names_secret(flag) => format!("{flag}=<hidden>"),
-                _ if text_looks_secret(arg) => "<hidden>".to_string(),
-                _ => arg.clone(),
-            }
-        })
-        .collect()
 }
 
 fn agent_install(
@@ -255,19 +234,24 @@ fn custom_agent_save(
             format!("A custom agent {name} runs {}", command.path.display())
         }],
         format!("agentz_custom_agent_save:{target}"),
-        answered(
-            Request::SaveCustomAgent(CustomAgentChange {
+        Box::new(move |server: &mut Server, finish| {
+            let change = CustomAgentChange {
                 agent_id,
                 name: name.clone(),
                 command,
-            }),
-            move |_, response| match response {
-                Response::CustomAgentSaved(agent_id) => {
-                    Some(json!({"agentId": agent_id.to_string(), "saved": name}))
-                }
-                _ => None,
-            },
-        ),
+            };
+            // Its variables are for its sessions, which start from the command and never read
+            // the agent's own settings: those are where Settings' form keeps them.
+            server.check_and_keep_agent(change, true, move |server, saved| {
+                finish(
+                    server,
+                    match saved {
+                        Ok(agent_id) => Ok(json!({"agentId": agent_id.to_string(), "saved": name})),
+                        Err(error) => Err(failure("orchestration_error", format!("{error:#}"))),
+                    },
+                );
+            });
+        }),
     );
     Ok(action)
 }
