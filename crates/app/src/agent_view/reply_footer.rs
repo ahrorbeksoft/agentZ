@@ -3,8 +3,6 @@
 
 use std::time::Duration;
 
-use std::time::Duration;
-
 use agentz_protocol::thread::Entry;
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use text_input::ChipPreview;

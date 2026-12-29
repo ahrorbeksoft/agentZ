@@ -91,7 +91,6 @@ use agent_defaults::with_offers;
 use agent_env::{EnvRow, new_text_input, new_variable_row};
 use agent_panel::{AccountView, AgentPanel, AgentTab};
 pub(crate) use agents_list::counts_as_installed;
-pub(crate) use appearance::shortcut_text;
 use custom_agent::CustomAgentForm;
 use header::PageHeader;
 pub(crate) use header::{render_crumb_separator, render_first_crumb, render_header_bar};

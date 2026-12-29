@@ -111,6 +111,7 @@ fn the_thread_menu_reloads_and_merges_back(cx: &mut TestAppContext) {
     fork.forked_from = Some(projects::ForkPoint {
         thread: ThreadId(2),
         entries: 2,
+        messages: 2,
     });
     snapshot.threads.push(fork);
     let (view, cx) = open_in(snapshot, 6, false, cx);

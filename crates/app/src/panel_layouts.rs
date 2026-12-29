@@ -497,6 +497,7 @@ mod tests {
                 tabbed: None,
             },
             tabs: PanelTabs::default(),
+            closed_limit_notice: None,
         };
         let start = Saved {
             sidebar: Some(300.),
