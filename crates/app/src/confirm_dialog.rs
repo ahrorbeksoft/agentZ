@@ -75,6 +75,23 @@ pub struct ConfirmCheck {
 }
 
 impl ConfirmRequest {
+    /// What most questions share: Cancel beside the button. The caller names the rest: the
+    /// icon, the title, the message and the button, which is red where `is_destructive` says so.
+    pub(crate) fn question(on_confirm: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            icon: IconName::Warning,
+            title: SharedString::default(),
+            message: SharedString::default(),
+            detail: None,
+            confirm_label: SharedString::default(),
+            cancel_label: "Cancel".into(),
+            on_confirm: Rc::new(on_confirm),
+            is_destructive: false,
+            check: None,
+            opens_by_itself: false,
+        }
+    }
+
     /// Logging out of one of an agent's accounts.
     pub fn account_logout(
         account_name: &str,
@@ -87,12 +104,7 @@ impl ConfirmRequest {
                       kept. The account stays, to log in again any time."
                 .into(),
             confirm_label: "Log Out".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -142,12 +154,7 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Use Reset".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -223,12 +230,8 @@ impl ConfirmRequest {
                       in the sidebar, but can't continue."
                 .into(),
             confirm_label: "Remove Account".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -274,12 +277,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Remove".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -292,19 +291,15 @@ impl ConfirmRequest {
     ) -> Self {
         Self {
             icon: IconName::Trash,
-            title: format!("Delete the skill \"{skill_name}\"?").into(),
+            title: format!("Delete the skill “{skill_name}”?").into(),
             message: format!(
                 "This will delete {folder} for good. Every agent and account loads this skill, \
                  so it will no longer be available to them either."
             )
             .into(),
             confirm_label: "Delete".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -316,19 +311,36 @@ impl ConfirmRequest {
     ) -> Self {
         Self {
             icon: IconName::Trash,
-            title: format!("Delete the skill \"{skill_name}\"?").into(),
+            title: format!("Delete the skill “{skill_name}”?").into(),
             message: format!(
                 "This will delete {folder} for good, and every machine that uses shared settings \
                  will delete its copy."
             )
             .into(),
             confirm_label: "Delete".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
+        }
+    }
+
+    /// The trash on an MCP server's row. A shared one goes from every machine at once.
+    pub fn delete_mcp_server(
+        server_name: &str,
+        is_shared: bool,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let message = if is_shared {
+            "Its settings, headers and sign-ins go too, on every machine that uses shared settings."
+        } else {
+            "Its settings, headers and sign-in go too."
+        };
+        Self {
+            icon: IconName::Trash,
+            title: format!("Uninstall “{server_name}”?").into(),
+            message: message.into(),
+            confirm_label: "Uninstall".into(),
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -344,12 +356,8 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Delete".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -385,13 +393,8 @@ impl ConfirmRequest {
             icon: IconName::Warning,
             title: title.into(),
             message: message.into(),
-            detail: None,
             confirm_label: "Restart and Update".into(),
-            cancel_label: "Cancel".into(),
-            is_destructive: false,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -413,13 +416,10 @@ impl ConfirmRequest {
                 threads.join(", ")
             )
             .into(),
-            detail: None,
             confirm_label: "Update".into(),
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
             opens_by_itself: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -434,13 +434,9 @@ impl ConfirmRequest {
             icon: IconName::Warning,
             title: title.into(),
             message: message.into(),
-            detail: None,
             confirm_label: confirm_label.into(),
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -455,12 +451,8 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Clear".into(),
-            detail: None,
-            cancel_label: "Cancel".into(),
             is_destructive: true,
-            on_confirm: Rc::new(on_confirm),
-            check: None,
-            opens_by_itself: false,
+            ..Self::question(on_confirm)
         }
     }
 }

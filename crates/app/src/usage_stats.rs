@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::usage_stats::{
-    ModelPrice, ScanProgress, UsageRange, UsageStats, UsageStatsQuery,
+    ModelPrice, ScanProgress, UsageAccount, UsageRange, UsageStats, UsageStatsQuery,
 };
 use agentz_protocol::{CAPABILITY_USAGE_STATS, Request, Response};
 use anyhow::{Result, anyhow};
@@ -97,6 +97,11 @@ impl UsageStatsStore {
             asked: 0,
             _asking: Vec::new(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_machines_for_test(&mut self, machines: Vec<MachineStats>) {
+        self.machines = machines;
     }
 
     /// Every machine, in the machines' order, with its state and answer.
@@ -282,6 +287,36 @@ impl UsageStatsStore {
             })
             .log_err();
         }));
+    }
+
+    /// Whether every machine has answered and none of its agents used anything in the range,
+    /// counting their use outside agentZ or not. One that `is_shown` leaves out and can't
+    /// answer isn't waited for.
+    pub fn has_no_usage(
+        &self,
+        include_external: bool,
+        is_shown: impl Fn(&MachineId) -> bool,
+    ) -> bool {
+        let counts =
+            |account: &UsageAccount| include_external || *account != UsageAccount::External;
+        !self.machines.is_empty()
+            && self.machines.iter().all(|machine| {
+                let cant_answer = matches!(
+                    machine.state,
+                    MachineState::CantBeReached | MachineState::UpdateRequired
+                );
+                (machine.state.is_done() || (cant_answer && !is_shown(&machine.machine)))
+                    && machine.answer.as_ref().is_none_or(|answer| {
+                        !answer
+                            .buckets
+                            .iter()
+                            .any(|bucket| bucket.calls > 0 && counts(&bucket.account))
+                            && !answer
+                                .sessions
+                                .iter()
+                                .any(|session| counts(&session.account))
+                    })
+            })
     }
 
     /// The answers added up, as `filter` picks.

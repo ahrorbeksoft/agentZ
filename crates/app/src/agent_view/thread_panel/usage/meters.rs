@@ -291,7 +291,7 @@ fn window_tooltip(window: &LimitWindow, now: SystemTime) -> Vec<SharedString> {
         MeterState::Resetting => "Resetting".to_string(),
         MeterState::UsedUp => "Used up".to_string(),
         MeterState::Left(left) => match pace(window, now) {
-            Some(pace) => capitalize(&pace_note(pace).unwrap_or_else(|| pace_projection(pace))),
+            Some(pace) => pace_note(pace).unwrap_or_else(|| pace_projection(pace)),
             None => format!("{left}% left"),
         },
     };

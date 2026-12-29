@@ -583,6 +583,8 @@ pub struct AgentView {
     /// The composer's handoff chip that shows what goes to the agent, by when its handoff was
     /// made.
     expanded_handoff: Option<SystemTime>,
+    /// The chip of a fresh fork whose agent forked the session shows the conversation.
+    shows_forked_conversation: bool,
     /// [`Self::fork_divider_rows`] as last measured.
     synced_fork_rows: Vec<usize>,
     /// Why a switch to another agent or account, a fork or its merge back, or the limit
@@ -924,6 +926,7 @@ impl AgentView {
             rename_start: None,
             _rename_blur: None,
             expanded_handoff: None,
+            shows_forked_conversation: false,
             synced_fork_rows: Vec::new(),
             continue_error: None,
             forking: None,

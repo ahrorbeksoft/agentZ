@@ -29,8 +29,8 @@ use super::thread_panel::ChangeStat;
 use super::tool_call::{command_text, is_plan};
 
 /// The card's rows, and its header.
-const ROW_HEIGHT: f32 = 36.;
-const HEADER_HEIGHT: f32 = 32.;
+const ROW_HEIGHT: Rems = rems(2.25);
+const HEADER_HEIGHT: Rems = rems(2.);
 const TITLE_SIZE: f32 = 13.;
 /// The card's corners inside its border, for what is filled up to them: nothing clips it.
 const INNER_RADIUS: Pixels = px(7.);
@@ -185,7 +185,7 @@ impl AgentView {
             h_flex()
                 .id(("subthread-batch-show-more", start))
                 .debug_selector(move || format!("subthread-batch-show-more-{start}"))
-                .h(px(28.))
+                .h(rems(1.75))
                 .px_3()
                 .gap_2()
                 .border_t_1()
@@ -217,7 +217,7 @@ impl AgentView {
                     .child(
                         h_flex()
                             .debug_selector(move || format!("subthread-batch-header-{start}"))
-                            .h(px(HEADER_HEIGHT))
+                            .h(HEADER_HEIGHT)
                             .px_3()
                             .gap_2()
                             .bg(panel)
@@ -550,7 +550,7 @@ impl AgentView {
             .id(("subthread-batch-row", id))
             .group(group.clone())
             .relative()
-            .min_h(px(ROW_HEIGHT))
+            .min_h(ROW_HEIGHT)
             .px_3()
             .gap(px(9.))
             .cursor_pointer()

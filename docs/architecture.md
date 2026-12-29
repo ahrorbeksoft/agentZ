@@ -1553,7 +1553,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `render_filter_menu`) is one pick for both tabs (`sheet_header::machine_filter`, kept in
   `usage_filters`). What only one tab has sits in that tab: each Usage agent card's ↻, and
   Stats' "All agents ⌄" and ↻ in its toolbar.
-- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card}.rs`,
+- **The Usage sheet** (`usage_view.rs`, `usage_view/{accounts, pool, rows, hover_card, empty}.rs`,
   `usage_timeline.rs`; `design/usage-stats-2` topics 1 B, 2 A, 3 A, 4 A, sized by
   `design/usage-3` topics 1 A, 2 B, 3 B, 4 A): centered in a `960 px` reading column (24 / 20
   in, cards 16 apart) of cards filled as Settings' groups of rows (`panel_background`,
@@ -1576,21 +1576,24 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   again on every machine that's in and spins until they come in (`UsageView::refresh`, the
   user's word of December 12, 2026, in place of one ↻ for the whole sheet). Underneath sit
   spacious account rows (one row per merged login across machines; not links, since a stray
-  click left the sheet for Settings with no way back, the user's word that day; it wraps the windows under the name where not one fits beside it)
-  whose recessed window meter cards, 148 px at the least, adapt cleanly to the account's
-  window count (1 full-width, 2 or 4 in a 2-column grid, 3 in 3 columns), with 6 px rounded
-  bars in the thread panel meters' colors and track (`model_limits::usage_tone` with
-  `UsageTone::hsla`, shared with the panel: green while there's room, amber
-  at 15% or less or ahead of pace, red at 10% or less; `Used up` a red pill), percentages
-  and pace words in the same tier's color,
-  and always-visible pace + reset footers. The timeline's current bars take the same colors. Underneath the cards sits the Limit windows
+  click left the sheet for Settings with no way back, the user's word that day) with a full
+  meter a window (Limit meters below), beside the account, or under it in a narrow window, and
+  at least 132 px wide. The timeline's current bars take the meters' colors.
+  With no limits to show (`empty.rs`; `design/december-29` topic 7b) a message stands in the
+  page's middle (`controls::empty_page`, which the Stats sheet shares: an icon, a title, a
+  sentence and gray buttons, which Tab goes round): "No agents yet" with Install an Agent… (the registry), or
+  "No limits to show yet" with Add Account…, which opens Settings › Agents on the first machine
+  shown, or the agent's page with Add Account's dialog when only one agent can report limits
+  (`Shell::{open_machine_registry, open_add_account}`). While a machine still connects or reads,
+  or none can be reached, only the status line shows; when the machines menu leaves out those
+  with limits, the message says so and has no button. Underneath the cards sits the Limit windows
   timeline (`usage_timeline.rs`): a 7-day rolling window starting 2 days before today (9 days
   total for `Weekly`, 3 days for `5-hour`), picking each account's tightest matching window,
   filled consistently with `% left` inside the visible bar (its words in the text's color), the
   windows to come that would lie under words beside a short bar left out, with a 220 px account column, 44 px
   lanes with 22 px bars and 18 px avatars, and labels placed cleanly beside short bars.
-- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, figures, chart,
-  breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A, with
+- **The Stats sheet** (`stats_view.rs`, `stats_view/{filters, external, body, nothing_yet,
+  figures, chart, breakdown, details, format}.rs`; `design/usage-stats-2` topics 5 A, 6 A, 7 A, 8 A, with
   `design/usage-3`'s text, rows and insets): the Usage sheet's header (Usage and Stats
   sheets); the centered `960 px` body (24 / 20 in, cards 16 apart, rounded 12, 16 in) opens
   with a clean toolbar (`StatsView::render_toolbar`: range `24h | 7d | 30d | 90d`, span, "All
@@ -1616,6 +1619,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   counted."), which the table says too when no machine answered. The answers are added up once
   (`StatsBody::merged`), until an answer, a filter or a machine changes. On a phone the table
   leaves out #, Share, Cache hit and the sessions, which the dialog has.
+  Before there's been any usage at all, a message stands in place of the toolbar and the page
+  (`nothing_yet.rs`; `design/december-29` topic 7b): "No usage yet", with New Thread and Include
+  Work Outside agentZ; with that included already, the toolbar stays over it, so its switch can
+  be turned off. That takes every machine's answer, every agent shown, and no usage in the range
+  nor in 90 days, which a shorter empty range asks for once, the page dimmed meanwhile. Cache hit
+  and Cache savings are green only when the cache saved something.
 - **Settings search** (`settings_page/search.rs`; topic 2 A, Zed's `update_matches` and
   `render_no_results`): "Search settings…" atop the sections list, with Clear while it holds a
   query. Each word of the query must begin a word (split at anything not a letter or digit)
@@ -1626,13 +1635,17 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `render_section` keeps the rows its title and the page's complete, or leaves the section
   out, and the page keeps only the sections that matched, unless its title matches every
   word (a section inside another element is kept with it through `wrap_section`). Rows built
-  otherwise (account cards, servers, storage lists) show only when their section's or page's
-  name matches. Each new query renders every page once to find those that match
+  otherwise (account cards, machines, storage lists) show only when their section's or page's
+  name matches. A row can also be found by words it shows elsewhere (`also_found_by`: the
+  themes' names on their cards), an installed agent by what its tabs hold, and Sharing before
+  its machine has said how it's reached (`is_only_matching`). Each new query renders every page once to find those that match
   (`SettingsPage::update_search`), again whenever the app's settings or machines change,
   narrows the sections list to them (a heading only with pages under it), returns sub-pages
   (an agent's, the registry, a form) to their top, and opens the page whose title matches the
-  most words, else the first, as Zed's `open_best_matching_nav_page`. With none, the page
-  says "No Results" and "No settings match "proxy"".
+  most words, else the first, as Zed's `open_best_matching_nav_page` (on a phone its root list
+  stays, with the pages that match). With none, the page says "No Results" and "No settings
+  match “proxy”". Escape clears the search first, then closes Settings
+  (`SettingsPage::escape`).
 - **Reset to Default** (`render_row_with_reset`, `settings_page/defaults.rs`; topic 2 B, Zed's
   `render_settings_item_layout`): a muted ↶ after the title of a setting that differs from its
   default, tooltip "Reset to Default", which puts the default back. agentZ knows the default of
@@ -1687,7 +1700,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `design/settings-2` topic 2, t3code's scope menu): the machine picker of General (server &
   experimental switches), Threads (auto-archive), Subthreads (native subagents & limit),
   Artifacts (design defaults), Thread titles, Instructions, Skills, MCP Servers and Storage starts
-  with Shared (the layers icon) over a line, then each machine. Shared is what every machine that
+  with Shared (the layers icon) over a line, then each machine. What's picked shows on every
+  page (`show_scope`); Agents and Sharing have only machines, and show the one last picked, as
+  Storage does unless Shared is picked there. Shared is what every machine that
   doesn't set its own takes, kept in the app's settings (`AppSettings::shared`), its skills' files
   in `shared-skills/` in the app's data directory (`shared_settings/skill_files.rs`; in a browser,
   in `shared-skills/` in the first paired machine's data directory, through `Request::BrowserFiles`,
@@ -1697,8 +1712,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   revision (`Machines::shared_skill_files`, `Request::ReadSkill`) and kept, and until
   one can give it, a machine keeps the earlier copy it has. A fresh client never pushes
   defaults on connect: the first machine whose session arrives seeds Shared, and any other machine
-  with a different value keeps it as its own. Thread titles open on Shared, the others on a
-  machine; with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
+  with a different value keeps it as its own. Storage opens on a machine, the others on Shared;
+  with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
   it has some. On a machine,
   each section starts with "Use shared settings" (`render_use_shared_row`): off, the machine
   keeps what it has as its own to change; back on, Shared's replace it. On Shared, a row some
@@ -1723,7 +1738,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   topic 12 B): "Devbox 1 has its own review." with Keep Devbox 1's (it stays the machine's,
   and Shared's isn't given there) and Use Shared's (Shared's replaces it), the answer kept in
   `MachineSharing::skill_conflicts` until Shared's is given or taken out
-  (`SharedMachineSettings::remove_skill`). A machine's own skill moves to Shared from its ⋯
+  (`SharedMachineSettings::remove_skill`). An MCP server of the machine's own is asked about the
+  same way (`mcp_conflicts`), unless it's the same as Shared's; turning "Use shared settings"
+  off and on again asks about those changed meanwhile. A machine's own skill moves to Shared from its ⋯
   menu (Move to Shared, `move_skill_to_shared`, topic 11 A): its files are read there
   (`Request::ReadSkill`, answered with `Response::SkillFiles`), kept as Shared's, and the
   machine's copy noted as given, so every other machine that uses shared settings gets it.
@@ -1782,9 +1799,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (usage round topic 4): the avatar in the account's color, its name (Rename's, else its
   email), its plan, when its limits were read
   ("read 2m ago") before a ⋯ menu (Rename in place, Use for New Threads, Color, Refresh Usage,
-  Open Usage Page, Show in Finder, Log Out, Remove Account), its limit rows (see Limit rows
+  Open Usage Page, Show in Finder, Log Out, Remove Account), its limits (see Limit meters
   below), and under a hairline its settings as small rows with their menus at the right
-  (`render_card_setting`). With several accounts (topic 5), they're lines instead, in the
+  (`card_row`). With several accounts (topic 5), they're lines instead, in the
   order they were added (`SettingsPage::render_account_lines`, each line a row of the page's
   list, drawn as one table): the avatar, name, tags ("Default" on the one new threads take),
   email and plan, a cell per window (`render_limit_cell`), and a chevron. A line opens an
@@ -1896,22 +1913,32 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   the registry, the custom agent form) adds its crumb to the header's breadcrumb, Agents a
   link back. With more than one machine, a machine picker sits in the header, beside Add Agent. Registry icons are single-color (`currentColor`), so they are
   drawn in the text color on a neutral tile.
-- **Limit rows** (`usage_limits.rs`; t3code's `LimitWindows`, colored as OpenUsage's meters,
-  usage round topic 1): one window of an account in the Account tab and (as a cell) the
-  account lines (the usage popover draws the panel's bars instead, Thread panel); the Usage sheet's rows draw the same bar (`render_bar`). A row has the window's name, "26% left" ("Used up" in red), a bar
-  of what's left with a hairline where even spending would be (`LimitWindow::time_left`), and
-  "resets in 4h 17m" (`format_resets_in`; "resets in under 1m" in the last minute, then
-  "resetting" until the next read, with no percentage or fill, since the last read's is out of
-  date). The fill is colored by pace (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and
-  `meterState`): what's used so far, projected to the reset at the same rate. Landing with 10%
-  or more to spare is green, as is the percentage; in the last 10% it's yellow, with "~4% spare"
-  under the reset; past the limit it's red, with a flame and "runs out in 9h 12m" (or
-  "runs out at the reset" when it lands right there). There's no pace in the first 1% of the window (at least a
-  minute), with nothing used, or for a warning under 5% used (OpenUsage's guards); then the
-  fill is green, yellow at 15% left or less (`LOW_PERCENT`). Used up is red. The bar's
-  tooltip adds OpenUsage's projection ("~20% left at reset", "~96% used at reset", "~12% over
-  the limit at reset") and the reset's time. A table's cell (`render_limit_cell`) is "68%" and
-  "↻ 2h 40m" over a thinner bar of the same colors, with the pace words in its tooltip.
+- **Limit meters** (`usage_limits.rs`; `design/december-29` topic 7a, from t3code's
+  `LimitWindows` and OpenUsage's meters): a window is drawn as one meter in two sizes everywhere.
+  Its bar (`usage_limits/meter.rs`), its number and its warning share `model_limits::usage_tone`:
+  green while it lasts, amber when it's used faster than it lasts (or at 15% or less with no pace
+  to go on, `LOW_PERCENT`), red at 10% or less (`CRITICAL_PERCENT`) and when used up. No place has
+  a color of its own.
+  The full meter (`usage_limits/full_meter.rs`: the Usage sheet, the account's dialog, the account
+  just added) is a card with the window's name, "38% left" (14 semibold; "Used up" as a red pill),
+  a 6 px bar, and under it the warning in the tone, or "On pace", and "resets in 2h 0m"
+  (`format_resets_in`; "resets in under 1m" in the last minute, then "Resetting" until the next
+  read, with no percentage or fill, since the last read's is out of date), which wraps under the
+  warning where they don't fit. `render_full_meters` lays the cards out at one width, 8 px apart:
+  two across for two or four windows, three for three, and fewer where they'd be narrower than
+  160 px (132 in Usage). The small meter is the number and the time: the list of accounts' cell
+  (`render_limit_cell`: "38%" and "↻ 2h 0m" over a 4 px bar), and the thread panel's and the usage
+  popover's rows, with 3 px bars.
+  The warning is the pace's (`usage_limits::pace`, OpenUsage's `Pace.evaluate` and `meterState`):
+  what's used so far, projected to the reset at the same rate. With 10% or more to spare there's
+  none; in the last 10% it's "~4% spare"; past the limit "Runs out in 9h 12m", or "Runs out at
+  reset" when it lands right there. There's no pace in the first 1% of the window (at least a
+  minute), with nothing used, or for a warning under 5% used (OpenUsage's guards). While the
+  window runs out, and only then, its bar has a 1 px mark where even spending would be
+  (`meter::tick`, at `LimitWindow::time_left`), so what's left always ends behind it. The tooltip
+  (`limit_tooltip`) has the exact figures, the pace with OpenUsage's projection ("~20% left at
+  reset", "~96% used at reset", "~12% over the limit at reset"), what the mark is, and the
+  reset's time.
 - **The limit timeline** (`usage_timeline.rs`, CLIProxyAPI's quota chart;
   `design/subscription-timeline/decisions.md`): under the Usage sheet's groups, "Limit windows"
   from today, two weeks a day a cell (Weekly) or three days six hours a cell (5-hour, only
@@ -2145,8 +2172,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   uses this worktree", or the changes that keep it), Agents (each installed agent's size,
   uninstalled on the Agents page, and the registry's cache) and Node.js and logs (downloaded
   Node.js and the server's log). A thread's size counts its subthreads' conversations, images,
-  uploaded files and handoffs, and a chat's folder. Hovering a row shows a trash button that
-  asks first (`ConfirmRequest::delete_storage`, with the size and what goes) and deletes as the
+  uploaded files and handoffs, and a chat's folder. Hovering a row (or always, on a touch
+  screen, which has no hover) shows a trash button that asks first (`ConfirmRequest::delete_storage`, with the size and what goes) and deletes as the
   sidebar does (`Request::DeleteThread`, `Request::RemoveWorkspace` without
   `force`). A working thread or chat, a checkout whose thread works, and one with uncommitted
   files, a paused git operation or commits only it has (`CheckoutStorage::own_work`, in the words
@@ -2154,10 +2181,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   trash.
   A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
   top, measured in the same walk as its size: `CheckoutStorage::build_bytes`) also shows a
-  broom on hover, beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
+  broom beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
   it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
   <pasture>`; `settings_page/storage/build_output.rs`, `server/build_output.rs`,
   `workspaces::clean_build_output`, which deletes real folders only, never a link's target).
+  Meanwhile a checkout's row says "Deleting…" or "Cleaning…" in place of its buttons, and
+  under it why it couldn't be (`StoragePage::checkout_work`).
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
   (`Request::ClearStorage`). Only the cleanup rules (below) delete anything on their own. With
   more than one machine, a machine picker with Shared (above) sits in the header. The server
@@ -2184,7 +2213,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   design/planned-ui 14 C), which deletes a pasture's build output, keeping it, once no thread
   working there has had activity for that long (a pasture no thread works in has none to go
   by and is left), at the end of each run. Then "Clean build output" (14 A, cow's `clean`):
-  "Deletes target, .build, DerivedData and .turbo in every pasture, keeping the pastures. 6.1
+  "Deletes what builds left behind (target, .build, DerivedData, .turbo) in every pasture. 6.1
   GB now." with Clean Now (`Request::CleanBuildOutput(None)`, answered with the bytes freed),
   after which it reads "Freed 6.1 GB." while the page is open; a pasture whose thread is
   working is skipped, as is one being removed. A change shows at once and goes to the server
@@ -2566,7 +2595,8 @@ the room (`DraggedPanelEdge`).
 Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
 Panels) puts every width back to its default, for every thread (`PanelLayouts::reset_sizes`).
 `panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
-on the web), written once a drag rests or as the app quits: the sidebar's one, and the
+on the web, where a tab writes only what changed in it), written once a drag rests or as the
+app quits: the sidebar's one, and the
 thread panel's and the side panel's per thread or, with Settings › Appearance › Panel
 widths' "The same for every thread", one each for all; both kinds are kept, so switching
 loses neither. The window's place is kept there too (`main_window.rs`): its size, its place on
@@ -3179,14 +3209,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   use), laid out in columns as Machine load's so the bars start at one place: the window's name, a
   bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
   `rows::bar_track`; the fill in the theme's green while there's room (`design/december-26` topic 11 C, in place
-  of the rows' text color since December 12), amber or red once it warns; a 1
-  px tick 9 px tall where even spending would be), and "63%" in the same color, in a value column
+  of the rows' text color since December 12), amber or red once it warns; while it runs out
+  before its reset, a 1 px mark 9 px tall where even spending would be), and "63%" in the same color, in a value column
   just wide enough for "100%" (`USAGE_VALUE_WIDTH`, the load's rows' too). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
   less or ahead of pace. A used-up window fades to half with no tick, its reset ("15h 48m") in red
   where the value goes; Use Reset and Switch Account are the popover's and the model picker's, not
   the panel's (the user's word on that round). Past its reset a row says "Resetting" across its
   bar, with no stale figure, until the next read. Hovering a row draws on its bar where spending
-  at this rate lands by the reset (a hatched span over what will be spent, red when it runs out),
+  at this rate lands by the reset (a hatched span over what will be spent, in the bar's color),
   with a short tooltip beside the panel (an anchored element, as GPUI's own follow the pointer
   over the rows): the pace ("Runs out in 1d 12h") and "Resets in 3d 4h · Mon 10:00". A click opens
   the account's windows (`UsagePopover`) beside the panel, its foot at the row's; its Refresh
@@ -4325,7 +4355,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`design/forked-thread/`, 1 C), not the copied conversation: the carried conversation is a
   chip in the composer card like a merge's, "<source title> · 6 messages", which previews
   exactly what goes to the agent, and × sends the first message without it (the thread's
-  entries keep the copied messages, and its header pill still names the source). Its strip is
+  entries keep the copied messages, and its header pill still names the source). When its agent
+  forked the session, nothing waits to go and the chip has no ×: it previews the conversation
+  the agent knows, from the thread's entries (`AgentView::forked_session`, told by the session
+  the thread keeps before any prompt; its count is `ForkPoint::messages`). Its strip is
   a sent thread's: the agent picker changes the agent of a thread that exists, and the machine
   is only a label beside the branch, as its checkout and machine are its source's. Once it has a message of its own the
   copied conversation shows in full, as in any thread.
@@ -4480,19 +4513,19 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **The usage gauge** (`AgentView::render_usage_gauge`, `usage_limits::UsagePopover`;
   t3code's `ComposerUsageLimits`, accounts topic 16, usage round topic 3): in a tab of the tabbed panel (elsewhere the thread panel's foot has it, Thread panel), beside the agent in
   a started thread's composer card, what's left of one of its account's windows ("62%", leaving out
-  windows past their reset) on a borderless button like the pickers' beside it, yellow at 15%
-  or less and red when used up, with the window's name in its tooltip ("Weekly: 3% left").
+  windows past their reset) on a borderless button like the pickers' beside it, its icon in the
+  meters' amber or red once the window warns, with the window's name in its tooltip ("Weekly: 3% left").
   Which window is Settings › Threads › Usage shown in the composer
-  (`AppSettings::usage_window`, `usage_limits::shown_window`), which the agent picker's rows
-  follow too: "5-hour", the account's shortest window, unless a
+  (`AppSettings::usage_window`, `usage_limits::shown_window`), which a phone's Thread settings
+  follows too: "5-hour", the account's shortest window, unless a
   longer window is used up (then the one that resets last, since nothing works until it does),
   or the lowest of them all. It shows once the account has a
   read, and not while it's found logged out. A click opens that account's windows, as
   OpenUsage's card (`design/usage-panel-2` topic 6 C, `usage_limits/popover.rs`, 320 px): the
   avatar, name, plan and ↗ for the agent's usage page; pool tabs for an account with several
   (`design/model-picker-4`); a 24 px row a window (its label, the panel's bar, "63%" and
-  its reset lane, "3d 4h"; a used-up one faded with its reset in red, one past its reset
-  "Resetting"), the pace note on a line under a row off pace only; the card's limit resets
+  its reset lane, "↻ 3d 4h"; a used-up one faded with its reset in red, one past its reset
+  "Resetting"), the pace note in the bar's color on a line under a row off pace only; the card's limit resets
   line, whose Use Reset closes it for the thread's question (`usage_limits::LimitResetAction`),
   and extra usage; and a footer with when the account was read ("Updated 2m ago") and Refresh
   (`Request::RefreshUsage`). It redraws every 5 seconds, so its countdowns
@@ -4621,7 +4654,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Custom agents** (`server/custom_agents.rs`, `Request::SaveCustomAgent`, the custom agent
   form in `settings_page/custom_agent.rs`; Zed's Add Custom Agent form): agents run from a command, such as
   one installed outside the registry, kept per machine in `agents/custom.json` and live at
-  once. The form has an optional name, the command, space-separated arguments (as in Zed) and
+  once. The form has an optional name, the command, space-separated arguments (quoted where one has spaces, `command_args.rs`) and
   variables. Saving starts the agent once, only to
   initialize it: one that doesn't start isn't kept, and the form shows why with its stderr. A
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
@@ -5768,7 +5801,8 @@ for `t3_`.
   what changed and links to the setting). `Request::Activity` lists the log and
   `Event::ActivityChanged` refreshes an open page: Settings › Activity
   (`settings_page/activity.rs`) lists every machine's, newest first, with its thread,
-  agent, machine, time and whether the user allowed it, each linking to its place
+  agent, machine, time and whether the user allowed it, and names the machines not
+  connected (one that connects is read then), each change linking to its place
   (`SettingsPage::show_place`, an agent's page for `Agent`, a machine's own lists rather
   than Shared's). A catalog call's tool row says what it did in the tool's own words
   (`CATALOG_WORDINGS`, through `agentz_tool_call` too) and, once done, has Open
@@ -7121,7 +7155,7 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
 - **Sharing** (`settings_page/network_access.rs`, `server_client/network.rs`): Settings ›
   Sharing, beside Machines, with the machine picker at the top: live LAN and optional Tailscale
   status (with copyable address / install & DNS links, and no lock switches), optional Agent
-  HTTPS exit, Pair a Device (code, link and QR code inline), and paired devices with Revoke. It
+  HTTPS exit, Show Code (code, link and QR code inline), and paired devices with Revoke. It
   watches the picked machine's status only while shown.
 - **Trust over SSH** (topic 3 A): an app connected over SSH asks that server for a device
   token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
@@ -7455,7 +7489,13 @@ leaves out): what works, how each was tried, and what's left out and why.
 - **Storage** (`storage.rs`, `web_storage.rs`): what the app keeps in files (settings,
   saved machines, layout, theme, viewed threads) goes to `localStorage` under
   `agentZ:<path>`, and each paired machine's device token under `agentZ:device-tokens`, by
-  address. agent.1lc.uz keeps nothing.
+  address. agent.1lc.uz keeps nothing. Tabs share it (`storage::IS_SHARED`), so each saves
+  its change to what's stored now, not to the copy it opened with: a settings change
+  (`app_settings/other_tabs.rs`), a thread seen or marked unread (`project_store/viewed.rs`),
+  and the panels' widths and threads that changed (`PanelLayouts::write_shared`). A settings
+  change also shows in the other tabs at once, through the `storage` event `user_account`
+  listens for (`store/browser.rs`), which never writes; the picked project and machines and
+  the hidden sidebar stay each tab's own.
 - **Connecting** (`agentz_client/src/web.rs`, `web_address.rs`, `server_client/web.rs`): the
   connection loop is the native one (`server_client/connection.rs`) with a browser's
   `Connector`: the first network route of the machine's plan that this browser holds a token

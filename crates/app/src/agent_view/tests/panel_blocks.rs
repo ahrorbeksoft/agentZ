@@ -117,6 +117,7 @@ fn open_fresh_fork(cx: &mut TestAppContext) -> (Entity<AgentView>, &mut VisualTe
     fork.forked_from = Some(projects::ForkPoint {
         thread: ThreadId(2),
         entries: 1,
+        messages: 1,
     });
     snapshot.threads.push(fork);
     let (view, cx) = open_in(snapshot, 6, false, cx);

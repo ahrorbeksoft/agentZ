@@ -7,14 +7,19 @@
 use std::time::Duration;
 
 use agentz_client::routes::{Route, RouteKind};
+#[cfg(not(target_family = "wasm"))]
+use anyhow::Result;
+#[cfg(not(target_family = "wasm"))]
+use gpui::Task;
 use gpui::{AnyElement, App, Context, Entity};
 use ui::prelude::*;
 
 use super::rows::{render_row_description, render_rows, render_section_title};
 use super::{SettingsPage, SettingsPageEvent};
 use crate::discovery::FoundMachine;
-use crate::machines::MachineId;
+use crate::machines::{LOCAL_MACHINE_IN_SENTENCE, MachineId};
 use crate::server_client::{RouteStatus, ServerClient, route_icon};
+use crate::settings_page::rows::row_button;
 
 /// "3 ms", or "<1 ms" on this machine's own network.
 pub(super) fn round_trip_text(round_trip: Duration) -> String {
@@ -122,34 +127,22 @@ pub(super) fn render_route_part(
 impl SettingsPage {
     /// Pair with the machine's code on a route this Mac has no token for, while it's offline
     /// (`design/connections`, topic 10 B): asks who answers there, then pairs as Found's Add
-    /// does.
-    fn pair_with_code(&mut self, route: Route, cx: &mut Context<Self>) {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let address = route.address.clone();
-            let probe = reqwest_client::runtime()
-                .spawn(async move { agentz_client::network::probe(&address, None).await });
-            cx.spawn(async move |this, cx| {
-                let (identity, fingerprint) = probe.await??;
-                this.update(cx, |_, cx| {
-                    cx.emit(SettingsPageEvent::PairMachine(FoundMachine {
-                        identity,
-                        fingerprint,
-                        routes: vec![route],
-                    }))
-                })
+    /// does. A browser pairs only from Add Machine, and isn't offered it.
+    #[cfg(not(target_family = "wasm"))]
+    fn pair_with_code(&mut self, route: Route, cx: &mut Context<Self>) -> Task<Result<()>> {
+        let address = route.address.clone();
+        let probe = reqwest_client::runtime()
+            .spawn(async move { agentz_client::network::probe(&address, None).await });
+        cx.spawn(async move |this, cx| {
+            let (identity, fingerprint) = probe.await??;
+            this.update(cx, |_, cx| {
+                cx.emit(SettingsPageEvent::PairMachine(FoundMachine {
+                    identity,
+                    fingerprint,
+                    routes: vec![route],
+                }))
             })
-            .detach_and_log_err(cx);
-        }
-        // A browser pairs only from Add Machine.
-        #[cfg(target_family = "wasm")]
-        {
-            log::warn!(
-                "pairing at {} needs Add Machine in a browser",
-                route.address
-            );
-            cx.notify();
-        }
+        })
     }
 
     /// Found: the servers seen that aren't added, with a note under them; nothing while none
@@ -189,10 +182,10 @@ impl SettingsPage {
                         ),
                 )
                 .child(render_rows(rows, cx))
-                .child(render_row_description(
-                    "Servers on this network, and on your tailnet when Tailscale runs on this \
-                     Mac.",
-                ))
+                .child(render_row_description(format!(
+                    "Servers on this network, and on your tailnet when Tailscale runs on \
+                     {LOCAL_MACHINE_IN_SENTENCE}."
+                )))
                 .into_any_element(),
         )
     }
@@ -244,17 +237,11 @@ impl SettingsPage {
                 div()
                     .debug_selector(move || format!("machines-found-add-{index}"))
                     .child(
-                        Button::new(("machines-found-add", index), "Add")
-                            .style(ButtonStyle::Subtle)
-                            .label_size(LabelSize::Small)
-                            .start_icon(
-                                Icon::new(IconName::Plus)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                        row_button(("machines-found-add", index), "Add").on_click(cx.listener(
+                            move |_, _, _, cx| {
                                 cx.emit(SettingsPageEvent::PairMachine(found.clone()))
-                            })),
+                            },
+                        )),
                     ),
             )
             .into_any_element()
@@ -263,5 +250,6 @@ impl SettingsPage {
 
 mod list;
 mod order;
+pub(super) use list::RoutePairing;
 #[cfg(test)]
 mod tests;

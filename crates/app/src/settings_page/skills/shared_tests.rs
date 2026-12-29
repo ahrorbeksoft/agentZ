@@ -57,7 +57,7 @@ fn a_machines_skill_moves_to_shared_and_others_are_asked(cx: &mut TestAppContext
         page.select(Section::Skills, window, cx)
     });
     page.update(cx, |page, cx| {
-        page.show_lists(MachineScope::Machine(DEVBOX), cx)
+        page.show_scope(MachineScope::Machine(DEVBOX), cx)
     });
     cx.run_until_parked();
 
@@ -88,7 +88,7 @@ fn a_machines_skill_moves_to_shared_and_others_are_asked(cx: &mut TestAppContext
     assert!(cx.debug_bounds("skill-menu-0").is_none());
 
     // This Mac has its own review: Shared's row asks once, for This Mac only.
-    page.update(cx, |page, cx| page.show_lists(MachineScope::Shared, cx));
+    page.update(cx, |page, cx| page.show_scope(MachineScope::Shared, cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("skill-conflict-0-0").is_some());
     assert!(cx.debug_bounds("skill-conflict-0-1").is_none());

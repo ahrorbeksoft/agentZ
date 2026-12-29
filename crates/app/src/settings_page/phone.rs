@@ -3,6 +3,7 @@
 
 use gpui::{AnyElement, Context, FontWeight, Window};
 use ui::prelude::*;
+use ui::utils::calculate_contrast_ratio;
 use ui::{WithScrollbar as _, rems_from_px};
 
 use super::header::PageHeader;
@@ -25,14 +26,18 @@ impl SettingsPage {
         let account_store = UserAccountStore::try_global(cx);
         let show_account_card = account_store.is_some() && self.search.shows(Section::Account);
         let mut groups = Vec::new();
-        let mut running_row_index = 0usize;
         if show_account_card && let Some(store) = account_store {
             groups.push(self.render_phone_account_card(store, cx));
         }
+        let mut index = 0;
         for (heading, pages) in PAGES {
+            // A page's color is its place's in the whole list, whatever a search leaves out.
+            let first_index = index;
+            index += pages.len();
             let pages: Vec<_> = pages
                 .iter()
-                .filter(|(_, _, section)| {
+                .zip(first_index..)
+                .filter(|((_, _, section), _)| {
                     is_listed(*section)
                         && self.search.shows(*section)
                         && !(show_account_card && *section == Section::Account)
@@ -42,16 +47,15 @@ impl SettingsPage {
                 continue;
             }
             let mut rows = Vec::new();
-            for (label, icon, section) in pages {
+            for ((label, icon, section), index) in pages {
                 rows.push(self.render_phone_nav_row(
                     SharedString::new_static(label),
                     Some(*icon),
                     None,
                     *section,
-                    running_row_index,
+                    index,
                     cx,
                 ));
-                running_row_index += 1;
             }
             groups.push(render_phone_group(heading, rows, cx));
         }
@@ -69,10 +73,9 @@ impl SettingsPage {
                     None,
                     Some(icon),
                     page.section,
-                    running_row_index,
+                    0,
                     cx,
                 ));
-                running_row_index += 1;
             }
             groups.push(render_phone_group("Projects", rows, cx));
         }
@@ -125,9 +128,11 @@ impl SettingsPage {
                     .px_4()
                     .py_2()
                     .bg(colors.panel_background)
-                    .child(self.render_search_box(window, cx)),
+                    .child(self.render_phone_search_box(cx)),
             )
-            .child(
+            .child(if self.shows_no_results() {
+                self.render_no_results()
+            } else {
                 div()
                     .id("settings-nav-scroll")
                     .flex_1()
@@ -141,8 +146,9 @@ impl SettingsPage {
                             .pb_4()
                             .children(groups),
                     )
-                    .vertical_scrollbar_for(&self.nav_scroll, window, cx),
-            )
+                    .vertical_scrollbar_for(&self.nav_scroll, window, cx)
+                    .into_any_element()
+            })
             .into_any_element()
     }
 
@@ -261,7 +267,7 @@ impl SettingsPage {
                 .child(
                     Icon::new(icon)
                         .size(ui::IconSize::Custom(rems_from_px(16_f32)))
-                        .color(Color::Custom(gpui::white())),
+                        .color(Color::Custom(icon_on(tile))),
                 )
                 .into_any_element()
         } else {
@@ -470,6 +476,17 @@ impl SettingsPage {
             self.mobile_detail_open = false;
         }
         cx.notify();
+    }
+}
+
+/// White or near-black, whichever reads better on the tile: a theme's colors go up to a pale
+/// yellow.
+fn icon_on(tile: gpui::Hsla) -> gpui::Hsla {
+    let (white, black) = (gpui::white(), gpui::hsla(0., 0., 0.1, 1.));
+    if calculate_contrast_ratio(white, tile) >= calculate_contrast_ratio(black, tile) {
+        white
+    } else {
+        black
     }
 }
 

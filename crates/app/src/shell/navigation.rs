@@ -60,6 +60,38 @@ impl Shell {
         }
     }
 
+    /// Usage's Install an Agent…, with no agent on the machines it shows.
+    pub(super) fn open_machine_registry(
+        &mut self,
+        machine: MachineId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((page, _)) = &self.settings_page {
+            page.update(cx, |page, cx| {
+                page.show_machine_registry(machine, window, cx)
+            });
+        }
+    }
+
+    /// Usage's Add Account…, with no account on the machines it shows that has limits.
+    pub(super) fn open_add_account(
+        &mut self,
+        machine: MachineId,
+        agent_id: Option<&AgentId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some((page, _)) = &self.settings_page {
+            page.update(cx, |page, cx| match agent_id {
+                Some(agent_id) => page.show_add_account(machine, agent_id, window, cx),
+                None => page.show_machine_agents(machine, window, cx),
+            });
+        }
+    }
+
     /// Manage Models…, from a thread's model picker.
     pub(super) fn open_agent_models(
         &mut self,

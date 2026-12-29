@@ -8,8 +8,8 @@ use gpui::{Anchor, AnyElement, App, Context};
 use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::usage_limits::model_limits::{ModelRef, pool_index, pools};
-use crate::usage_limits::{LOW_PERCENT, LimitResetAction, UsagePopover, shown_window};
+use crate::usage_limits::model_limits::{ModelRef, UsageTone, pool_index, pools, usage_tone};
+use crate::usage_limits::{LimitResetAction, UsagePopover, shown_window};
 
 use super::AgentView;
 use super::composer::control_label;
@@ -77,12 +77,10 @@ impl AgentView {
         let agent_id = self.agent_id.clone()?;
         let account = self.store.read(cx).thread(self.thread_id)?.account;
         let left = window.left_percent();
-        let color = if left == 0 {
-            Color::Error
-        } else if left <= LOW_PERCENT {
-            Color::Warning
-        } else {
-            Color::Muted
+        // Quiet as the controls beside it until the window warns, then in its meter's tone.
+        let color = match usage_tone(&window, crate::clock::now()) {
+            UsageTone::Healthy => Color::Muted,
+            tone => tone.text_color(),
         };
         let tooltip = format!("{}: {left}% left", window.label);
         let usage_page = self

@@ -3,8 +3,12 @@
 
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{HandoffSource, ModelSwitch, PendingHandoff, ThreadAgent};
-use gpui::{AnyElement, App, Context, Hsla, Window};
+use agentz_protocol::thread::{
+    Entry, HANDOFF_BUDGET, HandoffSource, ModelSwitch, PendingHandoff, ThreadAgent, ThreadView,
+    without_handoff,
+};
+use gpui::{AnyElement, App, Context, Div, Hsla, Stateful, Window};
+use projects::{ForkPoint, ThreadId};
 use ui::{ScrollAxes, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
@@ -177,7 +181,8 @@ impl AgentView {
 
     /// Forks merged back, and the conversation a fork starts with, which wait to go with the
     /// next message, as attachments in the composer. A click shows exactly what goes to the
-    /// agent, × goes on without it.
+    /// agent, × goes on without it. A fresh fork whose agent forked the session has nothing
+    /// waiting, and its chip says what the agent knows.
     pub(super) fn render_handoff_chips(
         &self,
         window: &mut Window,
@@ -198,41 +203,53 @@ impl AgentView {
             })
             .cloned()
             .collect();
-        if handoffs.is_empty() {
+        let forked_session = self.forked_session(cx);
+        if handoffs.is_empty() && forked_session.is_none() {
             return None;
         }
+        let mut chips: Vec<AnyElement> = Vec::new();
+        chips.extend(
+            forked_session.map(|fork_point| self.render_forked_session_chip(fork_point, cx)),
+        );
+        chips.extend(
+            handoffs
+                .iter()
+                .enumerate()
+                .map(|(index, handoff)| self.render_handoff_chip(index, handoff, cx)),
+        );
+        let preview: Option<SharedString> =
+            if forked_session.is_some() && self.shows_forked_conversation {
+                Some(carried_conversation(self.thread.read(cx)).into())
+            } else {
+                handoffs
+                    .iter()
+                    .find(|handoff| self.expanded_handoff == Some(handoff.made_at))
+                    .map(|handoff| handoff.text.clone().into())
+            };
         let colors = cx.theme().colors().clone();
-        let chips: Vec<AnyElement> = handoffs
-            .iter()
-            .enumerate()
-            .map(|(index, handoff)| self.render_handoff_chip(index, handoff, cx))
-            .collect();
-        let preview = handoffs
-            .iter()
-            .find(|handoff| self.expanded_handoff == Some(handoff.made_at))
-            .map(|handoff| {
-                with_scrollbar(
-                    div()
-                        .id("handoff-preview")
-                        .debug_selector(|| "handoff-preview".into())
-                        .max_h(px(200.))
-                        .overflow_y_scroll()
-                        .p_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.editor_background)
-                        .font_buffer(cx)
-                        .text_xs()
-                        .text_color(colors.text_muted)
-                        .child(handoff.text.clone()),
-                    div(),
-                    "handoff-preview".into(),
-                    ScrollAxes::Vertical,
-                    window,
-                    cx,
-                )
-            });
+        let preview = preview.map(|text| {
+            with_scrollbar(
+                div()
+                    .id("handoff-preview")
+                    .debug_selector(|| "handoff-preview".into())
+                    .max_h(px(200.))
+                    .overflow_y_scroll()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.editor_background)
+                    .font_buffer(cx)
+                    .text_xs()
+                    .text_color(colors.text_muted)
+                    .child(text),
+                div(),
+                "handoff-preview".into(),
+                ScrollAxes::Vertical,
+                window,
+                cx,
+            )
+        });
         Some(
             v_flex()
                 .w_full()
@@ -244,16 +261,72 @@ impl AgentView {
         )
     }
 
+    /// Where a fresh fork came from when its agent knows the conversation, having forked its
+    /// source's session (`SessionRestore::Forked`). Told by the session the thread keeps, not
+    /// by how it opened: one opened again after a restart is `Loaded`, while a new session is
+    /// kept only from its first prompt, so a fork gone on without its conversation has none.
+    fn forked_session(&self, cx: &App) -> Option<ForkPoint> {
+        let thread = self.store.read(cx).thread(self.thread_id)?;
+        let fork_point = thread.forked_from?;
+        let is_known = thread.session_id.is_some() && {
+            let thread = self.thread.read(cx);
+            thread.lost_history().is_none()
+                && !thread
+                    .pending_handoffs()
+                    .iter()
+                    .any(|handoff| matches!(handoff.source, HandoffSource::Fork { .. }))
+        };
+        (is_known && self.is_fresh_fork(cx)).then_some(fork_point)
+    }
+
+    /// The fork's source as it's called now.
+    fn fork_source_title(&self, source: ThreadId, cx: &App) -> SharedString {
+        self.store
+            .read(cx)
+            .thread(source)
+            .map_or_else(
+                || "Forked conversation".into(),
+                |source| source.title.clone(),
+            )
+            .into()
+    }
+
+    /// The conversation the agent's own fork of the session holds: nothing goes with the
+    /// message, so there's nothing to drop.
+    fn render_forked_session_chip(
+        &self,
+        fork_point: ForkPoint,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let is_expanded = self.shows_forked_conversation;
+        render_chip(
+            "forked-session-chip".into(),
+            format!("fork-chip-{}", fork_point.thread.0),
+            IconName::GitFork,
+            self.fork_source_title(fork_point.thread, cx),
+            fork_point.messages,
+            is_expanded,
+            cx,
+        )
+        .pr_2()
+        .tooltip(Tooltip::text("Show the Conversation the Agent Knows"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.shows_forked_conversation = !is_expanded;
+            if this.shows_forked_conversation {
+                // Only a long conversation's newest entries are here until they're asked for.
+                this.thread.update(cx, |thread, cx| thread.load_from(0, cx));
+            }
+            cx.notify();
+        }))
+        .into_any_element()
+    }
+
     fn render_handoff_chip(
         &self,
         index: usize,
         handoff: &PendingHandoff,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let messages = match handoff.messages {
-            1 => "1 message".to_string(),
-            count => format!("{count} messages"),
-        };
         // The thread as it's called now.
         let (icon, title, selector, drop_tooltip): (_, SharedString, _, _) = match &handoff.source {
             HandoffSource::Merge { fork, title } => (
@@ -268,14 +341,7 @@ impl AgentView {
             ),
             HandoffSource::Fork { source } => (
                 IconName::GitFork,
-                self.store
-                    .read(cx)
-                    .thread(*source)
-                    .map_or_else(
-                        || "Forked conversation".into(),
-                        |source| source.title.clone(),
-                    )
-                    .into(),
+                self.fork_source_title(*source, cx),
                 format!("fork-chip-{}", source.0),
                 "Don't Carry It Over",
             ),
@@ -283,56 +349,124 @@ impl AgentView {
         };
         let made_at = handoff.made_at;
         let is_expanded = self.expanded_handoff == Some(made_at);
-        let colors = cx.theme().colors();
-        h_flex()
-            .id(("handoff-chip", index))
-            .debug_selector(move || selector)
-            .max_w_full()
-            .min_w_0()
-            .gap_1p5()
-            .pl_2()
-            .pr_1()
-            .py_0p5()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.element_background)
-            .cursor_pointer()
-            .hover(|style| style.bg(colors.element_hover))
-            .when(is_expanded, |chip| chip.bg(colors.element_selected))
-            .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
-            .child(
-                div()
-                    .min_w_0()
-                    .child(Label::new(title).size(LabelSize::Small).truncate()),
-            )
-            .child(
-                Label::new(format!("· {messages}"))
-                    .size(LabelSize::Small)
-                    .color(Color::Muted)
-                    .single_line(),
-            )
-            .child(
-                div()
-                    .debug_selector(move || format!("drop-handoff-{index}"))
-                    .child(
-                        IconButton::new(("drop-handoff", index), IconName::Close)
-                            .icon_size(IconSize::XSmall)
-                            .tooltip(Tooltip::text(drop_tooltip))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.expanded_handoff = None;
-                                this.thread
-                                    .update(cx, |thread, cx| thread.drop_handoff(made_at, cx));
-                            })),
-                    ),
-            )
-            .tooltip(Tooltip::text("Show What Goes with Your Message"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.expanded_handoff = (this.expanded_handoff != Some(made_at)).then_some(made_at);
-                cx.notify();
-            }))
-            .into_any_element()
+        render_chip(
+            ("handoff-chip", index).into(),
+            selector,
+            icon,
+            title,
+            handoff.messages,
+            is_expanded,
+            cx,
+        )
+        .pr_1()
+        .child(
+            div()
+                .debug_selector(move || format!("drop-handoff-{index}"))
+                .child(
+                    IconButton::new(("drop-handoff", index), IconName::Close)
+                        .icon_size(IconSize::XSmall)
+                        .tooltip(Tooltip::text(drop_tooltip))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.expanded_handoff = None;
+                            this.thread
+                                .update(cx, |thread, cx| thread.drop_handoff(made_at, cx));
+                        })),
+                ),
+        )
+        .tooltip(Tooltip::text("Show What Goes with Your Message"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.expanded_handoff = (this.expanded_handoff != Some(made_at)).then_some(made_at);
+            cx.notify();
+        }))
+        .into_any_element()
     }
+}
+
+/// A composer chip for a conversation: its thread's title and how many messages it has, which
+/// a fork from before they were counted (0) doesn't say.
+fn render_chip(
+    id: ElementId,
+    selector: String,
+    icon: IconName,
+    title: SharedString,
+    messages: usize,
+    is_expanded: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let messages = match messages {
+        0 => None,
+        1 => Some("· 1 message".to_string()),
+        count => Some(format!("· {count} messages")),
+    };
+    let colors = cx.theme().colors();
+    let hover = colors.element_hover;
+    h_flex()
+        .id(id)
+        .debug_selector(move || selector)
+        .max_w_full()
+        .min_w_0()
+        .gap_1p5()
+        .pl_2()
+        .py_0p5()
+        .rounded_md()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.element_background)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .when(is_expanded, |chip| chip.bg(colors.element_selected))
+        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
+        .child(
+            div()
+                .min_w_0()
+                .child(Label::new(title).size(LabelSize::Small).truncate()),
+        )
+        .children(messages.map(|messages| {
+            Label::new(messages)
+                .size(LabelSize::Small)
+                .color(Color::Muted)
+                .single_line()
+        }))
+}
+
+/// The thread's messages, oldest first, each under who wrote it: the newest that fit in what a
+/// handoff may bring, as a chip's preview is drawn whole.
+pub(super) fn carried_conversation(thread: &ThreadView) -> String {
+    let agent_name: &str = thread.agent_name();
+    let mut messages: Vec<String> = Vec::new();
+    let mut size = 0;
+    for (index, entry) in thread.entries().iter().enumerate().rev() {
+        let (author, text) = match entry {
+            Entry::UserMessage(text) => ("You", without_handoff(text)),
+            Entry::AgentMessage(text) => (
+                thread
+                    .turn_record(index)
+                    .and_then(|turn| turn.agent.as_ref())
+                    .map_or(agent_name, |agent| agent.name.as_str()),
+                text.as_str(),
+            ),
+            // Still on its way here, with everything before it.
+            Entry::Unloaded => {
+                messages.push("…".into());
+                break;
+            }
+            Entry::AgentThought(_) | Entry::ToolCall(_) | Entry::Plan | Entry::Compaction(_) => {
+                continue;
+            }
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        size += text.len();
+        if size > HANDOFF_BUDGET && !messages.is_empty() {
+            messages.push("…".into());
+            break;
+        }
+        messages.push(format!("{author}:\n{text}"));
+    }
+    messages.reverse();
+    messages.join("\n\n")
 }
 
 /// What a model switch changed, as t3code's divider says it: each side names the model only

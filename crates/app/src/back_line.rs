@@ -12,7 +12,7 @@ use crate::subthread_rows::thread_agent_icon;
 use crate::thread_inspector::rows;
 
 /// The line's height, and what's around it in the column, as drawn.
-const LINE_HEIGHT: Pixels = px(32.);
+const LINE_HEIGHT: Rems = rems(2.);
 const LINE_MARGIN: Pixels = px(6.);
 
 /// The line, for the caller to say what a click does. The agent's logo is in its own color,

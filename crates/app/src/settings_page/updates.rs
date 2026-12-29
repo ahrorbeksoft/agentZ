@@ -10,6 +10,7 @@ use ui::{Switch, prelude::*};
 use super::SettingsPage;
 use super::rows::{render_row, render_row_with_status, render_section};
 use crate::server_client::VERSION;
+use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
 use crate::updates::{AppUpdate, Updates};
 
@@ -48,9 +49,7 @@ impl SettingsPage {
             div()
                 .debug_selector(|| "check-for-updates".to_string())
                 .child(
-                    Button::new("check-for-updates", "Check Now")
-                        .style(ButtonStyle::Subtle)
-                        .label_size(LabelSize::Small)
+                    row_button("check-for-updates", "Check Now")
                         .disabled(updates.read(cx).is_checking())
                         .on_click(move |_, _, cx| {
                             updates.update(cx, |updates, cx| updates.check(true, cx))
@@ -66,7 +65,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row(
             "Download updates automatically",
-            "Checks GitHub hourly and downloads a new release, ready for Restart to Update.",
+            "Checks GitHub hourly and downloads a new release, so Update only has to restart.",
             div()
                 .debug_selector(|| "download-updates".to_string())
                 .child(Switch::new("download-updates", enabled.into()).on_click(

@@ -1,17 +1,15 @@
 //! The Usage sheet's unified elevated agent cards (`design/usage-stats-2` topics 1 B, 2 A, 3 A):
 //! each agent is one elevated soft card with its logo, name, account count, pooled remaining
-//! percentages and its ↻ in the header; underneath are account rows whose window meter cards
-//! adapt to 1, 2, 3, or 4 windows. Sized as Settings' rows (`design/usage-3` topic 2 B: 16 /
+//! percentages and its ↻ in the header; underneath are account rows with a full meter a window
+//! (`usage_limits/full_meter.rs`), beside the account or, in a narrow window, under it. Sized as Settings' rows (`design/usage-3` topic 2 B: 16 /
 //! 12 in, a 24 px avatar, 6 px bars) with Settings' text (topic 1 A: a section's title, a
-//! row's, its description), figures a step under the headline scale's top, and bars and pace
-//! in the thread panel meters' tiers (`UsageTone`), so the two agree.
+//! row's, its description), and figures a step under the headline scale's top.
 
 use std::time::SystemTime;
 
-use agentz_protocol::accounts::LimitWindow;
 use agentz_protocol::agents::AgentId;
-use gpui::{AnyElement, App, Context, FontWeight, relative};
-use ui::{prelude::*, utils::capitalize};
+use gpui::{AnyElement, App, Context};
+use ui::prelude::*;
 
 use super::UsageView;
 use super::accounts::{UsageAccount, UsageAgent};
@@ -26,11 +24,8 @@ use crate::settings_page::{
     render_row_title, render_section_title,
 };
 use crate::theme_colors::soft_card_shadow;
-use crate::usage_limits::meter::MIN_FILL;
-use crate::usage_limits::model_limits::{UsageTone, tone_of, usage_tone};
-use crate::usage_limits::{
-    format_resets_in, is_resetting, pace, pace_note, windows_with_pool_labels,
-};
+use crate::usage_limits::model_limits::tone_of;
+use crate::usage_limits::{METER_GAP, render_full_meters, windows_with_pool_labels};
 
 /// Figures that may still change: a read under way, or one from a machine that can't be
 /// reached (topic 17 A of `design/usage-stats`).
@@ -40,11 +35,9 @@ const ACCOUNT_WIDTH: Pixels = px(220.);
 const AVATAR_SIZE: Pixels = px(24.);
 /// Where everything in a card starts, as Settings' rows (topic 4 A).
 pub(super) const CARD_INSET: Pixels = px(16.);
-const METER_GAP: Pixels = px(8.);
-const METER_HEIGHT: Pixels = px(6.);
-/// A window card's narrowest, with its name and "38% left" whole, before the next goes to a line
-/// of its own.
-const WINDOW_MIN_WIDTH: Pixels = px(148.);
+/// The narrowest a window's meter is, before the next goes under it, and the meters under the
+/// account.
+const LEAST_METER_WIDTH: Pixels = px(132.);
 
 /// The agent's icon as the other sheets draw it.
 pub(super) fn agent_logo(agent: &AgentId, cx: &App) -> Icon {
@@ -207,17 +200,13 @@ impl UsageView {
         } else {
             status_windows
         };
-        let columns: f32 = match windows.len() {
-            0 | 1 => 1.,
-            2 | 4 => 2.,
-            _ => 3.,
-        };
         let view = cx.weak_entity();
         let card = (agent.id.clone(), account.key.clone());
         let selector = key.clone();
         h_flex()
             .id(SharedString::from(key.clone()))
             .debug_selector(move || selector)
+            .flex_wrap()
             .px(CARD_INSET)
             .py_3()
             .gap_4()
@@ -292,22 +281,23 @@ impl UsageView {
                         move || format!("{key}-windows")
                     })
                     .flex_1()
-                    .min_w(WINDOW_MIN_WIDTH + METER_GAP)
-                    .mr(-METER_GAP)
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_y(METER_GAP)
+                    // Under the account once only one would fit beside it.
+                    .flex_basis(if windows.len() > 1 {
+                        LEAST_METER_WIDTH * 2. + METER_GAP
+                    } else {
+                        LEAST_METER_WIDTH
+                    })
+                    .min_w(LEAST_METER_WIDTH)
                     .when(is_dimmed, |windows| windows.opacity(DIMMED_OPACITY))
-                    .children(windows.iter().enumerate().map(|(index, window)| {
-                        // A row's cards share its height when one's reset wraps.
-                        div()
-                            .flex()
-                            .w(relative(1. / columns))
-                            .min_w(WINDOW_MIN_WIDTH + METER_GAP)
-                            .pr(METER_GAP)
-                            .child(render_window_card(&key, index, window, now, cx))
-                    })),
+                    .child(render_full_meters(
+                        &key,
+                        &key,
+                        &windows,
+                        LEAST_METER_WIDTH,
+                        true,
+                        now,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -327,171 +317,5 @@ fn render_pooled_badge(agent: &str, index: usize, pool: &PooledWindow, cx: &App)
             cx,
         ))
         .child(render_row_description(pool.label.clone()))
-        .into_any_element()
-}
-
-/// Recessed meter card with a 6 px 3-tier pill bar, bold %, clear pace status and reset countdown
-/// (`design/usage-stats-2` topic 3 A, sized by `design/usage-3` topics 1 A and 2 B). The pace and
-/// reset share a line while they fit, and the reset wraps under the pace when they don't, so
-/// neither is cut off in three-across cards.
-fn render_window_card(
-    key: &str,
-    index: usize,
-    window: &LimitWindow,
-    now: SystemTime,
-    cx: &App,
-) -> AnyElement {
-    let colors = cx.theme().colors();
-    let status = cx.theme().status();
-    let resetting = is_resetting(window, now);
-    let left = if resetting { 0 } else { window.left_percent() };
-    let tone = usage_tone(window, now);
-    let runs_out = pace(window, now)
-        .filter(|_| !resetting && left > 0)
-        .and_then(pace_note)
-        .map(|note| capitalize(&note));
-    let has_runs_out = runs_out.is_some();
-    // The pace is said in its tier's color once it's off course, as the panel's bar is.
-    let pace_emphasized = has_runs_out && tone != UsageTone::Healthy;
-    let pace_color = if has_runs_out {
-        tone.text_color()
-    } else {
-        Color::Muted
-    };
-    let left_status = if resetting {
-        render_figure_text("Resetting", HeadlineSize::XSmall, Color::Muted, cx).into_any_element()
-    } else if left == 0 {
-        div()
-            .px(px(9.))
-            .py(px(2.))
-            .rounded_full()
-            .bg(status.error_background)
-            .child(
-                Label::new("Used up")
-                    .size(LabelSize::Small)
-                    .weight(FontWeight::SEMIBOLD)
-                    .color(Color::Error),
-            )
-            .into_any_element()
-    } else {
-        render_figure_text(
-            format!("{left}% left"),
-            HeadlineSize::XSmall,
-            tone.text_color(),
-            cx,
-        )
-        .into_any_element()
-    };
-    let pace_summary = if resetting {
-        "Waiting for next read".to_string()
-    } else if left == 0 {
-        "Empty until reset".to_string()
-    } else if let Some(note) = runs_out {
-        note
-    } else {
-        "On pace".to_string()
-    };
-    // Past the reset the card says "Resetting" already.
-    let reset_label = format_resets_in(window, now)
-        .filter(|_| !resetting)
-        .unwrap_or_default();
-    let selector = format!("{key}-window-{index}");
-    let label_selector = format!("{key}-window-{index}-label");
-    let left_selector = format!("{key}-window-{index}-left");
-    let note_selector = format!("{key}-window-{index}-note");
-    let bar_selector = format!("limit-{key}-bar-{index}");
-    let pace_selector = format!("limit-{key}-pace-{index}");
-
-    v_flex()
-        .debug_selector(move || selector)
-        .w_full()
-        .px(px(10.))
-        .py(px(8.))
-        .gap(px(6.))
-        .rounded(px(8.))
-        .bg(colors.editor_background)
-        .border_1()
-        .border_color(colors.border)
-        .child(
-            h_flex()
-                .gap_2()
-                .justify_between()
-                .child(
-                    div()
-                        .debug_selector(move || label_selector)
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            Label::new(window.label.clone())
-                                .size(LabelSize::Small)
-                                .weight(FontWeight::MEDIUM)
-                                .color(Color::Muted)
-                                .truncate(),
-                        ),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || left_selector)
-                        .flex_none()
-                        .child(left_status),
-                ),
-        )
-        .child(
-            div()
-                .debug_selector(move || bar_selector)
-                .relative()
-                .w_full()
-                .h(METER_HEIGHT)
-                .rounded_full()
-                // The thread panel meters' track and fill.
-                .bg(crate::thread_inspector::rows::bar_track(cx))
-                .overflow_hidden()
-                .when(left > 0, |track| {
-                    track.child(
-                        div()
-                            .h_full()
-                            .min_w(MIN_FILL)
-                            .w(relative(f32::from(left) / 100.))
-                            .rounded_full()
-                            .bg(tone.hsla(cx)),
-                    )
-                }),
-        )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_x_2()
-                .justify_between()
-                .child(
-                    div()
-                        .debug_selector(move || {
-                            if has_runs_out {
-                                pace_selector
-                            } else {
-                                format!("{key}-status-{index}")
-                            }
-                        })
-                        .min_w_0()
-                        .child(
-                            Label::new(pace_summary)
-                                .size(LabelSize::Small)
-                                .when(pace_emphasized, |label| label.weight(FontWeight::SEMIBOLD))
-                                .color(pace_color)
-                                .truncate(),
-                        ),
-                )
-                .when(!reset_label.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .debug_selector(move || note_selector)
-                            .flex_none()
-                            .child(
-                                Label::new(reset_label)
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
-                            ),
-                    )
-                }),
-        )
         .into_any_element()
 }

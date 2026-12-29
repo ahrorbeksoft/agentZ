@@ -3,7 +3,7 @@
 //! machine's app with its own update (`agentz_server`'s `self_update/machine_app.rs`), so the
 //! app installed where this one runs is that version now. When the server speaks a newer
 //! protocol, it refuses this app, which is of no use until it runs the new one: it relaunches
-//! into it at once, as Restart to Update does, carrying what's typed in its composers. When
+//! into it at once, as Update does, carrying what's typed in its composers. When
 //! the protocols still match, Update in the title bar offers the restart.
 
 use std::path::PathBuf;

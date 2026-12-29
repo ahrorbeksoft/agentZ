@@ -1,7 +1,7 @@
-//! Settings › Storage's tests: the groups biggest first, deleting after asking, the cleanup
-//! rules, and how sizes and ages read.
+//! Settings › Storage's tests: the groups biggest first, deleting after asking, what a
+//! checkout's row says meanwhile, the cleanup rules, and how sizes and ages read.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agentz_protocol::agents::AgentId;
@@ -433,6 +433,137 @@ fn build_output_is_cleaned_from_its_row_and_each_pasture(cx: &mut TestAppContext
     let rules = client.read_with(cx, |client, _| client.storage().cleanup.rules.clone());
     assert_eq!(rules.idle_build_output, IdleCleanup::AfterWeek);
     assert!(page.read_with(cx, |page, _| page.storage_page.error.is_none()));
+}
+
+/// Storage in a window of `width`, answering as `answer` does and leaving the rest waiting,
+/// and what the page asks to confirm.
+fn open_storage(
+    width: Pixels,
+    answer: impl Fn(&Request) -> Option<Response> + 'static,
+    cx: &mut TestAppContext,
+) -> (Rc<RefCell<Vec<ConfirmRequest>>>, &mut VisualTestContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, _| {
+            client.answer_for_test(answer);
+            client.hold_unanswered_for_test();
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(width, px(4000.)));
+    let confirms: Rc<RefCell<Vec<ConfirmRequest>>> = Rc::default();
+    cx.update(|_, cx| {
+        let confirms = confirms.clone();
+        cx.subscribe(&page, move |_, event: &SettingsPageEvent, _| {
+            if let SettingsPageEvent::Confirm(request) = event {
+                confirms.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Storage, window, cx)
+    });
+    let mut storage = storage();
+    storage.checkouts[1].build_bytes = 100 * 1024 * 1024;
+    client.update(cx, |client, cx| client.set_storage_for_test(storage, cx));
+    cx.run_until_parked();
+    (confirms, cx)
+}
+
+/// A checkout's row says it's being deleted or cleaned in place of its buttons, and why it
+/// couldn't be, with the sizes staying lined up.
+#[gpui::test]
+fn a_checkouts_row_says_what_is_done_to_it(cx: &mut TestAppContext) {
+    let refuses = Rc::new(Cell::new(true));
+    let (confirms, cx) = open_storage(
+        px(1100.),
+        {
+            let refuses = refuses.clone();
+            move |request| match request {
+                Request::RemoveWorkspace { .. } if refuses.get() => {
+                    Some(Response::WorkspaceRemoval(
+                        WorkspaceRemoval::NeedsConfirmation("It has uncommitted changes.".into()),
+                    ))
+                }
+                _ => None,
+            }
+        },
+        cx,
+    );
+    let bounds = |selector: &'static str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is shown"))
+    };
+    let click = |button: &'static str, cx: &mut VisualTestContext| {
+        let row = bounds("storage-checkout-old", cx);
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+        let button = bounds(button, cx);
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+    let confirm = |cx: &mut VisualTestContext| {
+        let request = confirms.borrow_mut().pop().expect("it asks first");
+        cx.update(|window, cx| (request.on_confirm)(window, cx));
+        cx.run_until_parked();
+    };
+    let size = bounds("storage-checkout-old-size", cx);
+    for other in ["storage-agent-mock-size", "storage-registry-cache-size"] {
+        assert_eq!(bounds(other, cx).right(), size.right(), "{other} lines up");
+    }
+
+    click("storage-delete-checkout-old", cx);
+    confirm(cx);
+    let failure = bounds("storage-failed-checkout-old", cx);
+    assert!(failure.top() >= bounds("storage-checkout-old", cx).bottom());
+    assert!(cx.debug_bounds("storage-error").is_none());
+
+    refuses.set(false);
+    click("storage-delete-checkout-old", cx);
+    confirm(cx);
+    assert!(cx.debug_bounds("storage-doing-checkout-old").is_some());
+    for gone in [
+        "storage-failed-checkout-old",
+        "storage-delete-checkout-old",
+        "storage-clean-checkout-old",
+    ] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone} is gone");
+    }
+    assert_eq!(
+        bounds("storage-checkout-old-size", cx).right(),
+        size.right()
+    );
+}
+
+/// A pasture being cleaned says so on its row until the server answers.
+#[gpui::test]
+fn a_pasture_being_cleaned_says_so(cx: &mut TestAppContext) {
+    let (_confirms, cx) = open_storage(px(1100.), |_| None, cx);
+    let row = cx.debug_bounds("storage-checkout-old").expect("the row");
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::none());
+    let broom = cx
+        .debug_bounds("storage-clean-checkout-old")
+        .expect("the broom");
+    cx.simulate_click(broom.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("storage-doing-checkout-old").is_some());
+    assert!(cx.debug_bounds("storage-clean-checkout-old").is_none());
+}
+
+/// A touch screen has no hover to bring the trash up, so there a tap presses it as it is.
+#[gpui::test]
+fn a_tap_deletes_where_nothing_hovers(cx: &mut TestAppContext) {
+    let (confirms, cx) = open_storage(px(390.), |_| None, cx);
+    let trash = cx
+        .debug_bounds("storage-delete-checkout-old")
+        .expect("the trash");
+    cx.simulate_click(trash.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let request = confirms.borrow_mut().pop().expect("the trash was pressed");
+    assert_eq!(request.title, "Delete the old pasture?");
 }
 
 #[test]

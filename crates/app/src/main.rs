@@ -21,6 +21,7 @@ mod browser_data;
 #[cfg(target_family = "wasm")]
 mod browser_files;
 mod clock;
+mod command_args;
 mod command_palette;
 mod confirm_dialog;
 mod connect_app_modal;
@@ -56,6 +57,7 @@ mod mcp_sign_in;
 mod mention_menu;
 mod message_secret;
 mod model_picker;
+mod names;
 mod new_thread_modal;
 mod open_in_editor;
 mod pair_modal;

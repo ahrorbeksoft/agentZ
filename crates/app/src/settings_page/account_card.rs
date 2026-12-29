@@ -34,6 +34,22 @@ use crate::settings_page::rows::SettingsSelect as _;
 use crate::times::format_ago;
 use crate::usage_limits::{render_extra_usage, render_limit_resets};
 
+/// Where a card's rows start: 16 px in, past its avatar (`AVATAR_SIZE`, 32) and 12 more.
+pub(super) const CARD_INDENT: Pixels = px(60.);
+
+/// A row of the card's settings: what it is, and its control.
+pub(super) fn card_row(title: AnyElement, control: AnyElement) -> AnyElement {
+    h_flex()
+        .pl(CARD_INDENT)
+        .pr_4()
+        .py(px(4.))
+        .gap_6()
+        .justify_between()
+        .child(div().flex_1().min_w_0().child(title))
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
 impl SettingsPage {
     /// An account as today's Account card shows the agent's login: its avatar in its color,
     /// its name with its tags, its plan, its limits, and its ⋯ menu. Logged out, its login
@@ -427,15 +443,9 @@ impl SettingsPage {
         });
         let enabled_row = account.map(|id| self.render_enabled(id, paused, cx));
         // Continuing at the reset needs the reset, from the account's limits.
-        let at_limit = support.reads_usage.then(|| {
-            self.render_at_limit(
-                account,
-                choices.at_limit,
-                "When a limit is reached".to_string(),
-                window,
-                cx,
-            )
-        });
+        let at_limit = support
+            .reads_usage
+            .then(|| self.render_at_limit(account, choices.at_limit, window, cx));
 
         card.child(
             h_flex()
@@ -477,7 +487,7 @@ impl SettingsPage {
                 // Under the name, past the avatar.
                 card.child(
                     v_flex()
-                        .pl(px(16.) + AVATAR_SIZE + px(12.))
+                        .pl(CARD_INDENT)
                         .pr_4()
                         .pb(px(14.))
                         .gap_3()
@@ -595,21 +605,12 @@ impl SettingsPage {
                 }),
             )
         });
-        let what = if support.copies_settings_files {
-            format!(
-                "Its defaults, environment variables and {agent_name}'s own settings, but not \
-                 its login."
-            )
+        // Short, since it stands beside the menu in a narrow dialog.
+        let description = if support.copies_settings_files {
+            format!("Its defaults, variables and {agent_name}'s own settings, not its login.")
         } else {
             "Its defaults and environment variables.".to_string()
         };
-        let mut description = what;
-        if accounts.shared.is_some() {
-            description.push_str(
-                " Where it uses shared settings, this account does too, as it does with Nothing.",
-            );
-        }
-        description.push_str(" Defaults this account doesn't offer are dropped.");
         let control = div()
             .debug_selector(move || format!("copy-settings-{account}"))
             .child(

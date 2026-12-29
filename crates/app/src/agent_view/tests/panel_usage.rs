@@ -131,8 +131,9 @@ fn the_panel_shows_the_selected_models_pool(cx: &mut TestAppContext) {
     select_model(&view, ANTIGRAVITY_MODELS, "gemini-3-pro", cx);
     assert_left(0, 78., cx);
     assert_left(1, 34., cx);
-    // Each row has the tick where even spending would be.
-    assert!(cx.debug_bounds("panel-usage-0-tick").is_some());
+    // Only the row that runs out before its reset has the mark where even spending would be.
+    assert!(cx.debug_bounds("panel-usage-0-tick").is_none());
+    assert!(cx.debug_bounds("panel-usage-1-tick").is_some());
 
     click_on("who-answers", cx);
     assert!(
@@ -186,7 +187,7 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
 fn a_used_up_window_fades_with_its_reset(cx: &mut TestAppContext) {
     let now = crate::clock::now();
     let status = AccountStatus {
-        windows: vec![window("5-hour", 30., now), window("Weekly", 100., now)],
+        windows: vec![window("5-hour", 60., now), window("Weekly", 100., now)],
         limit_resets: Some(LimitResets {
             available: 1,
             next_expires_at: None,

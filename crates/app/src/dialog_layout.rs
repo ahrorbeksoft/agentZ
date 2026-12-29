@@ -10,8 +10,8 @@
 //! [`PICKER_WIDTH`] wide, a [`picker_search_row`] over a list up to [`PICKER_LIST_HEIGHT`] tall.
 
 use gpui::{
-    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, FontWeight, Pixels,
-    Rems, SharedString, Window, div, px, rems,
+    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, Focusable as _,
+    FontWeight, Pixels, Rems, SharedString, Window, div, px, rems,
 };
 use text_input::TextInput;
 use ui::prelude::*;
@@ -533,6 +533,9 @@ pub(crate) fn dialog_input(
 ) -> gpui::Div {
     if in_sheet(window) {
         sheet_input_frame(cx)
+            .when(input.focus_handle(cx).is_focused(window), |frame| {
+                frame.border_color(cx.theme().colors().border_focused)
+            })
             .when(is_invalid, |frame| {
                 frame.border_color(cx.theme().status().error)
             })

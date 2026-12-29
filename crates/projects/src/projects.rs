@@ -197,6 +197,11 @@ pub struct Workspace {
 pub struct ForkPoint {
     pub thread: ThreadId,
     pub entries: usize,
+    /// How many of those entries are messages, as its handoff counts them: a client holds only
+    /// a long conversation's newest entries, so it can't count them itself. 0 in a fork from
+    /// before this was kept.
+    #[serde(default)]
+    pub messages: usize,
 }
 
 /// What a subchat opened beside ([`Thread::subchat`]): its parent, and how many of the

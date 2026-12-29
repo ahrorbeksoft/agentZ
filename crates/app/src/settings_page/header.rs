@@ -131,7 +131,6 @@ impl SettingsPage {
                     .id("mobile-settings-back")
                     .debug_selector(|| "mobile-settings-back".into())
                     .min_h(crate::responsive::TOUCH_TARGET_MIN)
-                    .pr_2()
                     .gap_1()
                     .items_center()
                     .cursor_pointer()
