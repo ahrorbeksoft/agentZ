@@ -2825,7 +2825,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `opacity-0`), that drags it, as does the icon its first row leads with (the user's ask of
   December 9, 2026: it takes the press, so letting go where it started doesn't click the row)
   (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
-  (`theme_colors::action_colors`) marks where it lands, and the drop saves it
+  marks where it lands, and the drop saves it
   (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it moves
   down and above when it moves up (dnd-kit's `arrayMove`); dropped on a block of the other part,
   it joins that part, above or below by the half of the block the pointer is over; Lineage and

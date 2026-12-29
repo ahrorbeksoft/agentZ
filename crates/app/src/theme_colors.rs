@@ -1,7 +1,7 @@
 //! The surfaces and accents Settings › Appearance offers (`design/app-redesign` topic 2,
 //! `design/december-29` topics 4 and 5), and the colors agentZ draws over a theme's own: a main
-//! button's and a deleting one's fill, what Send, switches, checkboxes and sliders are filled
-//! with, the edge of a control that's off, the composer's outline and highlight, the ring
+//! button's and a deleting one's fill, what switches, checkboxes and sliders are filled with, the
+//! edge of a control that's off, the composer's outline and highlight, the ring
 //! keyboard focus draws, and the colors of added, deleted and modified changes (t3code's #25251,
 //! "color where it means something").
 //!
@@ -206,20 +206,6 @@ impl ActionColors {
         }
     }
 
-    /// The accent as it's picked, with white on it, or the dark words where white doesn't show.
-    fn action(theme: &Theme) -> Self {
-        let background = picked_accent(theme);
-        let foreground = if contrast(gpui::white(), background) >= MARKS {
-            gpui::white()
-        } else {
-            gpui::black()
-        };
-        Self {
-            hover: mix(foreground, background, 0.12),
-            ..Self::new(background, foreground)
-        }
-    }
-
     /// The accent under words. A light surface has white ones, and the accent gets darker until
     /// they read; a dark one has whichever of dark and white ones needs the smaller change.
     fn main(theme: &Theme) -> Self {
@@ -283,22 +269,36 @@ fn control_edge(theme: &Theme) -> Hsla {
     text.opacity(percent.unwrap_or(100) as f32 / 100.)
 }
 
+/// What a control that's on is filled with, the accent as it's picked, what's drawn on that, and
+/// the edge of one that's off.
+fn control_colors(theme: &Theme) -> ui::ControlAccent {
+    let fill = picked_accent(theme);
+    ui::ControlAccent {
+        fill,
+        mark: if contrast(gpui::white(), fill) >= MARKS {
+            gpui::white()
+        } else {
+            gpui::black()
+        },
+        thumb: theme.colors().background,
+        edge: control_edge(theme),
+    }
+}
+
 /// What agentZ works out from a theme once, as it's applied, for every button and box to read.
 #[derive(Clone, Copy)]
 struct ControlColors {
-    action: ActionColors,
     main: ActionColors,
     danger: ActionColors,
-    edge: Hsla,
+    control: ui::ControlAccent,
 }
 
 impl ControlColors {
     fn of(theme: &Theme) -> Self {
         Self {
-            action: ActionColors::action(theme),
             main: ActionColors::main(theme),
             danger: ActionColors::danger(theme),
-            edge: control_edge(theme),
+            control: control_colors(theme),
         }
     }
 
@@ -311,11 +311,6 @@ impl ControlColors {
     }
 }
 
-/// Send's colors, and those of what's on: the picked accent and an icon on it.
-pub fn action_colors(cx: &App) -> ActionColors {
-    ControlColors::get(cx).action
-}
-
 /// The main button's (`design/december-29`, topic 2 A): solid, in the accent.
 pub fn main_fill(cx: &App) -> ActionColors {
     ControlColors::get(cx).main
@@ -326,17 +321,10 @@ pub fn danger_fill(cx: &App) -> ActionColors {
     ControlColors::get(cx).danger
 }
 
-/// What a control is drawn with: a switch's track, a checked checkbox or radio button and a
-/// slider's fill in Send's color, as t3code fills them with its `--primary`, and the edge of one
-/// that's off.
+/// What switches, checkboxes, radio buttons and sliders are drawn with, as t3code fills them with
+/// its `--primary`.
 pub fn control_accent(cx: &App) -> ui::ControlAccent {
-    let ControlColors { action, edge, .. } = ControlColors::get(cx);
-    ui::ControlAccent {
-        fill: action.background,
-        mark: action.foreground,
-        thumb: cx.theme().colors().background,
-        edge,
-    }
+    ControlColors::get(cx).control
 }
 
 /// The composer's fill: raised over the thread, as Zed's popovers are (`design/theme-colors`,

@@ -126,35 +126,33 @@ fn read_words(reading: &mut Reading, theme: &Theme) {
 
 fn read_controls(reading: &mut Reading, theme: &Theme, cx: &App) {
     let plain = plain_grounds(theme);
-    reading.check(
-        "a control's edge",
-        ui::control_accent(cx).edge,
-        &plain,
-        MARKS,
-    );
-    reading.check("the picked accent", picked_accent(theme), &plain, MARKS);
-    for (index, color) in theme.accents().0.iter().enumerate() {
-        let card = [theme.colors().panel_background];
-        reading.check(&format!("chart color {}", index + 1), *color, &card, MARKS);
-    }
-
-    let (main, danger, action) = (main_fill(cx), danger_fill(cx), action_colors(cx));
+    let (main, danger, control) = (main_fill(cx), danger_fill(cx), ui::control_accent(cx));
+    reading.check("a control's edge", control.edge, &plain, MARKS);
+    reading.check("the picked accent", control.fill, &plain, MARKS);
+    reading.check("a check", control.mark, &[control.fill], MARKS);
     for (what, fill) in [("the main button", main), ("a deleting one", danger)] {
         let fills = [fill.background, fill.hover, fill.pressed];
         reading.check(what, fill.foreground, &fills, WORDS);
     }
     assert_ne!(main.background, danger.background, "{}", reading.look);
-    reading.check(
-        "Send's arrow",
-        action.foreground,
-        &[action.background],
-        MARKS,
-    );
 
-    let accent = theme.colors().text_accent;
-    let tints = plain.map(|ground| ground.blend(accent.opacity(0.15)));
-    let recommended = words_on_tint(accent, 0.15, cx);
-    reading.check("the accent on its own tint", recommended, &tints, WORDS);
+    for (index, color) in theme.accents().0.iter().enumerate() {
+        let card = [theme.colors().panel_background];
+        reading.check(&format!("chart color {}", index + 1), *color, &card, MARKS);
+    }
+
+    // Badges, and projects' letters.
+    let status = theme.status();
+    let statuses = [status.error, status.warning, status.success, status.info];
+    let projects = projects::MONOGRAM_COLORS
+        .map(|(_, light, dark)| crate::project_info::monogram_swatch(light, dark, cx));
+    let tinted = [control.fill].into_iter().chain(statuses).chain(projects);
+    for (index, color) in tinted.enumerate() {
+        const TINT: f32 = 0.16;
+        let tints = grounds(theme).map(|ground| ground.blend(color.opacity(TINT)));
+        let words = words_on_tint(color, TINT, cx);
+        reading.check(&format!("words on tint {index}"), words, &tints, WORDS);
+    }
 }
 
 /// Words get a shade that reads, and what's filled or outlined keeps the accent as it's picked.
