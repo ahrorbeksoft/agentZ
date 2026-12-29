@@ -4413,7 +4413,7 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
-        self.contexts_asked_for.take();
+        self.redraw_where_contexts_changed(cx);
         self.needs_present.set(true);
 
         #[cfg(feature = "profiler")]
@@ -12196,6 +12196,43 @@ mod tests {
             })
             .expect("the window is open");
         }
+    }
+
+    /// An action's key is looked up in the contexts of the frame before, so the first frame
+    /// a view is in shows none. Nothing else draws a cached one again.
+    #[gpui::test]
+    fn cached_view_shows_the_key_its_own_context_has(cx: &mut TestAppContext) {
+        crate::actions!(cached_view_test, [Named]);
+
+        struct Button(FocusHandle);
+
+        impl Render for Button {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let key = window.highest_precedence_binding_for_action_in(&Named, &self.0);
+                div()
+                    .size_full()
+                    .key_context("Button")
+                    .track_focus(&self.0)
+                    .when(key.is_some(), |div| div.bg(crate::black()))
+            }
+        }
+
+        struct Root(Entity<Button>);
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let button = self.0.clone();
+                button.cached(crate::StyleRefinement::default().size_full())
+            }
+        }
+
+        cx.update(|cx| cx.bind_keys([crate::KeyBinding::new("a", Named, Some("Button"))]));
+        let window = cx.add_window(|_, cx| Root(cx.new(|cx| Button(cx.focus_handle()))));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| {
+            assert_eq!(window.rendered_frame.scene.quads.len(), 1);
+        })
+        .expect("the window is open");
     }
 
     #[gpui::test]

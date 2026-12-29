@@ -843,8 +843,6 @@ fn an_edits_widest_line_is_scrolled_to_its_end(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_diff_line_scrolls_sideways(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
-    // It opens in one frame, with no more to come that would notice the scrollbar.
-    cx.update(|_, cx| cx.set_reduce_motion(true));
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(480.), px(800.)));
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let long_old = "o".repeat(220);

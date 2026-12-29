@@ -8,8 +8,8 @@ use std::rc::Rc;
 use agentz_protocol::thread::Entry;
 use collections::HashMap;
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Pixels, ScrollHandle, Window, canvas,
-    fill, linear_color_stop, linear_gradient, point, size,
+    AnyElement, App, Bounds, Context, ElementId, Pixels, ScrollHandle, Window, canvas, fill,
+    linear_color_stop, linear_gradient, point, size,
 };
 use ui::{ScrollAxes, Scrollbars, WithScrollbar as _, prelude::*};
 

@@ -90,11 +90,11 @@ impl AgentView {
         Some(
             v_flex()
                 // Whether the lines fit is known once their block has its width, which is after
-                // its room under them was given, and nothing else may draw it again.
+                // its room under them was given, so its row is drawn again right then.
                 .on_children_prepainted(move |_, _, cx| {
                     let scrolls = scroll_handle.max_offset().x > px(0.);
                     if shown.scrolls.replace(scrolls) != scrolls {
-                        let _ = (&view, entry, &cx);
+                        remeasure_after_layout(view.clone(), entry, cx);
                     }
                 })
                 .when(with_header, |this| this.child(header))
