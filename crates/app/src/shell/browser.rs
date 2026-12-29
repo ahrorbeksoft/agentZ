@@ -2,6 +2,8 @@
 //! open thread's composer, as a drop on the desktop app's composer does, and the address bar
 //! and the browser's history follow what's shown (`web_routes`).
 
+use std::time::Duration;
+
 use gpui::{Context, Window};
 
 use super::{Shell, ThreadView};
@@ -155,6 +157,13 @@ impl Shell {
                     asked_at: js_sys::Date::now(),
                 });
             });
+            // Nothing else may draw the page once the wait is over.
+            let wait = Duration::from_millis(OPENED_THREAD_WAIT_MS as u64 + 100);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
         }
         let (sender, mut popped) = futures::channel::mpsc::unbounded::<String>();
         let on_pop = Closure::<dyn FnMut()>::new(move || {
@@ -204,8 +213,13 @@ impl Shell {
                         Route::Home | Route::Settings | Route::Usage | Route::Stats => true,
                     };
                     // It wins over the new thread the app opens as it starts, until it's clearly
-                    // not coming.
-                    let gave_up = js_sys::Date::now() - asked_at > OPENED_THREAD_WAIT_MS;
+                    // not coming: its machine has answered without it, or doesn't answer.
+                    let is_deleted = matches!(
+                        opened_at,
+                        Route::Thread(thread) if self.is_deleted(thread, cx)
+                    );
+                    let gave_up =
+                        is_deleted || js_sys::Date::now() - asked_at > OPENED_THREAD_WAIT_MS;
                     if arrived && !gave_up {
                         history::OPENED_AT.with(|opened| {
                             *opened.borrow_mut() = Some(history::PendingRoute::Applying(opened_at));

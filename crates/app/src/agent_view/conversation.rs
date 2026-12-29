@@ -243,7 +243,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let entry_count = self.thread.read(cx).entries().len();
-        let mut rows: Vec<AnyElement> = self.render_workspace_setup(cx).into_iter().collect();
+        let mut rows: Vec<AnyElement> = self.render_workspace_setup(window, cx);
         // On a phone every waiting request is the dock's, shown there one at a time.
         let phone = self.is_phone();
         let orphans: Vec<(acp::ToolCallId, String)> = if phone {

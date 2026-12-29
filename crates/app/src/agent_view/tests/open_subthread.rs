@@ -53,9 +53,9 @@ fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
         let view = view.clone();
         cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width }));
         cx.run_until_parked();
-        let line = bounds("subthread-crumb-line", cx);
+        let line = bounds("thread-crumb-line", cx);
         assert_eq!(line.size.width, px(width));
-        assert_eq!(line.size.height, px(34.));
+        assert_eq!(line.size.height, crate::agent_view::TOOLBAR_HEIGHT);
         assert!(line.bottom() <= bounds("agent-conversation", cx).top());
         let (parent, title) = (
             bounds("thread-header-parent", cx),
@@ -67,6 +67,82 @@ fn a_tab_has_the_breadcrumb_as_a_line(cx: &mut TestAppContext) {
     let opened = opened_threads(&view, cx);
     click_on("thread-header-parent", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(2)]);
+}
+
+/// The line is every thread's in a tab: another thread's starts with its project, down to only
+/// its icon in a narrow group, and its name opens its menu.
+#[gpui::test]
+fn another_thread_in_a_tab_has_its_project_and_menu(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    view.update(cx, |view, cx| view.show_in_panel_tab(cx));
+    for (width, shows_name) in [(370., false), (390., true)] {
+        let view = view.clone();
+        cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width }));
+        cx.run_until_parked();
+        let line = bounds("thread-crumb-line", cx);
+        let (project, title) = (
+            bounds("thread-header-project", cx),
+            bounds("thread-header-title", cx),
+        );
+        assert!(line.left() < project.left() && project.right() <= title.left());
+        assert!(title.right() <= line.right(), "at {width}");
+        assert_eq!(
+            cx.debug_bounds("thread-header-project-name").is_some(),
+            shows_name,
+            "at {width}"
+        );
+    }
+    click_on("thread-header-title", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-Rename").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Archive").is_some());
+}
+
+/// A subthread's name opens its own menu, not its parent's: it isn't pinned, archived or
+/// deleted apart from its parent, and Rename renames it.
+#[gpui::test]
+fn a_subthreads_menu_is_its_own(cx: &mut TestAppContext) {
+    assert_own_menu(subthreads_snapshot(&[]), 10, false, cx);
+}
+
+/// A subchat's is the same, and deletes it.
+#[gpui::test]
+fn a_subchats_menu_is_its_own(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    let mut subchat = thread(12, Some("side"));
+    subchat.subchat = Some(projects::Subchat {
+        parent: ThreadId(2),
+        entries: 1,
+    });
+    snapshot.threads.push(subchat);
+    assert_own_menu(snapshot, 12, true, cx);
+}
+
+fn assert_own_menu(snapshot: ProjectsSnapshot, id: u64, can_delete: bool, cx: &mut TestAppContext) {
+    let (view, cx) = open_in(snapshot, id, false, cx);
+    set_work(&view, 2, cx);
+    click_on("thread-header-title", cx);
+    assert!(cx.debug_bounds("MENU_ITEM-Rename").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Copy as Markdown").is_some());
+    assert!(cx.debug_bounds("MENU_ITEM-Pin").is_none());
+    assert!(cx.debug_bounds("MENU_ITEM-Archive").is_none());
+    assert_eq!(cx.debug_bounds("MENU_ITEM-Delete…").is_some(), can_delete);
+    cx.simulate_keystrokes("escape");
+
+    view.update_in(cx, |view, window, cx| view.start_rename(window, cx));
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.rename_input
+            .update(cx, |input, cx| input.set_text("Its new name", cx))
+    });
+    cx.run_until_parked();
+    let sent = view.read_with(cx, |view, cx| view.client.read(cx).sent_for_test());
+    assert!(
+        sent.iter().any(|request| matches!(
+            request,
+            Request::RenameThread { thread_id, .. } if *thread_id == ThreadId(id)
+        )),
+        "{sent:?}"
+    );
 }
 
 /// A subthread whose turn ended but not its task waits for what its agent left running (a

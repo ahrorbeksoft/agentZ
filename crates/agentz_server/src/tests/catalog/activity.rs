@@ -53,7 +53,7 @@ async fn a_change_logs_where_it_shows() {
     assert_eq!(entries[0].id, activity_id);
     assert_eq!(entries[0].tool, "agentz_skill_create");
     assert_eq!(entries[0].place, Some(SettingsPlace::Skills));
-    assert_eq!(entries[0].thread_id, thread_id);
+    assert_eq!(entries[0].thread_id, Some(thread_id));
     let listed = client
         .call_tool(caller.clone(), "agentz_activity_list", json!({}))
         .await;

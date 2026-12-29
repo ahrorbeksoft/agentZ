@@ -1,5 +1,6 @@
 //! Cmd-P: go to a thread, as herdr's Go To picker does. Typing filters them by name or by
-//! where they are, and searches what the threads said (`messages`), listed under them.
+//! where they are, the closest names first, and searches what the threads said (`messages`),
+//! listed under them.
 
 mod messages;
 
@@ -16,12 +17,14 @@ use ui::{
     prelude::*,
 };
 
-use crate::controls::AgentIcon;
-use crate::dialog_layout::{DialogFrame, dialog_surface, picker_search_row};
+use crate::controls::{AgentIcon, nothing_listed, picker_note};
+use crate::dialog_layout::{
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, picker_search_row,
+};
 use crate::machines::{Machines, ThreadKey};
 use crate::quick_loading::loading_line;
 use crate::sidebar::thread_agent_icon;
-use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery};
 
 const KEY_CONTEXT: &str = "GoToPicker";
 
@@ -117,7 +120,8 @@ pub struct GoToPicker {
     places: Vec<PlaceEntry>,
     on_choose: Rc<dyn Fn(Place, &mut Window, &mut App)>,
     search: Entity<TextInput>,
-    /// The places that match, by index, with where their names matched.
+    /// The places that match, by index, with where their names matched: section by section,
+    /// the closest names first.
     matches: Vec<(usize, Vec<usize>)>,
     /// The threads listed, whose messages are searched, and each one's place.
     message_threads: HashMap<ThreadKey, usize>,
@@ -174,16 +178,26 @@ impl GoToPicker {
     }
 
     fn update_matches(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
-        self.matches = self
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
+        let mut matches: Vec<(usize, MatchRank, Vec<usize>)> = self
             .places
             .iter()
             .enumerate()
             .filter_map(|(index, entry)| {
-                fuzzy_match(&query, &entry.label)
-                    .or_else(|| entry.detail.search_contains(&query).then(Vec::new))
-                    .map(|positions| (index, positions))
+                let (rank, positions) =
+                    query.rank_or(&entry.label, |query| query.is_in(&entry.detail))?;
+                Some((index, rank, positions))
             })
+            .collect();
+        // The places come section by section, and stay so.
+        for section in matches
+            .chunk_by_mut(|(a, ..), (b, ..)| self.places[*a].section == self.places[*b].section)
+        {
+            section.sort_by_key(|(_, rank, _)| *rank);
+        }
+        self.matches = matches
+            .into_iter()
+            .map(|(index, _, positions)| (index, positions))
             .collect();
         self.search_messages(cx);
         self.selected_index = self.selected_index.min(self.row_count().saturating_sub(1));
@@ -331,7 +345,7 @@ impl Render for GoToPicker {
         }
         let is_searching = self.messages.waiting > 0;
 
-        dialog_surface(DialogFrame::Picker, rems(34.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "go-to-picker".into())
             .on_action(cx.listener(Self::select_next))
@@ -348,18 +362,14 @@ impl Render for GoToPicker {
                         v_flex()
                             .id("go-to-entries")
                             .min_h_0()
-                            .max_h(rems(24.))
+                            .max_h(PICKER_LIST_HEIGHT)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                             .p_1()
                             .children(rows)
                             .when(self.row_count() == 0 && !is_searching, |list| {
-                                list.child(
-                                    div()
-                                        .px_2()
-                                        .py_1p5()
-                                        .child(Label::new("Nothing matches").color(Color::Muted)),
-                                )
+                                let query = self.search.read(cx).text();
+                                list.child(picker_note(nothing_listed(query, "No threads yet")))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),

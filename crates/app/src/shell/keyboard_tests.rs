@@ -300,7 +300,7 @@ fn a_thread_that_cant_be_made_says_why(cx: &mut TestAppContext) {
     // The test's client doesn't answer, so the request fails at once.
     cx.update(|_, cx| super::draft_tests::install_mock_agent(cx));
     shell.update_in(cx, |shell, window, cx| {
-        shell.start_draft(project, None, window, cx)
+        shell.start_draft(project, window, cx)
     });
     cx.run_until_parked();
     assert!(is_shown("prompt", cx));

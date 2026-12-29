@@ -2,7 +2,7 @@
 //! fill, the switch between a few choices, fields with a focus ring, an error's line, an account
 //! avatar, an agent's icon on its account's color, an icon tile, a one-time code in boxes, a
 //! dialog's frame, and the Usage and Stats sheets' large figures. And what the whole app draws
-//! one way: the arrow of what opens in place, and Stop.
+//! one way: the arrow of what opens in place, Stop, and a list with nothing in it.
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
@@ -61,6 +61,7 @@ pub(crate) struct ActionButton {
     start_icon: Option<Icon>,
     end_icon: Option<Icon>,
     key_binding: Option<ui::KeyBinding>,
+    label_color: Option<Hsla>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -75,6 +76,7 @@ impl ActionButton {
             start_icon: None,
             end_icon: None,
             key_binding: None,
+            label_color: None,
             disabled: false,
             on_click: None,
         }
@@ -103,6 +105,13 @@ impl ActionButton {
     /// The key that does the same, small and dim after the label.
     pub(crate) fn key_binding(mut self, key_binding: Option<ui::KeyBinding>) -> Self {
         self.key_binding = key_binding.map(|key_binding| key_binding.size(rems_from_px(10_f32)));
+        self
+    }
+
+    /// The label's color in place of the style's: red where a click takes something away that
+    /// doesn't come back by itself.
+    pub(crate) fn label_color(mut self, color: Hsla) -> Self {
+        self.label_color = Some(color);
         self
     }
 
@@ -174,6 +183,9 @@ impl RenderOnce for ActionButton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors();
         let mut look = self.style.look(cx);
+        if let Some(color) = self.label_color {
+            look.text = color;
+        }
         let mut accessory = if self.style.is_filled() {
             Color::Custom(look.text)
         } else {
@@ -762,6 +774,27 @@ pub(crate) fn stop_icon_button(id: impl Into<ElementId>, is_stopping: bool) -> I
         .icon_size(IconSize::XSmall)
         .icon_color(Color::Error)
         .disabled(is_stopping)
+}
+
+/// What every list says when nothing in it matches what's typed.
+pub(crate) const NO_MATCHES: &str = "No matches";
+
+/// What a list with no rows says, wherever it is: that nothing matches what's typed, or with
+/// nothing typed, what there isn't yet.
+pub(crate) fn nothing_listed(query: &str, missing: &'static str) -> &'static str {
+    if query.trim().is_empty() {
+        missing
+    } else {
+        NO_MATCHES
+    }
+}
+
+/// A picker's line in place of its rows ([`nothing_listed`]), at their inset.
+pub(crate) fn picker_note(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .px_2()
+        .py_1p5()
+        .child(Label::new(text).color(Color::Muted))
 }
 
 /// What the link's page is on, for "Open github.com".

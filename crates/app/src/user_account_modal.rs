@@ -698,7 +698,7 @@ impl Render for UserAccountModal {
             ),
             UserAccountModalMode::ChangePassword => (
                 "Change password",
-                "Your other devices are signed out.",
+                "Your other devices are signed out, and your connected apps disconnected.",
                 "Change Password",
                 "Changing your password…",
             ),

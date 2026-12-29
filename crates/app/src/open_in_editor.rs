@@ -5,7 +5,8 @@
 //! A folder on this Mac opens through its server ([`Request::OpenInEditor`]), which knows which
 //! editors are installed. A folder on another machine opens in an editor on this Mac over SSH:
 //! the OS is handed the editor's own link ([`Editor::remote_url`]) and the editor connects by
-//! itself. In a browser, as in t3code's web app (`remoteOpen.ts`), a machine reached on this
+//! itself; a machine reached only over the network has no SSH target for the link, so its
+//! folders open in none. In a browser, as in t3code's web app (`remoteOpen.ts`), a machine reached on this
 //! computer opens it in its editors through its server, and others have none: a browser has
 //! no SSH target to give an editor's link.
 
@@ -69,12 +70,22 @@ struct Remote {
     label: SharedString,
 }
 
+/// Where a folder is, for the editors of this Mac.
+#[derive(Clone)]
+enum Place {
+    /// Where the editors are.
+    Here,
+    OverSsh(Remote),
+    /// On this machine, which was paired over the network: no editor reaches it.
+    OutOfReach(SharedString),
+}
+
 /// What a folder on a machine can be opened in, from this Mac.
 #[derive(Clone)]
 pub struct Choices {
     machine: MachineId,
     editors: Vec<&'static Editor>,
-    remote: Option<Remote>,
+    place: Place,
     /// Whether a folder has been opened over SSH from here before.
     has_opened_over_ssh: bool,
 }
@@ -82,28 +93,37 @@ pub struct Choices {
 impl Choices {
     pub fn of(machine: MachineId, cx: &App) -> Self {
         let settings = AppSettingsStore::global(cx).read(cx).settings();
-        let remote = Machines::global(cx)
-            .read(cx)
-            .client(machine, cx)
-            .and_then(|client| {
-                let client = client.read(cx);
-                match client.transport() {
-                    Transport::Ssh(target) => Some(Remote {
-                        target: target.clone(),
-                        label: client.label().clone(),
-                    }),
-                    Transport::Local | Transport::Network => None,
-                }
-            });
-        let editors = order(
-            &editors_for(machine, cx),
-            settings.last_editor.as_deref(),
-            remote.is_some(),
-        );
+        let place =
+            Machines::global(cx)
+                .read(cx)
+                .client(machine, cx)
+                .map_or(Place::Here, |client| {
+                    let client = client.read(cx);
+                    match client.transport() {
+                        Transport::Ssh(target) => Place::OverSsh(Remote {
+                            target: target.clone(),
+                            label: client.label().clone(),
+                        }),
+                        // A browser reaches every machine over the network, and those on this
+                        // computer open their own folders.
+                        Transport::Network if cfg!(not(target_family = "wasm")) => {
+                            Place::OutOfReach(client.label().clone())
+                        }
+                        Transport::Local | Transport::Network => Place::Here,
+                    }
+                });
+        let editors = match place {
+            Place::OutOfReach(_) => Vec::new(),
+            Place::Here | Place::OverSsh(_) => order(
+                &editors_for(machine, cx),
+                settings.last_editor.as_deref(),
+                matches!(place, Place::OverSsh(_)),
+            ),
+        };
         Self {
             machine,
             editors,
-            remote,
+            place,
             has_opened_over_ssh: settings.opened_over_ssh,
         }
     }
@@ -115,13 +135,15 @@ impl Choices {
 
     /// Whether the folder is on another machine, which only an editor can open from here.
     pub fn is_remote(&self) -> bool {
-        self.remote.is_some()
+        !matches!(self.place, Place::Here)
     }
 
     /// The menu's first line for a folder on another machine, until one has been opened over
     /// SSH from here (`design/open-in-editor`, topic 3C).
     pub fn ssh_note(&self) -> Option<String> {
-        let remote = self.remote.as_ref()?;
+        let Place::OverSsh(remote) = &self.place else {
+            return None;
+        };
         (!self.has_opened_over_ssh && !self.editors.is_empty())
             .then(|| format!("Opens over SSH. Needs your key on {}", remote.label))
     }
@@ -141,7 +163,13 @@ impl Choices {
         }
         match self.editors.split_first() {
             None => {
-                menu = menu.item(ContextMenuEntry::new("No editor found").disabled(true));
+                let reason: SharedString = match &self.place {
+                    Place::OutOfReach(machine) => {
+                        format!("Needs an SSH target for {machine}").into()
+                    }
+                    Place::Here | Place::OverSsh(_) => "No editor found".into(),
+                };
+                menu = menu.item(ContextMenuEntry::new(reason).disabled(true));
             }
             Some((&preferred, others)) => {
                 menu = menu.item(editor_entry(preferred, preferred.label.into(), true, open));
@@ -158,7 +186,7 @@ impl Choices {
 
     /// Show in Finder, for a path on this Mac, and Copy Path.
     pub fn add_path_items(&self, mut menu: ContextMenu, path: &Path, cx: &App) -> ContextMenu {
-        if self.remote.is_none() && crate::machine_files::can_reveal(self.machine, cx) {
+        if !self.is_remote() && crate::machine_files::can_reveal(self.machine, cx) {
             let path = path.to_path_buf();
             let machine = self.machine;
             menu = menu.item(
@@ -250,7 +278,7 @@ fn panel_editor_icon(editor: &Editor) -> AnyElement {
 /// The thread panel's row (`design/thread-panel`, topic 3 A), t3code's split row
 /// (`OpenInPicker` in the panel): "Open in <editor>", which opens the folder there with one
 /// click, its key, and a chevron half for the menu, divided from it only while the row is
-/// hovered or its menu is open. With no editor found, "Open In…", whose chevron opens the menu.
+/// hovered or its menu is open. With no editor found, "Open In…", which opens the menu too.
 pub fn render_panel_row(
     machine: MachineId,
     folder: PathBuf,
@@ -285,7 +313,7 @@ pub fn render_panel_row(
     let chevron = div().debug_selector(|| "panel-open-menu".into()).child(
         PopoverMenu::new("panel-open-in-editor-menu")
             .menu(menu)
-            .with_handle(handle)
+            .with_handle(handle.clone())
             .trigger_with_tooltip(
                 ButtonLike::new("panel-open-in-editor-chevron")
                     .style(ButtonStyle::Transparent)
@@ -320,11 +348,15 @@ pub fn render_panel_row(
         .rounded_r_none()
         .hover(move |style| style.bg(hover));
     let primary = match choices.preferred() {
-        None => primary.child(rows::row_icon(IconName::ArrowUpRight)).child(
-            div()
-                .flex_1()
-                .child(rows::row_label("Open In…", cx).color(Color::Muted)),
-        ),
+        None => primary
+            .cursor_pointer()
+            .on_click(move |_, window, cx| handle.show(window, cx))
+            .child(rows::row_icon(IconName::ArrowUpRight))
+            .child(
+                div()
+                    .flex_1()
+                    .child(rows::row_label("Open In…", cx).color(Color::Muted)),
+            ),
         Some(editor) => {
             let label: SharedString = format!("Open in {}", editor.label).into();
             primary
@@ -376,18 +408,21 @@ pub fn open(
     cx: &mut App,
 ) -> Task<Result<()>> {
     let choices = Choices::of(machine, cx);
+    if let Place::OutOfReach(label) = &choices.place {
+        return Task::ready(Err(anyhow!("{label} has no SSH target to open it over")));
+    }
     AppSettingsStore::global(cx).update(cx, |store, cx| {
         store.update(
             |settings| {
                 settings.last_editor = Some(editor.id.to_string());
-                if choices.remote.is_some() {
+                if choices.is_remote() {
                     settings.opened_over_ssh = true;
                 }
             },
             cx,
         )
     });
-    if let Some(remote) = &choices.remote {
+    if let Place::OverSsh(remote) = &choices.place {
         let Some(url) = editor.remote_url(&remote.target, &path.to_string_lossy(), line) else {
             return Task::ready(Err(anyhow!(
                 "{} can't open a folder on another machine",

@@ -449,6 +449,34 @@ fn a_thread_on_another_machine_opens_over_ssh(cx: &mut TestAppContext) {
     assert_eq!(note(cx), None);
 }
 
+/// A thread on a machine paired over the network opens in no editor here: this Mac's server
+/// would open its own copy of the path. The row opens the menu, which says what's missing.
+#[gpui::test]
+fn a_thread_on_a_paired_machine_opens_in_no_editor(cx: &mut TestAppContext) {
+    let (mac, devbox) = two_machines(cx);
+    devbox.update(cx, |client, _| {
+        client.set_transport_for_test(crate::server_client::Transport::Network)
+    });
+    let (view, cx) = open_on(&devbox, 2, cx);
+    let requests = answer_editors(&mac, &["vscode", "zed"], cx);
+    cx.simulate_resize(gpui::size(px(1000.), px(700.)));
+    cx.run_until_parked();
+
+    click_selector("panel-open", cx);
+    assert!(
+        cx.debug_bounds("MENU_ITEM-Needs an SSH target for Devbox 1")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("MENU_ITEM-Copy Path").is_some());
+    dismiss_menu(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.open_in_editor(&crate::OpenInEditor, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(requests.borrow().is_empty());
+    assert_eq!(cx.opened_url(), None);
+}
+
 /// The agent and account are in the card, beside +; the machine is in the details card.
 /// The footer stays one line in a 400 px side panel: the chip truncates its model and
 /// effort rather than the buttons changing size (`design/thread-narrow`,
@@ -1018,7 +1046,7 @@ fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {
     };
     let parent = bounds("thread-header-parent-label", cx);
     let slash = bounds("thread-header-crumb-slash", cx);
-    let child = bounds("thread-header-child-title-label", cx);
+    let child = bounds("thread-header-title-label", cx);
     assert_eq!(
         slash.left() - parent.right(),
         child.left() - slash.right(),

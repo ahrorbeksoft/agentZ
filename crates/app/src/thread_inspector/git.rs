@@ -567,12 +567,13 @@ impl ThreadInspector {
         )
     }
 
-    /// The changes against the base, with the lines added and removed. With the Changes panel
-    /// open, the row hides it, as the header's changes button did. A thread that has done
-    /// nothing yet has no "+0 −0".
+    /// The changes against the base, with the lines added and removed. The row shows them in the
+    /// Changes panel, and with them open there hides it, as the header's changes button did. A
+    /// thread that has done nothing yet has no "+0 −0".
     pub(crate) fn render_changes_block(
         &self,
         is_diff_open: bool,
+        is_against_base: bool,
         has_turns: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -583,6 +584,8 @@ impl ThreadInspector {
         if !is_diff_open && self.is_quiet_until_work(has_turns) {
             return None;
         }
+        // Another scope there, as the latest turn, isn't what the row is about.
+        let is_shown = is_diff_open && is_against_base;
         // Until they're read, neither the base nor "+0 −0" is claimed.
         let changes = self.base_changes.clone();
         let base = changes.as_ref().map(|changes| {
@@ -598,16 +601,16 @@ impl ThreadInspector {
         Some(
             Self::render_row("inspector-changes", cx)
                 .cursor_pointer()
-                .when(is_diff_open, |row| row.bg(rows::row_hover(cx)))
+                .when(is_shown, |row| row.bg(rows::row_hover(cx)))
                 .tooltip(move |_, cx| {
-                    if is_diff_open {
+                    if is_shown {
                         Tooltip::for_action("Hide Changes", &ToggleDiff, cx)
                     } else {
                         Tooltip::simple(show_changes.clone(), cx)
                     }
                 })
                 .on_click(cx.listener(move |_, _, window, cx| {
-                    if is_diff_open {
+                    if is_shown {
                         window.dispatch_action(Box::new(ToggleDiff), cx)
                     } else {
                         cx.emit(ThreadInspectorEvent::OpenChangesAgainstBase)

@@ -5,15 +5,15 @@ use std::time::Duration;
 
 use crate::touch_pan::{PanStep, TouchPan, touch_pan_layer};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Axis, DispatchPhase, IntoElement,
+    Animation, AnimationExt as _, AnyElement, App, Axis, Context, DispatchPhase, IntoElement,
     ParentElement as _, Pixels, ScrollEvent, Styled as _, Task, Window, black, div, ease_out_quint,
     px,
 };
 
 /// The pixels a second from which letting go is a flick back: 6 px a frame at 60 Hz.
 const FLING_SPEED: Pixels = px(360.);
-pub const EDGE_WIDTH: Pixels = px(24.);
-pub const SETTLE_DURATION: Duration = Duration::from_millis(200);
+const EDGE_WIDTH: Pixels = px(24.);
+const SETTLE_DURATION: Duration = Duration::from_millis(200);
 
 struct EdgeSettle {
     from: Pixels,
@@ -22,8 +22,8 @@ struct EdgeSettle {
     generation: u64,
 }
 
-/// The left-edge swipe-back gesture's state. The owner finishes the settle with its own timer,
-/// so the same gesture can back out of different kinds of pages.
+/// The left-edge swipe-back gesture's state, which [`pan`] moves for the page that has it.
+#[derive(Default)]
 pub struct EdgeSwipe {
     pan: TouchPan,
     candidate: bool,
@@ -31,31 +31,17 @@ pub struct EdgeSwipe {
     offset: Pixels,
     settle: Option<EdgeSettle>,
     generation: u64,
-    pub settle_task: Option<Task<()>>,
+    settle_task: Option<Task<()>>,
 }
 
-impl Default for EdgeSwipe {
-    fn default() -> Self {
-        Self {
-            pan: TouchPan::default(),
-            candidate: false,
-            claimed: false,
-            offset: px(0.),
-            settle: None,
-            generation: 0,
-            settle_task: None,
-        }
-    }
-}
-
-pub enum EdgeSwipeStep {
+enum EdgeSwipeStep {
     Ignored,
     Changed,
     Released { generation: u64 },
 }
 
 impl EdgeSwipe {
-    pub fn step(&mut self, event: &ScrollEvent, width: Pixels) -> EdgeSwipeStep {
+    fn step(&mut self, event: &ScrollEvent, width: Pixels) -> EdgeSwipeStep {
         if self.settle.is_some() {
             return EdgeSwipeStep::Ignored;
         }
@@ -108,7 +94,7 @@ impl EdgeSwipe {
 
     /// Whether a horizontal edge pan is moving the page or settling, so this event must not
     /// reach a vertical scroller underneath.
-    pub fn is_active(&self) -> bool {
+    fn is_active(&self) -> bool {
         self.claimed || self.settle.is_some()
     }
 
@@ -117,7 +103,7 @@ impl EdgeSwipe {
     }
 
     /// Ends the settle this generation belongs to. `Some(true)` means the owner goes back now.
-    pub fn finish_settle(&mut self, generation: u64) -> Option<bool> {
+    fn finish_settle(&mut self, generation: u64) -> Option<bool> {
         let settle = self.settle.as_ref()?;
         if settle.generation != generation {
             return None;
@@ -138,6 +124,46 @@ impl EdgeSwipe {
             }
         } else {
             EdgeSwipeRender::At(self.offset)
+        }
+    }
+}
+
+/// One touch event in the edge swipe of `owner`'s page, which `go_back` leaves once a long
+/// enough swipe has settled. Claimed events stop here, so they can't also scroll the page.
+pub fn pan<T: 'static>(
+    owner: &mut T,
+    swipe: fn(&mut T) -> &mut EdgeSwipe,
+    go_back: fn(&mut T, &mut Window, &mut Context<T>),
+    event: &ScrollEvent,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) {
+    let width = window.viewport_size().width;
+    match swipe(owner).step(event, width) {
+        EdgeSwipeStep::Changed => {
+            cx.stop_propagation();
+            cx.notify();
+        }
+        EdgeSwipeStep::Released { generation } => {
+            cx.stop_propagation();
+            let task = cx.spawn_in(window, async move |owner, cx| {
+                cx.background_executor().timer(SETTLE_DURATION).await;
+                owner
+                    .update_in(cx, |owner, window, cx| {
+                        if swipe(owner).finish_settle(generation) == Some(true) {
+                            go_back(owner, window, cx);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+            });
+            swipe(owner).settle_task = Some(task);
+            cx.notify();
+        }
+        EdgeSwipeStep::Ignored => {
+            if swipe(owner).is_active() {
+                cx.stop_propagation();
+            }
         }
     }
 }

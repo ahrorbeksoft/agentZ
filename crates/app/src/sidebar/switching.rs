@@ -2,7 +2,7 @@
 //! do: ⌘1–⌘9 open the first nine cards in the sidebar's order, ⌘⇧[ and ⌘⇧] (and ⌃⇧Tab and
 //! ⌃Tab, t3code 14ff392f7) the card above or below the open one, going round past either end,
 //! and holding ⌘ for a moment shows each card's key on it. The shell runs the keys; a focused
-//! terminal keeps ⌃Tab.
+//! terminal keeps ⌃Tab, and the side panel ⌘⇧[ and ⌘⇧] on a Mac, for its tabs.
 
 use std::rc::Rc;
 use std::time::Duration;

@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Project, ProjectId, Thread, ThreadId, ThreadOrder};
+use crate::{ConnectedApp, Project, ProjectId, Thread, ThreadId, ThreadOrder};
 
 /// The whole store as a server sends it to clients.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -55,6 +55,8 @@ pub struct ProjectsSnapshot {
     /// The local servers each thread's agent and terminals started that are listening, by
     /// port (t3code's thread Servers).
     pub local_servers: Vec<(ThreadId, LocalServer)>,
+    /// The connected apps that started threads or wrote in them, for their names.
+    pub connected_apps: Vec<ConnectedApp>,
 }
 
 /// A process listening on a local port that a thread's agent or terminal started, as t3code's
@@ -163,6 +165,7 @@ impl ProjectsSnapshot {
             copy_statuses: self.copy_statuses.clone(),
             drawer_terminals: self.drawer_terminals.clone(),
             local_servers: self.local_servers.clone(),
+            connected_apps: self.connected_apps.clone(),
         }
     }
 }

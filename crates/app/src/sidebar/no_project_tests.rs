@@ -124,6 +124,12 @@ fn terminals_and_drafts_in_no_project_list_with_the_others(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(shown("MENU_ITEM-Add Project", cx));
     assert!(!shown("MENU_ITEM-Move to Threads", cx));
+
+    // It says so when the machine can't add the folder.
+    let add = bounds(cx, "MENU_ITEM-Add Project").center();
+    cx.simulate_click(add, Default::default());
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
 }
 
 /// Someone who only had workspaces has no project, and finds the shells kept from them, with

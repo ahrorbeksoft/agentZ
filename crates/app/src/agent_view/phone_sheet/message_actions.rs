@@ -57,7 +57,7 @@ impl AgentView {
                 div()
                     .px(px(16.))
                     .pb(px(4.))
-                    .text_size(px(11.))
+                    .text_size(rems_from_px(11_f32))
                     .text_color(cx.theme().colors().text_muted)
                     .child(time)
                     .into_any_element()

@@ -18,6 +18,7 @@ mod build_output;
 mod chats;
 mod checkpoint_requests;
 mod client_updates;
+mod connected_apps;
 mod copy_reads;
 mod custom_agents;
 mod dead_connections;
@@ -118,7 +119,10 @@ use crate::skills;
 use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
 use client_updates::send_to;
+use connected_apps::names_thread;
+pub(crate) use connected_apps::{AppCall, MAX_APP_THREADS, MAX_APP_WAIT};
 use terminal_requests::Terminals;
+pub(crate) use tools::AppLevel;
 use tools::{PendingToolCall, ToolResults};
 
 /// The views cut a title to the room they have; this only bounds a long pasted line, so the
@@ -336,6 +340,8 @@ pub(crate) struct Server {
     pending_mention_reads: Vec<prompt_requests::PendingMentionRead>,
     /// First messages waiting for their thread's new worktree or pasture.
     workspace_setups: HashMap<ThreadId, workspace_setup::SetupRun>,
+    /// Where they're kept for the next server.
+    saved_workspace_setups: workspace_setup::SavedSetups,
     /// Threads whose new workspace's branch is renamed after their title once they have one,
     /// with the workspace.
     branches_to_name: HashMap<ThreadId, PathBuf>,
@@ -344,6 +350,8 @@ pub(crate) struct Server {
     /// The messages the user queued for each thread.
     queues: queue_requests::Queues,
     tool_results: ToolResults,
+    /// What it keeps of connected apps' calls.
+    connected_apps: connected_apps::AppCalls,
     /// The setup cards catalog tools raised for the user to answer.
     setup: tools::SetupState,
     /// Catalog calls the app answers for this server (`tools/app_calls.rs`).

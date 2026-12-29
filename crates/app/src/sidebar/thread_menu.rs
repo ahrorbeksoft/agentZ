@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Entity, Focusable as _, PromptLevel, WeakEntity, Window};
+use gpui::{
+    AnyElement, App, AsyncWindowContext, Context, Entity, Focusable as _, PromptLevel, WeakEntity,
+    Window,
+};
 use projects::{Thread, ThreadId, WorkspaceKind};
 use ui::utils::capitalize;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
@@ -364,36 +367,23 @@ impl Sidebar {
             }
             let moved = store.update(cx, |store, cx| store.move_to_agents(key.thread, cx));
             if let Err(error) = moved.await {
-                let detail = format!("{error:#}");
-                let answer = cx.update(|window, cx| {
-                    window.prompt(
-                        PromptLevel::Critical,
-                        "Couldn't move the thread",
-                        Some(&detail),
-                        &["OK"],
-                        cx,
-                    )
-                });
-                if let Ok(answer) = answer {
-                    answer.await.ok();
-                }
+                show_error("Couldn't move the thread", error, cx).await;
             }
         })
         .detach();
     }
 
     /// Adds a folder on the machine as a project.
-    fn add_project(&mut self, machine: MachineId, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(store) = self.store(machine, cx) else {
-            return;
-        };
-        let added = store.update(cx, |store, cx| store.add_project(path, cx));
-        cx.background_spawn(async move {
-            if let Err(error) = added.await {
-                log::error!("failed to add the project: {error:#}");
-            }
-        })
-        .detach();
+    fn add_project(
+        &mut self,
+        machine: MachineId,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(store) = self.store(machine, cx) {
+            add_project(&store, path, window, cx);
+        }
     }
 
     fn confirm_delete_thread(
@@ -421,6 +411,39 @@ impl Sidebar {
         })
         .detach();
     }
+}
+
+/// Where a terminal is, when that's in no project yet: what its menu's Add Project adds.
+pub(crate) fn terminal_project_to_add(store: &ProjectStore, thread: ThreadId) -> Option<PathBuf> {
+    let folder = store.terminal_folder(thread)?;
+    project_at(store.projects(), &folder.path)
+        .is_none()
+        .then(|| folder.path.clone())
+}
+
+/// Adds a folder on the store's machine as a project, or says why it couldn't.
+pub(crate) fn add_project(
+    store: &Entity<ProjectStore>,
+    path: PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let added = store.update(cx, |store, cx| store.add_project(path, cx));
+    window
+        .spawn(cx, async move |cx| {
+            if let Err(error) = added.await {
+                show_error("Couldn't add the project", error, cx).await;
+            }
+        })
+        .detach();
+}
+
+/// Says why what the menu was asked for failed.
+async fn show_error(title: &str, error: anyhow::Error, cx: &mut AsyncWindowContext) {
+    let detail = format!("{error:#}");
+    cx.prompt(PromptLevel::Critical, title, Some(&detail), &["OK"])
+        .await
+        .ok();
 }
 
 /// What a thread's menu offers, as it opens.
@@ -489,8 +512,8 @@ impl MenuState {
                     "Add Project",
                     IconName::Plus,
                     is_offline,
-                    on_sidebar(sidebar, move |sidebar, _, cx| {
-                        sidebar.add_project(key.machine, path.clone(), cx)
+                    on_sidebar(sidebar, move |sidebar, window, cx| {
+                        sidebar.add_project(key.machine, path.clone(), window, cx)
                     }),
                 ))
             });

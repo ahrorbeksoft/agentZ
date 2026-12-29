@@ -386,8 +386,8 @@ impl AgentView {
     }
 
     /// Breadcrumb for a subthread or subchat: the parent, which a click (or Ctrl-−) goes back to,
-    /// then its own title marked Subthread, Subagent (an agent's own, `design/composer-subthreads`,
-    /// topic 10 A) or Subchat.
+    /// then its own title, which opens its menu, marked Subthread, Subagent (an agent's own,
+    /// `design/composer-subthreads`, topic 10 A) or Subchat.
     pub(super) fn render_lineage_crumbs(
         &self,
         parent: ThreadKey,
@@ -407,22 +407,12 @@ impl AgentView {
             .gap_1()
             .child(self.render_parent_crumb(parent, false, cx))
             .child(render_crumb_slash())
-            // As far from the "/" as the parent's title is, inside its hover padding.
             .child(
-                div()
+                h_flex()
                     .debug_selector(|| "thread-header-child-title".into())
                     .min_w(px(48.))
-                    .px_1()
-                    .child(
-                        div()
-                            .debug_selector(|| "thread-header-child-title-label".into())
-                            .min_w_0()
-                            .child(
-                                Label::new(self.title.clone())
-                                    .size(LabelSize::Small)
-                                    .truncate(),
-                            ),
-                    ),
+                    .when(self.renaming, |title| title.flex_1())
+                    .child(self.render_title(cx)),
             )
             .child(
                 div()

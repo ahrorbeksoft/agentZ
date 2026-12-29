@@ -2,10 +2,14 @@
 //! accounts, the shortcut sheet, command palette, Go To, custom snooze, Update), and giving
 //! focus back when they close.
 
+use std::path::Path;
+
 use gpui::{
-    Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Window,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions,
+    PromptLevel, Window,
 };
 use ui::prelude::*;
+use util::ResultExt as _;
 
 use super::{Overlay, OverlayKind, Shell, ThreadView, reveal_project};
 use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
@@ -13,6 +17,7 @@ use crate::agent_login::LoginDialog;
 use crate::app_settings::MachineProfile;
 use crate::command_palette::CommandPalette;
 use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::connect_app_modal::ConnectAppModal;
 use crate::dialog_layout::PhoneDialog;
 use crate::go_to_picker::{GoToPicker, thread_places};
 #[cfg(not(target_family = "wasm"))]
@@ -24,6 +29,7 @@ use crate::settings_page::{AccountDialog, AddFromGitHubDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
+use crate::user_account::UserAccountStore;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 use crate::{AddProject, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
@@ -38,7 +44,8 @@ impl OverlayKind {
             | Self::GitHubSkills
             | Self::CustomSnooze
             | Self::UpdateDialog
-            | Self::UserAccount => true,
+            | Self::UserAccount
+            | Self::ConnectApp => true,
             Self::NewThread
             | Self::AddProject
             | Self::ShortcutSheet
@@ -58,7 +65,7 @@ impl OverlayKind {
     }
 
     /// Whether only Settings opens it, so it goes with it.
-    fn belongs_to_settings(self) -> bool {
+    pub(super) fn belongs_to_settings(self) -> bool {
         matches!(
             self,
             Self::ImportSkills | Self::GitHubSkills | Self::ProjectIcon | Self::ProjectIconFile
@@ -93,40 +100,68 @@ impl Shell {
         if !had_dialog && overlay.is_none() {
             return;
         }
-        match overlay.and_then(|overlay| overlay.previous_focus) {
+        // Another thread may have opened under it meanwhile.
+        match overlay
+            .and_then(|overlay| overlay.previous_focus)
+            .filter(|focus| focus.is_rendered(window))
+        {
             Some(focus) => window.focus(&focus, cx),
             None => self.focus_main(window, cx),
         }
         cx.notify();
     }
 
-    /// Closes what Settings opened along with it.
-    pub(super) fn drop_settings_dialogs(&mut self, cx: &mut Context<Self>) {
-        self.account_dialog = None;
-        self.drop_mcp_sign_in(cx);
-        if self
-            .overlay_kind()
-            .is_some_and(OverlayKind::belongs_to_settings)
-        {
-            self.overlay = None;
+    /// Whether a question or a login is open, which nothing opens unseen under.
+    fn has_question(&self) -> bool {
+        self.confirm_dialog.is_some()
+            || self.account_dialog.is_some()
+            || self.mcp_sign_in.is_some()
+            || self.shown_login().is_some()
+    }
+
+    /// Whether a dialog is open: one with something to answer or fill in, which nothing under
+    /// it takes the keys from. A picker isn't one; it gives way.
+    fn has_dialog(&self) -> bool {
+        self.has_question()
+            || self.overlay_kind().is_some_and(|kind| {
+                kind.is_dialog() || matches!(kind, OverlayKind::NewThread | OverlayKind::AddProject)
+            })
+    }
+
+    /// Closes the picker that's open, for what is about to change under it. Returns `false`
+    /// with a dialog open, which stays.
+    pub(super) fn clear_way(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.has_dialog() {
+            return false;
+        }
+        if self.overlay.is_some() {
+            self.dismiss_modal(window, cx);
+        }
+        true
+    }
+
+    /// The handler of an action on what's under the dialogs. Their keys reach the shell too, so
+    /// without this a shortcut would change it out of sight and take the focus.
+    pub(super) fn under_dialogs<A: 'static>(
+        handler: fn(&mut Self, &A, &mut Window, &mut Context<Self>),
+    ) -> impl Fn(&mut Self, &A, &mut Window, &mut Context<Self>) + 'static {
+        move |this, action, window, cx| {
+            if this.clear_way(window, cx) {
+                handler(this, action, window, cx);
+            }
         }
     }
 
     /// Whether an overlay of `kind` may open. Its key closes it when it's open, and it takes
     /// another's place, focus given back first, as Zed's modals replace each other. A picker,
-    /// which a key opens from anywhere, never takes a dialog's place, and nothing opens unseen
-    /// under a question or a login.
+    /// which a key opens from anywhere, never takes a dialog's place.
     pub(super) fn make_room_for(
         &mut self,
         kind: OverlayKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.confirm_dialog.is_some()
-            || self.account_dialog.is_some()
-            || self.mcp_sign_in.is_some()
-            || self.shown_login().is_some()
-        {
+        if self.has_question() {
             return false;
         }
         match self.overlay_kind() {
@@ -162,15 +197,25 @@ impl Shell {
         })
     }
 
-    /// A dialog the settings page made, which gives focus back to the page as it closes.
+    /// Sign In, Create Account and the account's other forms.
     pub(super) fn open_user_account_modal(
         &mut self,
         mode: UserAccountModalMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_user_account_modal(mode, window, cx);
+    }
+
+    /// The account's dialog, unless it can't show now.
+    fn show_user_account_modal(
+        &mut self,
+        mode: UserAccountModalMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<UserAccountModal>> {
         if !self.make_room_for(OverlayKind::UserAccount, window, cx) {
-            return;
+            return None;
         }
         let previous = window.focused(cx);
         let modal = cx.new(|cx| UserAccountModal::new(mode, window, cx));
@@ -181,7 +226,40 @@ impl Shell {
             window,
             cx,
         )
-        .keep_draft(modal, UserAccountModal::holds_draft);
+        .keep_draft(modal.clone(), UserAccountModal::holds_draft);
+        Some(modal)
+    }
+
+    /// Connect an App, after signing in where nobody is.
+    pub(super) fn connect_app(
+        &mut self,
+        _: &crate::ConnectApp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_signed_in =
+            |cx: &App| UserAccountStore::try_global(cx).is_some_and(|a| a.read(cx).is_signed_in());
+        if !is_signed_in(cx) {
+            let Some(modal) =
+                self.show_user_account_modal(UserAccountModalMode::SignIn, window, cx)
+            else {
+                return;
+            };
+            // Gone once it's closed, however it was: only signed in does it go on.
+            cx.observe_release_in(&modal, window, move |this, _, window, cx| {
+                if is_signed_in(cx) {
+                    this.connect_app(&crate::ConnectApp, window, cx);
+                }
+            })
+            .detach();
+            return;
+        }
+        if !self.make_room_for(OverlayKind::ConnectApp, window, cx) {
+            return;
+        }
+        let previous = window.focused(cx);
+        let modal = cx.new(|cx| ConnectAppModal::new(window, cx));
+        self.open_overlay(OverlayKind::ConnectApp, modal, previous, window, cx);
     }
 
     /// A dialog or picker the settings page made, which gives focus back to the page as it
@@ -352,7 +430,7 @@ impl Shell {
             // A browser has no folders of its own: a project is on a machine it pairs with.
             self.open_machine_modal(None, window, cx);
         } else {
-            self.pick_local_folders(cx);
+            self.pick_local_folders(window, cx);
         }
     }
 
@@ -366,6 +444,35 @@ impl Shell {
             return;
         }
         let modal = cx.new(|cx| AddProjectModal::new(machine, window, cx));
+        self.show_add_project_modal(modal, window, cx);
+    }
+
+    /// Add Project at this Mac's folders, with why `path` wasn't added, or, without one, why
+    /// the system's picker didn't open: a path can be typed there instead. Over a dialog
+    /// opened meanwhile, only why.
+    fn open_add_project_error(
+        &mut self,
+        path: Option<&Path>,
+        error: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.has_dialog() || !self.make_room_for(OverlayKind::AddProject, window, cx) {
+            drop(window.prompt(PromptLevel::Critical, &error, None, &["OK"], cx));
+            return;
+        }
+        let modal = cx.new(|cx| {
+            AddProjectModal::new(Some(MachineId::Local), window, cx).with_error(path, error, cx)
+        });
+        self.show_add_project_modal(modal, window, cx);
+    }
+
+    fn show_add_project_modal(
+        &mut self,
+        modal: Entity<AddProjectModal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let chosen = cx.subscribe_in(&modal, window, |this, _, event, window, cx| match event {
             AddProjectModalEvent::ProjectAdded(project) => {
                 this.dismiss_modal(window, cx);
@@ -373,7 +480,7 @@ impl Shell {
             }
             AddProjectModalEvent::ChooseLocalFolder => {
                 this.dismiss_modal(window, cx);
-                this.pick_local_folders(cx);
+                this.pick_local_folders(window, cx);
             }
         });
         self.open_overlay(OverlayKind::AddProject, modal, None, window, cx)
@@ -553,7 +660,7 @@ impl Shell {
 
     /// Drops the sign-in's dialog, ending an attempt still waiting for its browser step.
     /// Returns whether one was open, for the focus it had.
-    fn drop_mcp_sign_in(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn drop_mcp_sign_in(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((dialog, _)) = self.mcp_sign_in.take() else {
             return false;
         };
@@ -581,7 +688,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn pick_local_folders(&mut self, cx: &mut Context<Self>) {
+    fn pick_local_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -589,34 +696,47 @@ impl Shell {
             prompt: Some("Open".into()),
         });
         // The folder picker shows this Mac's folders.
-        let machines = self.machines.clone();
         let store = Machines::local(cx).read(cx).projects().clone();
-        cx.spawn(async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let paths = match paths.await {
                 Ok(Ok(Some(paths))) => paths,
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     log::error!("failed to pick folders: {error:#}");
+                    let error = format!("Couldn't open the folder picker: {error:#}").into();
+                    this.update_in(cx, |this, window, cx| {
+                        this.open_add_project_error(None, error, window, cx)
+                    })
+                    .log_err();
                     return;
                 }
             };
             let mut last_added = None;
+            let mut first_failed = None;
             for path in paths {
-                let added = store.update(cx, |store, cx| store.add_project(path, cx));
+                let added = store.update(cx, |store, cx| store.add_project(path.clone(), cx));
                 match added.await {
                     Ok(id) => last_added = Some(id),
-                    Err(error) => log::error!("failed to add the project: {error:#}"),
+                    Err(error) => {
+                        log::error!("failed to add the project: {error:#}");
+                        first_failed.get_or_insert((path, error));
+                    }
                 }
             }
-            if let Some(project) = last_added {
-                cx.update(|cx| {
+            this.update_in(cx, |this, window, cx| {
+                if let Some(project) = last_added {
                     let project = ProjectKey {
                         machine: MachineId::Local,
                         project,
                     };
-                    reveal_project(&machines, project, cx)
-                });
-            }
+                    reveal_project(&this.machines, project, cx);
+                }
+                if let Some((path, error)) = first_failed {
+                    let error = format!("Couldn't add the project: {error:#}").into();
+                    this.open_add_project_error(Some(&path), error, window, cx);
+                }
+            })
+            .log_err();
         })
         .detach();
     }

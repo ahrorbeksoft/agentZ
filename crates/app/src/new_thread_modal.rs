@@ -8,14 +8,16 @@ use gpui::{
     KeyBinding, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
+use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
 
+use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
-    DialogFrame, dialog_surface, in_sheet, list_row_icon, sheet_header, sheet_search_field,
+    DialogFrame, PICKER_LIST_HEIGHT, PICKER_WIDTH, dialog_surface, in_sheet, picker_search_row,
+    sheet_header, sheet_search_field,
 };
 use crate::project_info::render_project_icon;
-use crate::project_switcher::compact_path;
-use search_folding::{SearchText as _, fold_search_text};
+use crate::project_switcher::{compact_path, match_group};
+use search_folding::{MatchRank, SearchQuery};
 
 const KEY_CONTEXT: &str = "NewThreadModal";
 
@@ -37,7 +39,8 @@ pub enum NewThreadModalEvent {
 #[derive(Clone)]
 enum Row {
     Chat,
-    Project(GroupKey),
+    /// With where its name matched what's typed.
+    Project(GroupKey, Vec<usize>),
 }
 
 pub struct NewThreadModal {
@@ -61,13 +64,19 @@ impl Focusable for NewThreadModal {
 impl NewThreadModal {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let machines = Machines::global(cx);
-        let search = cx.new(|cx| TextInput::new("Search projects…", cx));
+        let search = cx.new(|cx| TextInput::new(placeholder(window), cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, _: &TextInputEvent, cx| {
                 this.selected_index = 0;
+                this.scroll_handle.scroll_to_item(0);
                 this.update_rows(cx);
             }),
             cx.observe(&machines, |this, _, cx| this.update_rows(cx)),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.search.update(cx, |search, cx| {
+                    search.set_placeholder(placeholder(window), cx)
+                });
+            }),
         ];
         window.focus(&search.focus_handle(cx), cx);
         let mut this = Self {
@@ -83,30 +92,23 @@ impl NewThreadModal {
     }
 
     fn update_rows(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
-        let member_matches = |machine: MachineId, project: &projects::Project| {
-            project.path.to_string_lossy().search_contains(&query)
-                || (machine != MachineId::Local
-                    && machines.label(machine, cx).search_contains(&query))
-        };
-        let offers_chat = Machines::chats_enabled(cx) && "chat".contains(query.as_str());
-        let projects = machines
+        let offers_chat = Machines::chats_enabled(cx) && query.is_in("chat");
+        let mut projects: Vec<(MatchRank, Row)> = machines
             .visible_groups(cx)
             .into_iter()
-            .filter(|group| {
-                query.is_empty()
-                    || group.name().search_contains(&query)
-                    || group
-                        .members
-                        .iter()
-                        .any(|(machine, project)| member_matches(*machine, project))
+            .filter_map(|group| {
+                let (rank, positions) = match_group(&query, &group, machines, cx)?;
+                Some((rank, Row::Project(group.key, positions)))
             })
-            .map(|group| Row::Project(group.key));
+            .collect();
+        // The closest first, as Enter starts a thread in the first.
+        projects.sort_by_key(|(rank, _)| *rank);
         self.rows = offers_chat
             .then_some(Row::Chat)
             .into_iter()
-            .chain(projects)
+            .chain(projects.into_iter().map(|(_, row)| row))
             .collect();
         self.selected_index = self.selected_index.min(self.rows.len().saturating_sub(1));
         cx.notify();
@@ -138,7 +140,7 @@ impl NewThreadModal {
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
         match self.rows.get(self.selected_index).cloned() {
             Some(Row::Chat) => cx.emit(NewThreadModalEvent::ChatChosen),
-            Some(Row::Project(key)) => self.choose_group(key, cx),
+            Some(Row::Project(key, _)) => self.choose_group(key, cx),
             None => {}
         }
     }
@@ -166,7 +168,12 @@ impl NewThreadModal {
             .spacing(ListItemSpacing::Sparse)
             .toggle_state(index == self.selected_index)
             .when(sheet, |item| item.height(px(44.)))
-            .start_slot(list_row_icon(IconName::Chat))
+            // As wide as the projects' icons, so the names start at one place.
+            .start_slot(
+                Icon::new(IconName::Chat)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
             .child(
                 h_flex()
                     .min_w_0()
@@ -192,6 +199,7 @@ impl NewThreadModal {
         &self,
         index: usize,
         key: GroupKey,
+        positions: Vec<usize>,
         sheet: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -229,7 +237,7 @@ impl NewThreadModal {
             .toggle_state(index == self.selected_index)
             .when(sheet, |item| item.height(px(44.)))
             .disabled(is_offline)
-            .start_slot(render_project_icon(machine, project, px(16.), cx))
+            .start_slot(render_project_icon(machine, project, px(14.), cx))
             .child(
                 h_flex()
                     .w_full()
@@ -240,7 +248,7 @@ impl NewThreadModal {
                             .debug_selector(move || format!("new-thread-name-{index}"))
                             .min_w_0()
                             .child(
-                                Label::new(name)
+                                HighlightedLabel::new(name, positions)
                                     .when(is_offline, |label| label.color(Color::Disabled))
                                     .truncate(),
                             ),
@@ -262,19 +270,21 @@ impl NewThreadModal {
 
 impl Render for NewThreadModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let divider = cx.theme().colors().border;
         let sheet = in_sheet(window);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, row) in self.rows.clone().into_iter().enumerate() {
             match row {
                 Row::Chat => rows.push(self.render_chat_row(index, sheet, cx)),
-                Row::Project(key) => rows.push(self.render_project_row(index, key, sheet, cx)),
+                Row::Project(key, positions) => {
+                    rows.push(self.render_project_row(index, key, positions, sheet, cx))
+                }
             }
         }
         let empty_state = rows.is_empty().then(|| {
-            div()
-                .p_3()
-                .child(Label::new("No matching projects").color(Color::Muted))
+            picker_note(nothing_listed(
+                self.search.read(cx).text(),
+                "No projects yet",
+            ))
         });
 
         // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
@@ -289,7 +299,7 @@ impl Render for NewThreadModal {
                         if sheet {
                             list.size_full()
                         } else {
-                            list.min_h_0().max_h(rems(26.))
+                            list.min_h_0().max_h(PICKER_LIST_HEIGHT)
                         }
                     })
                     .overflow_y_scroll()
@@ -306,7 +316,7 @@ impl Render for NewThreadModal {
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 
-        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "new-thread-modal".into())
             .when(sheet, |root| root.flex_1().min_h_0())
@@ -329,23 +339,19 @@ impl Render for NewThreadModal {
                     )))
                     .child(rows_list)
                 } else {
-                    root.child(
-                        h_flex()
-                            .px_3()
-                            .py_2p5()
-                            .gap_3()
-                            .border_b_1()
-                            .border_color(divider)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .child(Label::new("New thread in…").color(Color::Muted)),
-                            )
-                            .child(div().flex_1().min_w_0().child(self.search.clone())),
-                    )
-                    .child(rows_list)
+                    root.child(picker_search_row(&self.search, cx))
+                        .child(rows_list)
                 }
             })
+    }
+}
+
+/// What the picker is for, unless a sheet's header says it.
+fn placeholder(window: &Window) -> &'static str {
+    if in_sheet(window) {
+        "Search projects…"
+    } else {
+        "New thread in…"
     }
 }
 
@@ -426,5 +432,17 @@ mod tests {
         cx.simulate_input("ch");
         cx.run_until_parked();
         assert!(cx.debug_bounds("new-thread-chat").is_some());
+
+        // A project is found by its letters too, as the project picker finds it.
+        cx.simulate_keystrokes("backspace backspace");
+        cx.simulate_input("dmo");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            chosen.borrow().last(),
+            Some(&Some(ProjectKey {
+                machine: MachineId::Local,
+                project: ProjectId(1),
+            }))
+        );
     }
 }

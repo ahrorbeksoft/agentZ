@@ -2,7 +2,7 @@
 //! before the first message, and making a removed one again.
 
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
-use gpui::{AnyElement, ClickEvent, Context, FontWeight};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, Window};
 use projects::WorkspaceKind;
 use ui::prelude::*;
 
@@ -11,31 +11,55 @@ use crate::quick_loading::loading_line;
 use crate::status_marks::{StepState, render_step_icon};
 use crate::times::format_duration;
 
-use super::AgentView;
-use super::messages::user_message_background;
+use super::rendered_markdown::chat_style;
+use super::{AgentView, MarkdownKey};
 
 impl AgentView {
+    /// The markdown of the message waiting for its workspace: the one its entry will have,
+    /// which then goes on with it, parsed already.
+    fn setup_message_key(&self, cx: &App) -> MarkdownKey {
+        (self.thread.read(cx).entries().len(), 0)
+    }
+
+    /// Keeps the waiting message's markdown, and returns its key while there's one.
+    pub(super) fn sync_setup_message(&mut self, cx: &mut Context<Self>) -> Option<MarkdownKey> {
+        let message = self.thread.read(cx).workspace_setup()?.message.clone();
+        let key = self.setup_message_key(cx);
+        self.sync_markdown_as(key, &message, true, cx);
+        Some(key)
+    }
+
     /// A first message waiting for the thread's new worktree or pasture: the message, then
-    /// the steps making it (t3code's thread setup), with Retry and Use Local once one fails.
-    pub(super) fn render_workspace_setup(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// the steps making it (t3code's thread setup), with Retry and Use Local once one
+    /// fails or the user stopped it.
+    pub(super) fn render_workspace_setup(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let Some(setup) = self.thread.read(cx).workspace_setup().cloned() else {
             return Vec::new();
         };
-        let message = v_flex().pt_3().pb_1().px_5().w_full().items_end().child(
-            div()
-                .max_w(relative(0.8))
-                .px_3()
-                .py_2()
-                .rounded_xl()
-                .bg(user_message_background(cx))
-                .text_ui(cx)
-                .child(setup.message.clone()),
-        );
+        // As its entry draws it, so nothing moves once that takes its place.
+        let key = self.setup_message_key(cx);
+        let style = self.message_style(chat_style(window, cx), true);
+        let text = div().children(self.markdown(key, style, cx));
+        let message = v_flex()
+            .when(self.is_phone(), |this| this.py(px(6.)))
+            .when(!self.is_phone(), |this| this.pt_3().pb_1())
+            .px_5()
+            .w_full()
+            .items_end()
+            .child(self.user_bubble(key.0, text, cx));
         if setup.remake {
             return vec![
                 message.into_any_element(),
                 self.render_workspace_remake(&setup, cx),
             ];
+        }
+        // Sent where the draft was, it's only still being read.
+        if setup.steps.is_empty() {
+            return vec![message.into_any_element()];
         }
         let steps = setup.steps.iter().map(|step| {
             let (state, color) = match step.state {
