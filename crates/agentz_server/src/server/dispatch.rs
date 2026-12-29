@@ -387,6 +387,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::SubscribeTerminal(key),
+            } => self.subscribe_terminal(client, id, key),
+            Input::Request {
+                client,
+                id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
             Input::Request {
@@ -1063,7 +1068,6 @@ impl Server {
             | Request::GitPush { .. }
             | Request::StopGitPush { .. } => Err(anyhow!("git requests are handled separately")),
             request @ (Request::StartTerminal(_)
-            | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)
             | Request::TerminalInput { .. }
             | Request::TerminalSelectionText(_)
@@ -1169,6 +1173,7 @@ impl Server {
             | Request::AccountSync(_)
             | Request::CompleteSetupLogin { .. }
             | Request::CompleteLoginPage { .. }
+            | Request::SubscribeTerminal(_)
             | Request::RunApprovedTool { .. }
             | Request::McpSignIn(_) => Err(anyhow!("this request is handled before the others")),
         }
