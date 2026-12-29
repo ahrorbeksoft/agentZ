@@ -26,7 +26,7 @@ pub use entries::{
     ModeSwitch, PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
     ToolLink,
 };
-pub use file_diff::{DiffLineKind, FileDiff};
+pub use file_diff::{DiffLineKind, FileDiff, HunkLine};
 pub use handoff::{
     HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, PendingHandoff, compacted_handoff,
     edit_handoff, fork_handoff, handoff_budget, mentioned_thread, merge_handoff, session_handoff,

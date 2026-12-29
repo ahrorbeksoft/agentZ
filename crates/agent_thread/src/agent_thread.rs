@@ -79,11 +79,11 @@ use agent_client_protocol::v1::schema as acp;
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 pub use agentz_protocol::thread::{
     AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
-    ContextUsage, DiffLineKind, Elicitation, Entry, FailedMessage, FailedTurn, FileDiff,
-    HandoffMark, HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill,
-    ModeSwitch, PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem,
-    QueuedMessage, ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent,
-    ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    ContextUsage, Elicitation, Entry, FailedMessage, FailedTurn, FileDiff, HandoffMark,
+    HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill, ModeSwitch,
+    PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage,
+    ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState,
+    ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};

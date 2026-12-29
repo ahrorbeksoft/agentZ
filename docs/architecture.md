@@ -3462,7 +3462,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   asked for are read from the file as the row opens, which its foot says. An edit of one file
   opens to its diff, its row having the path and +2 −2 already
   (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path
-  and +2 −2) over each diff. Diffs have the new file's line
+  and +2 −2) over each diff. An agent may give the whole file before and after, so the lines are
+  compared by imara-diff (`FileDiff::hunks`, Zed's too): each change with 3 lines around it, a
+  "…" row for those left out between two. Diffs have the new file's line
   numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
   its locations). A command opens to `$ command` (a script numbered in a gutter), its output
   without the agent's fences and "Exit code" lines, what later calls read from it or typed
