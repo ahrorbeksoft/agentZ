@@ -240,6 +240,35 @@ async fn a_message_outlives_an_agent_that_cant_start() {
     assert_eq!(kept.last_message, None);
 }
 
+/// A change of the agent's command, such as its account's Network exit, holds though the start
+/// with it failed: the next message starts the agent with it, never as it was before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_command_is_kept_when_its_start_fails() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    let is_ready = |thread: &AgentThread| thread.status() == &ConnectionStatus::Ready;
+    thread.wait_until(is_ready).await;
+    thread.update(|thread| {
+        let restarts = thread.restart_with(
+            |mut command| {
+                command.env.insert("HTTPS_PROXY".into(), "exit".into());
+                command.path = "/no/such/agent".into();
+                command
+            },
+            None,
+        );
+        assert!(restarts);
+    });
+    thread.wait_until(AgentThread::has_failed).await;
+    let kept = thread.thread.command().expect("it's kept");
+    assert_eq!(
+        kept.env.get("HTTPS_PROXY").map(String::as_str),
+        Some("exit")
+    );
+}
+
 /// A message kept with the conversation while no agent had it waits for Retry when the thread
 /// opens again, or goes by itself when the server says so.
 #[tokio::test(flavor = "multi_thread")]

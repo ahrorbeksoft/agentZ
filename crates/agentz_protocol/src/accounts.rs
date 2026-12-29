@@ -279,41 +279,6 @@ pub fn pace(window: &LimitWindow, now: SystemTime) -> Option<Pace> {
     })
 }
 
-/// How much of an account's usage would go to waste unless it's spent soon, per hour: of each
-/// limit window, what the pace projects to be left at its reset, as far as the account's other
-/// windows let it be spent, over the hours until that reset; the most of any window. The
-/// account with the most to spare is the one to spend first: 60% left resetting in an hour
-/// before 80% left resetting in 6 days. `None` with no window to go on (no reset, or
-/// past it, so the read is out of date).
-pub fn spare_per_hour(windows: &[LimitWindow], now: SystemTime) -> Option<f64> {
-    windows
-        .iter()
-        .enumerate()
-        .filter_map(|(index, window)| {
-            let hours = window.resets_at?.duration_since(now).ok()?.as_secs_f64() / 3600.;
-            if hours <= 0. {
-                return None;
-            }
-            let spare = match pace(window, now) {
-                Some(Pace::OnCourse { projected_used } | Pace::Close { projected_used, .. }) => {
-                    (100. - projected_used).max(0.)
-                }
-                Some(Pace::RunsOut { .. }) => 0.,
-                // No rate to go on: what's left now would be left then.
-                None => f64::from(window.left_percent()),
-            };
-            let others_left = windows
-                .iter()
-                .enumerate()
-                .filter(|(other, _)| *other != index)
-                .map(|(_, other)| f64::from(other.left_percent()))
-                .fold(100., f64::min);
-            // A quarter of an hour at least, so a reset moments away doesn't swamp the rest.
-            Some(spare.min(others_left) / hours.max(0.25))
-        })
-        .reduce(f64::max)
-}
-
 /// The window that stops the account until it resets: of those used up, the last to reset. One
 /// whose reset has passed is no longer spent, though the last read still says so.
 pub fn used_up_window(windows: &[LimitWindow], now: SystemTime) -> Option<&LimitWindow> {
@@ -492,9 +457,6 @@ pub enum AccountChange {
     MakeDefault,
     /// Its card's Enabled, off ([`AccountChoices::paused`]).
     SetPaused(bool),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 impl AgentAccounts {
@@ -610,7 +572,8 @@ impl AgentAccounts {
         self.choices(account)?.color.as_deref()
     }
 
-    /// Rename's name for the account, else the email or name its last read found.
+    /// Rename's name for the account, else the email or name its last read found, or for one
+    /// agentZ reads nothing of, the email the agent said it logged in to.
     pub fn name(&self, account: Option<AccountId>) -> Option<String> {
         let label = self.choices(account)?.label.clone();
         label
@@ -621,6 +584,11 @@ impl AgentAccounts {
             .or_else(|| {
                 let identity = &self.account(account?)?.synced_from.as_ref()?.identity;
                 identity.email.clone().or_else(|| identity.name.clone())
+            })
+            .or_else(|| {
+                let identity = self.account(account?)?.settings.login_identity.as_ref()?;
+                // An API key's says where the key came from, which is no name.
+                (identity.kind == "account").then(|| identity.key.clone())?
             })
     }
 
@@ -824,9 +792,6 @@ impl AgentAccounts {
             AccountChange::SetAtLimit(at_limit) => choices.at_limit = at_limit,
             AccountChange::SetPaused(paused) => choices.paused = paused,
             AccountChange::MakeDefault => {}
-            AccountChange::Unknown(change) => {
-                anyhow::bail!("unsupported account change: {change}")
-            }
         }
         Ok(())
     }
@@ -835,29 +800,6 @@ impl AgentAccounts {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The account whose usage would go to waste soonest comes first: 60% left resetting in an
-    /// hour before 80% left resetting in 6 days, and one that runs out before its reset has
-    /// nothing to spare.
-    #[test]
-    fn what_resets_soonest_with_most_left_is_spared_first() {
-        let now = SystemTime::now();
-        let window = |used_percent: f64, resets_in_hours: u64, length_hours: u64| LimitWindow {
-            label: String::new(),
-            used_percent,
-            resets_at: Some(now + Duration::from_secs(resets_in_hours * 3600)),
-            length: Some(Duration::from_secs(length_hours * 3600)),
-        };
-        let soon = spare_per_hour(&[window(40., 1, 5)], now).expect("a rate");
-        let later = spare_per_hour(&[window(5., 144, 168)], now).expect("a rate");
-        assert!(soon > later, "{soon} vs {later}");
-        let runs_out = spare_per_hour(&[window(20., 144, 168)], now);
-        assert_eq!(runs_out, Some(0.));
-        // The weekly window has 10% left, so the 5-hour one can't spend more.
-        let held_back = spare_per_hour(&[window(40., 1, 5), window(90., 100, 168)], now);
-        assert!(held_back.is_some_and(|rate| rate <= 10.), "{held_back:?}");
-        assert_eq!(spare_per_hour(&[], now), None);
-    }
 
     #[test]
     fn sharing_starts_from_the_account_for_new_threads() {
@@ -1067,6 +1009,21 @@ mod tests {
             },
             read_at: SystemTime::UNIX_EPOCH,
         };
+        // What the agent said as it logged in names an account nothing was read of yet.
+        let logged_in_as = |kind: &str, key: &str| projects::LoginIdentity {
+            kind: kind.into(),
+            key: Some(key.into()),
+        };
+        let mut identify = |identity| {
+            let account = accounts.account_mut(id).expect("the account");
+            account.settings.login_identity = Some(identity);
+            accounts.name(Some(id))
+        };
+        assert_eq!(identify(logged_in_as("api_key", "$AGENT_API_KEY")), None);
+        assert_eq!(
+            identify(logged_in_as("account", "new@example.com")).as_deref(),
+            Some("new@example.com")
+        );
         accounts.set_status(Some(id), read("work@example.com"));
         assert_eq!(accounts.name(Some(id)).as_deref(), Some("work@example.com"));
         accounts

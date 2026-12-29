@@ -43,7 +43,7 @@ impl Server {
             self.projects_revision_sent,
             known_projects,
         );
-        Ok(Response::Session(SessionSnapshot {
+        let mut snapshot = SessionSnapshot {
             projects,
             projects_revision,
             projects_thread_ids,
@@ -71,7 +71,9 @@ impl Server {
             design_settings: self.artifacts.design_settings().clone(),
             always_allowed_tools: self.always_allowed_tools.clone(),
             unreadable_files: self.unreadable_files.clone(),
-        }))
+        };
+        snapshot.withhold(&self.stand_ins);
+        Ok(Response::Session(snapshot))
     }
 }
 

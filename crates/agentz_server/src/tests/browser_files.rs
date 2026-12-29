@@ -1,7 +1,7 @@
-//! What the web app keeps on a machine: Shared's skills in `shared-skills` and projects' icons
-//! in `project-icons`; and that machine's files, read for it.
+//! What the web app keeps on its first machine: Shared's skills in `shared-skills` and projects'
+//! icons in `project-icons`; and that machine's files, read for it.
 
-use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
+use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse, content_hash};
 use agentz_protocol::skills::SkillFile;
 use base64::Engine as _;
 
@@ -90,16 +90,33 @@ async fn browsers_read_the_machines_files_and_keep_project_icons_there() {
     let notes = folder.path().join("notes.md");
     std::fs::write(&notes, "# Notes\n").expect("written");
 
+    let read = |path: PathBuf, known: Option<&str>| BrowserFilesRequest::ReadFile {
+        path,
+        known: known.map(str::to_string),
+    };
     let Response::BrowserFiles(BrowserFilesResponse::File { name, data }) =
-        browser_files(&mut client, BrowserFilesRequest::ReadFile(notes.clone())).await
+        browser_files(&mut client, read(notes.clone(), None)).await
     else {
         panic!("expected the file");
     };
     assert_eq!(name, "notes.md");
-    assert_eq!(base64.decode(data).expect("base64"), b"# Notes\n");
+    let bytes = base64.decode(data).expect("base64");
+    assert_eq!(bytes, b"# Notes\n");
+    // Read again, it's sent only once something wrote it.
+    let known = content_hash(&bytes);
+    assert_eq!(
+        browser_files(&mut client, read(notes.clone(), Some(&known))).await,
+        Response::BrowserFiles(BrowserFilesResponse::Unchanged)
+    );
+    std::fs::write(&notes, "# Notes!\n").expect("written");
+    let Response::BrowserFiles(BrowserFilesResponse::File { .. }) =
+        browser_files(&mut client, read(notes.clone(), Some(&known))).await
+    else {
+        panic!("expected the file as it is now");
+    };
     for refused in [
-        BrowserFilesRequest::ReadFile(folder.path().to_path_buf()),
-        BrowserFilesRequest::ReadFile(folder.path().join("missing.md")),
+        read(folder.path().to_path_buf(), None),
+        read(folder.path().join("missing.md"), None),
         // Nothing is opened for a file that isn't there.
         BrowserFilesRequest::OpenWithSystem(folder.path().join("missing.md")),
         BrowserFilesRequest::Reveal(folder.path().join("missing.md")),

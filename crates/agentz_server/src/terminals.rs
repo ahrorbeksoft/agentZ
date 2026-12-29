@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 
 mod input;
 mod links;
+mod locale;
 #[cfg(unix)]
 mod pty;
 // A handed-off terminal's screen, drawn again by the server taking over.
@@ -226,10 +227,13 @@ impl Terminal {
         env.insert("TERM_PROGRAM".into(), "agentZ".into());
         // So the shell counts itself as the first level, as in a terminal app (Zed).
         env.insert("SHLVL".into(), "0".into());
-        // Started from a `.app`, there may be no locale.
-        if std::env::var("LANG").is_err() {
-            env.entry("LANG".into())
-                .or_insert_with(|| "en_US.UTF-8".into());
+        let is_set = |name: &str| {
+            let own = env.get(name).cloned();
+            own.or_else(|| std::env::var(name).ok())
+                .is_some_and(|value| !value.is_empty())
+        };
+        if let Some((variable, locale)) = locale::missing(is_set, |locale| locale.is_dir()) {
+            env.insert(variable.into(), locale.into());
         }
         let options = tty::Options {
             shell: spawn
@@ -638,21 +642,25 @@ impl Terminal {
         }
     }
 
+    /// The terminal's own process, its shell.
+    #[cfg(windows)]
+    pub(crate) fn child_pid(&self) -> Option<u32> {
+        self.child_pid
+    }
+
     /// The process group in front, which gets the keyboard. Asked of the terminal itself, as
     /// Zed does: on macOS the child is `login`, which runs as root, so its own process
     /// information can't be read.
+    #[cfg(unix)]
     pub(crate) fn foreground_process_group_id(&self) -> Option<u32> {
         // Its process's number may be another one's by now.
         if self.exit.is_some() {
             return None;
         }
-        #[cfg(unix)]
-        {
-            // SAFETY: the descriptor is the PTY's, open while the terminal runs.
-            let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
-            if group > 0 {
-                return Some(group as u32);
-            }
+        // SAFETY: the descriptor is the PTY's, open while the terminal runs.
+        let group = unsafe { libc::tcgetpgrp(self.pty_fd) };
+        if group > 0 {
+            return Some(group as u32);
         }
         crate::detect::process::foreground_process_group_id(self.child_pid?)
     }
@@ -705,18 +713,14 @@ fn exit_from_status(status: std::process::ExitStatus) -> TerminalExit {
                 .map(|signal| signal.as_str().to_string())
                 .unwrap_or_else(|_| format!("Signal {signal}"));
             return TerminalExit {
-                code: Some(status.code().map(|code| code as u32).unwrap_or(1)),
+                // A signal leaves no code; `portable_pty` reports it as 1.
+                code: Some(1),
                 signal: Some(name),
             };
         }
     }
     TerminalExit {
-        code: Some(
-            status
-                .code()
-                .map(|code| code as u32)
-                .unwrap_or(if status.success() { 0 } else { 1 }),
-        ),
+        code: status.code().map(|code| code as u32),
         signal: None,
     }
 }

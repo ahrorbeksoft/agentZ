@@ -7,11 +7,11 @@
 //!   [`ServerWelcome`].
 //! - **Messages:** [`Request`]s carry ids and get one [`Response`] each. Subscriptions start
 //!   with a snapshot in the response, then [`Event`]s follow.
-//! - **Compatibility:** the app and its servers update together, so the envelope and hot
-//!   payload enums refuse variants they don't know. New fields need serde defaults, and clients
-//!   turn off features the server's [`ServerWelcome::capabilities`] don't list (herdr's and
-//!   t3code's rule). A change the other side would refuse raises [`PROTOCOL_VERSION`]; peers
-//!   whose versions differ then speak only the [`bare`] protocol, which updates the server.
+//! - **Compatibility:** the app and its servers update together, so enums refuse variants they
+//!   don't know, but for the few a saved file can hold. A change the other side would refuse
+//!   raises [`PROTOCOL_VERSION`]; peers whose versions differ then speak only the [`bare`]
+//!   protocol, which updates the server. What a server can't do on its platform is missing from
+//!   its [`ServerWelcome::capabilities`].
 
 pub mod account_sync;
 pub mod accounts;
@@ -47,11 +47,12 @@ pub mod thread;
 pub mod title_generation;
 mod tool_calls;
 pub mod usage_stats;
+pub mod withheld;
 pub mod workspace;
 
 pub use framing::{
-    MAX_FRAME_SIZE, MessageReader, MessageWriter, UnknownMessage, compression, read_frame,
-    read_message, write_message,
+    MAX_FRAME_SIZE, MessageReader, MessageWriter, TooLarge, UnknownMessage, compression,
+    read_frame, read_message, read_message_within, write_message,
 };
 pub use machine::{MachineIcon, MachineInfo, MachineKind};
 pub use messages::{
@@ -77,33 +78,9 @@ pub use projects::ThreadId;
 /// differ can only update the server, over the [`bare`] protocol, which never changes.
 pub const PROTOCOL_VERSION: u32 = 7;
 
-/// [`ServerWelcome::capabilities`]: the server answers [`Request::ThreadDiff`].
-pub const CAPABILITY_THREAD_DIFF: &str = "thread_diff";
-/// [`ServerWelcome::capabilities`]: threads can work in worktrees and pastures
-/// ([`Request::ProjectGit`], [`Request::RemoveWorkspace`] and the rest).
-pub const CAPABILITY_WORKSPACES: &str = "workspaces";
-/// [`ServerWelcome::capabilities`]: the server runs terminals ([`Request::SubscribeTerminal`]
-/// and the rest), and terminal threads.
-pub const CAPABILITY_TERMINALS: &str = "terminals";
-/// [`ServerWelcome::capabilities`]: the server lists folders ([`Request::BrowseDirectories`]),
-/// so projects can be added on its machine.
-pub const CAPABILITY_BROWSE_DIRECTORIES: &str = "browse_directories";
-/// [`ServerWelcome::capabilities`]: agents can reach the app's other machines through it
-/// ([`Request::SetPeers`], [`Event::RelayToolCall`]).
-pub const CAPABILITY_RELAY: &str = "relay";
-/// [`ServerWelcome::capabilities`]: the server detects its machine's kind and keeps the icon
-/// chosen for it ([`SessionSnapshot::machine_icon`], [`Request::SetMachineIcon`]).
-pub const CAPABILITY_MACHINE_ICON: &str = "machine_icon";
 /// [`ServerWelcome::capabilities`]: the server can hand its terminals to the binary installed
 /// now and exit ([`Request::HandOff`]), so updating it keeps them running.
 pub const CAPABILITY_HAND_OFF: &str = "hand_off";
-/// [`ServerWelcome::capabilities`]: the server lists agents' sessions and imports them as
-/// threads ([`Request::ListAgentSessions`], [`Request::ImportAgentSessions`]).
-pub const CAPABILITY_IMPORT_SESSIONS: &str = "import_sessions";
-/// [`ServerWelcome::capabilities`]: the server reads its agents' history for Stats
-/// ([`Request::UsageStats`], [`Request::SetModelPrice`]). A machine without it is shown as
-/// needing an update.
-pub const CAPABILITY_USAGE_STATS: &str = "usage_stats";
 
 /// How many delegated tasks a thread runs at once until the user picks another number
 /// ([`Request::SetSubthreadLimit`]).

@@ -11,6 +11,7 @@ use agent_thread::Attachments;
 use agentz_protocol::agents::{AgentId, RegistrySnapshot};
 use agentz_protocol::storage::{Storage, WorkspaceCleanup};
 use agentz_protocol::title_generation::TitleGenerationState;
+use agentz_protocol::withheld::StandIns;
 use agentz_protocol::{MachineIcon, MachineInfo};
 use anyhow::{Context as _, Result};
 use collections::{HashMap, HashSet};
@@ -210,6 +211,7 @@ impl Server {
             secret_calls: HashMap::default(),
             saving_secrets: Default::default(),
             relays: tools::Relays::default(),
+            stand_ins: StandIns::salted(super::thread_copies::random_id()),
             projects_revision_sent: projects.revision(),
             projects_sent: projects.client_snapshot(),
             projects_log: super::session_resume::ProjectsLog::new(projects.revision()),
@@ -246,6 +248,7 @@ impl Server {
             machine_load: Default::default(),
             scanning_local_servers: false,
             local_servers_read_at: None,
+            local_server_reads_in_vain: 0,
             cleanups: workspace_cleanup::Cleanups::new(&cleanup_file),
             artifacts,
             pages: artifact_pages,

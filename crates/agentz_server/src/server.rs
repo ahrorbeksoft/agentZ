@@ -60,6 +60,7 @@ pub(crate) mod restarts;
 mod server_status;
 mod session_requests;
 mod session_resume;
+mod setting_values;
 mod skill_requests;
 mod startup;
 mod storage_reads;
@@ -404,6 +405,8 @@ pub(crate) struct Server {
     scanning_local_servers: bool,
     /// When one last ended.
     local_servers_read_at: Option<Instant>,
+    /// How many were made since anything ran that could start one.
+    local_server_reads_in_vain: u32,
     /// What agentZ keeps on the machine, as last measured, for Settings › Storage.
     storage: Storage,
     storage_reads: storage_reads::StorageReads,
@@ -524,6 +527,8 @@ pub(crate) struct Server {
     /// When unfinished tasks are next looked at, for a hold on their end that runs out.
     tasks_looked_at: Option<Instant>,
     clients: HashMap<ClientId, Client>,
+    /// What clients get for the values of variables and headers.
+    stand_ins: agentz_protocol::withheld::StandIns,
     // What session subscribers were last sent.
     projects_revision_sent: u64,
     /// The projects as of [`Self::projects_revision_sent`], which updates are made from.

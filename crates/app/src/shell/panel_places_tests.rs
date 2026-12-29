@@ -37,7 +37,7 @@ fn answer_files(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
             client.answer_for_test(move |request| match request {
-                Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)) => {
+                Request::BrowserFiles(BrowserFilesRequest::ReadFile { path, .. }) => {
                     Some(Response::BrowserFiles(BrowserFilesResponse::File {
                         name: path.display().to_string(),
                         data: data.clone(),

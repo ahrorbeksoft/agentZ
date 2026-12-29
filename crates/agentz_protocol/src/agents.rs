@@ -317,9 +317,6 @@ pub enum AgentSessions {
     Unsupported,
     /// The agent wants a login first.
     LoggedOut,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 /// One of an agent's sessions, and where it would go as a thread.

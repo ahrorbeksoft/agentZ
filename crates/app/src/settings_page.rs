@@ -48,6 +48,7 @@ mod project_skills;
 mod restart_updates;
 mod rows;
 mod search;
+mod setting_values;
 mod sharing;
 mod skills;
 mod snooze_options;
@@ -291,6 +292,8 @@ pub struct SettingsPage {
     instructions_pending: Vec<instructions::PendingInstructions>,
     /// Variables typed on an agent's Environment tab, waiting out the pause they save after.
     pending_env: Option<agent_env::PendingEnv>,
+    /// The open form's values, on their way (`settings_page/setting_values.rs`).
+    reading_values: Option<Task<()>>,
     /// Which change scheduled the newest save, so an older keystroke's doesn't fire over it.
     instructions_rev: usize,
     /// What the editor was filled from, which tells a change made elsewhere from this page's.
@@ -525,6 +528,7 @@ impl SettingsPage {
             instructions_input,
             instructions_pending: Vec::new(),
             pending_env: None,
+            reading_values: None,
             instructions_rev: 0,
             instructions_known: None,
             project_skills: Default::default(),

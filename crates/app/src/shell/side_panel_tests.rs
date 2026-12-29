@@ -1114,6 +1114,7 @@ fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
                     added: 0,
                     removed: 0,
                     undo_revert: true,
+                    version: None,
                 }))
             }
             _ => None,

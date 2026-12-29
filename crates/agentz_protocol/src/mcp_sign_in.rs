@@ -74,6 +74,9 @@ impl std::fmt::Debug for McpSignInRequest {
 /// Where a server's sign-in stands, as its row shows it (topic 1's tag).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpSignInState {
+    /// The server answered without asking for a sign-in, so there's none to make. One that
+    /// asks later is [`Self::NeedsSignIn`] then.
+    NotAsked,
     /// The server asks for a sign-in and the machine holds none.
     NeedsSignIn,
     /// A sign-in is waiting for its browser step.

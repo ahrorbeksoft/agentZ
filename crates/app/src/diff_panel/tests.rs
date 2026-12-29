@@ -37,6 +37,7 @@ diff --git a/b.txt b/b.txt
         added: 0,
         removed: 0,
         undo_revert: false,
+        version: None,
     };
     let collapsed = HashSet::from_iter(["b.txt".to_string()]);
     let numbers: Vec<(Option<u32>, Option<u32>)> = build_rows(&diff, &collapsed)
@@ -91,6 +92,7 @@ deleted file mode 100644
         added: 0,
         removed: 0,
         undo_revert: false,
+        version: None,
     };
     let snapshot = projects::ProjectsSnapshot {
         projects: vec![projects::Project {
@@ -184,6 +186,7 @@ fn ready_diff(patch: &str, undo_revert: bool) -> ThreadDiff {
         added: 0,
         removed: 0,
         undo_revert,
+        version: None,
     }
 }
 
@@ -532,6 +535,51 @@ fn changes_load_again_once_the_machine_is_back(cx: &mut gpui::TestAppContext) {
     client.update(cx, |client, cx| client.set_online_for_test(cx));
     cx.run_until_parked();
     assert_eq!(loads(cx), before + 1);
+}
+
+/// The working tree is asked for every few seconds, with the version shown: while it's the
+/// same, what's shown stays, and an error from a load between goes.
+#[gpui::test]
+fn the_same_changes_stay_shown(cx: &mut gpui::TestAppContext) {
+    let client = test_client(cx);
+    let known = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let fails = Rc::new(std::cell::Cell::new(false));
+    client.update(cx, |client, _| {
+        let (known, fails) = (known.clone(), fails.clone());
+        let diff = ThreadDiff {
+            version: Some(7),
+            ..ready_diff(&patch_for(&["src/lib.rs"]), false)
+        };
+        client.answer_for_test(move |request| match request {
+            Request::ThreadDiff { known: held, .. } => {
+                known.borrow_mut().push(*held);
+                match held {
+                    _ if fails.get() => None,
+                    Some(7) => Some(Response::ThreadDiffUnchanged),
+                    _ => Some(Response::ThreadDiff(diff.clone())),
+                }
+            }
+            _ => None,
+        });
+    });
+    let (panel, cx) = cx.add_window_view(|_, cx| DiffPanel::new(client.clone(), ThreadId(2), cx));
+    panel.update(cx, |panel, cx| panel.set_scope(DiffScope::WorkingTree, cx));
+    cx.run_until_parked();
+    assert_eq!(known.borrow().last(), Some(&None), "another scope's");
+    let rows = panel.read_with(cx, |panel, _| panel.rows.clone());
+    assert!(!rows.is_empty());
+    let refresh = |fail: bool| {
+        fails.set(fail);
+        cx.executor().advance_clock(LIVE_REFRESH_INTERVAL);
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            assert!(Rc::ptr_eq(&panel.rows, &rows), "drawn again");
+            panel.error.is_some()
+        })
+    };
+    assert!(refresh(true));
+    assert!(!refresh(false));
+    assert_eq!(known.borrow().last(), Some(&Some(7)));
 }
 
 /// Until the first answer, the panel is shaped as files: four pulsing header placeholders

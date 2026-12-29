@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::AgentAccount;
 use crate::mcp_sign_in::McpSignInStatus;
+use crate::withheld::Values;
 
 /// The name of the server agentZ gives every thread for its own tools.
 pub const AGENTZ_SERVER_NAME: &str = "agentz";
@@ -82,8 +83,8 @@ pub struct McpServer {
     #[serde(default)]
     pub kept_off: Vec<AgentAccount>,
     /// Where the machine's sign-in to it stands, as the server last published it
-    /// (design/mcp-auth). The server owns it: it's left out of `mcp-servers.json` and
-    /// ignored on [`Request::SaveMcpServer`].
+    /// (design/mcp-auth), `None` while the machine hasn't asked. The server owns it: it's left
+    /// out of `mcp-servers.json` and ignored on [`Request::SaveMcpServer`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<McpSignInStatus>,
     /// The `${NAME}`s its variables and headers name that aren't set on the machine
@@ -92,7 +93,7 @@ pub struct McpServer {
     pub missing_environment: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum McpTransport {
     /// A program each agent starts for its session (ACP's stdio server).
     Local {
@@ -120,6 +121,29 @@ pub enum McpTransport {
     Agentz,
 }
 
+/// Without the values of its variables and headers: giving a machine Shared's servers is logged
+/// when it fails.
+impl std::fmt::Debug for McpTransport {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names = Values(self.entries().to_vec());
+        match self {
+            Self::Local { command, args, .. } => formatter
+                .debug_struct("Local")
+                .field("command", command)
+                .field("args", args)
+                .field("env", &names)
+                .finish(),
+            Self::Remote { url, oauth, .. } => formatter
+                .debug_struct("Remote")
+                .field("url", url)
+                .field("headers", &names)
+                .field("oauth", oauth)
+                .finish(),
+            Self::Agentz => formatter.write_str("Agentz"),
+        }
+    }
+}
+
 /// The edit an `agentz_mcp_server_save` describes, before the destination merges it over
 /// the server of the name: `None` transport fields keep theirs on an unchanged endpoint.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +153,9 @@ pub struct McpServerEdit {
     #[serde(default)]
     pub enabled: Option<bool>,
     pub transport: McpTransportEdit,
+    /// The env or header entries to take out, by name.
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,72 +175,59 @@ pub enum McpTransportEdit {
 }
 
 impl McpServerEdit {
-    /// The edit merged over `previous`: an unchanged endpoint (the same command or URL)
-    /// keeps the args, env and headers the edit leaves out — its stored secrets too —
-    /// while a changed endpoint takes only what the edit gives, and refuses when that
-    /// would silently drop the ones it had. `enabled` and `kept_off` keep what they had
-    /// unless the edit says otherwise.
+    /// The edit merged over `previous`. An unchanged endpoint (the same command or URL) keeps
+    /// its args unless the edit gives them, and every env or header entry, its secrets too,
+    /// but those the edit replaces or removes by name. A changed endpoint takes only what the
+    /// edit gives: what's stored may be a secret the new one mustn't see, so an edit that says
+    /// nothing of an entry or the args it had is refused, not dropped silently. `enabled` and
+    /// `kept_off` keep what they had unless the edit says otherwise.
     pub fn merged(&self, previous: Option<&McpServer>) -> Result<McpServer, String> {
         let enabled = self
             .enabled
             .or(previous.map(|server| server.enabled))
             .unwrap_or(true);
         let kept_off = previous.map_or_else(Vec::new, |server| server.kept_off.clone());
-        let transport = match (&self.transport, previous.map(|server| &server.transport)) {
-            (
-                McpTransportEdit::Local { command, args, env },
-                Some(McpTransport::Local {
-                    command: old,
-                    args: old_args,
-                    env: old_env,
-                }),
-            ) if command == old => McpTransport::Local {
-                command: command.clone(),
-                args: args.clone().unwrap_or_else(|| old_args.clone()),
-                env: env.clone().unwrap_or_else(|| old_env.clone()),
-            },
-            (
-                McpTransportEdit::Remote { url, headers },
-                Some(McpTransport::Remote {
-                    url: old,
-                    headers: old_headers,
-                    oauth,
-                }),
-            ) if url == old => McpTransport::Remote {
-                url: url.clone(),
-                headers: headers.clone().unwrap_or_else(|| old_headers.clone()),
-                oauth: oauth.clone(),
-            },
-            (edit, previous_transport) => {
-                let holds = previous_transport.is_some_and(|transport| match transport {
-                    McpTransport::Local { args, env, .. } => !args.is_empty() || !env.is_empty(),
-                    McpTransport::Remote { headers, .. } => !headers.is_empty(),
-                    McpTransport::Agentz => false,
-                });
-                let given = match edit {
-                    McpTransportEdit::Local { args, env, .. } => args.is_some() || env.is_some(),
-                    McpTransportEdit::Remote { headers, .. } => headers.is_some(),
-                };
-                if holds && !given {
+        let previous = previous.map(|server| &server.transport);
+        let (old_args, old_entries) = match previous {
+            Some(McpTransport::Local { args, env, .. }) => (args.as_slice(), env.as_slice()),
+            Some(McpTransport::Remote { headers, .. }) => (&[][..], headers.as_slice()),
+            Some(McpTransport::Agentz) | None => (&[][..], &[][..]),
+        };
+        let transport = match &self.transport {
+            McpTransportEdit::Local { command, args, env } => {
+                let is_unchanged = matches!(
+                    previous,
+                    Some(McpTransport::Local { command: old, .. }) if old == command
+                );
+                if !is_unchanged && args.is_none() && !old_args.is_empty() {
                     return Err(
-                        "Changing the endpoint drops the server's stored args, env or \
-                         headers; give them again with the new endpoint, or remove it and \
-                         add it fresh."
+                        "Changing the endpoint drops the server's stored args; give args for \
+                         the new one, or an empty list for none."
                             .into(),
                     );
                 }
-                match edit {
-                    McpTransportEdit::Local { command, args, env } => McpTransport::Local {
-                        command: command.clone(),
-                        args: args.clone().unwrap_or_default(),
-                        env: env.clone().unwrap_or_default(),
-                    },
+                McpTransport::Local {
+                    command: command.clone(),
+                    args: args.clone().unwrap_or_else(|| old_args.to_vec()),
+                    env: self.merged_entries(old_entries, env.as_deref(), is_unchanged)?,
+                }
+            }
+            McpTransportEdit::Remote { url, headers } => {
+                let same_oauth = match previous {
+                    Some(McpTransport::Remote {
+                        url: old, oauth, ..
+                    }) if old == url => Some(oauth.clone()),
+                    _ => None,
+                };
+                McpTransport::Remote {
+                    url: url.clone(),
+                    headers: self.merged_entries(
+                        old_entries,
+                        headers.as_deref(),
+                        same_oauth.is_some(),
+                    )?,
                     // A client registered with the old address's issuer doesn't carry over.
-                    McpTransportEdit::Remote { url, headers } => McpTransport::Remote {
-                        url: url.clone(),
-                        headers: headers.clone().unwrap_or_default(),
-                        oauth: None,
-                    },
+                    oauth: same_oauth.flatten(),
                 }
             }
         };
@@ -227,6 +241,57 @@ impl McpServerEdit {
             sign_in: None,
             missing_environment: Vec::new(),
         })
+    }
+
+    /// The env or headers a server that had `old` ends up with.
+    fn merged_entries(
+        &self,
+        old: &[(String, String)],
+        given: Option<&[(String, String)]>,
+        endpoint_is_unchanged: bool,
+    ) -> Result<Vec<(String, String)>, String> {
+        let is_header = matches!(self.transport, McpTransportEdit::Remote { .. });
+        let same = |name: &str, other: &str| {
+            name == other || (is_header && name.eq_ignore_ascii_case(other))
+        };
+        let given = given.unwrap_or_default();
+        let is_named = |name: &str| {
+            let mut names = given.iter().map(|(name, _)| name).chain(&self.remove);
+            names.any(|named| same(named, name))
+        };
+        if let Some(unknown) = self
+            .remove
+            .iter()
+            .find(|name| !old.iter().any(|(old, _)| same(old, name)))
+        {
+            return Err(format!("The server has no entry {unknown} to remove."));
+        }
+        if !endpoint_is_unchanged {
+            let dropped: Vec<&str> = old
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .filter(|name| !is_named(name))
+                .collect();
+            if !dropped.is_empty() {
+                return Err(format!(
+                    "Changing the endpoint drops the server's stored {}; give each again for \
+                     the new one, or name it in remove.",
+                    dropped.join(", ")
+                ));
+            }
+        }
+        let mut entries: Vec<(String, String)> = old
+            .iter()
+            .filter(|(name, _)| !self.remove.iter().any(|removed| same(removed, name)))
+            .cloned()
+            .collect();
+        for (name, value) in given {
+            match entries.iter_mut().find(|(known, _)| same(known, name)) {
+                Some((_, known)) => known.clone_from(value),
+                None => entries.push((name.clone(), value.clone())),
+            }
+        }
+        Ok(entries)
     }
 }
 
@@ -532,6 +597,86 @@ mod tests {
             sign_in: None,
             missing_environment: Vec::new(),
         }
+    }
+
+    fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    /// An agent can't give a stored secret back, so no edit of its may lose one unsaid.
+    #[test]
+    fn an_edit_keeps_the_entries_it_doesnt_name() {
+        let edit = |transport, remove: &[&str]| McpServerEdit {
+            name: "github".into(),
+            enabled: None,
+            transport,
+            remove: remove.iter().map(|name| name.to_string()).collect(),
+        };
+        let run = |command: &str, args: Option<&[&str]>, env: Option<&[(&str, &str)]>| {
+            McpTransportEdit::Local {
+                command: command.into(),
+                args: args.map(|args| args.iter().map(|arg| arg.to_string()).collect()),
+                env: env.map(pairs),
+            }
+        };
+        let env = |edit: McpServerEdit, previous: &McpServer| {
+            edit.merged(Some(previous))
+                .map(|server| match server.transport {
+                    McpTransport::Local { env, .. } => env,
+                    _ => panic!("expected a local server"),
+                })
+        };
+        let github = local("github", "npx", &[("GITHUB_TOKEN", "ghp"), ("MODE", "a")]);
+
+        let add = edit(
+            run("npx", None, Some(&[("LOG", "debug"), ("MODE", "b")])),
+            &[],
+        );
+        assert_eq!(
+            env(add, &github),
+            Ok(pairs(&[
+                ("GITHUB_TOKEN", "ghp"),
+                ("MODE", "b"),
+                ("LOG", "debug")
+            ]))
+        );
+        let remove = edit(run("npx", None, None), &["MODE"]);
+        assert_eq!(env(remove, &github), Ok(pairs(&[("GITHUB_TOKEN", "ghp")])));
+        assert!(env(edit(run("npx", None, None), &["TYPO"]), &github).is_err());
+
+        // Another program may not see what's stored, and hears nothing of it by accident.
+        let moved = edit(run("uvx", Some(&["github"]), None), &[]);
+        let error = env(moved, &github).expect_err("refused");
+        assert!(error.contains("GITHUB_TOKEN, MODE"), "{error}");
+        let moved = edit(run("uvx", None, Some(&[("MODE", "b")])), &["GITHUB_TOKEN"]);
+        assert!(env(moved, &github).is_err(), "it says nothing of the args");
+        let moved = edit(
+            run("uvx", Some(&[]), Some(&[("MODE", "b")])),
+            &["GITHUB_TOKEN"],
+        );
+        assert_eq!(env(moved, &github), Ok(pairs(&[("MODE", "b")])));
+
+        // Headers are the same whatever their case.
+        let docs = remote(
+            "https://docs.dev",
+            &[("Authorization", "Bearer a"), ("X-A", "1")],
+        );
+        let headers = McpTransportEdit::Remote {
+            url: "https://docs.dev".into(),
+            headers: Some(pairs(&[("x-a", "2")])),
+        };
+        let merged = edit(headers, &[]).merged(Some(&docs)).expect("merges");
+        assert_eq!(
+            merged.transport,
+            remote(
+                "https://docs.dev",
+                &[("Authorization", "Bearer a"), ("X-A", "2")]
+            )
+            .transport
+        );
     }
 
     #[test]

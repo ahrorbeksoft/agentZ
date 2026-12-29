@@ -146,6 +146,14 @@ fn each_machine_signs_in_from_its_own_row(cx: &mut TestAppContext) {
         server: "linear".into(),
     })));
     assert_eq!(*setup.events.borrow(), ["sign-in"]);
+
+    // One that asked for no sign-in offers none, but where it's configured, in case its answer
+    // wasn't for good.
+    setup.set_servers(vec![linear_with(McpSignInState::NotAsked)], cx);
+    assert!(cx.debug_bounds("mcp-server-needs-sign-in-linear").is_none());
+    assert!(cx.debug_bounds("mcp-server-authenticate-linear").is_none());
+    click("mcp-server-configure-0", cx);
+    assert!(cx.debug_bounds("mcp-sign-in-authenticate").is_some());
 }
 
 /// Configure's Sign-in section: Log Out while signed in; Authenticate otherwise, with a
@@ -272,6 +280,14 @@ fn shared_lists_the_machines_signed_in(cx: &mut TestAppContext) {
         summary(cx).map(|summary| summary.line),
         Some("Signed in on This Mac".to_string())
     );
+
+    // A server that asks no machine for a sign-in isn't "not signed in".
+    for client in [&local, &devbox] {
+        client.update(cx, |client, cx| {
+            client.set_mcp_servers_for_test(vec![linear_with(McpSignInState::NotAsked)], cx)
+        });
+    }
+    assert_eq!(summary(cx), None);
 }
 
 /// A shared server that needs a client of the user's own is signed in from its Configure on

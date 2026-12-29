@@ -336,7 +336,7 @@ impl Server {
                 let changes = match counted {
                     Ok(counted) => match counted.status {
                         DiffStatus::Ready | DiffStatus::NoTurns => Some(counted.changes),
-                        DiffStatus::NotRepository | DiffStatus::Unknown(_) => None,
+                        DiffStatus::NotRepository => None,
                     },
                     Err(error) => {
                         log::warn!("couldn't read task {}'s changes: {error:#}", task.0);

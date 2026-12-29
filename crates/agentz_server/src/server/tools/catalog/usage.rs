@@ -160,7 +160,6 @@ fn account_value(account: &UsageAccount) -> Value {
         UsageAccount::Removed(id) => json!(format!("removed account {}", id.0)),
         UsageAccount::External => json!("external"),
         UsageAccount::ThreadTitles => json!("thread titles"),
-        UsageAccount::Unknown(_) => json!("unknown"),
     }
 }
 

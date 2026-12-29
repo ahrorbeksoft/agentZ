@@ -612,8 +612,7 @@ impl Shell {
                     cx.notify();
                 }
             }),
-            // A new picture with the same theme and opacity keeps the theme as it was, and
-            // turning chats off or on changes what the pages list.
+            // Turning chats off or on changes what the pages list.
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
                 this.push_page_theme(cx);
                 // The panels' widths may follow another setting now.

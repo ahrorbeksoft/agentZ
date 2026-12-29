@@ -36,7 +36,6 @@ fn past_day(longest: Option<UsageStats>, cx: &mut TestAppContext) -> Sheet<'_> {
         let asked = asked.clone();
         client.update(cx, |client, cx| {
             client.set_online_for_test(cx);
-            client.add_capability_for_test(CAPABILITY_USAGE_STATS);
             client.hold_unanswered_for_test();
             client.answer_for_test(move |request| {
                 asked.borrow_mut().push(request.clone());

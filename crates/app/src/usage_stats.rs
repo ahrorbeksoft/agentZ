@@ -14,7 +14,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::usage_stats::{
     ModelPrice, ScanProgress, UsageAccount, UsageRange, UsageStats, UsageStatsQuery,
 };
-use agentz_protocol::{CAPABILITY_USAGE_STATS, Request, Response};
+use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
@@ -58,8 +58,6 @@ pub enum MachineState {
     Answered,
     /// Not connected: "devbox1 can't be reached; its usage isn't counted."
     CantBeReached,
-    /// Its server is older than Stats.
-    UpdateRequired,
     Failed(SharedString),
 }
 
@@ -181,7 +179,7 @@ impl UsageStatsStore {
                 .find(|stats| stats.machine == machine);
             let is_stale = match known.as_ref().map(|stats| &stats.state) {
                 None => true,
-                Some(MachineState::CantBeReached | MachineState::UpdateRequired) => true,
+                Some(MachineState::CantBeReached) => true,
                 // Not asked again while it stays connected: it would only fail again.
                 Some(
                     MachineState::Asking | MachineState::Scanning(_) | MachineState::Failed(_),
@@ -301,10 +299,7 @@ impl UsageStatsStore {
             |account: &UsageAccount| include_external || *account != UsageAccount::External;
         !self.machines.is_empty()
             && self.machines.iter().all(|machine| {
-                let cant_answer = matches!(
-                    machine.state,
-                    MachineState::CantBeReached | MachineState::UpdateRequired
-                );
+                let cant_answer = machine.state == MachineState::CantBeReached;
                 (machine.state.is_done() || (cant_answer && !is_shown(&machine.machine)))
                     && machine.answer.as_ref().is_none_or(|answer| {
                         !answer
@@ -357,14 +352,12 @@ impl UsageStatsStore {
     }
 }
 
-/// Where a machine stands before it's asked: not connected, too old, or to be asked now.
+/// Where a machine stands before it's asked: not connected, or to be asked now.
 fn first_state(client: &ServerClient) -> MachineState {
-    if !client.is_online() {
-        MachineState::CantBeReached
-    } else if !client.has_capability(CAPABILITY_USAGE_STATS) {
-        MachineState::UpdateRequired
-    } else {
+    if client.is_online() {
         MachineState::Asking
+    } else {
+        MachineState::CantBeReached
     }
 }
 

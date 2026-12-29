@@ -536,13 +536,6 @@ impl Server {
                 Ok(WorkspaceRemoval::NeedsConfirmation(why)) => {
                     entries.push(entry(&item, CleanupOutcome::Kept, why));
                 }
-                Ok(WorkspaceRemoval::Unknown(_)) => {
-                    entries.push(entry(
-                        &item,
-                        CleanupOutcome::Kept,
-                        "It wasn't removed".into(),
-                    ));
-                }
                 Err(error) => {
                     log::warn!("cleanup couldn't remove {}: {error:#}", path.display());
                     // Its folder can be gone with some of its files not deleted yet.

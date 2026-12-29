@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use agentz_protocol::CAPABILITY_IMPORT_SESSIONS;
 use agentz_protocol::agents::{AgentSession, AgentSessions};
 use gpui::{AnyElement, Context, Window};
 use projects::{Project, ProjectId, ProjectStore, ThreadId};
@@ -33,20 +32,6 @@ impl SettingsPage {
         let agent_id = panel.agent_id.clone();
         let client = panel.client(cx);
         let account = panel.settings_account(&client.read(cx).accounts(&agent_id));
-        // While disconnected, the request fails and says so.
-        let is_outdated = client.read(cx).connection().is_some()
-            && !client.read(cx).has_capability(CAPABILITY_IMPORT_SESSIONS);
-        if is_outdated {
-            if let Some(panel) = self.agent_panel_mut() {
-                panel.sessions_account = account;
-                panel.sessions = Some(SessionList::Failed(
-                    "This machine's agentz-server can't list threads. Update it to import them."
-                        .into(),
-                ));
-            }
-            cx.notify();
-            return;
-        }
         let listing =
             client
                 .read(cx)
@@ -178,11 +163,9 @@ impl SettingsPage {
             Some(SessionList::Listed(AgentSessions::LoggedOut)) => rows.push(render_empty_row(
                 format!("Log in to {agent_name} to see its threads here."),
             )),
-            Some(SessionList::Listed(AgentSessions::Unsupported | AgentSessions::Unknown(_))) => {
-                rows.push(render_empty_row(format!(
-                    "{agent_name} doesn't list its threads, so they can't be imported."
-                )))
-            }
+            Some(SessionList::Listed(AgentSessions::Unsupported)) => rows.push(render_empty_row(
+                format!("{agent_name} doesn't list its threads, so they can't be imported."),
+            )),
             Some(SessionList::Listed(AgentSessions::Listed(sessions))) => {
                 let store = client.read(cx).projects().read(cx);
                 let projects = store.projects().to_vec();

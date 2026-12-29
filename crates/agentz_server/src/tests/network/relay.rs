@@ -6,7 +6,7 @@
 //! `agent.1lc.uz`'s relay API and a script for `cloudflared` ([`fake`]). Devices getting in
 //! with the account's access are `account_access.rs`'s.
 
-use agentz_protocol::network::{RelayLinkGrant, RelayState};
+use agentz_protocol::network::{RelayLinkGrant, RelayPreparation, RelayState};
 use std::sync::atomic::Ordering;
 
 use super::*;
@@ -40,27 +40,80 @@ async fn relay_server_from(
     Some((server, client, scripts))
 }
 
-pub(super) fn enable(relay: &FakeRelay, account: &str, automatic: bool) -> NetworkRequest {
-    NetworkRequest::EnableRelay {
+/// An app signed in to `account` turning the relay on, by itself with `automatic`.
+pub(super) struct Enable {
+    base_url: String,
+    account: String,
+    automatic: bool,
+}
+
+pub(super) fn enable(relay: &FakeRelay, account: &str, automatic: bool) -> Enable {
+    Enable {
         base_url: relay.url.clone(),
-        session_token: format!("session-of-{account}"),
-        account_username: account.into(),
+        account: account.into(),
         automatic,
     }
 }
 
-pub(super) async fn linked(client: &mut TestClient, request: NetworkRequest) -> RelayLinkGrant {
-    match network(client, request).await {
-        NetworkResponse::RelayLinked(grant) => grant,
-        response => panic!("unexpected response: {response:?}"),
+impl Enable {
+    fn prepare(&self) -> NetworkRequest {
+        NetworkRequest::PrepareRelay {
+            base_url: self.base_url.clone(),
+            account_username: self.account.clone(),
+            automatic: self.automatic,
+        }
+    }
+
+    /// Goes on as the app does: asks the account for the tunnel with its own session, and
+    /// brings the machine what it answers.
+    async fn go_on(
+        &self,
+        client: &mut TestClient,
+        prepared: Result<Response, ErrorResponse>,
+    ) -> Result<RelayLinkGrant, String> {
+        let (link, name, port, apps) = match prepared.map_err(|error| error.message)? {
+            Response::Network(NetworkResponse::RelayPrepared(prepared)) => match prepared {
+                RelayPreparation::Linked(grant) => return Ok(grant),
+                RelayPreparation::NeedsTunnel {
+                    link,
+                    name,
+                    port,
+                    apps,
+                } => (link, name, port, apps),
+            },
+            response => panic!("unexpected response: {response:?}"),
+        };
+        let machine_id = client.welcome.machine.id.clone();
+        let session = format!("session-of-{}", self.account);
+        let tunnel = crate::network::tunnel_for_an_app(
+            &self.base_url,
+            &session,
+            &machine_id,
+            &name,
+            port,
+            apps,
+        )
+        .await;
+        let request = Request::Network(NetworkRequest::LinkRelay { link, tunnel });
+        match client.request(request).await {
+            Ok(Response::Network(NetworkResponse::RelayLinked(grant))) => Ok(grant),
+            Ok(response) => panic!("unexpected response: {response:?}"),
+            Err(error) => Err(error.message),
+        }
     }
 }
 
-async fn refused(client: &mut TestClient, request: NetworkRequest) -> String {
-    match client.request(Request::Network(request)).await {
-        Err(error) => error.message,
-        Ok(response) => panic!("unexpected response: {response:?}"),
-    }
+async fn link(client: &mut TestClient, enable: Enable) -> Result<RelayLinkGrant, String> {
+    let prepared = client.request(Request::Network(enable.prepare())).await;
+    enable.go_on(client, prepared).await
+}
+
+pub(super) async fn linked(client: &mut TestClient, enable: Enable) -> RelayLinkGrant {
+    link(client, enable).await.expect("linked")
+}
+
+async fn refused(client: &mut TestClient, enable: Enable) -> String {
+    link(client, enable).await.expect_err("refused")
 }
 
 fn relay_json(server: &TestServer) -> serde_json::Value {
@@ -99,18 +152,21 @@ async fn enabling_again_for_the_same_account_keeps_the_link() {
     let relay = FakeRelay::start().await;
     let mut browser = server.connect().await;
 
-    let from_app = send(&mut client, enable(&relay, "alex", true)).await;
-    let from_browser = send(&mut browser, enable(&relay, "alex", true)).await;
-    let grants: Vec<RelayLinkGrant> = [
-        response(&mut client, from_app).await,
-        response(&mut browser, from_browser).await,
-    ]
-    .into_iter()
-    .map(|result| match result {
-        Ok(Response::Network(NetworkResponse::RelayLinked(grant))) => grant,
-        result => panic!("unexpected response: {result:?}"),
-    })
-    .collect();
+    let by_app = enable(&relay, "alex", true);
+    let from_app = send(&mut client, by_app.prepare()).await;
+    let prepared = response(&mut client, from_app).await;
+    // The browser's waits for the app's link, and is answered with it.
+    let by_browser = enable(&relay, "alex", true);
+    let from_browser = send(&mut browser, by_browser.prepare()).await;
+    let from_browser = async {
+        let prepared = response(&mut browser, from_browser).await;
+        by_browser.go_on(&mut browser, prepared).await
+    };
+    let (from_app, from_browser) = tokio::join!(by_app.go_on(&mut client, prepared), from_browser);
+    let grants = [
+        from_app.expect("linked"),
+        from_browser.expect("linked already"),
+    ];
     assert_eq!(grants[0], grants[1]);
     assert_eq!(grants[0].hostname, HOSTNAME);
     assert_eq!(grants[0].machine_id, client.welcome.machine.id);
@@ -141,8 +197,9 @@ async fn enabling_again_for_the_same_account_keeps_the_link() {
     assert_eq!(shown.relay.account.as_deref(), Some("sam"));
 }
 
-/// The session an app links with is used once: the machine keeps only the relay credential
-/// the link gave, and beats, and provisions its tunnel again once it was reclaimed, with it.
+/// The session an app links with isn't the machine's to know: it keeps only the relay
+/// credential the link gave, and beats, and provisions its tunnel again once it was
+/// reclaimed, with it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_machine_keeps_its_tunnel_up_with_its_own_credential() {
     let Some((server, mut client, _scripts)) = relay_server().await else {
@@ -159,6 +216,16 @@ async fn the_machine_keeps_its_tunnel_up_with_its_own_credential() {
     let text = kept.to_string();
     assert!(!text.contains("session-of-alex"), "no session kept: {text}");
     assert!(kept.get("session_token").is_none(), "{text}");
+
+    // What was prepared once links once.
+    let again = NetworkRequest::LinkRelay {
+        link: 1,
+        tunnel: Err("late".into()),
+    };
+    let late = client.request(Request::Network(again)).await;
+    let late = late.expect_err("linked already").message;
+    assert!(late.contains("took too long"), "{late}");
+    assert!(status(&mut client).await.relay.enabled);
 
     for beat in relay.heartbeats(2).await {
         assert_eq!(beat.credential, relay_token, "{}", beat.line);

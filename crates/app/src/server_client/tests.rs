@@ -161,7 +161,7 @@ fn a_network_change_probes_checks_and_retries(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn only_a_publish_while_connected_is_news(cx: &mut TestAppContext) {
+fn publishes_while_connected_are_news(cx: &mut TestAppContext) {
     use agentz_protocol::artifacts::{ArtifactKind, ArtifactVersion};
 
     let artifact = |id: &str, versions: usize| Artifact {
@@ -187,9 +187,34 @@ fn only_a_publish_while_connected_is_news(cx: &mut TestAppContext) {
         artifacts: list,
         pages: None,
     };
+    // This Mac's server shows every machine's pages, so it hears of the devbox's changes.
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
-        ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let told = told.clone();
+        local.update(cx, |local, cx| {
+            local.set_online_for_test(cx);
+            local.answer_for_test(move |request| {
+                if let Request::PeerArtifacts {
+                    machine,
+                    changed,
+                    deleted,
+                } = request
+                {
+                    let ids = |ids: &[ArtifactId]| {
+                        let ids: Vec<&str> = ids.iter().map(|id| id.0.as_str()).collect();
+                        ids.join(" ")
+                    };
+                    let line = format!("{machine}: {} -{}", ids(changed), ids(deleted));
+                    told.borrow_mut().push(line);
+                }
+                Some(Response::Ok)
+            });
+        });
+        let client = ServerClient::new_for_test(MachineId::Remote(1), "devbox".into(), cx);
+        crate::machines::init_for_test(vec![local, client.clone()], cx);
+        client
     });
     let published = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     cx.update(|cx| {
@@ -215,11 +240,15 @@ fn only_a_publish_while_connected_is_news(cx: &mut TestAppContext) {
     };
     change(vec![artifact("plan", 1), artifact("report", 1)], cx);
     change(vec![artifact("plan", 2), artifact("report", 1)], cx);
-    // A deletion is no publish.
+    // Nor is a deletion a publish.
     change(vec![artifact("plan", 2)], cx);
     assert_eq!(
         *published.borrow(),
         vec![("report".to_string(), 1), ("plan".to_string(), 2)]
+    );
+    assert_eq!(
+        *told.borrow(),
+        ["devbox: report -", "devbox: plan -", "devbox:  -report"]
     );
 }
 

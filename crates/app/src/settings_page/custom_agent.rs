@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use agentz_protocol::agents::{AgentCommand, AgentId, AgentListing, CustomAgentChange};
+use agentz_protocol::withheld::ValuesOf;
 use gpui::{AnyElement, App, Context, Entity, Focusable, Task, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::prelude::*;
@@ -33,6 +34,7 @@ impl SettingsPage {
         {
             let focus = form.name.focus_handle(cx);
             self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
+            self.read_custom_agent_values(agent_id, cx);
             window.focus(&focus, cx);
             return;
         }
@@ -56,7 +58,7 @@ impl SettingsPage {
             .unwrap_or_default();
         let name = new_text_input("My Agent", &name_text, cx);
         let mut form = CustomAgentForm {
-            agent_id,
+            agent_id: agent_id.clone(),
             name: name.clone(),
             command: new_text_input("/path/to/agent", &path, cx),
             args: new_text_input("--flag value", &command_args::join(&command.args), cx),
@@ -69,8 +71,9 @@ impl SettingsPage {
             saving: None,
             opened_with: Vec::new(),
         };
-        form.opened_with = field_texts(form.fields(), cx);
+        form.note_as_opened(cx);
         self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
+        self.read_custom_agent_values(agent_id, cx);
         window.focus(&name.focus_handle(cx), cx);
     }
 
@@ -80,6 +83,13 @@ impl SettingsPage {
         row.subscriptions =
             vec![cx.subscribe(&row.key, |_, _, _: &TextInputEvent, cx| cx.notify())];
         row
+    }
+
+    fn read_custom_agent_values(&mut self, agent_id: Option<AgentId>, cx: &mut Context<Self>) {
+        if let Some(agent_id) = agent_id {
+            let client = self.agents_client(cx);
+            self.read_values(&client, ValuesOf::CustomAgent(agent_id), cx);
+        }
     }
 
     /// Back to where the form was opened from: the agent's page, or the installed agents.
@@ -100,7 +110,7 @@ impl SettingsPage {
     /// Cancel, which throws what was changed away.
     fn cancel_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let AgentsPage::CustomAgent(form) = &mut self.agents_page {
-            form.opened_with = field_texts(form.fields(), cx);
+            form.note_as_opened(cx);
         }
         self.close_custom_agent_form(window, cx);
     }
@@ -127,10 +137,7 @@ impl SettingsPage {
             if key.is_empty() {
                 continue;
             }
-            if env
-                .insert(key.clone(), row.value.read(cx).text().to_string())
-                .is_some()
-            {
+            if env.insert(key.clone(), row.value(cx)).is_some() {
                 let message = format!("Duplicate environment variable “{key}”.");
                 form.mistake = Some(Mistake::new(&row.key, message, cx));
                 form.error = None;
@@ -328,6 +335,11 @@ impl CustomAgentForm {
     /// Whether anything changed in it would be lost with it.
     pub(super) fn is_changed(&self, cx: &App) -> bool {
         self.saving.is_none() && field_texts(self.fields(), cx) != self.opened_with
+    }
+
+    /// What it says now is what it was opened with.
+    pub(super) fn note_as_opened(&mut self, cx: &App) {
+        self.opened_with = field_texts(self.fields(), cx);
     }
 
     fn fields(&self) -> Vec<&Entity<TextInput>> {

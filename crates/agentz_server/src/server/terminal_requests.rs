@@ -16,6 +16,7 @@ use projects::ThreadId;
 
 use super::{ClientId, Input, Server, send_to};
 use crate::agent_resume::AgentSessions;
+use crate::detect::process::Foregrounds;
 use crate::detect::{self, AgentState, AgentTracker};
 use crate::terminals::{Terminal, TerminalSize, TerminalSpawn, frame_changes};
 #[cfg(unix)]
@@ -684,9 +685,10 @@ impl Server {
     /// Whether a command runs in a terminal in the folder, rather than only a shell waiting
     /// for one.
     pub(super) fn has_command_in(&self, folder: &Path) -> bool {
+        let in_front =
+            Foregrounds::read(self.terminals_in(folder).map(|running| &running.terminal));
         self.terminals_in(folder).any(|running| {
-            agent_detection::foreground_program(running.terminal.foreground_process_group_id())
-                .is_some()
+            agent_detection::foreground_program(in_front.group(&running.terminal)).is_some()
         })
     }
 

@@ -462,7 +462,7 @@ fn succeed(
     mut result: Value,
 ) {
     let place = card_place(&pending.kind);
-    let setting = place.as_ref().map(SettingsPlace::label);
+    let setting = place.as_ref().map(|place| server.place_label(place));
     let activity_id = server.log_activity(Change {
         thread_id: Some(thread_id),
         app: None,

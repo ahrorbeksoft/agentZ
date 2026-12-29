@@ -126,9 +126,10 @@ impl AgentView {
         let read =
             self.client
                 .read(cx)
-                .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile(
-                    path.clone(),
-                )));
+                .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile {
+                    path: path.clone(),
+                    known: None,
+                }));
         cx.spawn(async move |this, cx| {
             let text = match read.await {
                 Ok(Response::BrowserFiles(BrowserFilesResponse::File { data, .. })) => {

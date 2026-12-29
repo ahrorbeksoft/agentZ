@@ -118,6 +118,8 @@ impl AgentView {
         if collapsed_width <= px(0.) {
             return None;
         }
+        // Now rather than under the mouse, so a preview shows at once.
+        self.thread.update(cx, |thread, cx| thread.load_outline(cx));
         let always_shown = gutter >= TURN_RAIL_PERSISTENT_GUTTER;
         let turn_rows: Vec<usize> = turns.iter().map(|&entry| self.entry_row(entry)).collect();
         let TurnsInView { in_view, current } = TurnsInView::of(&self.list_state, &turn_rows);

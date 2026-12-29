@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use agentz_protocol::accounts::SharedAccountSection;
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::withheld::{ValuesOf, is_stand_in};
 use gpui::{AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
 use super::agent_defaults::accounts_own_note;
-use super::agent_panel::{AccountView, env_follows, offers_shared};
+use super::agent_panel::{AccountView, AgentTab, env_follows, offers_shared};
 use super::mistakes::{Mistake, mistake_in};
 use super::rows::{render_empty_row, render_section, render_section_with_actions};
+use super::setting_values::WITHHELD_PLACEHOLDER;
 use super::{SettingsPage, sharing};
 use crate::controls::{error_line, text_field};
 use crate::server_client::ServerClient;
@@ -98,10 +100,19 @@ impl SettingsPage {
         let agent_id = panel.agent_id.clone();
         let follows = env_follows(&client.read(cx).accounts(&agent_id), view);
         let rows = self.view_env_rows(&client, &agent_id, view, cx);
-        if let Some(panel) = self.agent_panel_mut() {
-            panel.env_view = view;
-            panel.env_follows = follows;
-            panel.env_rows = rows;
+        let Some(panel) = self.agent_panel_mut() else {
+            return;
+        };
+        panel.env_view = view;
+        panel.env_follows = follows;
+        panel.env_known = env_of(&rows, cx);
+        panel.env_rows = rows;
+        if panel.tab == AgentTab::Environment {
+            let of = match view {
+                AccountView::Shared => ValuesOf::SharedAccounts(agent_id),
+                AccountView::Account(account) => ValuesOf::Account(agent_id, account),
+            };
+            self.read_values(&client, of, cx);
         }
         cx.notify();
     }
@@ -121,20 +132,14 @@ impl SettingsPage {
 
     /// Saves the panel's variables after a pause.
     pub(super) fn env_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = self.agent_panel() else {
+        let Some(panel) = self.agent_panel_mut() else {
             return;
         };
-        // Rows without a name are skipped, and of two with one name the first is kept: the other
-        // says so meanwhile, and a name typed on through another's (`PATH` to `PATH_X`) changes
-        // nothing of it.
-        let mut env = BTreeMap::new();
-        for row in &panel.env_rows {
-            let key = row.key.read(cx).text().trim().to_string();
-            if !key.is_empty() {
-                env.entry(key)
-                    .or_insert_with(|| row.value.read(cx).text().to_string());
-            }
+        let env = env_of(&panel.env_rows, cx);
+        if env == panel.env_known {
+            return;
         }
+        panel.env_known = env.clone();
         let client = panel.client(cx);
         let agent_id = panel.agent_id.clone();
         let view = panel.env_view;
@@ -266,6 +271,8 @@ impl SettingsPage {
 pub(super) struct EnvRow {
     pub(super) key: Entity<TextInput>,
     pub(super) value: Entity<TextInput>,
+    /// The name whose value only the server has yet, and what stands for it.
+    pub(super) withheld: Option<(String, String)>,
     /// What it does as it's typed in, which its owner sets.
     pub(super) subscriptions: Vec<Subscription>,
 }
@@ -278,10 +285,33 @@ pub(super) fn new_text_input(placeholder: &str, text: &str, cx: &mut App) -> Ent
     })
 }
 
+/// The variables the rows name. Rows without a name are skipped, and of two with one name the
+/// first is kept: the other says so meanwhile, and a name typed on through another's (`PATH` to
+/// `PATH_X`) changes nothing of it.
+pub(super) fn env_of(rows: &[EnvRow], cx: &App) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    for row in rows {
+        let key = row.key.read(cx).text().trim().to_string();
+        if !key.is_empty() {
+            env.entry(key).or_insert_with(|| row.value(cx));
+        }
+    }
+    env
+}
+
+pub(super) const VALUE_PLACEHOLDER: &str = "value";
+
 pub(super) fn new_variable_row(key: &str, value: &str, cx: &mut App) -> EnvRow {
+    let is_withheld = is_stand_in(value);
+    let (placeholder, shown) = if is_withheld {
+        (WITHHELD_PLACEHOLDER, "")
+    } else {
+        (VALUE_PLACEHOLDER, value)
+    };
     EnvRow {
         key: new_text_input("NAME", key, cx),
-        value: new_text_input("value", value, cx),
+        value: new_text_input(placeholder, shown, cx),
+        withheld: is_withheld.then(|| (key.to_string(), value.to_string())),
         subscriptions: Vec::new(),
     }
 }

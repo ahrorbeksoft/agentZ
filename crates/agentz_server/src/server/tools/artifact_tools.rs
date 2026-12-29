@@ -590,7 +590,7 @@ fn publish_then(
                     .agent_id
                     .clone()
                     .map(agentz_protocol::agents::AgentId::new);
-                let (id, version) = server
+                let publishing = server
                     .artifacts
                     .publish(Publish {
                         id: update,
@@ -601,13 +601,24 @@ fn publish_then(
                         agent_id,
                     })
                     .map_err(|error| invalid(format!("{error:#}")))?;
-                server.artifacts_changed(Some(id.clone()));
-                let answer = server.published_json(&id, version);
-                let landed = server.artifacts.landed();
+                let (id, version) = (publishing.id.clone(), publishing.version);
+                server.artifact_changed(id.clone());
+                let (unwritten, written) = publishing.split();
                 Ok(Step::Then(
                     async move {
-                        landed.await;
-                        Box::new(move |_: &mut Server| Ok(Step::Done(answer))) as Continuation
+                        let written = written.await;
+                        Box::new(move |server: &mut Server| {
+                            if let Err(error) = server.artifacts.published(unwritten, written) {
+                                server.artifact_changed(id);
+                                return Err(failure(
+                                    "operation_failed",
+                                    format!(
+                                        "It couldn't be saved, so it isn't published: {error:#}"
+                                    ),
+                                ));
+                            }
+                            Ok(Step::Done(server.published_json(&id, version)))
+                        }) as Continuation
                     }
                     .boxed(),
                 ))

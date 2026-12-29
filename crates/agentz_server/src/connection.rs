@@ -4,7 +4,8 @@
 use agentz_protocol::server_status::ConnectedClient;
 use agentz_protocol::{
     ClientHello, ClientMessage, ErrorResponse, Event, MessageReader, MessageWriter,
-    PROTOCOL_VERSION, ServerMessage, ServerWelcome, UnknownMessage, read_message, write_message,
+    PROTOCOL_VERSION, ServerMessage, ServerWelcome, TooLarge, UnknownMessage, read_message,
+    write_message,
 };
 use std::io;
 use std::pin::Pin;
@@ -163,11 +164,12 @@ pub(crate) async fn serve(
                     None => break,
                 },
             };
-            message_writer.write(&mut writer, &message).await?;
-            if matches!(message, ServerMessage::Closing { .. }) {
+            let closes = matches!(message, ServerMessage::Closing { .. });
+            let is_screen = matches!(message, ServerMessage::Event(Event::TerminalFrame { .. }));
+            send(&mut message_writer, &mut writer, message).await?;
+            if closes {
                 break;
             }
-            let is_screen = matches!(message, ServerMessage::Event(Event::TerminalFrame { .. }));
             if is_screen && screens.written() {
                 let draw = Input::Run(Box::new(move |server| server.draw_late_terminals(client)));
                 inputs.unbounded_send(draw).ok();
@@ -236,6 +238,29 @@ pub(crate) async fn serve(
         hang_up(&mut reader, &mut writer).await;
     }
     result
+}
+
+/// Sends one message. An answer too large for a frame is answered with that error, so the
+/// request fails alone. A too large event ends the connection: left out, the client would
+/// follow a state it doesn't have.
+async fn send(
+    message_writer: &mut MessageWriter,
+    writer: &mut (impl AsyncWrite + Unpin),
+    message: ServerMessage,
+) -> Result<()> {
+    let sent = message_writer.write(writer, &message).await;
+    match (sent, message) {
+        (Err(error), ServerMessage::Response { id, .. }) if error.is::<TooLarge>() => {
+            log::error!("the answer to request {id}: {error}");
+            let result = Err(ErrorResponse {
+                message: "The answer is too large to send.".into(),
+            });
+            message_writer
+                .write(writer, &ServerMessage::Response { id, result })
+                .await
+        }
+        (sent, _) => sent,
+    }
 }
 
 /// Ends a refused client's connection, taking what it had already sent until it hangs up
@@ -312,6 +337,8 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for EndsWhenStalled<W> {
 
 #[cfg(test)]
 mod tests {
+    use agentz_protocol::browser_files::BrowserFilesResponse;
+    use agentz_protocol::{MAX_FRAME_SIZE, Response};
     use tokio::io::AsyncReadExt as _;
 
     use super::*;
@@ -354,5 +381,50 @@ mod tests {
         assert!(screens.written());
         assert!(!screens.is_full());
         assert!(!screens.written());
+    }
+
+    /// One answer too large for a frame fails its request, not the connection every thread and
+    /// terminal of the machine is on.
+    #[tokio::test]
+    async fn a_too_large_answer_fails_only_its_request() {
+        let mut writer = MessageWriter::new(true);
+        let mut reader = MessageReader::new(true);
+        let mut sent = Vec::new();
+        let file = BrowserFilesResponse::File {
+            name: "big.bin".into(),
+            data: "a".repeat(MAX_FRAME_SIZE),
+        };
+        let answer = |id, response| ServerMessage::Response {
+            id,
+            result: Ok(response),
+        };
+        let too_large = answer(1, Response::BrowserFiles(file));
+        send(&mut writer, &mut sent, too_large)
+            .await
+            .expect("goes on");
+        send(&mut writer, &mut sent, answer(2, Response::Ok))
+            .await
+            .expect("sends");
+
+        let mut received = sent.as_slice();
+        let mut next = async || {
+            let mut heard = || {};
+            let message = reader.read::<ServerMessage>(&mut received, &mut heard);
+            let message = message.await.expect("reads").expect("a message");
+            message.expect("one this side knows")
+        };
+        assert!(matches!(
+            next().await,
+            ServerMessage::Response {
+                id: 1,
+                result: Err(_)
+            }
+        ));
+        assert_eq!(next().await, answer(2, Response::Ok));
+
+        // Without this event the client would hold something else than the server thinks.
+        let event =
+            ServerMessage::Event(Event::AlwaysAllowedTools(vec!["a".repeat(MAX_FRAME_SIZE)]));
+        assert!(send(&mut writer, &mut sent, event).await.is_err());
     }
 }

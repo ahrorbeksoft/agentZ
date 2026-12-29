@@ -10,20 +10,20 @@
 //! own, since the old server holds the port until it has handed over.
 //!
 //! Another machine's artifacts come through the app: a request naming one is passed to the
-//! server actor ([`PageAsk`]), which relays it as [`Event::RelayArtifact`]. Pages hear of
-//! publishes, picks, deletions and theme changes over `/events` (SSE). The pages themselves
-//! are in `pages/`.
+//! server actor ([`PageAsk`]), which relays it as [`agentz_protocol::Event::RelayArtifact`].
+//! Pages hear of publishes, picks, deletions and theme changes over `/events` (SSE). The pages
+//! themselves are in `pages/`.
 
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use agentz_protocol::PeerMachine;
 use agentz_protocol::artifacts::{
     ArtifactId, ArtifactKind, ArtifactListing, ArtifactReply, ArtifactRequest, PageTheme,
     TopicPicks,
 };
-use agentz_protocol::{Event, PeerMachine};
 use anyhow::{Context as _, Result};
 use futures::channel::{mpsc, oneshot};
 use serde::Serialize;
@@ -33,6 +33,10 @@ use tokio::net::TcpListener;
 
 use crate::artifacts::{self, PagesConfig};
 use crate::server::Input;
+
+mod events;
+
+pub(crate) use events::PageEvent;
 
 /// How long binding the kept port is retried at start: a server stopped just before lets go of
 /// it as it exits.
@@ -62,21 +66,6 @@ pub(crate) struct PageAsk {
     pub machine: Option<String>,
     pub request: ArtifactRequest,
     pub answer: oneshot::Sender<Result<ArtifactReply, String>>,
-}
-
-/// Something an open page should hear of, over `/events`.
-#[derive(Clone, Debug)]
-pub(crate) enum PageEvent {
-    /// Published again, or its picks changed; `machine` is `None` for this one.
-    Artifact {
-        machine: Option<String>,
-        id: ArtifactId,
-    },
-    Deleted {
-        machine: Option<String>,
-        id: ArtifactId,
-    },
-    Theme,
 }
 
 /// The running pages server, cheap to clone. It ends with the runtime.
@@ -299,15 +288,25 @@ async fn serve(
         parts.next().context("a request without a path")?,
     );
     let mut content_length = 0usize;
+    let mut from_a_frame = false;
     for line in lines {
-        if let Some((name, value)) = line.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length")
-        {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("content-length") {
             content_length = value.trim().parse().unwrap_or(0);
+        } else if name.trim().eq_ignore_ascii_case("origin") {
+            from_a_frame = value.trim() == "null";
         }
     }
     if target.starts_with("/mcp/up/") {
         return crate::mcp_proxy::serve(reader, writing, &head, &inputs).await;
+    }
+    // What an agent made is shown in an origin of its own, which browsers send as `null`. It
+    // picks and submits nothing, whatever it got hold of. The address isn't compared: the
+    // pages are also reached under `tailscale serve`'s and the relay's names.
+    if method == "POST" && from_a_frame {
+        return forbidden(&mut writing).await;
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
@@ -335,7 +334,7 @@ async fn serve(
         if !has_token {
             return forbidden(&mut writing).await;
         }
-        return events(&mut writing, &pages).await;
+        return events::stream(&mut reader, &mut writing, &pages).await;
     }
 
     // Everything outside an artifact's own paths needs the token; those check it or the key.
@@ -380,15 +379,15 @@ async fn serve(
                 reply(&mut writing, "200 OK", content_type, bytes, &headers).await
             }
             Ok(_) => text_reply(&mut writing, "404 Not Found", "no such icon").await,
-            Err(error) => text_reply(&mut writing, "404 Not Found", &error).await,
+            Err(failure) => failure_reply(&mut writing, failure).await,
         };
     }
     if segments.len() == 3 && segments[0] == "api" && segments[1] == "artifact" {
         let id = ArtifactId(segments[2].clone());
         return match ask(&inputs, machine, ArtifactRequest::Listing(id)).await {
             Ok(ArtifactReply::Listing(listing)) => json_reply(&mut writing, &listing).await,
-            Ok(_) => text_reply(&mut writing, "404 Not Found", "no such artifact").await,
-            Err(error) => text_reply(&mut writing, "404 Not Found", &error).await,
+            Ok(_) => failure_reply(&mut writing, Failure::Gone).await,
+            Err(failure) => failure_reply(&mut writing, failure).await,
         };
     }
     if segments.len() == 3 && segments[0] == "api" && segments[1] == "design" {
@@ -409,8 +408,8 @@ async fn serve(
                 });
                 json_reply(&mut writing, &reply).await
             }
-            Ok(_) => text_reply(&mut writing, "404 Not Found", "no such design").await,
-            Err(error) => text_reply(&mut writing, "404 Not Found", &error).await,
+            Ok(_) => failure_reply(&mut writing, Failure::Gone).await,
+            Err(failure) => failure_reply(&mut writing, failure).await,
         };
     }
     if method == "POST" && (at(&["api", "picks"]) || at(&["api", "submit"])) {
@@ -445,7 +444,7 @@ async fn serve(
         };
         return match ask(&inputs, machine, request).await {
             Ok(_) => json_reply(&mut writing, &json!({})).await,
-            Err(error) => error_reply(&mut writing, &error).await,
+            Err(failure) => error_reply(&mut writing, failure.message()).await,
         };
     }
     if at(&["api", "show-thread"]) && method == "POST" {
@@ -458,12 +457,8 @@ async fn serve(
             .filter(|machine| !machine.is_empty())
             .map(str::to_string);
         let thread = body["thread"].as_u64().unwrap_or_default();
-        let event = Event::ShowThread {
-            machine,
-            thread_id: projects::ThreadId(thread),
-        };
         let tell = Input::Run(Box::new(move |server: &mut crate::server::Server| {
-            server.tell_clients(event);
+            server.show_thread(machine, projects::ThreadId(thread));
         }));
         inputs.unbounded_send(tell).ok();
         return json_reply(&mut writing, &json!({})).await;
@@ -494,8 +489,8 @@ async fn serve(
             Ok(ArtifactReply::Listing(listing)) => {
                 artifact_page(&pages, machine.as_deref(), &listing, version)
             }
-            Ok(_) => message_page(&pages, "This artifact is gone."),
-            Err(error) => message_page(&pages, &error),
+            Ok(_) => message_page(&pages, &Failure::Gone),
+            Err(failure) => message_page(&pages, &failure),
         };
         return html_reply(&mut writing, page).await;
     }
@@ -510,7 +505,8 @@ async fn serve(
     .await
     {
         Ok(ArtifactReply::Listing(listing)) => listing,
-        _ => return text_reply(&mut writing, "404 Not Found", "no such artifact").await,
+        Ok(_) => return failure_reply(&mut writing, Failure::Gone).await,
+        Err(failure) => return failure_reply(&mut writing, failure).await,
     };
     let kind = listing.artifact.kind;
     match rest[2].as_str() {
@@ -544,20 +540,27 @@ async fn serve(
             if key.as_deref() != Some(listing.artifact.frame_key.as_str()) {
                 return forbidden(&mut writing).await;
             }
+            let thumbnail = query.get("small").is_some();
             let file = ArtifactRequest::File {
                 id,
                 version,
                 name: name.clone(),
+                thumbnail,
             };
             let data = match ask(&inputs, machine, file).await {
                 Ok(ArtifactReply::File(data)) => data,
-                _ => return text_reply(&mut writing, "404 Not Found", "no such file").await,
+                Ok(_) => return text_reply(&mut writing, "404 Not Found", "no such file").await,
+                Err(failure) => return failure_reply(&mut writing, failure).await,
             };
             use base64::Engine as _;
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(data)
                 .unwrap_or_default();
-            let content_type = shown_as(name);
+            // A small copy is a PNG, whatever the picture is.
+            let content_type = match image::guess_format(&bytes) {
+                Ok(image::ImageFormat::Png) if thumbnail => Some("image/png"),
+                _ => shown_as(name),
+            };
             let disposition = if content_type.is_some() {
                 "inline"
             } else {
@@ -667,7 +670,7 @@ struct MachineArtifacts {
 
 /// Every machine's artifacts, this one's first.
 async fn everything(inputs: &mpsc::UnboundedSender<Input>) -> Vec<MachineArtifacts> {
-    let (_, peers) = machines(inputs).await;
+    let peers = machines(inputs).await;
     let lists = futures::future::join_all(
         std::iter::once(None)
             .chain(
@@ -677,14 +680,18 @@ async fn everything(inputs: &mpsc::UnboundedSender<Input>) -> Vec<MachineArtifac
                     .map(|peer| Some(peer.name.clone())),
             )
             .map(|machine| async move {
-                let artifacts = match ask(inputs, machine.clone(), ArtifactRequest::List).await {
-                    Ok(ArtifactReply::List(listings)) => listings,
-                    _ => Vec::new(),
-                };
-                MachineArtifacts {
-                    machine,
-                    online: true,
-                    artifacts,
+                match ask(inputs, machine.clone(), ArtifactRequest::List).await {
+                    Ok(ArtifactReply::List(artifacts)) => MachineArtifacts {
+                        machine,
+                        online: true,
+                        artifacts,
+                    },
+                    // It went as it was asked: its artifacts show once it's back.
+                    _ => MachineArtifacts {
+                        online: machine.is_none(),
+                        machine,
+                        artifacts: Vec::new(),
+                    },
                 }
             }),
     )
@@ -712,7 +719,7 @@ async fn search(inputs: &mpsc::UnboundedSender<Input>, text: &str) -> Vec<Found>
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let (_, peers) = machines(inputs).await;
+    let peers = machines(inputs).await;
     let machines = std::iter::once(None).chain(
         peers
             .into_iter()
@@ -742,14 +749,14 @@ async fn search(inputs: &mpsc::UnboundedSender<Input>, text: &str) -> Vec<Found>
     found.into_iter().flatten().collect()
 }
 
-/// The other machines the app says it reaches, and what it calls this one.
-async fn machines(inputs: &mpsc::UnboundedSender<Input>) -> (Option<String>, Vec<PeerMachine>) {
+/// The other machines the app says it reaches.
+async fn machines(inputs: &mpsc::UnboundedSender<Input>) -> Vec<PeerMachine> {
     let (answer, receive) = oneshot::channel();
     let ask = Input::Run(Box::new(move |server: &mut crate::server::Server| {
         server.answer_machines(answer);
     }));
     if inputs.unbounded_send(ask).is_err() {
-        return (None, Vec::new());
+        return Vec::new();
     }
     receive.await.unwrap_or_default()
 }
@@ -758,7 +765,8 @@ async fn ask(
     inputs: &mpsc::UnboundedSender<Input>,
     machine: Option<String>,
     request: ArtifactRequest,
-) -> Result<ArtifactReply, String> {
+) -> Result<ArtifactReply, Failure> {
+    let passing = |message: &str| Failure::Passing(message.to_string());
     let (answer, receive) = oneshot::channel();
     inputs
         .unbounded_send(Input::PageAsk(PageAsk {
@@ -766,12 +774,40 @@ async fn ask(
             request,
             answer,
         }))
-        .map_err(|_| "the server is stopping".to_string())?;
+        .map_err(|_| passing("the server is stopping"))?;
     match tokio::time::timeout(RELAY_TIMEOUT, receive).await {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(_)) => Err("the server is stopping".to_string()),
-        Err(_) => Err("that took too long; is agentZ open?".to_string()),
+        Ok(Ok(Ok(ArtifactReply::Gone))) => Err(Failure::Gone),
+        Ok(Ok(reply)) => reply.map_err(Failure::Passing),
+        Ok(Err(_)) => Err(passing("the server is stopping")),
+        Err(_) => Err(passing("that took too long; is agentZ open?")),
     }
+}
+
+/// Why a page got no answer.
+enum Failure {
+    /// The artifact was deleted: asking again finds nothing either.
+    Gone,
+    /// It may work the next time, as once agentZ is open to reach the machine.
+    Passing(String),
+}
+
+impl Failure {
+    fn message(&self) -> &str {
+        match self {
+            Self::Gone => "This artifact is gone.",
+            Self::Passing(message) => message,
+        }
+    }
+}
+
+/// The page tells the two apart by the status: it gives up on the first, and keeps what it
+/// shows and tries again on the second.
+async fn failure_reply(writing: &mut Writing, failure: Failure) -> Result<()> {
+    let status = match failure {
+        Failure::Gone => "404 Not Found",
+        Failure::Passing(_) => "503 Service Unavailable",
+    };
+    text_reply(writing, status, failure.message()).await
 }
 
 async fn read_body(
@@ -786,48 +822,6 @@ async fn read_body(
     let mut body = vec![0; content_length];
     reader.read_exact(&mut body).await?;
     Ok(Some(body))
-}
-
-/// The events stream: one `data:` line per [`PageEvent`], until the browser goes.
-async fn events(writing: &mut Writing, pages: &Pages) -> Result<()> {
-    let headers = b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-store\r\nconnection: close\r\n\r\n";
-    writing.write_all(headers).await?;
-    writing.flush().await?;
-    let mut events = pages.events.subscribe();
-    loop {
-        let event = match events.recv().await {
-            Ok(event) => event,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
-        };
-        let data = match event {
-            PageEvent::Artifact { machine, id } => {
-                json!({"type": "artifact", "machine": machine, "id": id.0})
-            }
-            PageEvent::Deleted { machine, id } => {
-                json!({"type": "deleted", "machine": machine, "id": id.0})
-            }
-            PageEvent::Theme => {
-                let theme = pages.theme();
-                json!({
-                    "type": "theme",
-                    "dark": theme.dark,
-                    "variables": theme.variables,
-                    "chats": theme.chats,
-                })
-            }
-        };
-        if writing
-            .write_all(format!("data: {data}\n\n").as_bytes())
-            .await
-            .is_err()
-        {
-            return Ok(());
-        }
-        if writing.flush().await.is_err() {
-            return Ok(());
-        }
-    }
 }
 
 async fn json_reply(writing: &mut Writing, value: &impl Serialize) -> Result<()> {
@@ -874,7 +868,9 @@ async fn reply(
     extra: &[(&str, String)],
 ) -> Result<()> {
     let mut head = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n",
+        // Without the policy, a design's live page would read the address of the page around it,
+        // the token in it, as its referrer.
+        "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nreferrer-policy: no-referrer\r\nconnection: close\r\n",
         body.len()
     );
     if !extra
@@ -971,12 +967,17 @@ fn artifact_page(
 }
 
 /// A page that only says something: the artifact is gone, or its machine can't be reached.
-fn message_page(pages: &Pages, message: &str) -> String {
+fn message_page(pages: &Pages, failure: &Failure) -> String {
     let theme = pages.theme();
+    let again = match failure {
+        Failure::Gone => "",
+        // The page itself is made once the machine answers.
+        Failure::Passing(_) => "<meta http-equiv=\"refresh\" content=\"10\">",
+    };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>agentZ</title><style>{SHARED_CSS}{}</style></head><body><div class=\"message\">{}</div></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\">{again}<title>agentZ</title><style>{SHARED_CSS}{}</style></head><body><div class=\"message\">{}</div></body></html>",
         theme.root_style(),
-        esc(message)
+        esc(failure.message())
     )
 }
 

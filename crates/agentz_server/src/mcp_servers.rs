@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::mcp_servers::{AGENTZ_SERVER_NAME, McpServer, McpTransport};
+use agentz_protocol::mcp_sign_in::McpSignInState;
 use anyhow::{Result, anyhow};
 use projects::{LoadedState, load_state};
 
@@ -279,8 +280,11 @@ pub fn for_session(
                         }
                         // No relay: direct as before, unless a sign-in protects the server —
                         // that one an agent never reaches itself.
-                        (false, false) if server.sign_in.is_none() => vec![direct()],
-                        (false, false) => Vec::new(),
+                        (false, false) => match server.sign_in.as_ref().map(|status| &status.state)
+                        {
+                            None | Some(McpSignInState::NotAsked) => vec![direct()],
+                            Some(_) => Vec::new(),
+                        },
                     }
                 }
                 McpTransport::Agentz => Vec::new(),
@@ -327,6 +331,7 @@ fn find_program(command: &str) -> PathBuf {
 mod tests {
     use agentz_protocol::accounts::AccountId;
     use agentz_protocol::agents::AgentId;
+    use agentz_protocol::mcp_sign_in::McpSignInStatus;
 
     use super::*;
 
@@ -430,6 +435,29 @@ mod tests {
         delete_server(data_dir.path(), &mut servers, "gh")?;
         assert_eq!(load(data_dir.path()).state.len(), 2);
         Ok(())
+    }
+
+    /// Without the relay, an agent is given a remote server itself, unless it's one that asks
+    /// for a sign-in, which the agent never has.
+    #[test]
+    fn without_the_relay_only_public_servers_are_given() {
+        let account = AgentAccount {
+            agent_id: AgentId::new("claude".to_string()),
+            account: None,
+        };
+        let given = |state: Option<McpSignInState>| {
+            let transport = McpTransport::Remote {
+                url: "https://mcp.context7.com/mcp".into(),
+                headers: Vec::new(),
+                oauth: None,
+            };
+            let mut public = server("context7", transport);
+            public.sign_in = state.map(McpSignInStatus::new);
+            for_session(&[public], &account, None).len()
+        };
+        assert_eq!(given(None), 1);
+        assert_eq!(given(Some(McpSignInState::NotAsked)), 1);
+        assert_eq!(given(Some(McpSignInState::NeedsSignIn)), 0);
     }
 
     #[test]

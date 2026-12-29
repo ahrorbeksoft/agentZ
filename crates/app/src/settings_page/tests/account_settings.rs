@@ -1,6 +1,8 @@
 //! Tests of the settings an agent's tabs show for Shared or one account: defaults,
 //! variables and models.
 
+use agentz_protocol::withheld::{StandIns, Values, ValuesOf};
+
 use super::*;
 
 #[gpui::test]
@@ -41,6 +43,7 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
         last_id: 3,
         ..AgentAccounts::default()
     };
+    accounts.withhold(&StandIns::salted(1));
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
@@ -63,6 +66,14 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
             client.answer_for_test(move |request| {
                 requests.borrow_mut().push(request.clone());
                 match request {
+                    Request::SettingValues(ValuesOf::Account(_, Some(account))) => {
+                        let variable = match account.0 {
+                            1 => "WORK_TOKEN",
+                            _ => "PERSONAL_TOKEN",
+                        };
+                        let values = Values(vec![(variable.into(), "1".into())]);
+                        Some(Response::SettingValues(values))
+                    }
                     Request::OpenLoginSession { account, .. } => {
                         Some(Response::LoginSessionOpened(account.map_or(100, |id| id.0)))
                     }
@@ -182,6 +193,21 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
             vec!["PERSONAL_TOKEN".to_string()]
         )
     );
+    // Its value came as the tab opened, which is nothing to save.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    page.read_with(cx, |page, cx| {
+        let panel = page.agent_panel().expect("the agent is open");
+        assert_eq!(panel.env_rows[0].value.read(cx).text(), "1");
+    });
+    assert!(!requests.borrow().iter().any(|request| matches!(
+        request,
+        Request::UpdateAgentSettings {
+            change: AgentSettingsChange::SetEnv(_),
+            ..
+        }
+    )));
     click("account-picker", cx);
     click("account-picker-1", cx);
     assert_eq!(

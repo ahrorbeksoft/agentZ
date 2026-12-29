@@ -23,8 +23,11 @@ impl Server {
         &mut self,
         client: ClientId,
         id: u64,
-        change: CustomAgentChange,
+        mut change: CustomAgentChange,
     ) {
+        if let Err(error) = self.complete_custom_agent(&mut change) {
+            return self.respond(client, id, Err(error));
+        }
         self.check_and_keep_agent(change, move |server, saved| {
             server.respond(client, id, saved.map(Response::CustomAgentSaved));
         });

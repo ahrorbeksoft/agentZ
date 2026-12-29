@@ -81,11 +81,51 @@ pub(crate) fn details(pid: u32, environment: bool) -> Option<ProcessDetails> {
             .map(|argument| argument.to_string_lossy().into_owned())
             .collect(),
         environment: process.environ().to_vec(),
-        folder: process
-            .cwd()
-            .filter(|folder| !folder.as_os_str().is_empty())
-            .map(PathBuf::from),
+        folder: folder(process),
     })
+}
+
+fn folder(process: &sysinfo::Process) -> Option<PathBuf> {
+    process
+        .cwd()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(PathBuf::from)
+}
+
+/// The job in front of a terminal's shell, or the shell itself when it runs none.
+#[derive(Clone, Debug)]
+pub(crate) struct Foreground {
+    pub pid: u32,
+    pub folder: Option<PathBuf>,
+}
+
+/// What's in front of each of `shells` ([`foreground`]), from one list of the machine's
+/// processes and one read of those in front: Windows gives either only by listing them all.
+pub(crate) fn foregrounds(shells: &[u32]) -> HashMap<u32, Foreground> {
+    if shells.is_empty() {
+        return HashMap::new();
+    }
+    let tree = process_tree();
+    let in_front: Vec<(u32, u32)> = shells
+        .iter()
+        .filter_map(|shell| Some((*shell, foreground(&tree, *shell)?)))
+        .collect();
+    let pids: Vec<Pid> = in_front
+        .iter()
+        .map(|(_, pid)| Pid::from_u32(*pid))
+        .collect();
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        ProcessRefreshKind::new().with_cwd(UpdateKind::Always),
+    );
+    in_front
+        .into_iter()
+        .map(|(shell, pid)| {
+            let folder = system.process(Pid::from_u32(pid)).and_then(folder);
+            (shell, Foreground { pid, folder })
+        })
+        .collect()
 }
 
 /// The value of `name` in `pid`'s environment. Windows' variable names ignore case.
@@ -347,6 +387,8 @@ mod tests {
             std::env::var("PATH").ok()
         );
         assert!(details.folder.is_some());
+        assert!(foregrounds(&[pid]).contains_key(&pid));
+        assert!(foregrounds(&[]).is_empty());
     }
 
     #[test]

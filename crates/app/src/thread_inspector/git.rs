@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use agentz_protocol::diff::DiffScope;
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
+use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
 use ui::{
     Tooltip,
@@ -85,7 +85,7 @@ impl ThreadInspector {
             return;
         }
         let client = self.client.read(cx);
-        if !client.has_capability(CAPABILITY_THREAD_DIFF) {
+        if !client.is_online() {
             return;
         }
         self.base_changes_asked_for = Some(completed_at);
@@ -113,7 +113,7 @@ impl ThreadInspector {
                 let Some(changes) = changes else {
                     // Lost with the connection, they're asked for again once it's back. What
                     // git can't read waits for the next turn.
-                    if this.client.read(cx).connection().is_none() {
+                    if !this.client.read(cx).is_online() {
                         this.base_changes_asked_for = None;
                     }
                     return;

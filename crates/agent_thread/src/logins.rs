@@ -275,15 +275,19 @@ impl AgentThread {
         self.waits_for_login = true;
     }
 
-    /// The command to run in a terminal for one of the agent's terminal login methods.
+    /// The command to run in a terminal for one of the agent's terminal login methods, without
+    /// the agent's own credential for agentZ's tools: the user's terminal shows its variables.
     pub fn terminal_auth_command(&self, method_id: &acp::AuthMethodId) -> Option<AgentCommand> {
+        let command = self.command.as_ref()?;
         let method = self
             .view
             .state
             .auth_methods
             .iter()
             .find(|method| method.id() == method_id)?;
-        terminal_login_command(self.command.as_ref()?, method)
+        let mut command = terminal_login_command(command, method)?;
+        command.env.remove(agentz_protocol::TOOL_TOKEN_VARIABLE);
+        Some(command)
     }
 
     /// A terminal login starts over, so the page its last run asked for is moot.

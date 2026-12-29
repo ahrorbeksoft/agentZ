@@ -445,11 +445,11 @@ impl DesignDefaults {
                 "Pictures at desktop and phone size: give each variant a phonePicture too."
             }
         };
-        let live_page = "a live page is one responsive page, which the user resizes to see a \
+        let live_page = "live page is one responsive page, which the user resizes to see a \
                          phone's layout, so it has no phone version";
         let variants_as = match self.variants_as {
             VariantsAs::Pictures => format!("Pictures for the variants. {sizes}"),
-            VariantsAs::LivePages => format!("Live pages for the variants: {live_page}."),
+            VariantsAs::LivePages => format!("Live pages for the variants: a {live_page}."),
             VariantsAs::Both => {
                 format!("A picture and a live page for each variant. {sizes} A {live_page}.")
             }
@@ -716,6 +716,9 @@ pub enum ArtifactRequest {
         id: ArtifactId,
         version: u32,
         name: String,
+        /// Only a small copy of the picture's top, as the artifacts page's cards show it.
+        #[serde(default)]
+        thumbnail: bool,
     },
     /// A design's version with its picks: [`ArtifactReply::Design`].
     Design {
@@ -749,9 +752,22 @@ pub enum ArtifactRequest {
     /// A project's icon file, the one picked or the favicon found
     /// ([`ListingIcon::file`]): [`ArtifactReply::ProjectIcon`].
     ProjectIcon(ProjectId),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
+}
+
+impl ArtifactRequest {
+    /// The one artifact it's about.
+    pub fn artifact(&self) -> Option<&ArtifactId> {
+        match self {
+            Self::Listing(id)
+            | Self::Read { id, .. }
+            | Self::File { id, .. }
+            | Self::Design { id, .. }
+            | Self::SetPicks { id, .. }
+            | Self::Submit { id, .. }
+            | Self::Text { id, .. } => Some(id),
+            Self::List | Self::Search(_) | Self::ProjectIcon(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -783,9 +799,9 @@ pub enum ArtifactReply {
         name: String,
         data: String,
     },
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
+    /// There's no artifact of that id, as when it was deleted: unlike an error, which may
+    /// pass, it won't be there later.
+    Gone,
 }
 
 /// An artifact with what its server knows of where it came from.

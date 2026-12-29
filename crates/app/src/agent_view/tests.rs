@@ -78,7 +78,7 @@ use agentz_protocol::thread::{
     TurnOutcome, TurnTime,
 };
 use agentz_protocol::workspace::{SetupStepState, WorkspaceChoice, WorkspaceSetup};
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, PromptPart, Request, Response};
+use agentz_protocol::{PromptPart, Request, Response};
 use gpui::{DismissEvent, TestAppContext, VisualTestContext, point};
 use markdown::{MarkdownElement, MarkdownStyle};
 use projects::{

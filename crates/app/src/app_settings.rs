@@ -1,6 +1,6 @@
 //! App-wide preferences, saved as JSON in the data directory: the theme, picked the way Zed
-//! picks it (a mode, plus one theme for light appearance and one for dark), the
-//! saved machines, which projects the sidebar shows, and what the Usage and Stats sheets show.
+//! picks it (a mode, plus one theme for light appearance and one for dark), the saved machines,
+//! which projects the sidebar shows, and what the Usage and Stats sheets show.
 //!
 //! Agent settings belong to each machine's server; its client keeps the app's copy.
 

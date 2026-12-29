@@ -13,7 +13,7 @@ use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{
-    Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
+    Artifact, ArtifactId, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
 };
 use agentz_protocol::instructions::Instructions;
 use agentz_protocol::mcp_servers::McpServer;
@@ -23,8 +23,8 @@ use agentz_protocol::storage::{CleanupRules, Storage};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
 use agentz_protocol::{
-    CAPABILITY_HAND_OFF, CAPABILITY_RELAY, ConnectionId, DirectoryListing, Event, MachineIcon,
-    Peers, RelayToolCall, Request, Response,
+    CAPABILITY_HAND_OFF, ConnectionId, DirectoryListing, Event, MachineIcon, Peers, RelayToolCall,
+    Request, Response,
 };
 use anyhow::{Result, anyhow};
 use collections::HashMap;
@@ -185,6 +185,11 @@ pub enum ServerClientEvent {
     },
     /// An agent published an artifact or a new version of one while the app was connected.
     ArtifactPublished(Artifact),
+    /// Artifacts were published again or picked in, or deleted, while the app was connected.
+    ArtifactsChanged {
+        changed: Vec<ArtifactId>,
+        deleted: Vec<ArtifactId>,
+    },
     /// A catalog tool needs what only the app can do (`design/agent-control-everything`).
     AppCall {
         call_id: u64,
@@ -847,7 +852,7 @@ impl ServerClient {
         self.stop_waiting(Retry::Woke);
     }
 
-    /// Whether the connected server has the feature. An older server lacks newer ones.
+    /// Whether the connected server has the feature. One can lack what its platform does.
     pub fn has_capability(&self, capability: &str) -> bool {
         #[cfg(test)]
         if self
@@ -945,7 +950,7 @@ impl ServerClient {
 
     /// Tells the server about the other machines, when that's changed.
     pub(crate) fn set_peers(&mut self, peers: Peers, cx: &App) {
-        if !self.has_capability(CAPABILITY_RELAY) || self.peers_sent.as_ref() == Some(&peers) {
+        if !self.is_online() || self.peers_sent.as_ref() == Some(&peers) {
             return;
         }
         self.send(Request::SetPeers(peers.clone()), cx);

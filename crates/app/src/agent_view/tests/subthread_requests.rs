@@ -266,7 +266,6 @@ fn a_subthreads_change_is_allowed_in_its_parent(cx: &mut TestAppContext) {
                     after_entry: 0,
                     machine: String::new(),
                     because: String::new(),
-                    raised_at: SystemTime::UNIX_EPOCH,
                     kind: SetupKind::Confirm {
                         title: "Install Codex?".into(),
                         lines: vec!["Installs Codex 0.40 from the ACP Registry".into()],

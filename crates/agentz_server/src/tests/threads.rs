@@ -739,7 +739,7 @@ async fn threads_left_alone_are_archived_when_asked() {
 
 /// A new thread's message outlives an agent that can't start: it's in the conversation, not
 /// sent, also once the server was started again, and Retry or the next message sends it once the
-/// agent can start.
+/// agent can start. Reload Agent starts the agent of its settings then too.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_to_an_agent_that_cant_start_is_kept_for_retry() {
@@ -817,8 +817,27 @@ async fn a_message_to_an_agent_that_cant_start_is_kept_for_retry() {
             .await;
         client.wait_until(|client| is_kept(client, thread_id)).await;
     }
+    let opened = client
+        .ok(Request::OpenLoginSession {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+        })
+        .await;
+    let Response::LoginSessionOpened(login) = opened else {
+        panic!("expected a login session");
+    };
+    let login = ConnectionId::LoginSession(login);
+    client.subscribe_thread(login).await;
+    client
+        .wait_until(|client| matches!(client.thread(login).status(), ConnectionStatus::Failed(_)))
+        .await;
 
     install();
+    // Its settings' session has no command to start again with either.
+    client.ok(Request::Reload(login)).await;
+    client
+        .wait_until(|client| *client.thread(login).status() == ConnectionStatus::Ready)
+        .await;
     client
         .ok(Request::RetryMessage(ConnectionId::Thread(retried)))
         .await;

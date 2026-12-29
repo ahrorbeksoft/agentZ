@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use agentz_protocol::{CAPABILITY_BROWSE_DIRECTORIES, DirectoryEntry};
+use agentz_protocol::DirectoryEntry;
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     KeyBinding, ScrollHandle, Subscription, Task, Window, actions,
@@ -249,16 +249,6 @@ impl AddProjectModal {
         if !client.read(cx).is_online() {
             self.listing = Listing {
                 error: Some(format!("{} is offline", client.read(cx).label()).into()),
-                ..Default::default()
-            };
-            return;
-        }
-        if !client
-            .read(cx)
-            .has_capability(CAPABILITY_BROWSE_DIRECTORIES)
-        {
-            self.listing = Listing {
-                error: Some("This machine's agentz-server can't suggest folders".into()),
                 ..Default::default()
             };
             return;

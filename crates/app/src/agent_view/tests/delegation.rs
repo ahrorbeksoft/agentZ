@@ -124,10 +124,10 @@ fn only_what_an_ended_subthreads_task_doesnt_say_is_asked_for(cx: &mut TestAppCo
         .as_mut()
         .expect("a task")
         .changes = counted;
-    let (view, cx) = open_in(snapshot.clone(), 2, false, cx);
+    // Without its subthreads yet, for the first ask to find an answer.
+    let (view, cx) = open(2, false, cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
     client.update(cx, |client, _| {
-        client.add_capability_for_test(CAPABILITY_THREAD_DIFF);
         client.answer_for_test(move |request| match request {
             Request::ThreadChanges { .. } => Some(Response::ThreadChanges {
                 changes: projects::TaskChanges::default(),

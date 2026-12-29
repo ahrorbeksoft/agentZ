@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentz_protocol::network::RelayTunnel;
 use anyhow::{Context as _, Result, anyhow};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, Request, StatusCode};
@@ -192,6 +193,30 @@ impl AccountApi {
             "/api/relay/access",
             Some(token),
             Some(&RelayAccessRequest { hostname }),
+        )
+        .await
+    }
+
+    /// The Cloud Relay tunnel of the machine `machine_id`, made if it has none, leading to
+    /// `port` there, with a new relay credential of the machine's own.
+    pub(crate) async fn ensure_relay_tunnel(
+        &self,
+        token: &str,
+        machine_id: &str,
+        name: &str,
+        port: u16,
+        apps: u32,
+    ) -> Result<RelayTunnel> {
+        self.json_request(
+            Method::POST,
+            "/api/relay/tunnels/ensure",
+            Some(token),
+            Some(&EnsureRelayTunnelRequest {
+                machine_id,
+                name,
+                port,
+                apps,
+            }),
         )
         .await
     }
@@ -434,6 +459,15 @@ pub(crate) struct RemoteVault {
     pub revision: u64,
     pub nonce: Option<String>,
     pub ciphertext: Option<String>,
+}
+
+#[derive(Serialize)]
+struct EnsureRelayTunnelRequest<'a> {
+    machine_id: &'a str,
+    name: &'a str,
+    port: u16,
+    /// What the machine takes of connected apps.
+    apps: u32,
 }
 
 #[derive(Serialize)]

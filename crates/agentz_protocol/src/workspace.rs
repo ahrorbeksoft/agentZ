@@ -306,9 +306,6 @@ pub enum PastureSupport {
     FullCopy,
     /// No pastures, with the reason.
     Unsupported(String),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 impl Default for PastureSupport {
@@ -323,7 +320,4 @@ pub enum WorkspaceRemoval {
     Removed,
     /// It has work that removing would lose; ask, then remove with `force`.
     NeedsConfirmation(String),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }

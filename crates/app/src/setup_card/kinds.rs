@@ -10,6 +10,7 @@ use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
     ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, error_line, text_field,
 };
+use crate::privacy::blur_emails_in_text;
 use crate::quick_loading::loading_line;
 
 use super::SetupCardView;
@@ -32,8 +33,10 @@ pub(super) fn heading(card: &SetupCard) -> String {
     }
 }
 
-fn line(text: impl Into<SharedString>) -> Label {
-    Label::new(text).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+/// The server names an account by its email, which privacy mode blurs.
+fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let label = |part| Label::new(part).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)));
+    blur_emails_in_text(&key, text, label, cx)
 }
 
 fn card_error(id: u64, error: SharedString) -> AnyElement {
@@ -52,22 +55,30 @@ impl SetupCardView {
         let body = v_flex().px(px(14.)).pb(px(14.)).gap_2();
         let body = match self.card.kind.clone() {
             SetupKind::Confirm { lines, .. } => {
-                body.children(lines.into_iter().map(|text| line(text).into_any_element()))
+                let lines = lines.into_iter().enumerate();
+                body.children(
+                    lines.map(|(index, text)| {
+                        line(format!("setup-card-line-{id}-{index}"), text, cx)
+                    }),
+                )
             }
             SetupKind::Login {
                 account_name,
                 session: None,
                 ..
-            } => body.child(line(format!(
-                "The account {account_name} logs in on {}; agents never see the login.",
-                self.card.machine
-            ))),
+            } => {
+                let text = format!(
+                    "The account {account_name} logs in on {}; agents never see the login.",
+                    self.card.machine
+                );
+                body.child(line(format!("setup-card-line-{id}"), text, cx))
+            }
             SetupKind::Login { error, .. } => body
                 .children(
                     self.login
                         .as_ref()
                         .and_then(|login| login.login.read(cx).step_line(cx))
-                        .map(|step| line(step.to_string())),
+                        .map(|step| line(format!("setup-card-step-{id}"), step.to_string(), cx)),
                 )
                 .children(
                     self.login
@@ -78,8 +89,10 @@ impl SetupCardView {
                 .children(error.map(|error| card_error(id, error.into()))),
             SetupKind::Pairing { error, .. } => body
                 .child(line(
+                    format!("setup-card-line-{id}"),
                     "A device with its code can use this machine's agents, threads and \
                      terminals until you revoke it in Settings › Sharing.",
+                    cx,
                 ))
                 .children(self.offer.as_ref().map(|offer| {
                     v_flex()
@@ -89,12 +102,13 @@ impl SetupCardView {
                         .child(code_boxes(&offer.spaced_code(), cx))
                         .children(offer.only_here.as_ref().map(|why| {
                             // The computer by its name: the card may show on another.
+                            let text = format!(
+                                "Only a browser on {} can use this code: {why}",
+                                self.card.machine
+                            );
                             div()
                                 .debug_selector(move || format!("setup-card-only-here-{id}"))
-                                .child(line(format!(
-                                    "Only a browser on {} can use this code: {why}",
-                                    self.card.machine
-                                )))
+                                .child(line(format!("setup-card-only-here-{id}"), text, cx))
                         }))
                         .child(
                             h_flex()

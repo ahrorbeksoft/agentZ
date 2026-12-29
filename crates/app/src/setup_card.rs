@@ -18,6 +18,7 @@ use ui::prelude::*;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::answer_line::{AnswerMark, answer_line};
 use crate::controls::CONTROL_TEXT_SIZE;
+use crate::privacy::{blur_emails_in_text, mask_emails_in};
 use crate::project_store::ThreadStatus;
 use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
@@ -292,13 +293,16 @@ impl Render for SetupCardView {
                     .py(px(10.))
                     .gap_2()
                     .child(render_status_icon(self.status()))
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Label::new(title)
+                    .child(div().flex_1().min_w_0().child(blur_emails_in_text(
+                        &format!("setup-card-title-{id}"),
+                        title,
+                        |part| {
+                            Label::new(part)
                                 .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
-                                .truncate(),
-                        ),
-                    )
+                                .truncate()
+                        },
+                        cx,
+                    )))
                     .children(other_machine.map(|machine| {
                         div()
                             .debug_selector(move || format!("setup-card-machine-{id}"))
@@ -311,11 +315,16 @@ impl Render for SetupCardView {
                     })),
             )
             .children(heading.map(|heading| {
-                div().px(px(14.)).pb_1().child(
-                    Label::new(heading)
-                        .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
-                        .weight(gpui::FontWeight::MEDIUM),
-                )
+                div().px(px(14.)).pb_1().child(blur_emails_in_text(
+                    &format!("setup-card-heading-{id}"),
+                    heading,
+                    |part| {
+                        Label::new(part)
+                            .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+                            .weight(gpui::FontWeight::MEDIUM)
+                    },
+                    cx,
+                ))
             }))
             .child(self.render_body(window, cx))
             .child(self.render_footer(window, cx))
@@ -326,12 +335,14 @@ impl Render for SetupCardView {
 pub(crate) fn render_setup_outcome(card: &SetupCard, cx: &App) -> Option<AnyElement> {
     let outcome = card.outcome.clone()?;
     let id = card.id;
+    let mark = outcome_mark(&outcome);
+    let outcome = mask_emails_in(&outcome, cx);
     Some(
         // As far in as the row, whose own answers have the same line.
         div()
             .mx_5()
             .child(
-                answer_line(outcome_mark(&outcome), outcome, None, cx)
+                answer_line(mark, outcome, None, cx)
                     .debug_selector(move || format!("setup-card-outcome-{id}")),
             )
             .into_any_element(),

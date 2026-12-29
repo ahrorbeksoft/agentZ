@@ -147,7 +147,6 @@ impl StatsBody {
         let mut connecting = Vec::new();
         let mut unreachable = Vec::new();
         let mut out_of_date = Vec::new();
-        let mut needs_update = Vec::new();
         let mut failed = Vec::new();
         for stats in self
             .store
@@ -164,7 +163,6 @@ impl StatsBody {
                     connecting.push(name)
                 }
                 MachineState::CantBeReached => unreachable.push(name),
-                MachineState::UpdateRequired => needs_update.push(name),
                 MachineState::Failed(why) => failed.push(format!(
                     "{name} couldn't count its usage: {}.",
                     why.trim_end_matches('.')
@@ -194,18 +192,6 @@ impl StatsBody {
                 "{} can't be reached, so {} usage may be out of date.",
                 join_names(&out_of_date),
                 its(&out_of_date)
-            ));
-        }
-        if !needs_update.is_empty() {
-            sentences.push(format!(
-                "{} {} an update, so {} usage isn't counted.",
-                join_names(&needs_update),
-                if needs_update.len() == 1 {
-                    "needs"
-                } else {
-                    "need"
-                },
-                its(&needs_update)
             ));
         }
         sentences.extend(failed);

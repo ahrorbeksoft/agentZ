@@ -22,8 +22,9 @@ use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
 use projects::{TaskChanges, ThreadId};
 
-use crate::git::{NO_HOOKS, base_ref, git, git_limited, git_output, git_with_input, is_repository};
+use crate::git::{NO_HOOKS, git, git_output, git_with_input};
 
+mod comparisons;
 mod file_changes;
 mod messages;
 mod put_back;
@@ -31,6 +32,7 @@ mod refs;
 mod reverts;
 mod turn_starts;
 
+use comparisons::TemporaryObjects;
 use refs::{RefChanges, commit_of};
 pub(crate) use reverts::Undo;
 
@@ -51,6 +53,10 @@ const DURABLE_WRITE: [&str; 4] = [
     "-c",
     "core.fsyncMethod=fsync",
 ];
+/// What's written only to be compared is gone in a moment: it needn't survive a crash, nor be
+/// small. Compressing was most of the time a refresh of Changes took, each time again, with
+/// large files no checkpoint has yet.
+const TEMPORARY_WRITE: [&str; 4] = ["-c", "core.looseCompression=0", "-c", "pack.compression=0"];
 /// The private index isn't one the user's hooks are told of (`post-index-change`) either, and
 /// what's done with it stays out of submodules, whose files no checkpoint has.
 const INDEX_CONFIG: [&str; 6] = [
@@ -86,7 +92,6 @@ pub(crate) struct Checkpoints {
 }
 
 /// A diff between two checkpoints, as git prints it.
-#[derive(Default)]
 pub(crate) struct RawDiff {
     pub status: DiffStatus,
     pub turns: u32,
@@ -99,6 +104,8 @@ pub(crate) struct RawDiff {
     pub totals: Option<(u32, u32)>,
     /// The last revert can still be undone.
     pub undo_revert: bool,
+    /// Tells this diff from any other, when that can be told: the same one says the same.
+    pub version: Option<u64>,
 }
 
 /// How much a diff changes, without the diff.
@@ -230,7 +237,7 @@ impl Checkpoints {
 
     /// Makes the checkpoint `reference` will name. `None` for a sparse checkout.
     async fn take(&self, repository: &Repository, reference: &str) -> Result<Option<String>> {
-        let Some(snapshot) = self.snapshot_in(repository, None).await? else {
+        let Some(snapshot) = self.snapshot_in(repository, None, None).await? else {
             return Ok(None);
         };
         if !snapshot.left_out.is_empty() {
@@ -325,24 +332,30 @@ impl Checkpoints {
         })
     }
 
-    /// The tree of the folder as it is now, untracked files included. `None` for a sparse
-    /// checkout.
-    async fn snapshot_tree(&self) -> Result<Option<String>> {
-        Ok(self.snapshot(None).await?.map(|snapshot| snapshot.tree))
+    async fn snapshot(&self, holding: Option<&str>) -> Result<Option<Snapshot>> {
+        self.snapshot_in(&self.repository().await?, holding, None)
+            .await
     }
 
-    async fn snapshot(&self, holding: Option<&str>) -> Result<Option<Snapshot>> {
-        self.snapshot_in(&self.repository().await?, holding).await
+    /// The tree of the folder as it is now, untracked files included, only to be compared: its
+    /// objects aren't the repository's, and go with what's returned beside it. `None` for a
+    /// sparse checkout.
+    async fn temporary_snapshot(&self) -> Result<Option<(String, TemporaryObjects)>> {
+        let repository = self.repository().await?;
+        let objects = TemporaryObjects::new(&repository.common_dir)?;
+        let snapshot = self.snapshot_in(&repository, None, Some(&objects)).await?;
+        Ok(snapshot.map(|snapshot| (snapshot.tree, objects)))
     }
 
     /// The folder as it is now, untracked files included, written with a private index. With
     /// `holding`, a checkpoint about to be put back, also the files it has that git has come to
-    /// ignore: writing them would lose what they hold now. `None` for a sparse checkout, whose
-    /// index can't be rebuilt safely.
+    /// ignore: writing them would lose what they hold now. With `objects`, what's written goes
+    /// there. `None` for a sparse checkout, whose index can't be rebuilt safely.
     async fn snapshot_in(
         &self,
         repository: &Repository,
         holding: Option<&str>,
+        objects: Option<&TemporaryObjects>,
     ) -> Result<Option<Snapshot>> {
         let cwd = &self.cwd;
         if self.is_sparse().await {
@@ -351,6 +364,13 @@ impl Checkpoints {
         let index = PrivateIndex::new(&repository.common_dir);
         let mut env = Vec::from(index.env());
         env.extend(AUTHOR);
+        let write = match objects {
+            Some(objects) => {
+                env.extend(objects.env());
+                TEMPORARY_WRITE
+            }
+            None => DURABLE_WRITE,
+        };
         if repository.head.is_some()
             && !reuse_index(cwd, &repository.index, &index.path, &env).await
         {
@@ -359,12 +379,12 @@ impl Checkpoints {
             read_tree.extend(["read-tree", "HEAD"]);
             git(cwd, &read_tree, &env).await?;
         }
-        let left_out = self.add_all(&env).await?;
+        let left_out = self.add_all(write, &env).await?;
         if let Some(holding) = holding {
-            self.add_ignored(holding, &left_out, &env).await?;
+            self.add_ignored(holding, &left_out, write, &env).await?;
         }
         let mut write_tree = Vec::from(INDEX_CONFIG);
-        write_tree.extend(DURABLE_WRITE);
+        write_tree.extend(write);
         write_tree.push("write-tree");
         let tree = git(cwd, &write_tree, &env).await?.trim().to_string();
         anyhow::ensure!(!tree.is_empty(), "git write-tree printed no tree");
@@ -380,9 +400,9 @@ impl Checkpoints {
     /// Adds the folder's files to the private index, and returns those git couldn't: a
     /// repository with no commit yet, or a file the server may not read, mustn't cost the
     /// others their checkpoint.
-    async fn add_all(&self, env: &[(&str, &str)]) -> Result<Vec<String>> {
+    async fn add_all(&self, write: [&str; 4], env: &[(&str, &str)]) -> Result<Vec<String>> {
         let mut add = Vec::from(INDEX_CONFIG);
-        add.extend(DURABLE_WRITE);
+        add.extend(write);
         add.extend(["add", "-A", "--ignore-errors", "--", "."]);
         let output = git_output(&self.cwd, &add, env, None).await?;
         match output.status.code() {
@@ -421,6 +441,7 @@ impl Checkpoints {
         &self,
         checkpoint: &str,
         left_out: &[String],
+        write: [&str; 4],
         env: &[(&str, &str)],
     ) -> Result<()> {
         let missing = git_with_input(
@@ -457,7 +478,7 @@ impl Checkpoints {
         }
         let mut add = vec!["--literal-pathspecs"];
         add.extend(INDEX_CONFIG);
-        add.extend(DURABLE_WRITE);
+        add.extend(write);
         add.extend([
             "add",
             "--force",
@@ -468,123 +489,62 @@ impl Checkpoints {
         Ok(())
     }
 
-    /// What the scope compares: the checkpoints that bound the turns, or the folder as it is
-    /// (t3code's working tree and branch changes). `None` with nothing to compare, `diff`
-    /// saying why.
-    async fn compared(
+    /// The patch for the scope: between the checkpoints that bound the turns, or for the
+    /// folder as it is (t3code's working tree and branch changes).
+    pub(crate) async fn diff(&self, scope: DiffScope) -> Result<RawDiff> {
+        self.diff_unless(scope, None)
+            .await?
+            .context("a diff nobody has is new")
+    }
+
+    /// As [`Self::diff`], or `None` when it's the one of that version ([`RawDiff::version`]).
+    pub(crate) async fn diff_unless(
         &self,
         scope: DiffScope,
-        diff: &mut RawDiff,
-    ) -> Result<Option<(String, String)>> {
-        if !is_repository(&self.cwd).await {
-            diff.status = DiffStatus::NotRepository;
+        known: Option<u64>,
+    ) -> Result<Option<RawDiff>> {
+        let comparison = self.compare(scope).await?;
+        let version = comparison.version(scope);
+        if known.is_some() && known == version {
             return Ok(None);
         }
-        diff.finished_turns = self.finished_turns().await?;
-        diff.turns = diff.finished_turns.last().map_or(0, |turn| turn.number);
-        let range = match scope {
-            DiffScope::LatestTurn | DiffScope::All | DiffScope::Turn(_) => {
-                let turns = diff.turns;
-                let to = match scope {
-                    DiffScope::Turn(turn) if turn >= 1 && turn <= turns => turn,
-                    _ => turns,
-                };
-                if to == 0 {
-                    diff.status = DiffStatus::NoTurns;
-                    return Ok(None);
-                }
-                let from = match scope {
-                    DiffScope::All => self.turn_ref(0),
-                    _ => self.single_turn_start(to).await?,
-                };
-                Some((
-                    format!("{from}^{{commit}}"),
-                    format!("{}^{{commit}}", self.turn_ref(to)),
-                ))
+        let (patch, truncated) = comparison
+            .diff(&self.cwd, "--patch", MAX_PATCH_BYTES)
+            .await?
+            .unwrap_or_default();
+        // The cut patch misses lines, so git counts them all.
+        let totals = match truncated {
+            true => {
+                let changes = comparison.count(&self.cwd).await?;
+                Some((changes.additions, changes.deletions))
             }
-            DiffScope::WorkingTree => {
-                let head = git(
-                    &self.cwd,
-                    &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                    &[],
-                )
-                .await
-                .map(|head| head.trim().to_string())
-                .unwrap_or(EMPTY_TREE.to_string());
-                match self.snapshot_tree().await? {
-                    Some(tree) => Some((head, tree)),
-                    // A sparse checkout's tracked changes only.
-                    None => Some((head, String::new())),
-                }
-            }
-            DiffScope::Branch => {
-                diff.base_ref = base_ref(&self.cwd, false).await;
-                diff.base_ref
-                    .as_ref()
-                    .map(|base| (format!("{base}...HEAD"), String::new()))
-            }
-            DiffScope::AgainstBase => {
-                diff.base_ref = base_ref(&self.cwd, true).await;
-                match &diff.base_ref {
-                    None => None,
-                    Some(base) => {
-                        // Where the branch left the base, as `base...HEAD` does, so the base's
-                        // newer commits don't show as removed.
-                        let fork_point = git(&self.cwd, &["merge-base", base, "HEAD"], &[])
-                            .await
-                            .map(|commit| commit.trim().to_string())
-                            .unwrap_or_else(|_| base.clone());
-                        match self.snapshot_tree().await? {
-                            Some(tree) => Some((fork_point, tree)),
-                            // A sparse checkout's tracked changes only.
-                            None => Some((fork_point, String::new())),
-                        }
-                    }
-                }
-            }
+            false => None,
         };
-        Ok(range)
+        Ok(Some(RawDiff {
+            status: comparison.status,
+            turns: comparison
+                .finished_turns
+                .last()
+                .map_or(0, |turn| turn.number),
+            patch,
+            truncated,
+            finished_turns: comparison.finished_turns,
+            base_ref: comparison.base_ref,
+            totals,
+            undo_revert: comparison.undo_revert,
+            version,
+        }))
     }
 
-    /// The patch for the scope.
-    pub(crate) async fn diff(&self, scope: DiffScope) -> Result<RawDiff> {
-        let mut diff = RawDiff::default();
-        let compared = self.compared(scope, &mut diff).await?;
-        if diff.status != DiffStatus::NotRepository {
-            diff.undo_revert = self.has_revert_undo().await?;
-        }
-        let Some((from, to)) = compared else {
-            return Ok(diff);
-        };
-        let args = diff_args("--patch", &from, &to);
-        let (patch, truncated) = git_limited(&self.cwd, &args, MAX_PATCH_BYTES).await?;
-        diff.patch = patch;
-        diff.truncated = truncated;
-        if truncated {
-            // The cut patch misses lines, so git counts them all.
-            let changes = self.numstat(&from, &to).await?;
-            diff.totals = Some((changes.additions, changes.deletions));
-        }
-        Ok(diff)
-    }
-
-    /// [`Self::diff`]'s files and lines, counted by git without making the patch.
+    /// What [`Self::diff`] adds up to, counted by git, without making the patch: a thread's
+    /// header, its subthreads' rows and its inspector show no more of it.
     pub(crate) async fn count_changes(&self, scope: DiffScope) -> Result<ChangeCount> {
-        let mut diff = RawDiff::default();
-        let changes = match self.compared(scope, &mut diff).await? {
-            Some((from, to)) => self.numstat(&from, &to).await?,
-            None => TaskChanges::default(),
-        };
+        let comparison = self.compare(scope).await?;
         Ok(ChangeCount {
-            status: diff.status,
-            changes,
-            base_ref: diff.base_ref,
+            changes: comparison.count(&self.cwd).await?,
+            status: comparison.status,
+            base_ref: comparison.base_ref,
         })
-    }
-
-    async fn numstat(&self, from: &str, to: &str) -> Result<TaskChanges> {
-        let numstat = git(&self.cwd, &diff_args("--numstat", from, to), &[]).await?;
-        Ok(numstat_totals(&numstat))
     }
 
     /// The turns with a checkpoint after them, oldest first, with when each was taken.
@@ -729,28 +689,6 @@ async fn remove_if_present(path: &Path) -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error).with_context(|| format!("removing {}", path.display())),
     }
-}
-
-/// `git diff` for what's compared, as `format` shows it. The patch and the counts agree on
-/// renames and on what's binary.
-fn diff_args<'a>(format: &'a str, from: &'a str, to: &'a str) -> Vec<&'a str> {
-    let mut args = vec![
-        "-c",
-        "core.quotePath=false",
-        "diff",
-        format,
-        "--find-renames",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        from,
-    ];
-    if !to.is_empty() {
-        args.push(to);
-    }
-    args
 }
 
 /// The files, and the lines added and removed in them all, of `git diff --numstat` output,

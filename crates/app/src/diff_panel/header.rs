@@ -240,9 +240,6 @@ impl DiffPanel {
                             let (available, tooltip) = match restore {
                                 RestoreAvailability::Available => (true, SharedString::from(label)),
                                 RestoreAvailability::Unavailable(reason) => (false, reason.into()),
-                                RestoreAvailability::Unknown(_) => {
-                                    (false, "This server can't restore files.".into())
-                                }
                             };
                             // Without a tooltip to say what an arrow does, words do.
                             if is_touch {

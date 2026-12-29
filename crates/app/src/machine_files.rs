@@ -143,7 +143,10 @@ fn show_in_browser(machine: MachineId, path: PathBuf, cx: &mut App) -> Task<Resu
     };
     let read = client
         .read(cx)
-        .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile(path)));
+        .request(Request::BrowserFiles(BrowserFilesRequest::ReadFile {
+            path,
+            known: None,
+        }));
     cx.spawn(async move |_| match read.await? {
         Response::BrowserFiles(BrowserFilesResponse::File { name, data }) => {
             let bytes = base64::engine::general_purpose::STANDARD

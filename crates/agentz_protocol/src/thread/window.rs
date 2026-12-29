@@ -23,7 +23,7 @@ pub use preview::{INLINE_BODY_BYTES, preview_entry};
 pub const WINDOW_ENTRIES: usize = 40;
 /// The most a window or a page sends of its entries, as their previews, in bytes (about).
 pub const WINDOW_BYTES: usize = 20 * 1024;
-/// A turn's message and its reply as a turn's outline gives them, in bytes: what the turn
+/// A turn's message and its reply as its [`TurnOutline`] gives them, in bytes: what the turn
 /// rail's preview shows (one line of the message, three of the reply).
 const OUTLINE_MESSAGE_BYTES: usize = 160;
 const OUTLINE_REPLY_BYTES: usize = 320;
@@ -35,10 +35,11 @@ pub struct ThreadWindow {
     /// How many entries the thread has; those before `page.start` aren't sent.
     pub entry_count: usize,
     pub page: EntryPage,
-    /// The user's messages before the page, each with the start of its turn's reply, for
-    /// the turn rail and going to a turn.
+    /// The entries of the user's messages before the page, for the turn rail and going to a
+    /// turn. What they say isn't needed to draw the thread, and grows with it, so it's asked
+    /// for after ([`crate::Request::ThreadOutline`]).
     #[serde(default)]
-    pub outline: Vec<TurnOutline>,
+    pub outline: Vec<usize>,
     /// The server's id for the client's copy this window starts, at revision 0, to resume
     /// from later ([`crate::Request::ResumeThread`]).
     #[serde(default)]
@@ -85,7 +86,7 @@ pub struct ElidedBody {
     pub diff_lines: Vec<(usize, usize)>,
 }
 
-/// One of the user's messages outside the entries sent.
+/// One of the user's messages outside the entries sent, for the turn rail's preview.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnOutline {
     pub entry: usize,
@@ -99,17 +100,8 @@ impl ThreadView {
     /// The thread's newest entries, whole turns where that's not much more, and every tool
     /// call waiting on the user.
     pub fn window(&self) -> ThreadWindow {
-        self.window_from(None)
-    }
-
-    /// [`Self::window`], reaching back to `from` at least: a client subscribing again keeps
-    /// what it had.
-    pub fn window_from(&self, from: Option<usize>) -> ThreadWindow {
         let count = self.entries.len();
         let mut start = page_start(&self.entries, count);
-        if let Some(from) = from {
-            start = start.min(from);
-        }
         // A call waiting on the user is shown wherever it is.
         for request in &self.state.permission_requests {
             if let Some(index) = self.entries.iter().position(
@@ -127,7 +119,7 @@ impl ThreadView {
             state,
             entry_count: count,
             page: self.page(start, count),
-            outline: self.outline(start),
+            outline: self.user_messages(start).map(|(entry, _)| entry).collect(),
             copy: 0,
         }
     }
@@ -166,29 +158,44 @@ impl ThreadView {
         page
     }
 
-    fn outline(&self, before: usize) -> Vec<TurnOutline> {
-        let mut outline: Vec<TurnOutline> = Vec::new();
-        for (index, entry) in self.entries[..before].iter().enumerate() {
-            match entry {
-                Entry::UserMessage(text) => {
-                    if self.is_task_notice(index) {
-                        continue;
-                    }
-                    outline.push(TurnOutline {
-                        entry: index,
-                        message: cut(without_handoff(text).trim(), OUTLINE_MESSAGE_BYTES),
-                        reply: None,
-                    });
+    /// The user's own messages before the entry `before`, with their entries.
+    fn user_messages(&self, before: usize) -> impl DoubleEndedIterator<Item = (usize, &str)> {
+        self.entries[..before]
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, entry)| match entry {
+                Entry::UserMessage(text) if !self.is_task_notice(index) => {
+                    Some((index, text.as_str()))
                 }
-                Entry::AgentMessage(text) => {
-                    if let Some(turn) = outline.last_mut() {
-                        turn.reply = Some(cut(text.trim(), OUTLINE_REPLY_BYTES));
-                    }
+                _ => None,
+            })
+    }
+
+    /// The user's messages before `before`, each with the start of the reply its turn ended
+    /// with.
+    pub fn turn_outlines(&self, before: usize) -> Vec<TurnOutline> {
+        let before = before.min(self.entries.len());
+        let mut end = before;
+        let mut outlines: Vec<TurnOutline> = self
+            .user_messages(before)
+            .rev()
+            .map(|(entry, message)| {
+                let reply = self.entries[entry..end].iter().rev().find_map(|entry| {
+                    let Entry::AgentMessage(text) = entry else {
+                        return None;
+                    };
+                    Some(cut(text.trim(), OUTLINE_REPLY_BYTES))
+                });
+                end = entry;
+                TurnOutline {
+                    entry,
+                    message: cut(without_handoff(message).trim(), OUTLINE_MESSAGE_BYTES),
+                    reply,
                 }
-                _ => {}
-            }
-        }
-        outline
+            })
+            .collect();
+        outlines.reverse();
+        outlines
     }
 }
 
@@ -238,23 +245,7 @@ fn turns_from(turns: &[TurnTime], first_loaded: usize) -> usize {
 
 /// The start of `text`, at most `limit` bytes of it, ending at a character's boundary.
 fn cut(text: &str, limit: usize) -> String {
-    text[..floor_char_boundary(text, limit)].to_string()
-}
-
-fn floor_char_boundary(text: &str, index: usize) -> usize {
-    if index >= text.len() {
-        return text.len();
-    }
-    (0..=index)
-        .rev()
-        .find(|&index| text.is_char_boundary(index))
-        .unwrap_or(0)
-}
-
-fn ceil_char_boundary(text: &str, index: usize) -> usize {
-    (index..=text.len())
-        .find(|&index| text.is_char_boundary(index))
-        .unwrap_or(text.len())
+    text[..text.floor_char_boundary(limit)].to_string()
 }
 
 #[cfg(test)]

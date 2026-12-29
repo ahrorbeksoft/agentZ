@@ -99,18 +99,20 @@ fn agent_install(
             "{agent_id} is installed already; update it with agentz_agent_update."
         )));
     }
-    let name = agent_id.to_string();
+    let name = server.agent_name(&agent_id);
+    let target = format!("agentz_agent_install:{agent_id}");
+    let result = json!({"installing": agent_id.to_string()});
     let action = bare(
-        format!("Install the agent {name}"),
+        format!("Install {name}"),
         vec![
             format!(
                 "{name}'s binary comes from its own source — npm, a release or a download — as its registry entry installs it."
             ),
             "Its first session can log you in with the account you pick.".to_string(),
         ],
-        format!("agentz_agent_install:{name}"),
+        target,
         // The install finishes in the background; the result says it started.
-        request(Request::InstallAgent(agent_id), json!({"installing": name})),
+        request(Request::InstallAgent(agent_id), result),
     );
     Ok(action)
 }
@@ -133,14 +135,14 @@ fn agent_update(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             )));
         }
     }
-    let name = agent_id.to_string();
+    let result = json!({"updating": agent_id.to_string()});
     Ok(bare(
-        format!("Update the agent {name}"),
+        format!("Update {}", server.agent_name(&agent_id)),
         Vec::new(),
-        format!("agentz_agent_update:{name}"),
+        format!("agentz_agent_update:{agent_id}"),
         // Installing an installed agent gets its newest version; it finishes in the
         // background, so the result says it started.
-        request(Request::InstallAgent(agent_id), json!({"updating": name})),
+        request(Request::InstallAgent(agent_id), result),
     ))
 }
 
@@ -164,17 +166,16 @@ fn agent_uninstall(
     if !state.is_installed() {
         return Err(invalid(format!("{agent_id} isn't installed.")));
     }
-    let name = agent_id.to_string();
+    let name = server.agent_name(&agent_id);
+    let target = format!("agentz_agent_uninstall:{agent_id}");
+    let result = json!({"uninstalled": agent_id.to_string()});
     let action = bare(
-        format!("Uninstall the agent {name}"),
+        format!("Uninstall {name}"),
         vec![format!(
             "{name}'s binary leaves this machine; its accounts, sessions and threads stay and it can be installed again."
         )],
-        format!("agentz_agent_uninstall:{name}"),
-        request(
-            Request::UninstallAgent(agent_id),
-            json!({"uninstalled": name}),
-        ),
+        target,
+        request(Request::UninstallAgent(agent_id), result),
     );
     Ok(action)
 }
@@ -379,8 +380,9 @@ fn agent_sessions_import(
         return Err(invalid("sessionIds can't be empty."));
     }
     let count = session_ids.len();
-    let name = agent_id.to_string();
+    let name = server.agent_name(&agent_id);
     let listed_name = name.clone();
+    let target = format!("agentz_agent_sessions_import:{agent_id}");
     let archived = arg::boolean(arguments, "archived");
     // The sessions are listed again and matched by id: only what the agent itself says
     // it has is imported — no caller-invented session fields.
@@ -463,7 +465,7 @@ fn agent_sessions_import(
         vec![
             "A thread is added for each session, in the project its folder belongs to; sessions with a thread already, or no project, are left out.".to_string(),
         ],
-        format!("agentz_agent_sessions_import:{name}"),
+        target,
         start,
         // Deleting the threads it made is the user's own action.
     ))

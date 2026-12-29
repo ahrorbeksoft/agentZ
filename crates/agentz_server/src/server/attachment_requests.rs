@@ -1,7 +1,6 @@
 //! Images attached to threads' messages ([`agentz_protocol::attachments`]), image files their
 //! agents name, and files uploaded for agents on another machine than the app.
 
-use std::io::Cursor;
 use std::path::Path;
 
 use agent_thread::Attachments;
@@ -9,13 +8,10 @@ use agentz_protocol::attachments::{self, AttachmentData, AttachmentId, MAX_ATTAC
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use base64::Engine as _;
-use image::ImageDecoder as _;
 use util::ResultExt as _;
 
 use super::{ClientId, Server};
-
-/// Thumbnails fit hover previews of up to 320 by 240 points on a Retina screen.
-const THUMBNAIL_SIZE: u32 = 640;
+use crate::thumbnails;
 
 impl Server {
     /// Keeps or reads an attachment off the server's task, since they may be large. An answer
@@ -72,9 +68,10 @@ impl Server {
             Request::Attachment { id, thumbnail, .. } => {
                 read_attachment(&attachments, &id, thumbnail).map(Response::AttachmentData)
             }
-            Request::ImageFile { path, .. } => {
-                read_image_file(&path, thread_folder.as_deref()).map(Response::AttachmentData)
-            }
+            Request::ImageFile {
+                path, thumbnail, ..
+            } => read_image_file(&path, thread_folder.as_deref(), thumbnail)
+                .map(Response::AttachmentData),
             Request::UploadFile { name, data, .. } => {
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(data)
@@ -118,7 +115,7 @@ fn read_attachment(
     }
     let original = attachments.read(id)?;
     if thumbnail && id.mime_type() != "image/svg+xml" {
-        match make_thumbnail(&original) {
+        match thumbnails::fitted(&original) {
             Ok(Some(png)) => {
                 attachments.keep_thumbnail(id, &png).log_err();
                 return Ok(AttachmentData {
@@ -136,9 +133,14 @@ fn read_attachment(
     })
 }
 
-/// An image file a thread names, at `path` from the folder it works in. Only images are read,
-/// and none larger than a client could be sent.
-fn read_image_file(path: &str, thread_folder: Option<&Path>) -> Result<AttachmentData> {
+/// An image file a thread names, at `path` from the folder it works in, or a thumbnail of it.
+/// Only images are read, and none larger than a client could be sent. What fits already, moves
+/// or can't be scaled here (an SVG) is its own thumbnail.
+fn read_image_file(
+    path: &str,
+    thread_folder: Option<&Path>,
+    thumbnail: bool,
+) -> Result<AttachmentData> {
     let path = crate::directories::expand_home(Path::new(path));
     let path = if path.is_absolute() {
         path
@@ -160,39 +162,29 @@ fn read_image_file(path: &str, thread_folder: Option<&Path>) -> Result<Attachmen
         ));
     }
     let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let is_scaled = thumbnail && mime_type != "image/svg+xml" && !thumbnails::is_animated(&bytes);
+    let scaled = is_scaled
+        .then(|| {
+            thumbnails::fitted(&bytes)
+                .with_context(|| format!("making a thumbnail of {}", path.display()))
+                .log_err()
+        })
+        .flatten()
+        .flatten();
+    let (mime_type, bytes) = match scaled {
+        Some(png) => ("image/png", png),
+        None => (mime_type, bytes),
+    };
     Ok(AttachmentData {
         mime_type: mime_type.to_string(),
         data: base64::engine::general_purpose::STANDARD.encode(bytes),
     })
 }
 
-/// A PNG of the image scaled to fit [`THUMBNAIL_SIZE`], unless it fits already.
-fn make_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    let mut decoder = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .context("reading the image")?
-        .into_decoder()
-        .context("decoding the image")?;
-    // The app turns a photo upright by its EXIF tag, which the thumbnail has no more. A tag
-    // that can't be read turns nothing.
-    let orientation = decoder
-        .orientation()
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut image = image::DynamicImage::from_decoder(decoder).context("decoding the image")?;
-    image.apply_orientation(orientation);
-    if image.width() <= THUMBNAIL_SIZE && image.height() <= THUMBNAIL_SIZE {
-        return Ok(None);
-    }
-    let thumbnail = image.thumbnail(THUMBNAIL_SIZE, THUMBNAIL_SIZE);
-    let mut png = Vec::new();
-    thumbnail
-        .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
-        .context("encoding the thumbnail")?;
-    Ok(Some(png))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     fn png(width: u32, height: u32) -> Vec<u8> {
@@ -218,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_photos_thumbnail_is_upright() {
-        let thumbnail = make_thumbnail(&photo_on_its_side(1600, 800))
+        let thumbnail = thumbnails::fitted(&photo_on_its_side(1600, 800))
             .expect("made")
             .expect("smaller");
         let scaled = image::load_from_memory(&thumbnail).expect("a PNG");
@@ -269,15 +261,25 @@ mod tests {
                 .expect("base64")
         };
 
-        let relative = read_image_file("shots/cart.png", Some(folder.path())).expect("the image");
+        let read = |path: &str, folder: Option<&Path>| read_image_file(path, folder, false);
+        let relative = read("shots/cart.png", Some(folder.path())).expect("the image");
         assert_eq!(relative.mime_type, "image/png");
         assert_eq!(decode(relative), png(1600, 800));
         let absolute = folder.path().join("shots/cart.png");
-        let absolute = read_image_file(&absolute.to_string_lossy(), None).expect("the image");
+        let absolute = read(&absolute.to_string_lossy(), None).expect("the image");
         assert_eq!(decode(absolute), png(1600, 800));
 
-        assert!(read_image_file("notes.txt", Some(folder.path())).is_err());
-        assert!(read_image_file("missing.png", Some(folder.path())).is_err());
-        assert!(read_image_file("shots/cart.png", None).is_err());
+        assert!(read("notes.txt", Some(folder.path())).is_err());
+        assert!(read("missing.png", Some(folder.path())).is_err());
+        assert!(read("shots/cart.png", None).is_err());
+
+        // A strip of screenshots gets small ones, and what can't be made smaller as it is.
+        let small = read_image_file("shots/cart.png", Some(folder.path()), true);
+        let small = image::load_from_memory(&decode(small.expect("a thumbnail")));
+        assert_eq!(small.expect("a picture").width(), 640);
+        std::fs::write(folder.path().join("broken.jpg"), "not a photo").expect("written");
+        let broken = read_image_file("broken.jpg", Some(folder.path()), true).expect("the file");
+        assert_eq!(broken.mime_type, "image/jpeg");
+        assert_eq!(decode(broken), b"not a photo");
     }
 }

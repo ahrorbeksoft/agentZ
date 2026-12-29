@@ -19,6 +19,8 @@ use anyhow::{Context as _, Result};
 #[cfg(unix)]
 use futures::channel::mpsc;
 #[cfg(unix)]
+use registry::AgentCommand;
+#[cfg(unix)]
 use tokio::task::JoinSet;
 
 #[cfg(unix)]
@@ -160,11 +162,11 @@ impl AgentThread {
         Ok(HandedOffAgent {
             snapshot: AgentSnapshot {
                 view,
+                command: self.command.clone(),
                 session_id,
                 previous_session: self.previous_session.clone(),
                 pending_title: self.pending_title.clone(),
                 mcp_servers: self.mcp_servers.clone(),
-                command: self.command.clone(),
                 defaults: self.defaults.clone(),
                 choices: self.choices.clone(),
                 replaced: self.replaced.clone(),
@@ -259,6 +261,7 @@ impl AgentThread {
         for card in &mut this.view.state.mcp_sign_in_cards {
             card.notify_on_sign_in |= std::mem::take(&mut card.waiting);
         }
+        this.command = snapshot.command;
         this.last_message = snapshot.last_message;
         if this.last_message.is_none() {
             // A server from before it was handed over kept it.
@@ -275,7 +278,6 @@ impl AgentThread {
         this.first_prompt_at = snapshot.first_prompt_at;
         this.pending_title = snapshot.pending_title;
         this.mcp_servers = snapshot.mcp_servers;
-        this.command = snapshot.command;
         this.defaults = snapshot.defaults;
         this.choices = snapshot.choices;
         this.replaced = snapshot.replaced;
@@ -387,6 +389,19 @@ impl AgentThread {
         });
         self.view.state.status = ConnectionStatus::Ready;
         self.send_waiting_prompt();
+    }
+}
+
+#[cfg(unix)]
+impl AgentSnapshot {
+    /// Whether it brings the command its agent runs, without which the agent can't be started
+    /// again. 0.8.3's doesn't: it had the command in what clients see.
+    pub fn has_command(&self) -> bool {
+        self.command.is_some()
+    }
+
+    pub fn set_command(&mut self, command: AgentCommand) {
+        self.command = Some(command);
     }
 }
 

@@ -73,3 +73,36 @@ async fn serves_on_a_handed_over_socket() {
     .expect("asks the pages server");
     assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
 }
+
+/// A page's stream ends with its page. Each is a descriptor or three, and a page opens one
+/// every time it's shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_pages_stream_ends() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let (inputs, _inputs) = mpsc::unbounded();
+    let pages = start(
+        &tokio::runtime::Handle::current(),
+        data_dir.path(),
+        inputs,
+        PagesListener::Bind,
+    )
+    .expect("starts");
+    let streams = async |count: usize| {
+        let reached = async {
+            while pages.events.receiver_count() != count {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), reached)
+            .await
+            .unwrap_or_else(|_| panic!("never {count} streams"));
+    };
+    let mut page = tokio::net::TcpStream::connect(&pages.address)
+        .await
+        .expect("connects");
+    let request = format!("GET /events?t={} HTTP/1.1\r\n\r\n", pages.token);
+    page.write_all(request.as_bytes()).await.expect("asks");
+    streams(1).await;
+    drop(page);
+    streams(0).await;
+}

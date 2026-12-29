@@ -25,6 +25,7 @@ use agentz_protocol::thread::{
     ModeSwitch, QueueRefusal, QueuedMessage, SessionRestore, ThreadView, api_key_meta, hold_bodies,
     hold_calls, hold_page, hold_window, login_input,
 };
+use agentz_protocol::withheld::{Values, ValuesOf};
 use agentz_protocol::workspace::{WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{
     AgentSettingsChange, ClientHello, ClientKind, ClientMessage, ConnectionId, ErrorResponse,
@@ -127,6 +128,7 @@ mod updates;
 mod updates_with_app;
 mod usage;
 mod usage_stats;
+mod withheld_values;
 mod workspace_setups;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod workspace_shells;
@@ -373,6 +375,14 @@ impl TestClient {
         match self.request(request).await {
             Ok(response) => response,
             Err(error) => panic!("{description} failed: {}", error.message),
+        }
+    }
+
+    /// What the form of Settings that shows them is sent.
+    async fn setting_values(&mut self, of: ValuesOf) -> Vec<(String, String)> {
+        match self.ok(Request::SettingValues(of)).await {
+            Response::SettingValues(Values(values)) => values,
+            response => panic!("unexpected response: {response:?}"),
         }
     }
 
@@ -846,7 +856,14 @@ impl TestClient {
     }
 
     async fn thread_diff(&mut self, thread_id: ThreadId, scope: DiffScope) -> ThreadDiff {
-        match self.ok(Request::ThreadDiff { thread_id, scope }).await {
+        match self
+            .ok(Request::ThreadDiff {
+                thread_id,
+                scope,
+                known: None,
+            })
+            .await
+        {
             Response::ThreadDiff(diff) => diff,
             response => panic!("unexpected response: {response:?}"),
         }

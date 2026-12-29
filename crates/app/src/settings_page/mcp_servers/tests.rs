@@ -1,12 +1,13 @@
 //! Settings › MCP Servers' tests: adding, configuring, switching and deleting servers, the
 //! accounts that load them, and Shared's servers.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use agentz_protocol::Response;
 use agentz_protocol::agents::{InstallState, RegistrySnapshot};
 use agentz_protocol::mcp_servers::McpTransport;
+use agentz_protocol::withheld::{StandIns, Values, ValuesOf};
 use gpui::{Focusable, TestAppContext};
 
 use super::super::Section;
@@ -222,6 +223,84 @@ fn servers_are_added_configured_switched_and_deleted(cx: &mut TestAppContext) {
     }));
     click_and_confirm(&page, "mcp-server-delete-1", cx);
     assert!(sent(&Request::DeleteMcpServer("linear".into())));
+}
+
+/// The app has a machine's servers without their values, and the form asks for its own's.
+/// Saved without them, those not typed anew go as what stands for them.
+#[gpui::test]
+fn a_form_asks_for_its_values(cx: &mut TestAppContext) {
+    let configured = McpServer {
+        transport: McpTransport::Local {
+            command: "npx".into(),
+            args: Vec::new(),
+            env: vec![
+                ("GITHUB_TOKEN".into(), "secret".into()),
+                ("DEBUG".into(), "1".into()),
+            ],
+        },
+        ..github()
+    };
+    let mut listed = configured.clone();
+    listed.withhold(&StandIns::salted(1));
+    let answers: Rc<Cell<bool>> = Rc::default();
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::super::init(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, cx| {
+            let (answers, values) = (answers.clone(), configured.transport.entries().to_vec());
+            client.answer_for_test(move |request| {
+                let of = ValuesOf::McpServer("github".into());
+                (answers.get() && *request == Request::SettingValues(of))
+                    .then(|| Response::SettingValues(Values(values.clone())))
+            });
+            client.set_mcp_servers_for_test(vec![listed.clone()], cx);
+        });
+        crate::machines::init_for_test(vec![client], cx);
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    let open = |cx: &mut gpui::VisualTestContext| {
+        page.update_in(cx, |page, window, cx| {
+            page.open_mcp_server_form(false, Some(&listed), window, cx)
+        });
+        cx.run_until_parked();
+    };
+    let form = |cx: &mut gpui::VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            let McpServersPage::Form(form) = &page.mcp_servers_page else {
+                panic!("the form is open");
+            };
+            (form.server(cx).expect("reads"), form.is_changed(cx))
+        })
+    };
+
+    open(cx);
+    assert_eq!(form(cx), (listed.clone(), false));
+    page.update(cx, |page, cx| {
+        if let McpServersPage::Form(form) = &page.mcp_servers_page {
+            assert_eq!(form.env[0].value.read(cx).text(), "");
+            form.env[1]
+                .value
+                .update(cx, |input, cx| input.set_text("2", cx));
+        }
+    });
+    let (typed, _) = form(cx);
+    assert_eq!(typed.transport.entries()[0], listed.transport.entries()[0]);
+    assert_eq!(typed.transport.entries()[1].1, "2");
+
+    // Kept as it's left, it asks again as it's opened, and what was typed stays.
+    page.update(cx, |page, cx| page.leave_forms(cx));
+    answers.set(true);
+    open(cx);
+    let (filled, is_changed) = form(cx);
+    assert_eq!(filled.transport.entries()[0].1, "secret");
+    assert_eq!(filled.transport.entries()[1].1, "2");
+    assert!(is_changed);
+
+    // Filled in alone, it's as it was opened.
+    page.update(cx, |page, _| page.mcp_servers_page = McpServersPage::List);
+    open(cx);
+    assert_eq!(form(cx), (configured, false));
 }
 
 /// Clicks what asks first, which does nothing yet, and agrees.

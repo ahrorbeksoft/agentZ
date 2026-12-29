@@ -1,12 +1,13 @@
 //! [`Request::BrowserFiles`]: what the web app keeps on its first machine in place of files of
-//! its own (`agentz_protocol::browser_files`): Shared's skills in `shared-skills`, the folder the desktop app on this machine keeps them in; projects' icons
+//! its own (`agentz_protocol::browser_files`): Shared's skills in `shared-skills`, the folder
+//! the desktop app on this machine keeps them in; projects' icons
 //! picked from a browser's files in `project-icons`; and this machine's files, read for a
 //! browser or opened by the system for one on this machine (`system_open`).
 
 use std::path::Path;
 
 use agentz_protocol::Response;
-use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse};
+use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse, content_hash};
 use anyhow::{Context as _, Result};
 use base64::Engine as _;
 
@@ -29,6 +30,7 @@ impl Server {
         request: BrowserFilesRequest,
     ) {
         let data_dir = self.data_dir.clone();
+        // Reading and writing files takes a moment.
         self.spawn_then(
             async move {
                 tokio::task::spawn_blocking(move || answer(&data_dir, request))
@@ -66,11 +68,15 @@ fn answer(data_dir: &Path, request: BrowserFilesRequest) -> Result<Response> {
                 &bytes,
             )?)
         }
-        BrowserFilesRequest::ReadFile(path) => {
+        BrowserFilesRequest::ReadFile { path, known } => {
             let (name, bytes) = crate::system_open::read(&path)?;
-            BrowserFilesResponse::File {
-                name,
-                data: base64.encode(bytes),
+            if known.is_some_and(|known| known == content_hash(&bytes)) {
+                BrowserFilesResponse::Unchanged
+            } else {
+                BrowserFilesResponse::File {
+                    name,
+                    data: base64.encode(bytes),
+                }
             }
         }
         BrowserFilesRequest::OpenWithSystem(path) => {

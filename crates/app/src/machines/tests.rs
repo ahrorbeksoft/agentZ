@@ -660,9 +660,7 @@ fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui:
 /// off, as nobody is left to say its call is gone.
 #[gpui::test]
 fn a_dropped_machines_commands_elsewhere_are_stopped(cx: &mut gpui::TestAppContext) {
-    use agentz_protocol::{
-        CAPABILITY_RELAY, PeerMachine, Peers, RELAYED_COMMAND, RelayToolCall, Request,
-    };
+    use agentz_protocol::{PeerMachine, Peers, RELAYED_COMMAND, RelayToolCall, Request};
 
     use crate::server_client::{MachineStatus, ServerClient, ServerClientEvent};
 
@@ -681,7 +679,6 @@ fn a_dropped_machines_commands_elsewhere_are_stopped(cx: &mut gpui::TestAppConte
     });
     cx.run_until_parked();
     source.update(cx, |client, cx| {
-        client.add_capability_for_test(CAPABILITY_RELAY);
         client.set_peers(
             Peers {
                 this_machine: "devbox".into(),

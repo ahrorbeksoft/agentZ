@@ -11,9 +11,10 @@ use agentz_protocol::setup::{AppCall, SharedCall};
 use agentz_protocol::skills::SkillFile;
 use agentz_protocol::{Request, Response};
 
+use super::accounts::account_label;
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, invalid, request,
-    via_app,
+    CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, failure, invalid,
+    request, via_app,
 };
 
 /// The skills and MCP tools' [`CatalogAction`], or `None` for another area's.
@@ -225,6 +226,14 @@ fn kept_off_accounts(
     Ok(ids.into_iter().map(on).collect())
 }
 
+/// The accounts [`kept_off_accounts`] means, for the card and the log.
+fn on_accounts(server: &Server, agent_id: &AgentId, account: Option<AccountId>) -> String {
+    match account {
+        Some(account) => account_label(server, agent_id, account),
+        None => server.agent_name(agent_id).to_string(),
+    }
+}
+
 /// Adds the accounts to those keeping something off, or takes them out.
 fn change_kept_off(kept_off: &mut Vec<AgentAccount>, accounts: Vec<AgentAccount>, keeps: bool) {
     kept_off.retain(|kept| !accounts.contains(kept));
@@ -254,8 +263,9 @@ fn skill_keep_off(
     change_kept_off(&mut kept_off, accounts, keeps);
     Ok(bare(
         format!(
-            "{} the skill \"{name}\" on {agent_id}",
-            if keeps { "Keep off" } else { "Load" }
+            "{} the skill \"{name}\" on {}",
+            if keeps { "Keep off" } else { "Load" },
+            on_accounts(server, &agent_id, account)
         ),
         Vec::new(),
         format!("agentz_skill_keep_off:{name}:{agent_id}:{account:?}"),
@@ -294,9 +304,9 @@ fn mcp_server_list(arguments: &Map<String, Value>) -> Result<CatalogAction, Fail
 }
 
 /// The call's `McpServerEdit`: exactly one endpoint, and `args`/`env`/`headers` only when
-/// the call gives them — `merged` then keeps the stored ones (secrets included) where the
-/// endpoint is unchanged. A secret here is one the user typed (`asked_secrets.rs`): a literal
-/// never gets this far (`reject_secrets`).
+/// the call gives them — `merged` then keeps the stored ones it doesn't name (secrets
+/// included) where the endpoint is unchanged. A secret here is one the user typed
+/// (`asked_secrets.rs`): a literal never gets this far (`reject_secrets`).
 fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Failure> {
     let name = arg::text(arguments, "name");
     let command = arg::opt_text(arguments, "command");
@@ -325,6 +335,16 @@ fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Fail
                 .map_err(|error| invalid(format!("{key}: {error}"))),
         }
     };
+    let remove = strings("remove")?.unwrap_or_default();
+    if let Some(secret) = remove.iter().find(|name| super::is_secret_named(name)) {
+        return Err(failure(
+            "capability_denied",
+            format!(
+                "{secret} holds a secret you couldn't give back: ask the user to take it out in \
+                 Settings › MCP Servers."
+            ),
+        ));
+    }
     let transport = match (command, url) {
         (Some(command), None) => McpTransportEdit::Local {
             command,
@@ -341,6 +361,7 @@ fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Fail
         name,
         enabled: arguments.get("enabled").and_then(Value::as_bool),
         transport,
+        remove,
     })
 }
 
@@ -482,8 +503,9 @@ fn mcp_server_keep_off(
     change_kept_off(&mut kept_off, accounts, keeps);
     Ok(bare(
         format!(
-            "{} the MCP server {name} on {agent_id}",
-            if keeps { "Keep off" } else { "Give" }
+            "{} the MCP server {name} on {}",
+            if keeps { "Keep off" } else { "Give" },
+            on_accounts(server, &agent_id, account)
         ),
         Vec::new(),
         format!("agentz_mcp_server_keep_off:{name}:{agent_id}:{account:?}"),

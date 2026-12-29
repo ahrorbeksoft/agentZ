@@ -330,7 +330,8 @@ export async function handleRelayApi(
     });
   }
 
-  // Linking: the machine's server, given a session by an app, gets its own relay credential.
+  // Linking: an app asks with its session, and brings the machine's server what this answers,
+  // with a relay credential of the machine's own.
   if (path === "/api/relay/tunnels/ensure" && method === "POST") {
     if (readOnly(session)) return readOnlyRefusal();
     const cfg = loadCfConfig(env);

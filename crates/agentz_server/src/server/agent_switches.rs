@@ -196,9 +196,6 @@ impl Server {
             running.forget_context_usage();
         }
         self.stop_agent(thread_id);
-        self.tool_sessions
-            .retain(|_, session_thread| *session_thread != thread_id);
-        self.mcp_proxy.remove_thread(thread_id);
         continuations::save(&self.data_dir, thread_id, &handoffs).log_err();
         // Starts the new agent, which takes the handoff from its file.
         self.update_thread(connection, |_| {})

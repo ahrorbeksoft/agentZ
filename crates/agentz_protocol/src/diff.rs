@@ -65,6 +65,10 @@ pub struct ThreadDiff {
     /// The last revert's pre-revert checkpoint is still kept, so it can be undone.
     #[serde(default)]
     pub undo_revert: bool,
+    /// Tells this diff from any other, to ask for the next one only if it changed
+    /// ([`crate::Request::ThreadDiff`]); `None` when the server can't tell.
+    #[serde(default)]
+    pub version: Option<u64>,
 }
 
 /// What a thread changed in one file since its first turn started, as the file is now. Lines
@@ -94,9 +98,6 @@ pub enum RestoreAvailability {
     Available,
     /// Why not.
     Unavailable(String),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 impl Default for RestoreAvailability {
@@ -113,9 +114,6 @@ pub enum DiffStatus {
     NotRepository,
     /// No turn has finished yet.
     NoTurns,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

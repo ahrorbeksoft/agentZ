@@ -601,7 +601,7 @@ async fn an_added_account_reports_its_id() {
     assert!(!added.is_error, "{}", added.value);
     assert_eq!(added.value["agentId"], json!("mock"));
     assert_eq!(added.value["account"], json!(2));
-    assert_eq!(added.value["setting"], json!("Settings › Agents › mock"));
+    assert_eq!(added.value["setting"], json!("Settings › Agents › Mock"));
 }
 
 /// `from` must say where settings come from: "nothing" copies the agent's own files, a
@@ -774,6 +774,117 @@ async fn remote_reads_need_no_token_and_relays_stop_at_app_work() {
         error.message.contains("app") || error.message.contains("never"),
         "{}",
         error.message
+    );
+}
+
+/// An agent holds the thread's only credential: with two, a handoff could bring a dead one. One
+/// started again keeps it, here one still starting as its account's exit changes, and one stopped
+/// as another takes its place, here for an edited message, leaves none behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_agents_credential_ends_with_it() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    client
+        .subscribe_thread(ConnectionId::Thread(thread_id))
+        .await;
+    let first = tool_token(&server, thread_id).await;
+    assert_ne!(
+        client.thread(ConnectionId::Thread(thread_id)).status(),
+        &ConnectionStatus::Ready,
+        "it's still starting"
+    );
+    client
+        .ok(Request::SetNetworkExit {
+            agent_id: AgentId::new("mock"),
+            account: AccountId(1),
+            exit: Some(agentz_protocol::https_exit::ExitGrant {
+                machine_id: "mac-id".into(),
+                machine_name: "This Mac".into(),
+                addresses: vec!["127.0.0.1:9".into()],
+                username: "user".into(),
+                password: "secret".into(),
+            }),
+        })
+        .await;
+    // Also that it's the thread's only one.
+    assert_eq!(tool_token(&server, thread_id).await, first);
+    client.wait_until_ready(thread_id).await;
+
+    client.prompt_and_wait(thread_id, "hello").await;
+    client
+        .ok(Request::EditMessage {
+            thread_id,
+            entry: 0,
+            prompt: PromptPart::text("hello again"),
+            put_files_back: false,
+        })
+        .await;
+    assert_ne!(tool_token(&server, thread_id).await, first);
+}
+
+/// An agent's edit of a server's environment touches only what it names, and never a secret,
+/// which it couldn't give back.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_mcp_servers_environment_is_edited_by_name() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let github = |env: &[(&str, &str)]| McpServer {
+        name: "github".into(),
+        enabled: true,
+        transport: McpTransport::Local {
+            command: "npx".into(),
+            args: vec!["server-github".into()],
+            env: env
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+        },
+        kept_off: Vec::new(),
+        sign_in: None,
+        missing_environment: Vec::new(),
+    };
+    client
+        .ok(Request::SaveMcpServer {
+            replacing: None,
+            server: github(&[("GITHUB_TOKEN", "secret"), ("MODE", "a")]),
+        })
+        .await;
+    let mut save = async |arguments: Value| {
+        client
+            .call_tool(caller.clone(), "agentz_mcp_server_save", arguments)
+            .await
+    };
+    let saved = save(json!({
+        "name": "github", "command": "npx", "env": {"LOG": "debug"}, "remove": ["MODE"],
+    }))
+    .await;
+    assert!(!saved.is_error, "{}", saved.value);
+    let refused = save(json!({
+        "name": "github", "command": "npx", "remove": ["GITHUB_TOKEN"],
+    }))
+    .await;
+    assert_eq!(refused.value["code"], json!("capability_denied"));
+    let moved = save(json!({"name": "github", "command": "uvx", "args": []})).await;
+    assert_eq!(moved.value["code"], json!("invalid_request"));
+
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let edited = github(&[("GITHUB_TOKEN", "secret"), ("LOG", "debug")]).transport;
+    let listed = &session.mcp_servers;
+    assert!(
+        listed
+            .iter()
+            .any(|server| edited.is_listed_as(&server.transport)),
+        "{listed:?}"
     );
 }
 

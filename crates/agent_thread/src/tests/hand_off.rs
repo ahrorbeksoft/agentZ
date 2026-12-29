@@ -440,15 +440,18 @@ async fn steers_into_an_antigravity_turn_handed_off_mid_turn() {
     assert!(thread.thread.state.steering_messages.is_empty());
 }
 
-/// Started again after a handoff, an agent still gets its whole environment, its tool
-/// credential and the user's secrets included, which clients never see.
+/// Started again after a handoff, an agent still gets its whole environment: its account's key,
+/// its tool credential and the user's secrets, of which clients never see anything.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handed_off_agent_starts_again_with_its_environment() {
     const TOKEN: &str = agentz_protocol::TOOL_TOKEN_VARIABLE;
+    const ACCOUNT_KEY: &str = "sk-secret";
     const SECRET: &str = "helper-secret-0123456789";
     let is_shown = |thread: &TestThread| {
         let view = serde_json::to_string(&thread.thread.view).expect("JSON");
-        view.contains(SECRET) || view.contains("the-token")
+        [SECRET, ACCOUNT_KEY, "the-token"]
+            .iter()
+            .any(|secret| view.contains(secret))
     };
     // The agent started again loads its session.
     let folder = tempfile::tempdir().expect("temp dir");
@@ -457,11 +460,15 @@ async fn a_handed_off_agent_starts_again_with_its_environment() {
         return;
     };
     command.env.insert(TOKEN.into(), "the-token".into());
+    command
+        .env
+        .insert("MOCK_API_KEY".into(), ACCOUNT_KEY.into());
     command.env.insert("HELPER_TOKEN".into(), SECRET.into());
-    let mut thread = start(command, None);
+    let mut thread = start(command.clone(), None);
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
+    assert!(!is_shown(&thread));
     thread.update(|thread| thread.send("hello".into()));
     thread
         .wait_until(|thread| {
@@ -481,7 +488,12 @@ async fn a_handed_off_agent_starts_again_with_its_environment() {
             thread.status() == &ConnectionStatus::Ready && thread.agent_pid() != first
         })
         .await;
-    for (name, value) in [(TOKEN, "the-token"), ("HELPER_TOKEN", SECRET)] {
+    assert_eq!(thread.thread.command(), Some(&command));
+    for (name, value) in [
+        (TOKEN, "the-token"),
+        ("MOCK_API_KEY", ACCOUNT_KEY),
+        ("HELPER_TOKEN", SECRET),
+    ] {
         let answer = format!("Variable: {} characters", value.len());
         thread.update(|thread| thread.send(format!("variable {name}")));
         thread
@@ -580,4 +592,49 @@ async fn a_failed_message_is_retried_after_a_hand_off() {
         })
         .await;
     assert_eq!(user_messages(&thread.thread), ["network-error"]);
+}
+
+/// When the agent handed over stops too, Retry starts it again with the command that came with it,
+/// and sends the message that did: either alone would leave the message unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_message_is_retried_on_a_handed_off_agent_that_stopped() {
+    // The agent started again loads its session.
+    let folder = tempfile::tempdir().expect("temp dir");
+    let history = folder.path().join("history.json");
+    let Some(command) = mock_agent(&[history.to_string_lossy().into_owned()]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    let is_ready = |thread: &AgentThread| thread.status() == &ConnectionStatus::Ready;
+    thread.wait_until(is_ready).await;
+    thread.update(|thread| thread.send("hello".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && last_agent_message(thread).is_some())
+        .await;
+    thread.update(|thread| thread.send("network-error".into()));
+    let has_failed_message =
+        |thread: &AgentThread| thread.failed_message().is_some() && !thread.is_working();
+    thread.wait_until(has_failed_message).await;
+
+    let mut thread = hand_to_new_thread(thread).await;
+    thread.wait_until(is_ready).await;
+    let pid = thread.thread.agent_pid().expect("its agent runs");
+    // SAFETY: only ends the test's own agent.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    thread.wait_until(AgentThread::has_failed).await;
+    assert!(has_failed_message(&thread.thread));
+    thread.update(AgentThread::retry_message);
+    // The mock's connection is lost once for each of its processes.
+    thread
+        .wait_until(|thread| is_ready(thread) && has_failed_message(thread))
+        .await;
+    assert_ne!(thread.thread.agent_pid(), Some(pid));
+    thread.update(AgentThread::retry_message);
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && last_agent_message(thread).as_deref() == Some("Echo: network-error")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["hello", "network-error"]);
 }

@@ -138,26 +138,38 @@ impl AgentThread {
         });
     }
 
-    /// The command the agent runs, its whole environment included: never for a client.
-    pub fn command(&self) -> Option<&AgentCommand> {
-        self.command.as_ref()
-    }
-
     /// Zed's "Reload Agent": restarts the agent and reopens the session. The thread keeps its
     /// conversation, unless it was still replaying in, when it comes again. A message that waits
     /// for the agent goes to the new one.
     pub fn reload(&mut self) {
-        let Some(command) = self.command.clone() else {
-            return;
-        };
-        self.restart_with(command, None);
+        self.restart_with(|command| command, None);
     }
 
-    /// Restarts the agent with `command` in place of the one it runs, as [`Self::reload`] does,
+    /// The command the agent runs, its whole environment included, the account's key or token
+    /// too: for the server alone, never for a client.
+    pub fn command(&self) -> Option<&AgentCommand> {
+        self.command.as_ref()
+    }
+
+    /// Restarts the agent with its command as `change` leaves it, as [`Self::reload`] does,
     /// then logs in with `log_in_with` if given: for a login the agent reads from its
-    /// environment, which only a new process takes.
-    pub fn restart_with(&mut self, command: AgentCommand, log_in_with: Option<acp::AuthMethodId>) {
+    /// environment, which only a new process takes. False when it has none to change, as it
+    /// couldn't start or is still starting: the owner works it out again ([`Self::restart_on`]).
+    pub fn restart_with(
+        &mut self,
+        change: impl FnOnce(AgentCommand) -> AgentCommand,
+        log_in_with: Option<acp::AuthMethodId>,
+    ) -> bool {
+        let Some(command) = self.command.clone().map(change) else {
+            return false;
+        };
+        // Kept from now on, so the next start has it too when this one fails or is cut short: a
+        // message sent then would go without the account's Network exit. A login is only tried.
+        if log_in_with.is_none() {
+            self.command = Some(command.clone());
+        }
         self.restart(futures::future::ready(Ok(command)).boxed(), log_in_with);
+        true
     }
 
     /// [`Self::reload`] with a command its owner works out again, for a thread that has none to

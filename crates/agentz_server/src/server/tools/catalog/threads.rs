@@ -212,7 +212,14 @@ fn thread_reorder(
     }
     let keys: Vec<(ThreadId, String)> = writes.into_iter().collect();
     Ok(bare(
-        format!("Reorder {} {section:?} threads", ids.len()),
+        format!(
+            "Reorder {} {} threads",
+            ids.len(),
+            match section {
+                ThreadSection::Pinned => "pinned",
+                ThreadSection::Active => "active",
+            }
+        ),
         Vec::new(),
         format!("agentz_thread_reorder:{section:?}"),
         request(
@@ -369,7 +376,10 @@ fn thread_switch_agent(
     let account = arg::account(arguments, "account")?;
     let title = thread_title(server, thread_id);
     Ok(bare(
-        format!("Switch the thread \"{title}\" to {agent_id}"),
+        format!(
+            "Switch the thread \"{title}\" to {}",
+            server.agent_name(&agent_id)
+        ),
         vec![
             "The next message starts a session on it, bringing what that hasn't seen.".to_string(),
         ],

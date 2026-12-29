@@ -16,6 +16,7 @@ pub mod claude_steering;
 mod command_tree;
 mod connection;
 mod continuations;
+mod detached;
 mod detect;
 mod directories;
 mod editors;
@@ -59,6 +60,7 @@ mod storage;
 mod system_open;
 mod terminal_programs;
 mod terminals;
+mod thumbnails;
 mod title_generation;
 mod transcripts;
 mod usage_history;
@@ -244,19 +246,10 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
         server_version: config.version.clone(),
         machine,
         pid: std::process::id(),
-        capabilities: vec![
-            agentz_protocol::CAPABILITY_THREAD_DIFF.to_string(),
-            agentz_protocol::CAPABILITY_WORKSPACES.to_string(),
-            agentz_protocol::CAPABILITY_TERMINALS.to_string(),
-            agentz_protocol::CAPABILITY_BROWSE_DIRECTORIES.to_string(),
-            agentz_protocol::CAPABILITY_RELAY.to_string(),
-            agentz_protocol::CAPABILITY_MACHINE_ICON.to_string(),
-            agentz_protocol::CAPABILITY_IMPORT_SESSIONS.to_string(),
-            agentz_protocol::CAPABILITY_USAGE_STATS.to_string(),
-        ]
-        .into_iter()
-        .chain(can_hand_off.then(|| agentz_protocol::CAPABILITY_HAND_OFF.to_string()))
-        .collect(),
+        capabilities: can_hand_off
+            .then(|| agentz_protocol::CAPABILITY_HAND_OFF.to_string())
+            .into_iter()
+            .collect(),
         build: installed_build(),
         binary_modified: binary_modified(),
         executable: std::env::current_exe()

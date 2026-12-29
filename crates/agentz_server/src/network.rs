@@ -65,6 +65,8 @@ pub(crate) use account_access::TestSigner;
 use identity::Identity;
 use pairing::{Devices, Offers};
 pub(crate) use pairing::{constant_time_eq, hex, random_text};
+#[cfg(test)]
+pub(crate) use relay::tunnel_for_an_app;
 
 /// How long a server taking over from another waits for its port, which the one before
 /// holds until it has handed off.
@@ -144,7 +146,7 @@ struct Inner {
     access: Mutex<account_access::AccessConnections>,
     /// Linking to the relay and unlinking, one at a time: each link replaces the machine's
     /// relay credential.
-    relay_linking: tokio::sync::Mutex<()>,
+    relay_linking: Arc<tokio::sync::Mutex<()>>,
     /// Told when Connected apps is turned on or off, which the next heartbeat says.
     apps_switched: tokio::sync::Notify,
 }
@@ -242,7 +244,7 @@ impl Network {
                 exit: Mutex::new(exit::ExitState::new(&exit_folder)),
                 relay: Mutex::new(relay_runtime),
                 access: Mutex::new(account_access::AccessConnections::default()),
-                relay_linking: tokio::sync::Mutex::new(()),
+                relay_linking: Arc::default(),
                 apps_switched: tokio::sync::Notify::new(),
             }),
         }

@@ -4,13 +4,14 @@ use alacritty_terminal::Grid;
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::{Cell, Flags};
+use alacritty_terminal::term::cell::{Cell, Flags, Hyperlink};
 use alacritty_terminal::term::{Term, TermMode};
-use alacritty_terminal::vte::ansi::{Color as AlacColor, Rgb};
+use alacritty_terminal::vte::ansi::{Color as AlacColor, CursorShape, CursorStyle, Rgb};
 
 /// The screen and scrollback as escape sequences that draw them again in a new terminal of the
 /// same size (herdr hands its panes' screens over the same way): the normal screen with its
-/// history, then the alternate screen if it's showing, then the modes programs set.
+/// history, then the alternate screen if it's showing, then the modes and the cursor's shape
+/// programs set.
 pub(super) fn screen_replay<T: EventListener>(term: &mut Term<T>) -> String {
     let mut replay = String::new();
     if term.mode().contains(TermMode::ALT_SCREEN) {
@@ -51,7 +52,47 @@ pub(super) fn screen_replay<T: EventListener>(term: &mut Term<T>) -> String {
     if mode.contains(TermMode::APP_KEYPAD) {
         replay.push_str("\x1b=");
     }
+    replay.push_str(&cursor_shape(term.cursor_style()));
     replay
+}
+
+/// The sequence (DECSCUSR) for a shape a program set: a shell or editor sends its own only as
+/// its mode changes, so until then the cursor would be a block.
+fn cursor_shape(style: CursorStyle) -> String {
+    if style == CursorStyle::default() {
+        return String::new();
+    }
+    let steady = match style.shape {
+        CursorShape::Block => 2,
+        CursorShape::Underline => 4,
+        CursorShape::Beam => 6,
+        // No program can ask for these.
+        CursorShape::HollowBlock | CursorShape::Hidden => return String::new(),
+    };
+    format!("\x1b[{} q", steady - u8::from(style.blinking))
+}
+
+/// What the cells written so far leave set for the next.
+#[derive(Default)]
+struct Pen {
+    /// The SGR sequence; empty for the default.
+    style: String,
+    link: Option<Hyperlink>,
+}
+
+impl Pen {
+    /// Links the cells after to `link`, a hyperlink a program set (OSC 8). With its id, or a
+    /// link that wraps would be one of its own on each line.
+    fn set_link(&mut self, replay: &mut String, link: Option<Hyperlink>) {
+        if self.link == link {
+            return;
+        }
+        match &link {
+            Some(link) => replay.push_str(&format!("\x1b]8;id={};{}\x1b\\", link.id(), link.uri())),
+            None => replay.push_str("\x1b]8;;\x1b\\"),
+        }
+        self.link = link;
+    }
 }
 
 /// Writes a grid's lines from the top-left of the screen, then puts the cursor and its pen
@@ -65,8 +106,9 @@ fn write_grid(replay: &mut String, grid: &Grid<Cell>, with_history: bool) {
     } else {
         0
     };
-    replay.push_str("\x1b[0m\x1b[H");
-    let mut pen = String::new();
+    // The alternate screen starts with the cursor the normal one left, its pen and link too.
+    replay.push_str("\x1b[0m\x1b]8;;\x1b\\\x1b[H");
+    let mut pen = Pen::default();
     for line in first..screen_lines {
         let row = &grid[Line(line)];
         let wraps = row[Column(columns - 1)].flags.contains(Flags::WRAPLINE);
@@ -91,14 +133,16 @@ fn write_grid(replay: &mut String, grid: &Grid<Cell>, with_history: bool) {
         }
         if line < screen_lines - 1 && !wraps {
             // New lines take the pen's background.
-            if !pen.is_empty() {
+            if !pen.style.is_empty() {
                 replay.push_str("\x1b[0m");
-                pen.clear();
+                pen.style.clear();
             }
             replay.push_str("\r\n");
         }
     }
     replay.push_str("\x1b[0m");
+    pen.style.clear();
+    pen.set_link(replay, None);
     let cursor = &grid.cursor;
     let row = cursor.point.line.0 + 1;
     let column = cursor.point.column.0;
@@ -110,20 +154,21 @@ fn write_grid(replay: &mut String, grid: &Grid<Cell>, with_history: bool) {
             .flags
             .intersects(Flags::WIDE_CHAR_SPACER | Flags::WIDE_CHAR)
         {
-            let mut pen = String::new();
             write_cell(replay, &mut pen, cell);
         }
     } else {
         replay.push_str(&format!("\x1b[{row};{}H", column + 1));
     }
     replay.push_str(&cell_style(&cursor.template));
+    pen.set_link(replay, cursor.template.hyperlink());
 }
 
-fn write_cell(replay: &mut String, pen: &mut String, cell: &Cell) {
+fn write_cell(replay: &mut String, pen: &mut Pen, cell: &Cell) {
+    pen.set_link(replay, cell.hyperlink());
     let style = cell_style(cell);
-    if *pen != style {
+    if pen.style != style {
         replay.push_str(&style);
-        *pen = style;
+        pen.style = style;
     }
     replay.push(cell.c);
     if let Some(zerowidth) = cell.zerowidth() {
@@ -135,6 +180,7 @@ fn write_cell(replay: &mut String, pen: &mut String, cell: &Cell) {
 fn is_default_blank(cell: &Cell) -> bool {
     cell.c == ' '
         && cell.zerowidth().is_none()
+        && cell.hyperlink().is_none()
         && cell.bg == AlacColor::Named(alacritty_terminal::vte::ansi::NamedColor::Background)
         && (cell.flags - Flags::WRAPLINE).is_empty()
 }

@@ -538,7 +538,7 @@ impl Server {
             }
             if let Some(secret) = asked.first() {
                 return Some(Err(asked_secrets::asked_elsewhere(
-                    tool, arguments, secret, machine,
+                    self, tool, arguments, secret, machine,
                 )));
             }
             let machine = machine.to_string();
@@ -548,7 +548,9 @@ impl Server {
         if let Some(secret) = asked.first() {
             // A card takes a thread to show on, which an app's call doesn't have.
             let Some(thread_id) = calling_thread else {
-                return Some(Err(asked_secrets::asked_by_an_app(tool, arguments, secret)));
+                return Some(Err(asked_secrets::asked_by_an_app(
+                    self, tool, arguments, secret,
+                )));
             };
             return self.ask_for_setting(caller, thread_id, tool, arguments, &asked, waiting);
         }
@@ -758,7 +760,7 @@ impl Server {
                     let result = result.map(|mut value| {
                         // Only changes log; a read leaves no trace.
                         if let Some(changed_by) = changed_by {
-                            let setting = place.as_ref().map(SettingsPlace::label);
+                            let setting = place.as_ref().map(|place| server.place_label(place));
                             let activity_id = server.log_activity(Change {
                                 thread_id: changed_by.thread().or(about),
                                 app: match changed_by {
@@ -807,6 +809,11 @@ impl Server {
             start(self, finish);
             None
         }
+    }
+
+    /// The page of Settings a change shows on, as the user reads it there.
+    pub(super) fn place_label(&self, place: &SettingsPlace) -> String {
+        place.label(|agent_id| self.agent_name(agent_id).to_string())
     }
 
     /// `Request::RunApprovedTool`: a catalog call another machine's user already confirmed,

@@ -490,9 +490,10 @@ fn next_generation() -> u64 {
 pub struct AgentThread {
     /// What clients see.
     view: ThreadView,
-    /// The command the agent runs, for [`Self::reload`] and its terminal logins. Never in
-    /// `view`, which clients and the transcript get: its environment holds agentZ's tool
-    /// credential, the account's key and whatever secrets the user gave the agent.
+    /// The command the agent runs, for its next start and its terminal logins. Never in `view`,
+    /// which clients and the transcript get: its environment holds the account's API key or
+    /// login token, its exit's password, agentZ's tool credential and whatever secrets the user
+    /// gave the agent.
     command: Option<AgentCommand>,
     /// Answers to the permission requests in `view`, by tool call.
     permission_responders: Vec<(acp::ToolCallId, Responder<acp::RequestPermissionResponse>)>,
@@ -776,14 +777,14 @@ struct PauseSlot {
 #[derive(Serialize, Deserialize)]
 pub struct AgentSnapshot {
     view: ThreadView,
+    /// [`AgentThread::command`]. None from 0.8.3, which had it in `view`.
+    #[serde(default)]
+    command: Option<AgentCommand>,
     session_id: acp::SessionId,
     previous_session: Option<acp::SessionId>,
     pending_title: Option<String>,
     mcp_servers: Vec<acp::McpServer>,
     defaults: SessionDefaults,
-    /// [`AgentThread::command`].
-    #[serde(default)]
-    command: Option<AgentCommand>,
     /// [`AgentThread::choices`].
     #[serde(default)]
     choices: Option<SessionDefaults>,
@@ -1033,6 +1034,13 @@ impl AgentThread {
     /// session opens once the agent has connected.
     pub fn set_mcp_servers(&mut self, mcp_servers: Vec<acp::McpServer>) {
         self.mcp_servers = mcp_servers;
+    }
+
+    /// What the agent is asked for from its next start on, as [`Self::start`] takes them: for
+    /// an adopted agent, whose snapshot doesn't bring them, as the switches may have changed.
+    pub fn set_asks_for(&mut self, acp_v2: bool, prompt_suggestions: bool) {
+        self.acp_v2 = acp_v2;
+        self.prompt_suggestions = prompt_suggestions;
     }
 
     /// Work to do around each turn. Set it right after starting.

@@ -17,6 +17,21 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 /// Long threads with big tool outputs are the largest messages.
 pub const MAX_FRAME_SIZE: usize = 64 * 1024 * 1024;
 
+/// A message over [`MAX_FRAME_SIZE`], found before anything of it was compressed or written:
+/// the connection can go on without it.
+#[derive(Clone, Copy, Debug)]
+pub struct TooLarge {
+    pub bytes: usize,
+}
+
+impl std::fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "message of {} bytes is over the limit", self.bytes)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
 /// Writes one length-prefixed JSON message.
 pub async fn write_message(
     writer: &mut (impl AsyncWrite + Unpin),
@@ -42,7 +57,16 @@ pub async fn write_message(
 pub async fn read_message<T: DeserializeOwned>(
     reader: &mut (impl AsyncRead + Unpin),
 ) -> Result<Option<T>> {
-    let Some(body) = read_frame(reader).await? else {
+    read_message_within(reader, MAX_FRAME_SIZE).await
+}
+
+/// [`read_message`], refusing one of over `limit` bytes: for what's read from someone not let
+/// in yet.
+pub async fn read_message_within<T: DeserializeOwned>(
+    reader: &mut (impl AsyncRead + Unpin),
+    limit: usize,
+) -> Result<Option<T>> {
+    let Some(body) = read_frame_within(reader, limit).await? else {
         return Ok(None);
     };
     let message = serde_json::from_slice(&body).context("decoding a message")?;
@@ -51,6 +75,13 @@ pub async fn read_message<T: DeserializeOwned>(
 
 /// Reads one frame's body, or `None` if the stream ended cleanly before it.
 pub async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Vec<u8>>> {
+    read_frame_within(reader, MAX_FRAME_SIZE).await
+}
+
+async fn read_frame_within(
+    reader: &mut (impl AsyncRead + Unpin),
+    limit: usize,
+) -> Result<Option<Vec<u8>>> {
     let mut length = [0; 4];
     match reader.read_exact(&mut length).await {
         Ok(_) => {}
@@ -59,7 +90,7 @@ pub async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<
     }
     let length = u32::from_le_bytes(length) as usize;
     anyhow::ensure!(
-        length <= MAX_FRAME_SIZE,
+        length <= limit,
         "message of {length} bytes is over the limit"
     );
     let mut body = vec![0; length];
@@ -89,11 +120,9 @@ impl MessageWriter {
     /// itself (a WebSocket's messages).
     pub fn bodies(&mut self, message: &impl Serialize) -> Result<Vec<Vec<u8>>> {
         let json = serde_json::to_vec(message).context("encoding a message")?;
-        anyhow::ensure!(
-            json.len() <= MAX_FRAME_SIZE,
-            "message of {} bytes is over the limit",
-            json.len()
-        );
+        if json.len() > MAX_FRAME_SIZE {
+            return Err(TooLarge { bytes: json.len() }.into());
+        }
         match self {
             Self::Plain => Ok(vec![json]),
             Self::Compressed(compressor) => compressor.encode(&json),
@@ -268,6 +297,14 @@ mod tests {
             .await
             .expect("write");
         let received = read_message::<ClientMessage>(&mut server).await;
+        assert!(received.is_err());
+
+        // What's read before a device is let in has a limit of its own.
+        let (mut client, mut server) = tokio::io::duplex(64);
+        write_message(&mut client, &ClientKind::App)
+            .await
+            .expect("write");
+        let received = read_message_within::<ClientKind>(&mut server, 4).await;
         assert!(received.is_err());
     }
 }

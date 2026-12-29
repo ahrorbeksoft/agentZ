@@ -5,7 +5,7 @@
 //! as a task notice, which starts the thread's next turn. A declined action's tool and target
 //! are refused until the thread's next real user message.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use agentz_protocol::thread::{Entry, SetupAnswer, SetupCard, SetupKind, ThreadView};
 use agentz_protocol::{ConnectionId, Response, ToolResult};
@@ -142,7 +142,6 @@ impl Server {
                 .and_then(|thread| latest_user_message(thread))
                 .map(|(_, text)| first_line(&text))
                 .unwrap_or_default(),
-            raised_at: SystemTime::now(),
             kind,
             outcome: None,
         };
@@ -488,10 +487,14 @@ impl Server {
     /// The credential a thread's agent holds, for tests calling as it.
     #[cfg(test)]
     pub(crate) fn tool_token(&self, thread_id: ThreadId) -> Option<String> {
-        self.tool_sessions
+        let mut tokens = self
+            .tool_sessions
             .iter()
-            .find(|(_, thread)| **thread == thread_id)
-            .map(|(token, _)| token.clone())
+            .filter(|(_, thread)| **thread == thread_id)
+            .map(|(token, _)| token.clone());
+        let token = tokens.next();
+        assert_eq!(tokens.next(), None, "an agent stopped kept its credential");
+        token
     }
 }
 

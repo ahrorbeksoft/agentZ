@@ -52,7 +52,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .desc { color: var(--muted); margin: 0; font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
 .pc { display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 .pc b { color: var(--placeholder); font-weight: 500; }
-.fit { border-radius: 8px; overflow: hidden; background: #111214; border: 1px solid var(--border); position: relative; cursor: zoom-in; }
+.fit { border-radius: 8px; overflow: hidden; background: var(--background); border: 1px solid var(--border); position: relative; cursor: zoom-in; }
 .fit img { width: 100%; display: block; }
 .live { position: relative; overflow: hidden; background: #fff; }
 .live iframe { position: absolute; left: 0; top: 0; border: none; transform-origin: 0 0; pointer-events: none; background: #fff; }
@@ -84,7 +84,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .summary tr.topic:hover td { background: var(--hover); }
 .summary .ph { color: var(--placeholder); }
 
-.subpop { position: fixed; z-index: 25; right: 12px; top: 48px; width: 380px; max-width: calc(100vw - 24px); background: var(--elevated); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.subpop { position: fixed; z-index: 25; right: 12px; top: 48px; width: 380px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .subpop h4 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .subpop .picks { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .subpop .picks b { color: var(--text); font-weight: 500; }
@@ -118,7 +118,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .grip::before, .grip::after { content: ''; width: 1.5px; height: 24px; background: #6b6f78; }
 .grip.left { left: -16px; }
 .grip.right { right: -16px; }
-.readout { display: none; position: absolute; top: 50%; transform: translateY(-50%); z-index: 4; background: rgba(0, 0, 0, .78); color: #fff; font: 11px ui-monospace, 'IBM Plex Mono', monospace; border-radius: 6px; padding: 3px 8px; white-space: nowrap; pointer-events: none; }
+.readout { display: none; position: absolute; top: 50%; transform: translateY(-50%); z-index: 4; background: rgba(0, 0, 0, .78); color: #fff; font: 11px var(--font-mono); border-radius: 6px; padding: 3px 8px; white-space: nowrap; pointer-events: none; }
 .pageframe.dragging .readout { display: block; }
 .pageframe.dragging.left .readout { left: 16px; }
 .pageframe.dragging.right .readout { right: 16px; }
@@ -159,7 +159,11 @@ let saving = 0;
 let saveError = '';
 let saveQueue = Promise.resolve();
 let reloadWanted = false;
+// How often something was typed or picked, to tell an answer asked for before.
+let edits = 0;
 const commentTimers = new Map();
+// The topics whose last save failed: what's picked and typed there is nowhere but on the page.
+const unsaved = new Set();
 
 const urlFor = (v) => artifactUrl(DATA.machine, DATA.id, v);
 const readOnly = () => version !== latest;
@@ -571,6 +575,7 @@ function setComment(index, key, text) {
   if (text.trim()) entry.comments[key] = text;
   else delete entry.comments[key];
   renderNav();
+  edits++;
   clearTimeout(commentTimers.get(index));
   commentTimers.set(index, setTimeout(() => save(index), 500));
   renderSaved();
@@ -584,6 +589,7 @@ function flushComment(index) {
 function save(index) {
   clearTimeout(commentTimers.get(index));
   commentTimers.delete(index);
+  edits++;
   saving++;
   renderSaved();
   const entry = topicPicks(index);
@@ -591,7 +597,9 @@ function save(index) {
   saveQueue = saveQueue.then(async () => {
     const result = await postJson('/api/picks', body);
     saving--;
-    saveError = result.error || '';
+    if (result.error) unsaved.add(index);
+    else unsaved.delete(index);
+    saveError = result.error || (unsaved.size ? saveError : '');
     renderSaved();
     if (!busy() && reloadWanted) {
       reloadWanted = false;
@@ -795,17 +803,25 @@ window.addEventListener('keydown', (event) => {
   event.preventDefault();
 });
 
-function gone(text) {
-  document.body.replaceChildren(h('div', { class: 'message', text }));
-}
-
 async function reload() {
+  const asked = edits;
   let reply;
   try {
     reply = await getJson('/api/design/' + encodeURIComponent(DATA.id), { machine: DATA.machine, v: version });
   } catch (error) {
-    return gone(error.message || 'This design couldn’t be loaded.');
+    if (error.gone) gone(error.message);
+    else showFailure((design ? 'Couldn’t refresh: ' : 'Couldn’t load: ') + error.message, refreshDesign);
+    return;
   }
+  showFailure(null);
+  // Typed or picked meanwhile: the answer is from before, and what's saved next would go back
+  // to it.
+  if (edits !== asked) return refreshDesign();
+  // What couldn't be saved is kept and goes again, now that the server answers: its own picks
+  // are from before. A new version takes no more picks for this one.
+  const canSave = reply.version === version && reply.listing.artifact.versions.length === version;
+  const again = canSave ? [...unsaved].map((index) => [index, topicPicks(index)]) : [];
+  unsaved.clear();
   const before = { version, latest, design: JSON.stringify(design) };
   listing = reply.listing;
   latest = listing.artifact.versions.length;
@@ -814,6 +830,10 @@ async function reload() {
   picks = reply.picks || { topics: [] };
   picks.topics = picks.topics || [];
   design.topics.forEach((_, index) => topicPicks(index));
+  for (const [index, entry] of again) {
+    picks.topics[index] = entry;
+    save(index);
+  }
   document.title = listing.artifact.title + ' · agentZ';
   if (!mode) mode = hasPhone() && !hasDesktop() ? 'phone' : 'desktop';
   if (topic > design.topics.length) topic = 0;
@@ -828,13 +848,22 @@ async function reload() {
   if (before.latest && latest > before.latest && before.version === before.latest) showUpdate(latest, urlFor);
 }
 
-listenEvents((event) => {
-  if (event.type === 'theme') return;
-  if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
-  if (event.type === 'deleted') return gone('This design was deleted.');
+// Reads the design again, once what's typed and picked is saved.
+function refreshDesign() {
   if (busy()) reloadWanted = true;
   else reload();
-});
+}
+
+listenEvents((event) => {
+  if (event.type === 'theme') return;
+  if (event.type === 'machines') {
+    if (DATA.machine) refreshDesign();
+    return;
+  }
+  if ((event.machine || null) !== (DATA.machine || null) || event.id !== DATA.id) return;
+  if (event.type === 'deleted') return gone('This design was deleted.');
+  refreshDesign();
+}, refreshDesign);
 reload();
 </script>
 </body>

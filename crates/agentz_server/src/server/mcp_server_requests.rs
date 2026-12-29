@@ -10,7 +10,11 @@ impl Server {
     pub(super) fn mcp_server_request(&mut self, request: Request) -> Result<Response> {
         let data_dir = self.data_dir.clone();
         match request {
-            Request::SaveMcpServer { replacing, server } => {
+            Request::SaveMcpServer {
+                replacing,
+                mut server,
+            } => {
+                self.complete_mcp_server(replacing.as_deref(), &mut server)?;
                 let name = server.name.trim().to_string();
                 mcp_servers::save_server(
                     &data_dir,
@@ -38,7 +42,7 @@ impl Server {
                 })?;
                 self.mcp_server_toggled(&name);
             }
-            request => return Err(anyhow!("not an MCP server request: {request:?}")),
+            _ => return Err(anyhow!("not an MCP server request")),
         }
         Ok(Response::Ok)
     }

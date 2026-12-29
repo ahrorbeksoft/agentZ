@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::diff::{DiffScope, DiffStatus, ThreadDiff};
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
-use anyhow::{Result, anyhow};
+use agentz_protocol::{Request, Response};
+use anyhow::{Context as _, Result, bail};
 use collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -283,17 +283,9 @@ impl DiffPanel {
         }
     }
 
-    /// Whether to ask what changed now: not where the server can't say, which the panel says, nor
-    /// while a revert runs, which loads again once it's done.
+    /// Whether to ask what changed now: not while a revert runs, which loads again once it's
+    /// done.
     fn can_load(&mut self, cx: &mut Context<Self>) -> bool {
-        let client = self.client.read(cx);
-        let can_load =
-            client.connection().is_none() || client.has_capability(CAPABILITY_THREAD_DIFF);
-        if !can_load {
-            self.error = Some("This agentz-server can't show changes; update it.".into());
-            cx.notify();
-            return false;
-        }
         if self.is_reverting {
             self.load_after_revert = true;
             // Another scope can have been picked, whose name the header shows meanwhile.
@@ -303,24 +295,37 @@ impl DiffPanel {
         true
     }
 
+    /// Asks for the scope's changes; `None` while they're still those of the version `known`.
+    fn request_diff_unless(
+        &self,
+        scope: DiffScope,
+        known: Option<u64>,
+        cx: &App,
+    ) -> impl Future<Output = Result<Option<ThreadDiff>>> + use<> {
+        let response = self.client.read(cx).request(Request::ThreadDiff {
+            thread_id: self.thread_id,
+            scope,
+            known,
+        });
+        async move {
+            match response.await? {
+                Response::ThreadDiff(diff) => Ok(Some(diff)),
+                Response::ThreadDiffUnchanged => Ok(None),
+                response => {
+                    log::error!("expected a diff, got {response:?}");
+                    bail!("The server sent something unexpected.")
+                }
+            }
+        }
+    }
+
     fn request_diff(
         &self,
         scope: DiffScope,
         cx: &App,
     ) -> impl Future<Output = Result<ThreadDiff>> + use<> {
-        let response = self.client.read(cx).request(Request::ThreadDiff {
-            thread_id: self.thread_id,
-            scope,
-        });
-        async move {
-            match response.await? {
-                Response::ThreadDiff(diff) => Ok(diff),
-                response => {
-                    log::error!("expected a diff, got {response:?}");
-                    Err(anyhow!("The server sent something unexpected."))
-                }
-            }
-        }
+        let diff = self.request_diff_unless(scope, None, cx);
+        async move { diff.await?.context("The server sent something unexpected.") }
     }
 
     /// Loads the scope shown, whatever it has.
@@ -328,7 +333,8 @@ impl DiffPanel {
         if !self.can_load(cx) {
             return;
         }
-        let request = self.request_diff(self.scope, cx);
+        let known = self.diff.as_ref().and_then(|diff| diff.version);
+        let request = self.request_diff_unless(self.scope, known, cx);
         self.loading = true;
         // Replacing the task drops a load still on its way, which would be stale.
         self._load = cx.spawn(async move |this, cx| {
@@ -338,7 +344,9 @@ impl DiffPanel {
                 match diff {
                     Ok(diff) => {
                         this.error = None;
-                        this.set_diff(diff);
+                        if let Some(diff) = diff {
+                            this.set_diff(diff);
+                        }
                     }
                     Err(error) => this.error = Some(format!("{error:#}").into()),
                 }
@@ -408,7 +416,7 @@ impl DiffPanel {
             DiffStatus::Ready | DiffStatus::NoTurns => {
                 !latest_turn.undo_revert || self.undo_revert_dropped
             }
-            DiffStatus::NotRepository | DiffStatus::Unknown(_) => false,
+            DiffStatus::NotRepository => false,
         }
     }
 
@@ -561,7 +569,6 @@ impl Render for DiffPanel {
                 ),
                 // The only turn was reverted: before one finishes, no turn is shown.
                 DiffStatus::NoTurns => Some("No changes yet.".into()),
-                DiffStatus::Unknown(_) => Some("This server sent a diff agentZ can't read.".into()),
                 DiffStatus::Ready if diff.files.is_empty() => Some(match self.scope {
                     DiffScope::LatestTurn => "The latest turn changed no files.".into(),
                     DiffScope::Turn(turn) => format!("Turn {turn} changed no files.").into(),

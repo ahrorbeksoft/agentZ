@@ -710,17 +710,17 @@ fn a_single_step_image_read_shows_its_viewed_image(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("viewed-image-1-0").is_none());
 }
 
-/// Work-group file thumbnails downscale to bounded thumbnails and stay cached across
-/// virtualized list unmounts/remounts and cache cap pressure without reverting to dark loading
-/// slots or refetching from the server.
+/// A work group asks for its files' small copies, which stay cached across virtualized list
+/// unmounts/remounts and cache cap pressure without reverting to dark loading slots or
+/// refetching from the server.
 #[gpui::test]
 fn viewed_work_images_stay_cached_across_scroll_and_cap_pressure(cx: &mut TestAppContext) {
     use acp::{ToolCallStatus::*, ToolKind::*};
     use base64::Engine as _;
 
-    // A 1200 × 800 PNG (3.84 MiB uncompressed original; 640 × 427 ≈ 1.09 MiB thumbnail).
+    // As the server scales a 1200 × 800 one: 640 × 427, 1.09 MiB in memory.
     let mut wide_png = Vec::new();
-    image::RgbaImage::from_pixel(1200, 800, image::Rgba([20, 90, 180, 255]))
+    image::RgbaImage::from_pixel(640, 427, image::Rgba([20, 90, 180, 255]))
         .write_to(
             &mut std::io::Cursor::new(&mut wide_png),
             image::ImageFormat::Png,
@@ -742,7 +742,11 @@ fn viewed_work_images_stay_cached_across_scroll_and_cap_pressure(cx: &mut TestAp
         let fetches = fetches.clone();
         let wide_png_b64 = wide_png_b64.clone();
         client.answer_for_test(move |request| match request {
-            Request::ImageFile { path, .. } => {
+            Request::ImageFile {
+                path,
+                thumbnail: true,
+                ..
+            } => {
                 fetches.borrow_mut().push(path.clone());
                 Some(Response::AttachmentData(
                     agentz_protocol::attachments::AttachmentData {
