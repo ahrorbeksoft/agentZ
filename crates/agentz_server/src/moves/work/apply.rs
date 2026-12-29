@@ -42,6 +42,9 @@ pub(crate) struct ApplyWork<'a> {
     /// The step to fail at (tests).
     #[cfg(test)]
     pub fail_at: Option<&'static str>,
+    /// Makes a pasture where the disk would copy the project in full (tests).
+    #[cfg(test)]
+    pub copies_in_full: bool,
 }
 
 /// The folder made.
@@ -152,6 +155,8 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
     } = *work;
     (work.note_undo)(undo)?;
     let kind = workspaces::workspace_kind_for(repo, data_dir, sent.kind).await;
+    #[cfg(test)]
+    let kind = if work.copies_in_full { sent.kind } else { kind };
     // A worktree's branch is chosen by the commits, which the repository has to have.
     if kind == WorkspaceKind::Worktree {
         work.step("fetch")?;
@@ -188,63 +193,11 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
             workspaces::put_on_branch(&path, &branch.name, &sent.head).await?;
         }
     }
-    work.step("files")?;
-    git(
-        &path,
-        &with_private(&["read-tree", "--reset", "-u", &sent.tree]),
-        &[],
-    )
-    .await
-    .context("writing its files")?;
-    if kind == WorkspaceKind::Pasture {
-        // The copy brought the new files somebody has in the project here, which aren't this
-        // thread's. Ignored ones stay: they're why it's a pasture.
-        git(&path, &with_private(&["clean", "-fdq"]), &[]).await?;
-    }
-    work.step("index")?;
-    git(
-        &path,
-        &with_private(&["read-tree", "--reset", &sent.index_tree]),
-        &[],
-    )
-    .await?;
-    // Fills in the files' times; it fails for each that differs from the index.
-    git(
-        &path,
-        &with_private(&["update-index", "-q", "--refresh"]),
-        &[],
-    )
-    .await
-    .ok();
-    work.step("submodules")?;
-    if let Err(error) = workspaces::init_submodules(&path).await {
-        log::warn!("submodules in {} are empty: {error:#}", path.display());
-    }
-    work.step("compare")?;
-    compare(&path, sent).await?;
+    work.fill(&path, kind == WorkspaceKind::Pasture).await?;
     if kind == WorkspaceKind::Pasture {
         workspaces::finish_sent_pasture(repo, &path).await?;
     }
-    work.step("refs")?;
-    if let Some(upstream) = &sent.upstream
-        && ref_exists(&path, &format!("refs/remotes/{upstream}")).await
-    {
-        let upstream = format!("--set-upstream-to={upstream}");
-        git(&path, &["branch", &upstream, &branch.name], &[])
-            .await
-            .log_err();
-    }
-    let mut create = String::new();
-    for reference in &sent.refs {
-        let prefix = prefixes
-            .get(reference.root)
-            .context("a checkpoint of a kind this server doesn't know")?;
-        create.push_str(&format!(
-            "update {prefix}/{} {}\n",
-            reference.name, reference.commit
-        ));
-    }
-    update_refs(&path, &create).await?;
+    work.name_refs(&path, &branch.name).await?;
     let holder = if kind == WorkspaceKind::Pasture {
         &path
     } else {
@@ -265,13 +218,81 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
     })
 }
 
+impl ApplyWork<'_> {
+    /// Writes what was sent over the commit the folder is at, and checks that it's all there.
+    /// `is_copy` for one with other files in it already, whose new ones go.
+    pub(super) async fn fill(&self, path: &Path, is_copy: bool) -> Result<()> {
+        let sent = self.sent;
+        self.step("files")?;
+        git(
+            path,
+            &with_private(&["read-tree", "--reset", "-u", &sent.tree]),
+            &[],
+        )
+        .await
+        .context("writing its files")?;
+        if is_copy {
+            // The copy brought the new files somebody has in the project here, which aren't
+            // this thread's. Ignored ones stay: they're why it's a pasture.
+            git(path, &with_private(&["clean", "-fdq"]), &[]).await?;
+        }
+        self.step("index")?;
+        git(
+            path,
+            &with_private(&["read-tree", "--reset", &sent.index_tree]),
+            &[],
+        )
+        .await?;
+        // Fills in the files' times; it fails for each that differs from the index.
+        git(
+            path,
+            &with_private(&["update-index", "-q", "--refresh"]),
+            &[],
+        )
+        .await
+        .ok();
+        self.step("submodules")?;
+        if let Err(error) = workspaces::init_submodules(path).await {
+            log::warn!("submodules in {} are empty: {error:#}", path.display());
+        }
+        self.step("compare")?;
+        compare(path, sent).await
+    }
+
+    /// The branch's upstream, and the thread's checkpoints by the thread's own refs.
+    pub(super) async fn name_refs(&self, path: &Path, branch: &str) -> Result<()> {
+        self.step("refs")?;
+        if let Some(upstream) = &self.sent.upstream
+            && ref_exists(path, &format!("refs/remotes/{upstream}")).await
+        {
+            let upstream = format!("--set-upstream-to={upstream}");
+            git(path, &["branch", &upstream, branch], &[])
+                .await
+                .log_err();
+        }
+        let checkpoints = (self.checkpoints)(path.to_path_buf());
+        let prefixes = checkpoints.ref_prefixes();
+        let mut create = String::new();
+        for reference in &self.sent.refs {
+            let prefix = prefixes
+                .get(reference.root)
+                .context("a checkpoint of a kind this server doesn't know")?;
+            create.push_str(&format!(
+                "update {prefix}/{} {}\n",
+                reference.name, reference.commit
+            ));
+        }
+        update_refs(path, &create).await
+    }
+}
+
 /// What the project's folder is on: what a workspace made here would start from.
 async fn base_of(repo: &Path) -> Option<String> {
     workspaces::current_branch(repo).await.log_err().flatten()
 }
 
 /// Brings the bundle's commits into the repository, named by the move's own refs.
-async fn take_in(repository: &Path, work: &ApplyWork<'_>) -> Result<()> {
+pub(super) async fn take_in(repository: &Path, work: &ApplyWork<'_>) -> Result<()> {
     let refs = format!("{MOVE_REF_ROOT}/{}/*", work.id.0);
     let bundle = work.bundle.to_string_lossy();
     git(
@@ -368,13 +389,13 @@ pub(crate) async fn undo(undo: &WorkUndo) -> Result<()> {
 
 impl ApplyWork<'_> {
     #[cfg(test)]
-    fn step(&self, name: &'static str) -> Result<()> {
+    pub(super) fn step(&self, name: &'static str) -> Result<()> {
         anyhow::ensure!(self.fail_at != Some(name), "failed at {name}");
         Ok(())
     }
 
     #[cfg(not(test))]
-    fn step(&self, _: &'static str) -> Result<()> {
+    pub(super) fn step(&self, _: &'static str) -> Result<()> {
         Ok(())
     }
 }

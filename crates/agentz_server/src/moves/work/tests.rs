@@ -9,6 +9,7 @@ use projects::{ThreadId, WorkspaceKind};
 
 use super::*;
 use crate::checkpoints::Checkpoints;
+use crate::workspaces;
 
 const TITLE_BRANCH: &str = "agentz/rename-cart-lines";
 const HERE: &str = "machine-here";
@@ -110,6 +111,7 @@ impl Clones {
             checkpoints: &|folder| Checkpoints::new(folder, THERE, THREAD_THERE),
             note_undo: &|_| Ok(()),
             fail_at,
+            copies_in_full: true,
         })
         .await
     }
@@ -383,6 +385,7 @@ async fn a_failure_at_any_step_leaves_nothing_behind() {
             assert_eq!(clones.target_state().await, before, "after {step}");
         }
         let applied = clones.apply(&sent, None).await.expect("applies after all");
+        assert_eq!(applied.workspace.kind, kind);
         workspaces_removed(&clones, &applied).await;
     }
 }
@@ -687,4 +690,162 @@ fn env_files_are_told_from_their_examples() {
     ] {
         assert!(!is_env_file(shared.as_bytes()), "{shared}");
     }
+}
+
+/// Beside a checkout with changes and new files of its own, a pasture has the thread's, and
+/// keeps what git ignores in that machine's checkout.
+#[tokio::test]
+async fn a_pasture_has_the_threads_files_and_the_projects_ignored_ones() {
+    let clones = Clones::new().await;
+    let (here, there) = (&clones.here, &clones.there);
+    run(here, &["switch", "-q", "-c", "cart"]).await;
+    make_a_mess(here).await;
+    write(there, "src/cart.ts", "somebody's\n");
+    write(there, "somebodys.txt", "somebody's\n");
+    write(there, "folder/of/somebodys.txt", "somebody's\n");
+    run(there, &["add", "src/cart.ts"]).await;
+    write(there, ".env", "THERE=1\n");
+    write(there, "node_modules/dep/index.js", "there\n");
+    let theirs = status(there).await;
+
+    let sent = clones
+        .pack(here, WorkspaceKind::Pasture)
+        .await
+        .expect("packs");
+    let applied = clones.apply(&sent, None).await.expect("applies");
+    assert_eq!(applied.workspace.kind, WorkspaceKind::Pasture);
+    assert_eq!(applied.workspace.branch.as_deref(), Some("cart"));
+    let path = &applied.workspace.path;
+    assert_eq!(status(path).await, status(here).await);
+    assert_eq!(status(there).await, theirs);
+    assert_eq!(read(path, ".env").as_deref(), Some("THERE=1\n"));
+    assert_eq!(read(path, "folder/of/somebodys.txt"), None);
+    let there_refs = run(there, &["for-each-ref"]).await;
+    assert!(!there_refs.contains(MOVE_REF_ROOT));
+    assert!(!there_refs.contains("checkpoints"));
+
+    // A project that's a linked worktree can't be copied, so it gets a worktree too.
+    let linked = clones.root.path().join("linked");
+    run(
+        there,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &linked.to_string_lossy(),
+        ],
+    )
+    .await;
+    assert_eq!(
+        workspaces::workspace_kind_for(&linked, &clones.data_there, WorkspaceKind::Pasture).await,
+        WorkspaceKind::Worktree
+    );
+}
+
+#[tokio::test]
+async fn a_chats_files_go_without_its_secrets_and_repositories() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let (here, there) = (root.path().join("here"), root.path().join("there"));
+    write(&here, ".gitignore", "out/\n");
+    write(&here, "notes.md", "notes\n");
+    write(&here, "a/b/empty.txt", "");
+    write(&here, "a/data é.bin", "\u{0}\u{1}");
+    write(&here, "out/big.txt", "ignored\n");
+    write(&here, ".env", "TOKEN=1\n");
+    write(&here, "node_modules/dep.js", "dep\n");
+    let inner = here.join("cloned");
+    std::fs::create_dir_all(&inner).expect("create");
+    run(&inner, &["init", "-q"]).await;
+    write(&inner, "code.ts", "code\n");
+    assert!(!repository_of_chat(&here).await);
+    assert_eq!(
+        chat_stays(here.clone()).await.expect("reads"),
+        ["cloned, a repository of its own"]
+    );
+    let contents = root.path().join("files.bin");
+    let sent = pack_chat(here.clone(), contents.clone(), MAX_MOVE_BYTES)
+        .await
+        .expect("packs");
+    std::fs::create_dir_all(&there).expect("create");
+    super::chat::write_chat(&sent, contents, &there)
+        .await
+        .expect("writes");
+    let mut arrived: Vec<String> = ignore::WalkBuilder::new(&there)
+        .standard_filters(false)
+        .build()
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .map(|entry| {
+            let inside = entry.path().strip_prefix(&there).expect("inside");
+            inside.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
+    arrived.sort();
+    assert_eq!(
+        arrived,
+        [".gitignore", "a/b/empty.txt", "a/data é.bin", "notes.md"]
+    );
+    assert_eq!(read(&there, "a/data é.bin").as_deref(), Some("\u{0}\u{1}"));
+
+    let too_big = chat_refusal(here.clone(), 3).await.expect("reads");
+    assert!(too_big.is_some_and(|reason| reason.contains("notes.md")));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc", here.join("link")).expect("a link");
+        let refused = chat_refusal(here, MAX_MOVE_BYTES).await.expect("reads");
+        assert!(refused.is_some_and(|reason| reason.starts_with("link in the chat's folder")));
+    }
+}
+
+#[tokio::test]
+async fn a_chat_that_is_a_repository_goes_as_one() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let (here, there) = (root.path().join("here"), root.path().join("there"));
+    for folder in [&here, &there] {
+        std::fs::create_dir_all(folder).expect("create");
+    }
+    let here = dunce::canonicalize(&here).expect("resolves");
+    run(&here, &["init", "-q", "-b", "trunk"]).await;
+    write(&here, "a.txt", "one\n");
+    run(&here, &["add", "-A"]).await;
+    run(&here, &["commit", "-q", "-m", "One"]).await;
+    write(&here, "a.txt", "two\n");
+    write(&here, "new.txt", "new\n");
+    assert!(repository_of_chat(&here).await);
+    // A folder inside one isn't.
+    std::fs::create_dir_all(here.join("inside")).expect("create");
+    assert!(!repository_of_chat(&here.join("inside")).await);
+    let (id, bundle) = (move_id(), root.path().join("work.bundle"));
+    let sent = pack(PackWork {
+        id: &id,
+        folder: &here,
+        kind: WorkspaceKind::Worktree,
+        checkpoints: &Checkpoints::new(here.clone(), HERE, THREAD_HERE),
+        have: &[],
+        limit: MAX_MOVE_BYTES,
+        bundle: bundle.clone(),
+    })
+    .await
+    .expect("packs");
+    apply_chat(&ApplyWork {
+        id: &id,
+        repo: &there,
+        data_dir: root.path(),
+        sent: &sent,
+        bundle: &bundle,
+        title_branch: TITLE_BRANCH,
+        checkpoints: &|folder| Checkpoints::new(folder, THERE, THREAD_THERE),
+        note_undo: &|_| Ok(()),
+        fail_at: None,
+        copies_in_full: true,
+    })
+    .await
+    .expect("applies");
+    assert_eq!(status(&there).await, status(&here).await);
+    assert_eq!(
+        run(&there, &["log", "--format=%H", "trunk"]).await,
+        run(&here, &["log", "--format=%H", "trunk"]).await
+    );
+    assert!(!run(&there, &["for-each-ref"]).await.contains(MOVE_REF_ROOT));
 }

@@ -6,10 +6,13 @@
 //! comes from is only read: trees are written with private indexes, and the refs that name
 //! them for the bundle go right after.
 //!
+//! A chat's folder goes as its files, or as a repository when it is one ([`chat`]).
+//!
 //! What stays: files git ignores, a new `.env` it doesn't, repositories inside the folder that
 //! aren't submodules, stashes, and edits git was told to overlook.
 
 mod apply;
+mod chat;
 mod check;
 mod pack;
 #[cfg(test)]
@@ -23,6 +26,9 @@ use projects::WorkspaceKind;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use apply::{Applied, ApplyWork, WorkUndo, apply, has_commits, undo};
+pub(crate) use chat::{
+    SentChat, apply_chat, chat_refusal, chat_stays, pack_chat, repository_of_chat, write_chat,
+};
 pub(crate) use check::{WorkCheck, check, offered_commits};
 pub(crate) use pack::{PackWork, changed_since, pack};
 
