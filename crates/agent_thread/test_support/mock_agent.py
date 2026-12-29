@@ -167,7 +167,8 @@ folder does, and replies "Made the skill <name>".
 "page" has an MCP tool ask the client to open a page
 (a URL elicitation tied to its tool call) and replies "Page: <action>". "relogin" has its
 login run out mid-turn: it forgets the login, then opens a login page with `xdg-open` and waits
-on its callback (as "mock-browser-open-login" does), as `agy acp` does.
+on its callback (as "mock-browser-open-login" does), as `agy acp` does. Without MOCK_ANTIGRAVITY
+the page is another site's, as one a command of the agent's opens (`wrangler login`).
 
 It supports `session/close`, and with MOCK_CLOSED_FILE set, notes each closed session there.
 With MOCK_DELETED_FILE set, it deletes sessions (`session/delete`), as Claude Agent does: it
@@ -1477,7 +1478,9 @@ def browser_open_login():
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Callback)
     callback = urllib.parse.quote(f"http://127.0.0.1:{server.server_port}/callback", safe="")
-    url = f"https://example.com/login?redirect_uri={callback}&state=mock"
+    # `agy acp` logs in with Google.
+    page = "accounts.google.com/o/oauth2/v2/auth" if ANTIGRAVITY else "example.com/login"
+    url = f"https://{page}?redirect_uri={callback}&state=mock"
     try:
         # Its output mustn't reach stdout, which is the client's.
         opened = subprocess.run(["xdg-open", url], stdout=subprocess.DEVNULL).returncode == 0

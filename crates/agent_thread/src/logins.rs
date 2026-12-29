@@ -10,6 +10,7 @@ use gpui_shared_string::SharedString;
 use projects::TurnFailure;
 use tokio::task::JoinSet;
 
+use crate::modes::is_antigravity;
 use crate::{
     AUTH_STATUS_TIMEOUT, AgentThread, AgentThreadEvent, MessageKind, MessageSender, error_message,
 };
@@ -208,11 +209,12 @@ impl AgentThread {
     /// The agent tried to open a page in a browser, and agentZ's `xdg-open` (or `open`) asked
     /// here first. While it's logging in, through `authenticate` or the connection's login
     /// terminal, the page goes to the clients if `for_clients` (see
-    /// [`ThreadState::login_page`]). Otherwise, while its session opens, or at any time when
-    /// it's a login's page ([`is_login_page`]), as when the agent's login runs out while it
-    /// works, the page is a login nobody asked for ([`Self::started_login_unasked`]), and a
-    /// connection made only to log in or out opens no page at all. An `Err` leaves the page to
-    /// the real program: a thread's other pages, which the user may have asked for.
+    /// [`ThreadState::login_page`]). Otherwise Antigravity's own login, which it starts as its
+    /// session opens or once its login runs out while it works, is a login nobody asked for
+    /// ([`Self::started_login_unasked`]), and a connection made only to log in or out opens no
+    /// page at all. An `Err` leaves the page to the real program: any other page of a thread's
+    /// is one the user may have asked for, a login's of what the agent runs too (`gcloud auth
+    /// login`, `wrangler login`, an MCP server's).
     ///
     /// [`ThreadState::login_page`]: crate::ThreadState::login_page
     pub fn open_login_page(
@@ -225,7 +227,7 @@ impl AgentThread {
             || self.authenticate_once_connected.is_some()
             || in_terminal_login;
         if !logging_in {
-            if self.view.state.status == ConnectionStatus::Connecting || is_login_page(&url) {
+            if is_antigravity(self.view.state.agent_info.as_ref()) && is_google_login(&url) {
                 self.started_login_unasked();
                 return Ok(());
             }
@@ -331,10 +333,9 @@ pub(crate) fn auth_status(
     })
 }
 
-/// Whether the page is a login's: it names where to send the browser back to once the user
-/// logs in (`redirect_uri`), as OAuth's authorization requests do (Google's for Antigravity).
-pub(crate) fn is_login_page(page: &str) -> bool {
-    url::Url::parse(page).is_ok_and(|url| url.query_pairs().any(|(key, _)| key == "redirect_uri"))
+/// Whether the page is where Google asks for a login, Antigravity's.
+fn is_google_login(page: &str) -> bool {
+    url::Url::parse(page).is_ok_and(|url| url.host_str() == Some("accounts.google.com"))
 }
 
 /// Web links in a line the agent printed, except local callback addresses, which only the

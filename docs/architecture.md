@@ -4400,19 +4400,19 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   over SSH), whose `open` is agentZ's then; the terminal still takes the code Claude Code's
   manual link shows ("Paste code here if prompted").
 - **No login pages nobody asked for** (`AgentThread::open_login_page`,
-  `started_login_unasked`, `logins::is_login_page`): every server writes those programs, and
-  puts them first for every agent on any machine. A page an agent opens while its session
-  opens, with nobody asking it to log in, is a login it started on its own (Antigravity's
-  `session/new`, with a login method in its `settings.json` and none stored, opens Google's
-  and waits minutes on it), and so is a login's page (one naming a `redirect_uri`, as OAuth's
-  do) it opens at any other time outside a login, as an agent whose login ran out while it
-  works does (`agy acp`, where it doesn't believe it runs over SSH). The server drops the page,
+  `started_login_unasked`): every server writes those programs, and
+  puts them first for every agent on any machine. Google's login page, opened by Antigravity with
+  nobody asking it to log in, is a login it started on its own: its
+  `session/new`, with a login method in its `settings.json` and none stored, opens it
+  and waits minutes on it, and so does an agent whose login ran out while it
+  works (`agy acp`, where it doesn't believe it runs over SSH). The server drops the page,
   the agent is found logged out, and it starts again without a session (`waits_for_login`): a
   thread (a new thread's draft too) shows its login, the message whose turn it cut waits for
   the login (`FailedMessage::NeedsLogin`, sent again once logged in), Settings shows its login
   rows, and the server's own login check closes. A login session opens no page at all unless
-  it's logging in. Elsewhere than an SSH machine, a page from a login the user started, or a
-  thread's other pages outside a login (which the user may have asked for), opens in the real
+  it's logging in. Elsewhere than an SSH machine, a page from a login the user started, or any
+  other page of a thread's outside a login (which the user may have asked for: what its commands
+  and MCP servers sign in to is theirs, as `gcloud auth login`), opens in the real
   browser. The mock agent's `relogin` prompt drives the case of a login that runs out
   (`tests/browser.rs`).
 - **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/steps.rs` and
