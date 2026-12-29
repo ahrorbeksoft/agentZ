@@ -415,10 +415,10 @@ fn a_deleted_draft_is_not_made_again(cx: &mut TestAppContext) {
 
 /// Draft 8, whose machine goes away with `leave` and comes back without it, having made 10 in
 /// its place.
-fn lose_draft<'a>(
+fn lose_draft(
     leave: impl FnOnce(&Entity<AgentView>, &Entity<ServerClient>, &mut VisualTestContext),
-    cx: &'a mut TestAppContext,
-) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (Entity<Shell>, &mut VisualTestContext) {
     use crate::server_client::MachineStatus;
 
     let (store, _) = init_for_drafts(cx);

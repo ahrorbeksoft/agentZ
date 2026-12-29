@@ -261,7 +261,9 @@ impl AgentView {
                                 }),
                         )
                         .children(self.render_request_elicitations(cx))
-                        .children(self.render_activity_bar(window, cx))
+                        .when(!self.finds_on_phone(), |this| {
+                            this.children(self.render_activity_bar(window, cx))
+                        })
                         .map(|this| {
                             // The top sections of the composer's card, or of what takes its
                             // place (`design/consistency`, topic 4).
@@ -271,15 +273,26 @@ impl AgentView {
                             // bottom. On a phone a waiting request takes the bar's place,
                             // as t3code's pending-approval panel takes the composer's.
                             // Its composer rests under it, where it has one.
-                            let has_composer = !is_read_only
-                                && !self.is_archived
-                                && !self.client.read(cx).shows_offline();
+                            let is_offline =
+                                !self.is_archived && self.client.read(cx).shows_offline();
+                            let has_composer = !is_read_only && !self.is_archived && !is_offline;
                             if let Some(dock) =
                                 self.render_phone_dock(&mut notices, !has_composer, window, cx)
                             {
-                                return this.child(dock).when(has_composer, |this| {
+                                let this = this.child(dock);
+                                if is_offline {
+                                    // An answer can't go now, which nothing else would say.
+                                    let bar = Some(self.render_offline_bar(cx));
+                                    return this.children(
+                                        self.render_composer_place(notices, bar, window, cx),
+                                    );
+                                }
+                                return this.when(has_composer, |this| {
                                     this.child(self.render_thread_composer(notices, window, cx))
                                 });
+                            }
+                            if self.finds_on_phone() {
+                                return this;
                             }
                             let this = this.children(self.render_phone_dock_line(cx));
                             let bar = if is_read_only {

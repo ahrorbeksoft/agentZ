@@ -92,7 +92,11 @@ impl AgentView {
         explorer.update(cx, |explorer, cx| explorer.begin_search(keeps_search, cx));
         self.file_explorer.is_shown = true;
         let has_way_back = !self.file_explorer.is_beside_file;
-        explorer.update(cx, |explorer, cx| explorer.set_way_back(has_way_back, cx));
+        let search_waits = self.is_phone() && crate::responsive::is_touch_device();
+        explorer.update(cx, |explorer, cx| {
+            explorer.set_way_back(has_way_back, cx);
+            explorer.set_search_waits(search_waits);
+        });
         self.tell_explorer_if_shown(cx);
         window.focus(&explorer.focus_handle(cx), cx);
         cx.notify();

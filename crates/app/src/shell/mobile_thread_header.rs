@@ -300,30 +300,32 @@ impl Shell {
     }
 
     /// The other threads that wait for the user, for the slim banner under the phone's header:
-    /// the one to open, an approval before a question, and how many wait beside it.
+    /// the one to open, an approval before a question, and how many wait beside it. From one that
+    /// waits too it's the next, so pressing it again and again goes through them all.
     fn other_waiting_thread(&self, cx: &App) -> Option<WaitingThread> {
         let machines = self.machines.read(cx);
         let shown = self.active_thread.filter(|_| self.mobile_showing_thread);
-        let waiting: Vec<_> = machines
-            .waiting_threads(cx)
-            .filter(|(machine, _, thread)| {
-                shown
-                    != Some(ThreadKey {
-                        machine: *machine,
-                        thread: thread.id,
-                    })
-            })
-            .collect();
+        let mut waiting: Vec<_> = machines.waiting_threads(cx).collect();
+        // An approval before a question, then as the list has them.
+        waiting.sort_by(|a, b| {
+            let is_question = |status| status != ThreadStatus::PendingApproval;
+            is_question(a.1)
+                .cmp(&is_question(b.1))
+                .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
+        });
+        let shown = waiting.iter().position(|(machine, _, thread)| {
+            shown
+                == Some(ThreadKey {
+                    machine: *machine,
+                    thread: thread.id,
+                })
+        });
+        if let Some(shown) = shown {
+            waiting.rotate_left(shown);
+            waiting.remove(0);
+        }
         let others = waiting.len().saturating_sub(1);
-        let (machine, status, thread) = waiting
-            .into_iter()
-            // An approval before a question, then as the list has them.
-            .min_by(|a, b| {
-                let is_question = |status| status != ThreadStatus::PendingApproval;
-                is_question(a.1)
-                    .cmp(&is_question(b.1))
-                    .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
-            })?;
+        let (machine, status, thread) = waiting.into_iter().next()?;
         Some(WaitingThread {
             key: ThreadKey {
                 machine,

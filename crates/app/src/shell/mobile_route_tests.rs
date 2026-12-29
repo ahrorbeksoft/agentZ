@@ -236,6 +236,13 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("phone-sheet").is_none());
     assert_eq!(top(cx), BackEntry::Page(Route::Thread(key)));
 
+    // A name being typed over the thread goes, not the thread.
+    tap(cx, "mobile-thread-menu");
+    tap(cx, "thread-menu-rename");
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Rename));
+    assert!(back(cx));
+    assert_eq!(top(cx), BackEntry::Page(Route::Thread(key)));
+
     shell.update_in(cx, |shell, window, cx| {
         shell.open_account_settings(window, cx);
     });

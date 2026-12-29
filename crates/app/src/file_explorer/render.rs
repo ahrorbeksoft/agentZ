@@ -28,6 +28,7 @@ impl Render for FileExplorer {
         v_flex()
             .debug_selector(|| "file-explorer".into())
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.browse_focus)
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
@@ -181,7 +182,9 @@ impl FileExplorer {
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.activate(index, cx);
-                window.focus(&this.query.focus_handle(cx), cx);
+                if !this.search_waits {
+                    window.focus(&this.query.focus_handle(cx), cx);
+                }
             }))
     }
 

@@ -20,6 +20,7 @@ use crate::dialog_layout::{
 };
 use crate::project_info::render_project_icon;
 use crate::project_switcher::{compact_path, match_group};
+use crate::responsive;
 use search_folding::{MatchRank, SearchQuery};
 
 const KEY_CONTEXT: &str = "NewThreadModal";
@@ -49,6 +50,10 @@ enum Row {
 pub struct NewThreadModal {
     machines: Entity<Machines>,
     search: Entity<TextInput>,
+    /// The focus where the search doesn't take it at once: on a phone it would bring the
+    /// keyboard up over the projects, opened to press one.
+    focus_handle: FocusHandle,
+    opens_on_search: bool,
     rows: Vec<Row>,
     selected_index: usize,
     scroll_handle: ScrollHandle,
@@ -60,7 +65,11 @@ impl EventEmitter<NewThreadModalEvent> for NewThreadModal {}
 
 impl Focusable for NewThreadModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search.focus_handle(cx)
+        if self.opens_on_search {
+            self.search.focus_handle(cx)
+        } else {
+            self.focus_handle.clone()
+        }
     }
 }
 
@@ -81,16 +90,19 @@ impl NewThreadModal {
                 });
             }),
         ];
-        window.focus(&search.focus_handle(cx), cx);
         let mut this = Self {
             machines,
             search,
+            focus_handle: cx.focus_handle(),
+            opens_on_search: !(responsive::has_phone_chrome(window)
+                && responsive::is_touch_device()),
             rows: Vec::new(),
             selected_index: 0,
             scroll_handle: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.update_rows(cx);
+        window.focus(&this.focus_handle(cx), cx);
         this
     }
 
@@ -323,6 +335,7 @@ impl Render for NewThreadModal {
 
         dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
             .debug_selector(|| "new-thread-modal".into())
             .when(sheet, |root| root.flex_1().min_h_0())
             .on_action(cx.listener(Self::select_next))
