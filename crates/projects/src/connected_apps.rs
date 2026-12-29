@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ProjectStore;
+use crate::{ProjectStore, ThreadCreator};
 
 /// The most apps kept: each time an app is connected again it gets another id.
 const MAX_APPS: usize = 200;
@@ -30,8 +30,8 @@ impl ProjectStore {
             .map(|app| app.name.as_str())
     }
 
-    /// Keeps the app's name, for what it starts or writes. The oldest that's neither goes once
-    /// there are too many.
+    /// Keeps the app's name, for what it starts or writes. The oldest that started no thread
+    /// there is goes once there are too many.
     pub fn note_connected_app(&mut self, id: ConnectedAppId, name: &str) {
         if self.connected_app(id) == Some(name) {
             return;
@@ -42,7 +42,14 @@ impl ProjectStore {
             name: name.to_string(),
         });
         if self.connected_apps.len() > MAX_APPS {
-            self.connected_apps.remove(0);
+            let started = |app: &ConnectedApp| {
+                let creator = Some(ThreadCreator::App(app.id));
+                self.threads
+                    .iter()
+                    .any(|thread| thread.created_by == creator)
+            };
+            let oldest = self.connected_apps.iter().position(|app| !started(app));
+            self.connected_apps.remove(oldest.unwrap_or(0));
         }
         self.changed();
     }

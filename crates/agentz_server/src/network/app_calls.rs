@@ -119,7 +119,7 @@ pub(super) async fn serve(
         .context("its request didn't end")??;
     // Decided before the body is looked at, and answered once it's read.
     let claims = admitted(&network, &head);
-    let body = tokio::time::timeout(HELLO_TIMEOUT, read_body(&mut stream, &head))
+    let body = tokio::time::timeout(HELLO_TIMEOUT, read_body(&mut stream, &head, claims.is_ok()))
         .await
         .context("its body didn't end")??;
     let answer = match (claims, body) {
@@ -248,16 +248,19 @@ async fn read_head(stream: &mut (impl AsyncBufRead + Unpin)) -> Result<Head> {
 }
 
 /// The request's body, by its length or in chunks as `cloudflared` may pass it on; `None` when
-/// it's over [`MAX_BODY`].
+/// it's over [`MAX_BODY`]. One that isn't to be kept is read past, so a stranger's takes no
+/// memory, and a kept one takes it as it comes.
 async fn read_body(
     stream: &mut (impl AsyncBufRead + Unpin),
     head: &Head,
+    keep: bool,
 ) -> Result<Option<Vec<u8>>> {
     let chunked = match head.header("transfer-encoding") {
         Some(encoding) if encoding.eq_ignore_ascii_case("chunked") => true,
         Some(encoding) => bail!("its body's encoding is {encoding}"),
         None => false,
     };
+    let mut body = Vec::new();
     if !chunked {
         let length: usize = match head.header("content-length") {
             Some(length) => length.parse().context("its body's length")?,
@@ -266,11 +269,10 @@ async fn read_body(
         if length > MAX_BODY {
             return Ok(None);
         }
-        let mut body = vec![0; length];
-        stream.read_exact(&mut body).await?;
+        read_part(stream, length, keep.then_some(&mut body)).await?;
         return Ok(Some(body));
     }
-    let mut body = Vec::new();
+    let mut total = 0;
     loop {
         let size = read_short_line(stream).await?;
         let size = size.split(';').next().unwrap_or_default().trim();
@@ -278,12 +280,11 @@ async fn read_body(
         if size == 0 {
             break;
         }
-        if size > MAX_BODY - body.len() {
+        if size > MAX_BODY - total {
             return Ok(None);
         }
-        let start = body.len();
-        body.resize(start + size, 0);
-        stream.read_exact(&mut body[start..]).await?;
+        total += size;
+        read_part(stream, size, keep.then_some(&mut body)).await?;
         anyhow::ensure!(
             read_short_line(stream).await?.is_empty(),
             "a chunk runs on past its length"
@@ -292,6 +293,20 @@ async fn read_body(
     // Trailers, to the blank line that ends them.
     while !read_short_line(stream).await?.is_empty() {}
     Ok(Some(body))
+}
+
+async fn read_part(
+    stream: &mut (impl AsyncBufRead + Unpin),
+    length: usize,
+    into: Option<&mut Vec<u8>>,
+) -> Result<()> {
+    let mut part = (&mut *stream).take(length as u64);
+    let read = match into {
+        Some(body) => part.read_to_end(body).await? as u64,
+        None => tokio::io::copy(&mut part, &mut tokio::io::sink()).await?,
+    };
+    anyhow::ensure!(read == length as u64, "its body ended early");
+    Ok(())
 }
 
 async fn read_short_line(stream: &mut (impl AsyncBufRead + Unpin)) -> Result<String> {
@@ -325,5 +340,37 @@ impl super::TestSigner {
             "iat": now,
             "exp": now.saturating_add_signed(expires_in),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stranger's body is read to its end, for the answer to arrive, and none of it kept.
+    #[tokio::test]
+    async fn a_refused_calls_body_is_read_past() {
+        for (header, body) in [
+            ("content-length", "hello"),
+            ("transfer-encoding", "5\r\nhello\r\n0\r\n\r\n"),
+        ] {
+            let value = match header {
+                "content-length" => "5",
+                _ => "chunked",
+            };
+            let head = Head {
+                method: "POST".into(),
+                headers: vec![(header.into(), value.into())],
+            };
+            for (keep, kept) in [(true, "hello"), (false, "")] {
+                let sent = format!("{body}next");
+                let mut stream = BufReader::new(sent.as_bytes());
+                let read = read_body(&mut stream, &head, keep).await.expect("a body");
+                assert_eq!(read.expect("not too long"), kept.as_bytes());
+                let mut rest = String::new();
+                stream.read_to_string(&mut rest).await.expect("the rest");
+                assert_eq!(rest, "next");
+            }
+        }
     }
 }

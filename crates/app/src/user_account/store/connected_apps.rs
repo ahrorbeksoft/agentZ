@@ -48,6 +48,11 @@ impl UserAccountStore {
         }
     }
 
+    /// Whether the account's server is known to let apps in, or nobody is signed in to ask it.
+    pub(crate) fn may_offer_apps(&self) -> bool {
+        !self.is_signed_in() || self.connected_apps().is_some()
+    }
+
     /// Reads them if they weren't yet.
     pub(crate) fn learn_connected_apps(&mut self, cx: &mut Context<Self>) {
         if self.apps.read.is_none() {
@@ -55,7 +60,7 @@ impl UserAccountStore {
         }
     }
 
-    pub(super) fn refresh_connected_apps(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_connected_apps(&mut self, cx: &mut Context<Self>) {
         let Some(token) = self.session.as_ref().map(|s| s.session_token.clone()) else {
             return;
         };
@@ -103,6 +108,10 @@ impl UserAccountStore {
         cx.spawn(async move |this, cx| {
             let result = api.remove_connected_app(&token, &id).await;
             this.update(cx, |this, cx| {
+                // Another sign-in's list, or none's any more.
+                if this.session.as_ref().map(|s| &s.session_token) != Some(&token) {
+                    return;
+                }
                 match result {
                     Ok(()) => {
                         this.apps.error = None;

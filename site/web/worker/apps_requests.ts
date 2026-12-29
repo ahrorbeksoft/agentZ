@@ -22,6 +22,8 @@ function redirectUrl(raw: unknown): URL | null {
   if (typeof raw !== "string" || raw.length > MAX_REDIRECT_CHARS) return null;
   // Browsers drop white space and read `\` as `/`, so what's shown could be another place.
   if (!/^[\x21-\x7e]+$/.test(raw) || raw.includes("\\") || raw.includes("#")) return null;
+  // Without its slashes a browser may read it as a place on the page's own site.
+  if (!/^https?:\/\//i.test(raw)) return null;
   let url: URL;
   try {
     url = new URL(raw);
@@ -58,9 +60,12 @@ export function cleanName(raw: unknown): string {
   const text = typeof raw === "string" ? raw : "";
   const cleaned = text
     .replace(/[\p{Zs}\p{Zl}\p{Zp}\t\r\n]+/gu, " ")
-    .replace(/\p{C}/gu, "")
+    // What draws nothing could hide a name or push words away from it.
+    .replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu, "")
+    .replace(/(\p{M}{2})\p{M}+/gu, "$1")
     // Claude Code adds what the user called the server it signs in to.
     .replace(/ \(agentz\)\s*$/i, "")
+    .replace(/ +/g, " ")
     .trim();
   return Array.from(cleaned).slice(0, MAX_NAME_CHARS).join("").trim() || "An app without a name";
 }

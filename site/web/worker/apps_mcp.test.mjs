@@ -175,6 +175,11 @@ test("a call reaches the machine it names, with a credential for that call alone
     assert.ok(unnamed.isError);
     assert.match(unnamed.text, /Say which machine: .*macbook/);
     assert.match((await call(env, token, "agentz_thread_read", { machine: "nope" })).text, /no such machine/);
+    calls.length = 0;
+    for (const name of ["a\nline of the log", "a".repeat(65), ""]) {
+      assert.ok((await call(env, token, name, { machine: "macbook" })).isError);
+    }
+    assert.equal(calls.length, 0, "what can't be a tool's name goes to no machine");
     // Two of one name are told apart by their ids.
     await world.link("mac-5678", "macbook");
     const twins = await call(env, token, "agentz_thread_read", { threadId: 4 });

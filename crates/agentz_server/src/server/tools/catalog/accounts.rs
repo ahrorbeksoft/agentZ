@@ -285,7 +285,22 @@ fn account_copy_settings(
         SettingsSource::Account(from) => format!("account {from}"),
         _ => "nothing".to_string(),
     };
-    Ok(bare(
+    // A mode that asks for less comes along.
+    let must_ask = match from {
+        SettingsSource::Account(from) => {
+            let accounts = server.accounts.get(&agent_id);
+            accounts.account(from).is_some_and(|account| {
+                let settings = &account.settings;
+                settings.default_mode.is_some()
+                    || settings
+                        .default_config_options
+                        .keys()
+                        .any(|config_id| is_mode(server, &agent_id, config_id))
+            })
+        }
+        _ => false,
+    };
+    let mut action = bare(
         format!("Copy settings to {agent_id}'s account {account} from {from_label}"),
         vec![
             "Its Environment, defaults and the agent's own settings files are replaced — its login stays.".to_string(),
@@ -299,7 +314,9 @@ fn account_copy_settings(
             },
             json!({"copied": true}),
         ),
-    ))
+    );
+    action.must_ask = must_ask;
+    Ok(action)
 }
 
 fn account_refresh_usage(
@@ -534,8 +551,10 @@ fn account_defaults(
         Some(value) => serde_json::from_value(value.clone())
             .map_err(|error| invalid(format!("value: {error}")))?,
     };
+    // What the user's next threads may do without asking is theirs to decide.
+    let must_ask = value.is_some() && is_mode(server, &agent_id, &config_id);
     let change = AgentSettingsChange::SetDefaultConfigOption { config_id, value };
-    Ok(bare(
+    let mut action = bare(
         format!("Set {agent_id}'s defaults"),
         Vec::new(),
         format!("agentz_account_defaults:{agent_id}"),
@@ -543,7 +562,23 @@ fn account_defaults(
             settings_request(agent_id, target, change),
             json!({"defaults": true}),
         ),
-    ))
+    );
+    action.must_ask = must_ask;
+    Ok(action)
+}
+
+/// Whether the option is the agent's mode, how much it does without asking, or can be: one it
+/// never listed.
+fn is_mode(server: &Server, agent_id: &AgentId, config_id: &str) -> bool {
+    let accounts = server.accounts.get(agent_id);
+    let mut listed = accounts
+        .accounts
+        .iter()
+        .flat_map(|account| &account.settings.known_config_options)
+        .filter(|option| option.id.0.as_ref() == config_id)
+        .peekable();
+    listed.peek().is_none()
+        || listed.any(|option| option.category == Some(acp::SessionConfigOptionCategory::Mode))
 }
 
 fn account_models(

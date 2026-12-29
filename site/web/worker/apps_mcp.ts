@@ -34,6 +34,8 @@ const EVERYWHERE_TIMEOUT_MS = 10_000;
 const ONLINE_SECS = 15 * 60;
 const USED_REFRESH_SECS = 60;
 
+const TOOL_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
 type Goes = "worker" | "one" | "all" | "any";
 
 interface App {
@@ -249,6 +251,7 @@ async function callTool(
   given: Record<string, unknown>
 ): Promise<ToolResult> {
   const { machine: asked, ...rest } = given;
+  if (!TOOL_NAME_RE.test(tool)) return refused("There is no tool of that name.");
   const goes = (appTools.goes as Record<string, Goes>)[tool];
   if (goes === "worker") return said(machineList(machines));
   if (goes === "all" && (asked === undefined || asked === null)) {

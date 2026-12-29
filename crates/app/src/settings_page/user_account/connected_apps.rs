@@ -5,7 +5,9 @@
 use gpui::{AnyElement, ClipboardItem, Context, Entity};
 use ui::{Tooltip, prelude::*};
 
-use super::super::rows::{render_row_description, render_row_title, render_section_with_actions};
+use super::super::rows::{
+    render_row_description, render_row_title, render_section, render_section_with_actions,
+};
 use super::super::{SettingsPage, SettingsPageEvent};
 use super::unix_seconds_ago;
 use crate::controls::{ActionButton, error_line, icon_tile};
@@ -24,8 +26,21 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let account = store.read(cx);
-        let connected = account.connected_apps()?;
         let error = account.connected_apps_error().map(str::to_string);
+        let Some(connected) = account.connected_apps() else {
+            let error = error?;
+            return Some(render_section(
+                "Connected apps",
+                vec![
+                    error_line(error)
+                        .debug_selector(|| "connected-apps-error".into())
+                        .px_4()
+                        .py_3()
+                        .into_any_element(),
+                ],
+                cx,
+            ));
+        };
         let address = connected.address.clone();
         let apps = connected.apps.clone();
         let copied = address.clone();

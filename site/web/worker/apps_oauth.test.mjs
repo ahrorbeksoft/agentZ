@@ -130,6 +130,9 @@ test("an app is only registered for places a sign-in may go back to", async () =
     ["https://claude.ai@evil.example/callback"],
     ["https://claude.ai\\@evil.example/callback"],
     ["https://claude.ai/callback#fragment"],
+    // The browser takes these for a place on the page's own site.
+    ["https:claude.ai/callback"],
+    ["https:/claude.ai/callback"],
     ["https://claude.ai/\tcallback"],
     [`https://claude.ai/${"a".repeat(512)}`],
     [LOOPBACK, "http://example.com/"],
@@ -149,6 +152,9 @@ test("the page is told an app's name without what could change how it reads", as
   assert.equal(await named("Claude Code (agentz)"), "Claude Code");
   assert.equal(await named("\u200b"), "An app without a name");
   assert.equal(await named(undefined), "An app without a name");
+  assert.equal(await named("\u3164\u2800\u115f"), "An app without a name");
+  assert.equal(await named(`Codex ${"\u2800".repeat(9)} checked`), "Codex checked");
+  assert.equal(await named(`C${"\u0301".repeat(40)}odex`), "C\u0301\u0301odex");
 });
 
 test("a request that can't be trusted is said on the page and never sent back", async () => {
@@ -237,6 +243,15 @@ test("only the account's password lets an app in, within the login's limit", asy
   assert.equal(login.status, 429, "the two share one limit");
 });
 
+test("guesses sent at once are each counted", async () => {
+  const { env } = await appsEnv();
+  const app = (await registerApp(env)).json;
+  const query = authorizeQuery(app.client_id, pkce().challenge);
+  const tries = await Promise.all(Array.from({ length: 40 }, () => approve(env, query, { password: 9 })));
+  const heard = (status) => tries.filter((answer) => answer.status === status).length;
+  assert.deepEqual([heard(401), heard(429)], [25, 15]);
+});
+
 test("a code works once, for its app, its redirect and its verifier", async () => {
   const { env, auth } = await appsEnv();
   const other = (await registerApp(env)).json.client_id;
@@ -268,13 +283,21 @@ test("a code works once, for its app, its redirect and its verifier", async () =
   assert.equal((await form(env, "/api/apps/token", late.fields)).json.error, "invalid_grant");
 });
 
-test("the last two refresh tokens work, and an older one ends the approval", async () => {
+/** Goes on half an hour later, until the test ends. */
+const halfAnHourOn = (t) => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 30 * 60 * 1000);
+};
+
+test("the last two refresh tokens work, and an older one ends the approval", async (t) => {
   const { env, auth } = await appsEnv();
   const { clientId, refresh: first } = await connectedApp(env);
   const second = (await renewed(env, clientId, first)).json.refresh_token;
-  // Its answer was lost: the app tries again with the one it has.
+  // Its answer was lost: the app tries again with the one it has, a while later.
+  halfAnHourOn(t);
   const third = (await renewed(env, clientId, first)).json.refresh_token;
   assert.ok(third);
+  halfAnHourOn(t);
   assert.notEqual(third, second);
   const fourth = (await renewed(env, clientId, third)).json;
   assert.ok(fourth.refresh_token);
@@ -288,6 +311,29 @@ test("the last two refresh tokens work, and an older one ends the approval", asy
   assert.equal(stolen.json.error, "invalid_grant");
   assert.deepEqual(await appsOf(env, auth), []);
   assert.equal((await renewed(env, clientId, fourth.refresh_token)).json.error, "invalid_grant");
+});
+
+test("two processes of an app that renew at once keep it signed in", async (t) => {
+  const { env, auth } = await appsEnv();
+  const { clientId, refresh } = await connectedApp(env);
+  const both = await Promise.all([renewed(env, clientId, refresh), renewed(env, clientId, refresh)]);
+  const [one, other] = both.map((answer) => answer.json.refresh_token);
+  assert.ok(one);
+  assert.equal(one, other);
+  assert.notEqual(one, refresh);
+  halfAnHourOn(t);
+  assert.equal((await renewed(env, clientId, one)).status, 200);
+  assert.equal((await appsOf(env, auth)).length, 1);
+});
+
+test("a stolen refresh token used later ends the approval", async (t) => {
+  const { env, auth } = await appsEnv();
+  const { clientId, refresh } = await connectedApp(env);
+  const thiefs = (await renewed(env, clientId, refresh)).json.refresh_token;
+  halfAnHourOn(t);
+  assert.equal((await renewed(env, clientId, refresh)).status, 200);
+  assert.equal((await renewed(env, clientId, thiefs)).json.error, "invalid_grant");
+  assert.deepEqual(await appsOf(env, auth), []);
 });
 
 test("a password change ends every approval, and one on its way adds nothing", async () => {

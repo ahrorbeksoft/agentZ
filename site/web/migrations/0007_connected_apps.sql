@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS connected_apps (
   refresh_family TEXT UNIQUE,
   refresh_hash TEXT,
   previous_refresh_hash TEXT,
+  refreshed_at INTEGER,               -- when the last of them was made
   UNIQUE (user_id, client_hash)
 );
 

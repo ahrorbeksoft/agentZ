@@ -266,9 +266,9 @@ pub struct ToolOrigin {
     pub agent: String,
 }
 
-/// The log's words for a thread a connected app started. The app puts the thread's title in as
-/// it shows them, as a title taken from the prompt is no business of a log.
-pub const STARTED_A_THREAD: &str = "Started a thread";
+/// What the log calls the thread a connected app did something to. The app puts its title there
+/// as it shows it: a title can be what the connected app typed, which is no business of a log.
+pub const A_THREAD: &str = "a thread";
 
 /// One change an agent or a connected app made, for the Activity log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

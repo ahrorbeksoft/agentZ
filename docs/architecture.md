@@ -7027,7 +7027,7 @@ leaves out): what works, how each was tried, and what's left out and why.
     (and the `agentz-wasm-*` caches older pages kept). A page from an older build whose
     module is gone reloads once.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, the Worker answering `/api/*` and `/wasm/*`; unknown paths (`/pair`) load
+  agent.1lc.uz, the Worker answering `/api/*`, `/wasm/*`, `/mcp` and `/.well-known/*`; unknown paths (`/pair`) load
   the app. The 1lc.uz zone's
   "Security Headers" response-header rule in Cloudflare sets `Permissions-Policy:
   microphone=()` on every host, which forbids dictation's `getUserMedia` whatever the user
@@ -7132,8 +7132,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `settings_page/{user_account,network_access}/connected_apps.rs`): Claude Code, Codex,
   claude.ai, ChatGPT and any MCP client with OAuth use the tools agentZ's own agents have, on
   all the account's machines, through one address, `https://agent.1lc.uz/mcp`. Off, with every
-  path of it 404 and nothing of it in the app, until the Worker has the variable
-  `CONNECTED_APPS`.
+  path of it 404 and nothing of it in the app, until the Worker has `CONNECTED_APPS`, set with
+  `wrangler secret put`: a deploy removes a plain variable the configuration doesn't name.
   - *Letting an app in* (OAuth 2.1 with PKCE, dynamic registration, `iss`): the app opens the
     account's own page (`/oauth/authorize`), which names where access goes, asks for one of the
     levels in `apps_levels.ts` (Read only, Full access; none picked to start with) and always
@@ -7143,7 +7143,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     itself: the user presses for it, so the page is no open redirect. The page's own CSS and
     script are the only ones it runs, and nothing may frame it.
   - *What the app holds*: a client id the Worker sealed and doesn't store, an access token of
-    an hour, and a refresh token that changes with each use; the Worker keeps hashes. An older
+    an hour, and a refresh token that changes with each use (two uses within a minute, an app's processes
+    renewing at once, get the same new one); the Worker keeps hashes. An older
     refresh token than the last two ends the approval. So do Remove, 30 days unused, a
     password change and the account's deletion, each from the next call on, as every call
     reads the approval and its level afresh. Neither token opens anything of the account's, nor
@@ -7155,10 +7156,12 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     holds to its own switch (Settings › Sharing › Connected apps) and decides by its own table
     what the level may call (`TOOLS`), whatever the Worker let by. Setup tools go by their
     catalog tier: `Read` at both levels, `Runs` at Full access, and what asks the user in a card
-    never. `delegate_task` and the others of a calling thread aren't there, as an app has none.
+    never; so does making an agent's mode the default of the user's next threads
+    (`agentz_account_defaults`), for agents too. No tool has an app speak in the user's own name
+    (`agentz_thread_edit`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
     An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
     characters within 50 seconds. Starting and sending take a `clientRequestId`, so a call sent
-    twice does it once.
+    twice does it once; the last 200 of each app are remembered.
   - *The Worker is in the way here*, as it never is of a device's traffic: a call and its answer
     pass through its memory unencrypted, and go on to whoever makes the app. Nothing of either
     is stored, logged or put in an error.
@@ -7168,7 +7171,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     stops on its way to a machine is said so.
   - *What's kept*: the server keeps the names of apps that started or wrote something
     (`state.json`), so a thread says "Started by Claude Code, a connected app" after the app is
-    removed; its log and Activity say what an app did, never the text or command. **Remove ends
+    removed; its log and Activity say what an app did, never the text or command, nor the
+    thread's title, which can be the text (the app's page puts it in as it shows the row). **Remove ends
     what an app may do, not what it did**: its threads, queued messages, terminals and what it
     set up go on.
   - *The tools' definitions* are made from the server's by a test

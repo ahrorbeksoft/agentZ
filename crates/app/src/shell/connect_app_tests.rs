@@ -99,6 +99,38 @@ fn each_tab_gives_its_app_the_address(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("connect-app-modal").is_none());
 }
 
+/// The machines are asked for afresh as it opens: Cloud Relay may be on by now. While its
+/// server lets no apps in, a signed-in account hasn't the command at all.
+#[gpui::test]
+fn it_reads_the_account_as_it_opens(cx: &mut TestAppContext) {
+    let (shell, store, cx) = open_shell(AppsServer::default(), true, 1200., cx);
+    assert!(cx.debug_bounds("connect-app-problem").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    let is_offered = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.is_action_available(&ConnectApp, cx))
+    };
+    assert!(!is_offered(cx));
+    let server = cx.update(|_, cx| {
+        let (server, store) = apps_server::start(offered(0), cx);
+        store.update(cx, |store, cx| {
+            store.sign_in_for_test("alex", cx);
+            store.refresh_sessions(cx);
+        });
+        server
+    });
+    cx.run_until_parked();
+    drop(store);
+    server.lock().expect("the server").machines = 1;
+    shell.update_in(cx, |shell, window, cx| {
+        shell.connect_app(&ConnectApp, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("connect-app-problem").is_none());
+    assert!(cx.debug_bounds("connect-app-copy").is_some());
+    assert!(is_offered(cx));
+}
+
 /// No machine is reachable without Cloud Relay, so an app would sign in to find nothing.
 #[gpui::test]
 fn it_says_why_no_app_can_connect(cx: &mut TestAppContext) {

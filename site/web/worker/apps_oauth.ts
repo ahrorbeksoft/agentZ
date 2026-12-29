@@ -20,6 +20,7 @@ import {
   hashed,
   newAccessToken,
   newClientId,
+  nextChanging,
   randomToken,
   refreshParts,
   refreshToken,
@@ -39,6 +40,8 @@ import type { D1PreparedStatement, Env, SessionRow } from "./index.ts";
 const CODE_SECS = 2 * 60;
 /** How long an approval lasts without being used. */
 export const UNUSED_SECS = 30 * 24 * 60 * 60;
+/** Renewals with the same token this close together are one app's. */
+const AT_ONCE_SECS = 60;
 const MAX_BODY_BYTES = 64 * 1024;
 const VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 
@@ -298,11 +301,12 @@ interface RefreshRow {
   client_hash: string;
   refresh_hash: string;
   previous_refresh_hash: string | null;
+  refreshed_at: number | null;
 }
 
 async function rowOfFamily(env: Env, family: string): Promise<RefreshRow | null> {
   return env.DB.prepare(
-    "SELECT id, client_hash, refresh_hash, previous_refresh_hash FROM connected_apps " +
+    "SELECT id, client_hash, refresh_hash, previous_refresh_hash, refreshed_at FROM connected_apps " +
       "WHERE refresh_family = ? AND expires_at > ?"
   )
     .bind(await hashed(family), nowSecs())
@@ -311,8 +315,10 @@ async function rowOfFamily(env: Env, family: string): Promise<RefreshRow | null>
 
 /**
  * Renews an app's tokens. The refresh token just used stays good until the one it got was used,
- * so an answer lost on the way signs nobody out. An older one means two hold the same token:
- * the approval ends, and whoever isn't the user is out with it.
+ * so an answer lost on the way signs nobody out. Two processes of an app that renew with the
+ * same one at once get the same new one. Later, the second takes the first one's place, and an
+ * older one than those means two hold the same token: the approval ends, and whoever isn't the
+ * user is out with it.
  */
 async function renew(form: URLSearchParams, clientHash: string, env: Env): Promise<Response> {
   const dead = () => oauthError(400, "invalid_grant", "The app was signed out. Connect it again.");
@@ -327,12 +333,18 @@ async function renew(form: URLSearchParams, clientHash: string, env: Env): Promi
       await deleteApp(env, row.id).run();
       return dead();
     }
-    const changing = randomToken();
+    const now = nowSecs();
+    const isAtOnce =
+      presented !== row.refresh_hash && row.refreshed_at !== null && now - row.refreshed_at < AT_ONCE_SECS;
+    const at = isAtOnce && row.refreshed_at !== null ? row.refreshed_at : now;
+    const changing = await nextChanging(env, parts.family, parts.changing, at);
+    if (!changing) return dead();
+    if (isAtOnce) return tokens(env, row.id, parts.family, changing);
     const renewed = await env.DB.prepare(
-      "UPDATE connected_apps SET refresh_hash = ?, previous_refresh_hash = ?, expires_at = ? " +
+      "UPDATE connected_apps SET refresh_hash = ?, previous_refresh_hash = ?, refreshed_at = ?, expires_at = ? " +
         "WHERE id = ? AND refresh_hash = ? RETURNING id"
     )
-      .bind(await hashed(changing), presented, nowSecs() + UNUSED_SECS, row.id, row.refresh_hash)
+      .bind(await hashed(changing), presented, now, now + UNUSED_SECS, row.id, row.refresh_hash)
       .first();
     if (renewed) return tokens(env, row.id, parts.family, changing);
   }

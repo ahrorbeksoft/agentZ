@@ -44,6 +44,7 @@ mod workspaces;
 
 pub(super) use activity::{Activities, Change};
 pub(super) use app_calls::AppCalls;
+pub(super) use catalog::CALL_TOOL;
 use connected_apps::AppCaller;
 pub(crate) use connected_apps::AppLevel;
 pub(super) use connected_apps::{REQUEST_ID, cap_wait, level_needed, requires_request_id};

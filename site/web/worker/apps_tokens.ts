@@ -111,6 +111,17 @@ export async function hashed(text: string): Promise<string> {
   return base64Url(new Uint8Array(digest));
 }
 
+/**
+ * The changing part made from `changing` at a time: the same for both when two processes of
+ * one app renew at once, and nobody else can work it out.
+ */
+export async function nextChanging(env: Env, family: string, changing: string, at: number): Promise<string | null> {
+  const key = await macKey(env);
+  if (!key) return null;
+  const mac = await crypto.subtle.sign("HMAC", key, encoder.encode(`refresh:${family}.${changing}.${at}`));
+  return base64Url(new Uint8Array(mac));
+}
+
 export function refreshToken(family: string, changing: string): string {
   return `${REFRESH_PREFIX}${family}.${changing}`;
 }

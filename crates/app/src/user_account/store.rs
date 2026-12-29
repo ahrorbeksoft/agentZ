@@ -164,6 +164,7 @@ impl UserAccountStore {
             // Pull once shortly after startup if already signed in.
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = this.update(cx, |this, cx| {
+                this.learn_connected_apps(cx);
                 if this.is_signed_in() && !this.has_pending_first_sync() {
                     this.sync_now(cx);
                 }
@@ -172,6 +173,8 @@ impl UserAccountStore {
                 cx.background_executor().timer(POLL_INTERVAL).await;
                 let keep_running = this
                     .update(cx, |this, cx| {
+                        // Those of an account whose server couldn't be asked before.
+                        this.learn_connected_apps(cx);
                         if this.is_signed_in()
                             && !this.has_pending_first_sync()
                             && !matches!(this.status, SyncStatus::Syncing)

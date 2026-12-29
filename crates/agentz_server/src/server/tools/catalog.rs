@@ -32,11 +32,11 @@ use futures::channel::mpsc;
 use projects::ThreadId;
 use serde_json::{Map, Value, json};
 
-use agentz_protocol::setup::{AppCall, SettingsPlace, ToolOrigin, settings_place};
+use agentz_protocol::setup::{A_THREAD, AppCall, SettingsPlace, ToolOrigin, settings_place};
 use agentz_protocol::{ClientKind, Request, Response, ServerMessage};
 
 use self::definitions::{Tier, Tool};
-use super::super::Client;
+use super::super::{Client, names_thread};
 use super::activity::Change;
 use super::setup::{Finish, Start};
 use super::{
@@ -51,7 +51,7 @@ const NAME_LIMIT: usize = 256;
 
 /// The catalog's wrappers, which name the actions rather than act themselves.
 pub(super) const SEARCH_TOOL: &str = "agentz_tool_search";
-pub(super) const CALL_TOOL: &str = "agentz_tool_call";
+pub(in crate::server) const CALL_TOOL: &str = "agentz_tool_call";
 
 /// The most a `tools/call` result carries: the bridge's bound on tool answers.
 const RESULT_LIMIT: usize = 8_000;
@@ -93,6 +93,9 @@ const OPEN_APPS_TOOLS: [&str; 6] = [
     "agentz_thread_mark_unread",
 ];
 
+/// It says something else in the user's own name, which an app never does.
+const AS_THE_USER: &str = "agentz_thread_edit";
+
 /// How much a connected app needs to be let do for this [`CALL_TOOL`] call. One that names no
 /// tool is let through, to hear so.
 pub(super) fn app_level_needed(arguments: &Map<String, Value>) -> AppLevel {
@@ -109,6 +112,7 @@ pub(super) fn app_level_needed(arguments: &Map<String, Value>) -> AppLevel {
 /// Whether an app of this level can run the tool, for the search.
 fn is_for_app(tool: &Tool, level: AppLevel) -> bool {
     !OPEN_APPS_TOOLS.contains(&tool.name)
+        && tool.name != AS_THE_USER
         && match tool.tier {
             Tier::Read => true,
             Tier::Runs => level >= AppLevel::Full,
@@ -136,6 +140,18 @@ fn refuse_app(app: AppCaller, tool: &Tool, arguments: &Map<String, Value>) -> Re
     }
     if OPEN_APPS_TOOLS.contains(&tool.name) {
         return Err(only_the_open_app(tool.name));
+    }
+    if tool.name == AS_THE_USER {
+        return Err(failure(
+            "capability_denied",
+            "Only the user changes what they said. Say it with agentz_thread_send.",
+        ));
+    }
+    // Its first message would be the user's, and passes what holds an app back.
+    if tool.name == "agentz_thread_fork_subchat" && arguments.contains_key("prompt") {
+        return Err(invalid(
+            "Make it without prompt, then send its first message with agentz_thread_send.",
+        ));
     }
     Ok(())
 }
@@ -233,6 +249,8 @@ pub(super) struct CatalogAction {
     /// Asks even where its tier wouldn't: a push, a removal's restore, an update reaching
     /// other machines — the policy the tool's own row can't spell.
     pub must_ask: bool,
+    /// The thread a connected app does it to, for the log.
+    pub about: Option<ThreadId>,
     /// The action's start.
     pub start: Start,
 }
@@ -250,6 +268,7 @@ pub(super) fn bare(
         target,
         via_app: false,
         must_ask: false,
+        about: None,
         start,
     }
 }
@@ -268,6 +287,7 @@ pub(super) fn via_app(
         target,
         via_app: true,
         must_ask: false,
+        about: None,
         start: app_call(call, thread_id),
     }
 }
@@ -530,7 +550,7 @@ impl Server {
             let machine = machine.to_string();
             return self.catalog_remote(caller, authenticated, tool, arguments, machine, waiting);
         }
-        let action = match self.catalog_request(tool, arguments) {
+        let mut action = match self.catalog_request(tool, arguments) {
             Ok(action) => action,
             Err(failure) => return Some(Err(failure)),
         };
@@ -541,6 +561,19 @@ impl Server {
             }
             if action.must_ask {
                 return Some(Err(asks_in_a_card(&action.summary)));
+            }
+            // What an app did is logged without the thread's title, which it may have typed.
+            if let Some(thread) = self
+                .projects
+                .threads()
+                .iter()
+                .find(|thread| names_thread(arguments, thread.id))
+            {
+                action.about = Some(thread.id);
+                for kind in ["thread", "fork"] {
+                    let named = format!("the {kind} \"{}\"", thread.title);
+                    action.summary = action.summary.replace(&named, A_THREAD);
+                }
             }
         }
         let place = settings_place(tool.name, arguments);
@@ -649,6 +682,7 @@ impl Server {
                     target,
                     via_app: true,
                     must_ask: false,
+                    about: None,
                     start: app_call(call, Some(thread_id)),
                 };
                 let place = settings_place(tool.name, arguments);
@@ -754,6 +788,7 @@ impl Server {
         }
         let name = tool.name;
         let machine = remote_machine.unwrap_or_else(|| self.machine.hostname.clone());
+        let about = action.about;
         let start = action.start;
         let start: Start = Box::new({
             let summary = action.summary.clone();
@@ -765,7 +800,7 @@ impl Server {
                         if is_change && (thread_id.is_some() || app.is_some()) {
                             let setting = place.as_ref().map(SettingsPlace::label);
                             let activity_id = server.log_activity(Change {
-                                thread_id,
+                                thread_id: thread_id.or(about),
                                 app,
                                 tool: name,
                                 summary,

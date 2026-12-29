@@ -17,6 +17,7 @@ pub(crate) struct AppsServer {
     pub(crate) offers: bool,
     pub(crate) machines: usize,
     pub(crate) apps: Vec<Value>,
+    pub(crate) list_fails: bool,
     /// Answers a removal with this in place of removing the app.
     pub(crate) fails_with: Option<&'static str>,
 }
@@ -69,6 +70,11 @@ pub(crate) fn start(
                             (StatusCode::OK, json!({ "ok": true }))
                         }
                     }
+                } else if server.list_fails {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({ "error": "Try again." }),
+                    )
                 } else if path == "/api/apps" {
                     (
                         StatusCode::OK,

@@ -8,9 +8,7 @@
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::setup::{
-    ASKING_TOOLS, Activity, STARTED_A_THREAD, SettingsPlace, catalog_wording,
-};
+use agentz_protocol::setup::{A_THREAD, ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Subscription, Task, Window};
 use ui::{Switch, prelude::*};
@@ -306,11 +304,10 @@ impl SettingsPage {
             ))
         });
         let summary = match &app_thread {
-            // The server leaves the title out, which can be what the app typed.
-            Some((_, title)) if activity.summary == STARTED_A_THREAD => {
-                format!("Started “{title}”")
-            }
-            _ => activity.summary.clone(),
+            Some((_, title)) => activity
+                .summary
+                .replacen(A_THREAD, &format!("“{title}”"), 1),
+            None => activity.summary.clone(),
         };
         h_flex()
             .debug_selector(move || format!("activity-{slug}-{id}"))

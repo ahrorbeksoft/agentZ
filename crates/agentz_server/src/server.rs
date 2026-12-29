@@ -118,6 +118,7 @@ use crate::skills;
 use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
 use client_updates::send_to;
+use connected_apps::names_thread;
 pub(crate) use connected_apps::{AppCall, MAX_APP_THREADS, MAX_APP_WAIT};
 use terminal_requests::Terminals;
 pub(crate) use tools::AppLevel;

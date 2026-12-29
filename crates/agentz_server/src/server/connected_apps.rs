@@ -12,17 +12,18 @@
 
 use std::time::Duration;
 
-use agentz_protocol::setup::STARTED_A_THREAD;
+use agentz_protocol::setup::A_THREAD;
 use agentz_protocol::{Response, ServerMessage, ToolResult};
 use collections::HashMap;
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use projects::{ConnectedAppId, ThreadCreator, ThreadId};
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 use std::sync::atomic::Ordering;
 
 use super::tools::{
-    AppLevel, Change, Failure, REQUEST_ID, cap_wait, failure, invalid, level_needed,
+    AppLevel, CALL_TOOL, Change, Failure, REQUEST_ID, cap_wait, failure, invalid, level_needed,
     requires_request_id, tool_result,
 };
 use super::{Client, Input, Server};
@@ -38,7 +39,8 @@ const MAX_APP_ANSWER_CHARS: usize = 50_000;
 /// What an app may have at once here: a brake for one gone wrong, not a wall.
 const MAX_CALLS: usize = 8;
 pub(crate) const MAX_APP_THREADS: usize = 10;
-const MAX_REQUESTS_KEPT: usize = 1_000;
+/// Each app's own, so that one asking a lot doesn't make another's be done twice.
+const MAX_REQUESTS_KEPT: usize = 200;
 const MAX_REQUEST_ID_CHARS: usize = 256;
 
 /// One call of an app's, its credential checked.
@@ -57,7 +59,7 @@ type Answer = oneshot::Sender<ToolResult>;
 pub(super) struct AppCalls {
     /// The calls each app has open.
     open: HashMap<ConnectedAppId, usize>,
-    /// The requests that brought a `clientRequestId`, the oldest first.
+    /// The requests that are done once, by their `clientRequestId`, the oldest first.
     requests: Vec<(RequestKey, KeptRequest)>,
 }
 
@@ -65,8 +67,8 @@ pub(super) struct AppCalls {
 type RequestKey = (ConnectedAppId, String);
 
 struct KeptRequest {
-    tool: String,
-    arguments: Map<String, Value>,
+    /// What was asked, only to tell another request from the same one.
+    asked: [u8; 32],
     /// The threads it starts, which count as working while it's at work.
     threads: usize,
     state: RequestState,
@@ -108,13 +110,13 @@ impl AppCalls {
             .map(|(_, request)| request)
     }
 
-    /// Keeps a request, dropping the oldest that's done once there are too many.
+    /// Keeps a request, dropping its app's oldest that's done once there are too many.
     fn keep(&mut self, key: RequestKey, request: KeptRequest) {
-        if self.requests.len() >= MAX_REQUESTS_KEPT
-            && let Some(oldest) = self
-                .requests
-                .iter()
-                .position(|(_, request)| matches!(request.state, RequestState::Done(_)))
+        let its = |(asker, _): &RequestKey| *asker == key.0;
+        if self.requests.iter().filter(|(kept, _)| its(kept)).count() >= MAX_REQUESTS_KEPT
+            && let Some(oldest) = self.requests.iter().position(|(kept, request)| {
+                its(kept) && matches!(request.state, RequestState::Done(_))
+            })
         {
             self.requests.remove(oldest);
         }
@@ -205,12 +207,6 @@ fn threads_started(tool: &str, arguments: &Map<String, Value>) -> usize {
 
 impl Server {
     fn start_app_call(&mut self, call: AppCall, answer: Answer) {
-        log::info!(
-            "{} (connected app {}) calls {}",
-            call.name,
-            call.app.0,
-            call.tool
-        );
         let arguments = match self.checked_app_call(&call) {
             Ok(arguments) => arguments,
             Err(failure) => {
@@ -218,6 +214,13 @@ impl Server {
                 return;
             }
         };
+        // Once it's one of agentZ's names: any other is the app's own text, of any length.
+        log::info!(
+            "{} (connected app {}) calls {}",
+            call.name,
+            call.app.0,
+            call.tool
+        );
         let mut run = arguments.clone();
         let answer = match self.kept_request(&call, arguments, answer) {
             Ok(Some(answer)) => answer,
@@ -310,13 +313,23 @@ impl Server {
         arguments: Map<String, Value>,
         answer: Answer,
     ) -> Result<Option<AnswerTo>, (Answer, Failure)> {
+        // Nothing is kept for the rest, which would only fill the memory.
+        if !requires_request_id(&call.tool) {
+            return Ok(Some(AnswerTo::Caller(answer)));
+        }
         let id = match arguments.get(REQUEST_ID) {
             Some(Value::String(id))
                 if !id.trim().is_empty() && id.chars().count() <= MAX_REQUEST_ID_CHARS =>
             {
-                Some(id.clone())
+                id.clone()
             }
-            None | Some(Value::Null) => None,
+            None | Some(Value::Null) => {
+                let failure = invalid(format!(
+                    "{REQUEST_ID} is required: an id you make up, the same one when you send this \
+                     again, so it's done once."
+                ));
+                return Err((answer, failure));
+            }
             Some(_) => {
                 let failure = invalid(format!(
                     "{REQUEST_ID} must be a string of 1 to {MAX_REQUEST_ID_CHARS} characters."
@@ -324,18 +337,10 @@ impl Server {
                 return Err((answer, failure));
             }
         };
-        if id.is_none() && requires_request_id(&call.tool) {
-            let failure = invalid(format!(
-                "{REQUEST_ID} is required: an id you make up, the same one when you send this \
-                 again, so it's done once."
-            ));
-            return Err((answer, failure));
-        }
-        let key = id.map(|id| (call.app, id));
-        if let Some(key) = &key
-            && let Some(request) = self.connected_apps.request(key)
-        {
-            if request.tool != call.tool || request.arguments != arguments {
+        let key = (call.app, id);
+        let asked = Sha256::digest(json!([call.tool, arguments]).to_string()).into();
+        if let Some(request) = self.connected_apps.request(&key) {
+            if request.asked != asked {
                 let failure = invalid(format!(
                     "This {REQUEST_ID} was already used for another request, so nothing was \
                      done. Use a new one."
@@ -354,14 +359,10 @@ impl Server {
         if let Err(failure) = self.room_for_threads(call, &arguments, threads) {
             return Err((answer, failure));
         }
-        let Some(key) = key else {
-            return Ok(Some(AnswerTo::Caller(answer)));
-        };
         self.connected_apps.keep(
             key.clone(),
             KeptRequest {
-                tool: call.tool.clone(),
-                arguments,
+                asked,
                 threads,
                 state: RequestState::AtWork(vec![answer]),
             },
@@ -423,6 +424,15 @@ impl Server {
         answer: AnswerTo,
     ) {
         if !result.is_error {
+            // A fork made for the app is its own, as a thread it starts is.
+            if tool == CALL_TOOL
+                && let Some(fork) = ["fork", "subchat"]
+                    .iter()
+                    .find_map(|made| result.value[*made].as_u64())
+            {
+                self.projects
+                    .set_thread_creator(ThreadId(fork), ThreadCreator::App(app));
+            }
             if let Some((tool, summary, thread_id)) = self.app_did(tool, arguments, &result.value) {
                 self.log_activity(Change {
                     thread_id,
@@ -480,18 +490,19 @@ impl Server {
         value: &Value,
     ) -> Option<(&'static str, String, Option<ThreadId>)> {
         let started = |thread: &Value| thread["threadId"].as_u64().map(ThreadId);
-        let titled = |did: &str| {
+        // Never its title, which can be what the app typed.
+        let did_to = |did: &str| {
             let thread = self
                 .projects
                 .threads()
                 .iter()
                 .find(|thread| names_thread(arguments, thread.id))?;
-            Some((format!("{did} “{}”", thread.title), Some(thread.id)))
+            Some((format!("{did} {A_THREAD}"), Some(thread.id)))
         };
         let (tool, (summary, thread_id)) = match tool {
             "agentz_thread_launch" => (
                 "agentz_thread_launch",
-                (STARTED_A_THREAD.to_string(), started(value)),
+                (format!("Started {A_THREAD}"), started(value)),
             ),
             "create_threads" => {
                 let threads: Vec<ThreadId> = value["threads"]
@@ -501,14 +512,14 @@ impl Server {
                     .filter_map(started)
                     .collect();
                 let summary = match threads.len() {
-                    1 => STARTED_A_THREAD.to_string(),
+                    1 => format!("Started {A_THREAD}"),
                     count => format!("Started {count} threads"),
                 };
                 ("create_threads", (summary, threads.first().copied()))
             }
-            "agentz_thread_send" => ("agentz_thread_send", titled("Wrote in")?),
-            "agentz_thread_interrupt" => ("agentz_thread_interrupt", titled("Stopped")?),
-            "agentz_thread_update" => ("agentz_thread_update", titled("Renamed a thread to")?),
+            "agentz_thread_send" => ("agentz_thread_send", did_to("Wrote in")?),
+            "agentz_thread_interrupt" => ("agentz_thread_interrupt", did_to("Stopped")?),
+            "agentz_thread_update" => ("agentz_thread_update", did_to("Renamed")?),
             "agentz_thread_organize" => {
                 let did = match arguments.get("action").and_then(Value::as_str) {
                     Some("pin") => "Pinned",
@@ -516,10 +527,10 @@ impl Server {
                     Some("archive") => "Archived",
                     _ => "Unarchived",
                 };
-                ("agentz_thread_organize", titled(did)?)
+                ("agentz_thread_organize", did_to(did)?)
             }
             "agentz_pending_request" if value.get("answered").is_some() => {
-                ("agentz_pending_request", titled("Answered a question in")?)
+                ("agentz_pending_request", did_to("Answered a question in")?)
             }
             "agentz_project_add" => (
                 "agentz_project_add",
@@ -556,7 +567,7 @@ impl Server {
 }
 
 /// Whether the call's `threadId`, a number that's often quoted, is this thread's.
-fn names_thread(arguments: &Map<String, Value>, thread_id: ThreadId) -> bool {
+pub(super) fn names_thread(arguments: &Map<String, Value>, thread_id: ThreadId) -> bool {
     match arguments.get("threadId") {
         Some(Value::Number(id)) => id.as_u64() == Some(thread_id.0),
         Some(Value::String(id)) => id.trim().parse() == Ok(thread_id.0),
@@ -646,5 +657,29 @@ fn longest(value: &mut Value) -> Option<&mut Value> {
     match has_long_text {
         true => pick(value, true, LONG_TEXT),
         false => pick(value, false, 2),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One app asking a lot doesn't have another's request forgotten, and so done twice.
+    #[test]
+    fn each_app_has_its_own_requests_kept() {
+        let mut calls = AppCalls::default();
+        let [first, busy] = [1, 2].map(|id| ConnectedAppId(uuid::Uuid::from_u128(id)));
+        let done = || KeptRequest {
+            asked: [0; 32],
+            threads: 1,
+            state: RequestState::Done(tool_result(Ok(json!({})))),
+        };
+        calls.keep((first, "1".into()), done());
+        for id in 0..MAX_REQUESTS_KEPT + 50 {
+            calls.keep((busy, id.to_string()), done());
+        }
+        assert!(calls.request(&(first, "1".into())).is_some());
+        assert!(calls.request(&(busy, "0".into())).is_none());
+        assert_eq!(calls.requests.len(), MAX_REQUESTS_KEPT + 1);
     }
 }

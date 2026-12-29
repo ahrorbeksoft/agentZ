@@ -167,8 +167,11 @@ impl ConnectAppModal {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let account = UserAccountStore::try_global(cx)
-            .map(|account| cx.observe(&account, |_, _, cx| cx.notify()));
+        let account = UserAccountStore::try_global(cx).map(|account| {
+            // Cloud Relay may have been turned on since they were last read.
+            account.update(cx, |account, cx| account.refresh_connected_apps(cx));
+            cx.observe(&account, |_, _, cx| cx.notify())
+        });
         Self {
             tab: ConnectTab::ClaudeCode,
             focus_handle,
@@ -187,14 +190,19 @@ impl ConnectAppModal {
     }
 
     /// Why no app can connect now, if none can.
-    fn problem(&self, cx: &App) -> Option<&'static str> {
+    fn problem(&self, cx: &App) -> Option<SharedString> {
         let account = UserAccountStore::try_global(cx)?;
         let account = account.read(cx);
         if account.offers_no_apps() {
-            return Some("Apps can't connect to your account yet.");
+            return Some("Apps can't connect to your account yet.".into());
         }
-        (account.connected_apps()?.machines == 0)
-            .then_some("Turn on Cloud Relay in Settings › Sharing first.")
+        let Some(connected) = account.connected_apps() else {
+            return Some(match account.connected_apps_error() {
+                Some(error) => error.to_string().into(),
+                None => "Loading…".into(),
+            });
+        };
+        (connected.machines == 0).then(|| "Turn on Cloud Relay in Settings › Sharing first.".into())
     }
 
     fn render_line(&self, index: usize, line: Line, step: usize, cx: &App) -> AnyElement {

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::network::{NetworkRequest, NetworkStatus, RelayStatus};
-use agentz_protocol::setup::{Activity, STARTED_A_THREAD};
+use agentz_protocol::setup::{A_THREAD, Activity};
 use gpui::VisualTestContext;
 use projects::ThreadId;
 
@@ -150,6 +150,24 @@ fn connected_apps_fit_a_phone(cx: &mut TestAppContext) {
     }
 }
 
+/// A first read that fails says so, in place of leaving the section out.
+#[gpui::test]
+fn a_failed_first_read_is_said(cx: &mut TestAppContext) {
+    let (_, store) = cx.update(|cx| {
+        client(cx);
+        let server = AppsServer {
+            offers: true,
+            list_fails: true,
+            ..Default::default()
+        };
+        apps_server::start(server, cx)
+    });
+    cx.update(|cx| sign_in(&store, cx));
+    let (_, cx) = open(Section::Account, 1100., cx);
+    assert!(cx.debug_bounds("connected-apps-error").is_some());
+    assert!(cx.debug_bounds("connect-an-app").is_none());
+}
+
 /// An account's server that lets no apps in shows nothing of them, on either page.
 #[gpui::test]
 fn nothing_of_apps_shows_before_they_are_let_in(cx: &mut TestAppContext) {
@@ -253,7 +271,7 @@ fn activity_leads_to_the_thread_an_app_started(cx: &mut TestAppContext) {
                     thread_title: String::new(),
                     agent: String::new(),
                     tool: "agentz_create_threads".into(),
-                    summary: STARTED_A_THREAD.into(),
+                    summary: format!("Started {A_THREAD}"),
                     allowed: false,
                     machine: "test-host".into(),
                     place: None,

@@ -177,8 +177,8 @@ async fn what_asks_the_user_is_refused_before_a_card() {
             json!({"threadId": id, "message": "m", "push": true}),
         ),
         (
-            "agentz_thread_edit",
-            json!({"threadId": id, "entry": 0, "prompt": "x", "putFilesBack": true}),
+            "agentz_account_defaults",
+            json!({"agentId": "mock", "account": 1, "configId": "mode", "value": "bypassPermissions"}),
         ),
     ] {
         let why = app
@@ -202,6 +202,23 @@ async fn what_asks_the_user_is_refused_before_a_card() {
         ("agentz_design_publish", "agentz_thread_send"),
     ] {
         let why = app.is_refused(tool, json!({})).await;
+        assert!(why.contains(instead), "{tool}: {why}");
+    }
+    // Nor does it speak as the user, or have a thread start on words of its own that way.
+    for (tool, arguments, instead) in [
+        (
+            "agentz_thread_edit",
+            json!({"threadId": id, "entry": 0, "prompt": "x"}),
+            "agentz_thread_send",
+        ),
+        (
+            "agentz_thread_fork_subchat",
+            json!({"threadId": id, "prompt": "x"}),
+            "agentz_thread_send",
+        ),
+    ] {
+        let call = json!({"name": tool, "arguments": arguments});
+        let why = app.is_refused("agentz_tool_call", call).await;
         assert!(why.contains(instead), "{tool}: {why}");
     }
     let asked = json!({"name": "agentz_thread_order", "arguments": {"order": "last_activity"}});
@@ -261,6 +278,38 @@ async fn an_app_gone_wrong_is_held_back() {
         .await;
 }
 
+/// A request id is for what's done once: with any other tool nothing is kept, which would let
+/// an app that only reads fill the memory.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_is_done_once_is_kept() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let reader = App::reads(&server);
+    for pad in ["a", "b"] {
+        let asked = json!({"clientRequestId": "1", "pad": pad});
+        reader.does("agentz_project_list", asked).await;
+    }
+}
+
+/// A fork an app made is its own, so it counts among those it may have working.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fork_an_app_makes_is_its_own() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let (mut client, project_id) = with_project(&server).await;
+    let thread = client.create_thread_in(project_id).await;
+    client.wait_until_ready(thread).await;
+    let app = App::works(&server);
+    let call = json!({"name": "agentz_thread_fork_subchat", "arguments": {"threadId": thread.0}});
+    let made = app.does("agentz_tool_call", call).await;
+    let read = app
+        .does("agentz_thread_read", json!({"threadId": made["subchat"]}))
+        .await;
+    assert!(read.to_string().contains(r#""createdBy":"app""#), "{read}");
+}
+
 /// A password can be in what an app types: the log says what was done, never that.
 #[tokio::test(flavor = "multi_thread")]
 async fn activity_names_the_app_and_never_what_it_typed() {
@@ -273,9 +322,20 @@ async fn activity_names_the_app_and_never_what_it_typed() {
     titled["prompt"] = json!("hunter2 is the password");
     let launched = app.does("agentz_thread_launch", titled).await;
     let id = launched["threadId"].clone();
+    // Untitled, it's named by its prompt.
+    app.does(
+        "agentz_thread_wait",
+        json!({"threadId": id, "timeoutMs": 1_000}),
+    )
+    .await;
+    app.does(
+        "agentz_tool_call",
+        json!({"name": "agentz_thread_wake", "arguments": {"threadId": id}}),
+    )
+    .await;
     app.does(
         "agentz_thread_update",
-        json!({"threadId": id, "title": "Fix it"}),
+        json!({"threadId": id, "title": "Not hunter2"}),
     )
     .await;
     app.does(
@@ -320,15 +380,18 @@ async fn activity_names_the_app_and_never_what_it_typed() {
         did,
         vec![
             app_did("Started a thread"),
-            app_did("Renamed a thread to “Fix it”"),
-            app_did("Wrote in “Fix it”"),
+            app_did("Wake a thread"),
+            app_did("Renamed a thread"),
+            app_did("Wrote in a thread"),
             app_did("Ran a command in /"),
             app_did("Opened a terminal in /"),
             app_did("Typed in a terminal"),
             app_did("Order threads by Created"),
         ]
     );
-    assert_eq!(activity[0].thread_id, id.as_u64().map(ThreadId));
+    for did in &activity[..4] {
+        assert_eq!(did.thread_id, id.as_u64().map(ThreadId), "{}", did.summary);
+    }
     let log = activity_log(&server).await;
     assert!(log.contains("Wrote in"), "{log}");
     assert!(!log.contains("hunter2"), "{log}");

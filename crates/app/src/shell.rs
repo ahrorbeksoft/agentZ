@@ -803,10 +803,10 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_dictation_settings))
             .on_action(cx.listener(Self::open_usage))
             .on_action(cx.listener(Self::open_stats))
-            // Not where the account's server is known to let no apps in.
+            // Once the account's server lets apps in.
             .when(
-                !UserAccountStore::try_global(cx)
-                    .is_some_and(|account| account.read(cx).offers_no_apps()),
+                UserAccountStore::try_global(cx)
+                    .is_some_and(|account| account.read(cx).may_offer_apps()),
                 |shell| shell.on_action(cx.listener(Self::connect_app)),
             )
             .on_action(cx.listener(Self::toggle_sidebar))

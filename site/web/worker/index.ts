@@ -289,31 +289,19 @@ async function enforceRateLimit(
   limit: number,
   windowSecs: number
 ): Promise<boolean> {
-  const now = nowSecs();
-  const bucket = `${action}:${ip}`;
-  const row = await db
-    .prepare("SELECT count, window_start FROM rate_limits WHERE bucket = ?")
-    .bind(bucket)
-    .first<{ count: number; window_start: number }>();
-
-  if (!row || now - row.window_start >= windowSecs) {
-    await db
-      .prepare(
-        "INSERT INTO rate_limits (bucket, count, window_start) VALUES (?, 1, ?) " +
-          "ON CONFLICT(bucket) DO UPDATE SET count = 1, window_start = excluded.window_start"
-      )
-      .bind(bucket, now)
-      .run();
-    return true;
-  }
-  if (row.count >= limit) {
-    return false;
-  }
-  await db
-    .prepare("UPDATE rate_limits SET count = count + 1 WHERE bucket = ?")
-    .bind(bucket)
-    .run();
-  return true;
+  // One statement, so tries sent at once are each counted.
+  const count = await db
+    .prepare(
+      "INSERT INTO rate_limits (bucket, count, window_start) VALUES (?1, 1, ?2) " +
+        "ON CONFLICT(bucket) DO UPDATE SET " +
+        "count = CASE WHEN excluded.window_start - window_start >= ?3 THEN 1 ELSE count + 1 END, " +
+        "window_start = CASE WHEN excluded.window_start - window_start >= ?3 " +
+        "THEN excluded.window_start ELSE window_start END " +
+        "RETURNING count"
+    )
+    .bind(`${action}:${ip}`, nowSecs(), windowSecs)
+    .first<number>("count");
+  return count !== null && count <= limit;
 }
 
 async function createSession(
