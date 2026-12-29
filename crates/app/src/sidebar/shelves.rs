@@ -8,13 +8,8 @@ use ui::{Tooltip, prelude::*, right_click_menu};
 use super::details::render_details_popover;
 use super::drag::DropVerb;
 use super::held_thread::{DraggedThread, render_drop_badge};
-use super::parts::{
-    folder_branch_label, format_relative_time, is_listed_in_sidebar, render_folder_icon,
-};
-use super::thread_card::render_checkout_marker;
-use super::{
-    ARCHIVED_PAGE_COUNT, ARCHIVED_ROW_HEIGHT, Shelf, Sidebar, ThreadCheckout, thread_element_id,
-};
+use super::parts::{format_relative_time, is_listed_in_sidebar, render_folder_icon};
+use super::{ARCHIVED_PAGE_COUNT, ARCHIVED_ROW_HEIGHT, Shelf, Sidebar, thread_element_id};
 use crate::controls::fold_arrow;
 use crate::machines::{ThreadKey, project_at};
 use crate::project_store::{ProjectStore, ThreadStatus};
@@ -73,7 +68,7 @@ impl Sidebar {
     }
 
     /// t3code's slim row for parked threads: the project's icon, dimmed until hovered, and for
-    /// an archived thread a way back on hover. A shell's row adds where it works, and shows
+    /// an archived thread a way back on hover. A shell's row adds the machine it's on, and shows
     /// what runs in it in place of its last activity. A Workspaces thread's is one line, like
     /// an archived one's, with the icon of the project its folder is in. `raised` is an
     /// archived row's copy held above the list while it's dragged, as a card's.
@@ -139,9 +134,6 @@ impl Sidebar {
             Shelf::Workspaces => "workspaces",
             Shelf::Archived => "archived",
         };
-        let machines = self.machines.read(cx);
-        let machine_icon = Icon::new(machines.machine_mark(machine, cx));
-        let machine_label = machines.label(machine, cx);
         let running = is_shell
             .then(|| {
                 store
@@ -150,34 +142,13 @@ impl Sidebar {
                     .map(SharedString::from)
             })
             .flatten();
-        let checkout = is_shell
-            .then(|| self.thread_checkout(machine, &thread, cx))
-            .flatten();
-        // The branch where the shell is, and the worktree or pasture marker while it's in its
-        // own. Before its server says where it is, the checkout it started in.
-        let (branch, checkout) = match &folder {
-            Some(folder) => (
-                folder_branch_label(folder, Some(&thread.title)),
-                checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
-            ),
-            None => (checkout.as_ref().and_then(ThreadCheckout::branch), checkout),
-        };
         let detail_line = is_shell.then(|| {
             // Under the title, past the icon and the gap.
             h_flex()
                 .pl(px(26.))
                 .min_w_0()
-                .gap_1()
-                .children(checkout.as_ref().and_then(|checkout| {
-                    render_checkout_marker(thread_id, checkout, ui::control_accent(cx).edge)
-                }))
-                .children(branch.map(|branch| {
-                    Label::new(branch)
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder)
-                        .truncate_middle()
-                }))
-                .child(div().flex_1())
+                .gap_1p5()
+                .child(self.render_machine_line(thread_id, cx))
                 .children(running.clone().map(|command| {
                     div().flex_none().max_w(px(100.)).child(
                         Label::new(command)
@@ -186,14 +157,6 @@ impl Sidebar {
                             .truncate(),
                     )
                 }))
-                .child(
-                    div()
-                        .id("machine")
-                        .flex_none()
-                        .opacity(0.6)
-                        .tooltip(Tooltip::text(machine_label))
-                        .child(machine_icon.size(IconSize::Small).color(Color::Muted)),
-                )
         });
         let group_name =
             SharedString::from(format!("{prefix}-row-{}-{}", machine.slug(), thread.id.0));

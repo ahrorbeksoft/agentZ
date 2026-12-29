@@ -1,6 +1,6 @@
-//! Unit tests of the sidebar's labels: lineage, subthread counts, branches and relative times.
+//! Unit tests of the sidebar's labels: lineage, subthread counts.
 
-use super::parts::{lineage_label, repository_branch, subthreads_tooltip};
+use super::parts::{lineage_label, subthreads_tooltip};
 use crate::subthread_state::SubthreadState::{AwaitingInput, Completed, PendingApproval, Working};
 
 #[test]
@@ -35,19 +35,6 @@ fn a_badge_tells_the_subthreads_that_need_the_user_from_those_at_work() {
     );
 }
 
-#[test]
-fn a_branch_names_its_repository_under_another_title() {
-    assert_eq!(
-        repository_branch(Some("agentZ"), Some("agentZ"), "main"),
-        "main"
-    );
-    assert_eq!(
-        repository_branch(Some("Claude Code"), Some("agentZ"), "main"),
-        "agentZ/main"
-    );
-    assert_eq!(repository_branch(None, Some("agentZ"), "main"), "main");
-    assert_eq!(repository_branch(Some("app"), None, "main"), "main");
-}
 use crate::machines::project_at;
 use projects::{Project, ProjectId, Workspace, WorkspaceKind};
 use std::path::{Path, PathBuf};

@@ -1011,9 +1011,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Thread cards** (`sidebar/thread_card.rs`, `sidebar/details.rs`, `sidebar/thread_menu.rs`,
   `sidebar/search.rs`, t3code): the thread and search lists are virtualized with GPUI's
   `list`, and the project groups their rows come from are cached by the store's revision. A
-  card has title, agent and machine icons (the machine's only
-  mark on a card, Disconnected while it's offline; draft rows name it), the thread's own
-  branch with a worktree or pasture marker, its subthreads' count by a robot (accent
+  card has its title, under it the machine's icon and name (Disconnected while it's offline;
+  `Sidebar::render_machine_line`) and the agent's icon, no branch nor a mark of its worktree or
+  pasture, which are in the details and the thread's panel (`design/december-29/plan.md`),
+  its subthreads' count by a robot (accent
   while one runs; see Subthreads), attention state, details popover
   (a custom anchored element, since GPUI tooltips follow the cursor, with room for three lines
   of the title; not where the window has no room for it beside the sidebar, nor beside an open
@@ -1039,7 +1040,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   agent's icon keep their colors at rest. Shelf headers read label, count, chevron (down
   open, right closed) the same open or closed, with no rule, as t3code's
   `CollapsibleSectionHeader` with a count; a snoozed row's wake time has an alarm clock, in
-  the accent. A slim row's title is muted, full under the mouse or while open. The search
+  the accent. A slim row's title is muted, full under the mouse or while open.
+  A search result has the thread's status icon before its time, its word in the tooltip. The search
   field (`sidebar/search.rs`) takes the hovered row's fill and a 1px focus ring in the
   theme's `border_focused` at 70% while it has the keyboard (t3code's `ring-ring/70`).
   Recent searches (`sidebar/recent_searches.rs`; `design/upstream-features` topic 4 A,
@@ -1340,9 +1342,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`).- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
-  newest first, with its project, a gray "Draft" badge at the end of that line
+  as tall as they are, newest first, with its project (not with one selected, as on the cards),
+  a gray "Draft" badge at the end of that line
   (`render_draft_badge`, picked in `design/draft-cards/` over t3code's yellow pen and tint,
-  which read like Pending Approval), and the first line of the text, and × (Discard Draft) in
+  which read like Pending Approval), and the first line of the text, under it the machine and the
+  agent it will start with (`design/december-29`, topic 11.2 A), and × (Discard Draft) in
   the badge's place on hover. The open draft's row is the one it had when opened
   (`Sidebar::frozen_draft`), so it doesn't repaint as you type, and a draft never left has
   none. A thread with unsent text that isn't open gets the same badge just before its state or
@@ -1352,10 +1356,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Terminals shelf** (`sidebar/shelves.rs`): terminal threads, named after their current folder, under the
   project that folder is in, or with all projects when it's in none; one becomes a thread card
   while an agent CLI runs in it. While something runs in one, it says Running, with Working's
-  icon and color. Under a
-  title that isn't the repository's name (renamed, in a subfolder, an agent CLI), the branch
-  reads `repository/branch` (`sidebar::repository_branch`). The
-  repository is its main checkout's folder, so worktrees keep its name.
+  icon and color, and under its title the machine it's on and the command. Its branch is in the
+  details popover, as a card's is.
 - **Workspaces shelf** (`sidebar/shelves.rs`, `sidebar/thread_menu.rs`, `Machines::workspaces_threads`; the user's picks in
   `design/pane-threads/`): agents' threads in no project (`ProjectId::WORKSPACES`,
   `Thread::in_workspaces_section`; Threads in no project, under Agent threads), above

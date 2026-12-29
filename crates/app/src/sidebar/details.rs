@@ -8,9 +8,7 @@ use gpui::{AnyElement, App, Context, FontWeight, Window, anchored, deferred};
 use projects::{Project, Thread, WorkspaceKind};
 use ui::prelude::*;
 
-use super::parts::{
-    folder_branch_label, lineage_label, subchat_count, subthread_states, thread_agent_icon,
-};
+use super::parts::{lineage_label, subchat_count, subthread_states, thread_agent_icon};
 use super::{DETAILS_DELAY, Sidebar, ThreadCheckout};
 use crate::controls::AgentIcon;
 use crate::machines::{MachineId, Machines, ThreadKey, project_at};
@@ -145,9 +143,12 @@ impl Sidebar {
             (Some(folder), Some(store)) => (
                 project_at(store.projects(), &folder.path),
                 folder.branch.clone(),
-                (!folder.is_repository)
-                    .then(|| folder_branch_label(folder, None))
-                    .flatten(),
+                (!folder.is_repository).then(|| {
+                    folder
+                        .display_path
+                        .clone()
+                        .unwrap_or_else(|| folder.path.display().to_string())
+                }),
                 checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
             ),
             _ => (
@@ -312,7 +313,7 @@ impl ThreadDetails {
 }
 
 /// "Pasture · ~/.cow/pastures/app-1a2b".
-pub(super) fn describe_folder(kind: WorkspaceKind, folder: &Path) -> SharedString {
+fn describe_folder(kind: WorkspaceKind, folder: &Path) -> SharedString {
     format!("{} · {}", kind.label(), compact_path(folder)).into()
 }
 

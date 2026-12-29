@@ -14,6 +14,8 @@ use super::parts::format_relative_time;
 use super::search_field::{render_new_thread_button, render_search_field, search_toolbar};
 use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::machines::{MachineId, ThreadKey};
+use crate::project_store::ThreadStatus;
+use crate::status_marks::render_status_icon;
 use search_folding::{SearchText as _, fold_search_text};
 
 impl Sidebar {
@@ -146,7 +148,8 @@ impl Sidebar {
             .child(render_new_thread_button(cx))
     }
 
-    /// t3code's search result row: the project's icon, the title, and the time, highlighted
+    /// t3code's search result row: the project's icon, the title, how the thread
+    /// stands and the time, highlighted
     /// under the keyboard or mouse.
     fn render_search_result(
         &self,
@@ -179,6 +182,15 @@ impl Sidebar {
         } else {
             None
         };
+        // The card's icon, or for a terminal with something running, its row's.
+        let status = self.store(machine, cx).and_then(|store| {
+            let store = store.read(cx);
+            store.thread_status(thread.id).or_else(|| {
+                store
+                    .terminal_command(thread.id)
+                    .map(|_| ThreadStatus::Working)
+            })
+        });
         let is_renaming = self.renaming_thread == Some(thread_id);
         let is_menu_open = self.is_row_menu_open(thread_id);
         let menu = self.thread_menu(thread_id, thread.terminal.is_some(), cx);
@@ -225,6 +237,14 @@ impl Sidebar {
                                         .size(LabelSize::Small)
                                         .color(Color::Placeholder),
                                 )
+                        }))
+                        .children(status.map(|status| {
+                            div()
+                                .id(thread_element_id("search-status", thread_id))
+                                .debug_selector(|| format!("search-status-{}", thread_id.thread.0))
+                                .flex_none()
+                                .tooltip(Tooltip::text(status.label()))
+                                .child(render_status_icon(status))
                         }))
                         .children(time.map(|time| {
                             Label::new(time).size(LabelSize::Small).color(Color::Muted)

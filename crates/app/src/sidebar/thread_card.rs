@@ -3,11 +3,11 @@
 //! act on it.
 
 use gpui::{AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Stateful, Window, svg};
-use projects::{GitHead, Project, Thread, WorkspaceKind};
+use projects::{Project, Thread};
 use ui::{Tooltip, prelude::*, right_click_menu};
 
 use super::card_menus::{ButtonPlace, CardMenuKind};
-use super::details::{describe_folder, render_details_popover};
+use super::details::render_details_popover;
 use super::drag::DropVerb;
 use super::emphasis::{render_card_title, should_recede};
 use super::held_thread::{DraggedThread, render_drop_badge};
@@ -16,10 +16,10 @@ use super::parts::{
     subthread_states, subthreads_tooltip, thread_agent_icon,
 };
 use super::switching::render_jump_hint;
-use super::{CARD_HEIGHT, Sidebar, SidebarEvent, ThreadCheckout, thread_element_id};
+use super::{CARD_HEIGHT, Sidebar, SidebarEvent, thread_element_id};
 use crate::machines::{MachineId, Scope, ThreadKey, project_at};
 use crate::markdown_text::markdown_text;
-use crate::project_info::{render_project_icon, workspace_icon};
+use crate::project_info::render_project_icon;
 use crate::project_store::{ProjectStore, ThreadStatus};
 
 impl Sidebar {
@@ -158,10 +158,6 @@ impl Sidebar {
         // goes and the status moves next to the title.
         let shows_all_projects = machines.scope(cx) == Scope::All;
         let is_offline = machines.shows_offline(machine, cx);
-        // Which machine it runs on, leading the line under the title as t3code's environment
-        // does: the only place a card names it.
-        let machine_icon = Icon::new(machines.machine_mark(machine, cx));
-        let machine_label = machines.label(machine, cx);
         let quiet_mark = ui::control_accent(cx).edge;
         let time = thread
             .last_activity_at
@@ -480,36 +476,7 @@ impl Sidebar {
                     .mt_0p5()
                     .min_w_0()
                     .gap_1p5()
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .when(is_offline, |this| {
-                                        this.debug_selector(|| {
-                                            format!("thread-card-offline-{}", thread_id.thread.0)
-                                        })
-                                    })
-                                    .flex_none()
-                                    .opacity(0.7)
-                                    .child(machine_icon.size(IconSize::XSmall).color(Color::Muted)),
-                            )
-                            .child(
-                                div()
-                                    .debug_selector(|| {
-                                        format!("thread-card-machine-{}", thread_id.thread.0)
-                                    })
-                                    .min_w_0()
-                                    .child(
-                                        Label::new(machine_label)
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted)
-                                            .truncate(),
-                                    ),
-                            ),
-                    )
+                    .child(self.render_machine_line(thread_id, cx))
                     // t3code's subagents badge: a bot and how many run, in the line's muted
                     // text. The open thread's card keeps its count once they're done, as the
                     // way into its lineage in the inspector.
@@ -610,8 +577,41 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// t3code's draft row: a new thread with something typed and nothing sent, as its project
-    /// and the first line of the text, marked Draft as a card with unsent text is.
+    /// Which machine a thread is on, its icon and name, as t3code's environment: the line under
+    /// a card's or a draft's title, and under a terminal's.
+    pub(super) fn render_machine_line(&self, key: ThreadKey, cx: &App) -> Div {
+        let machines = self.machines.read(cx);
+        let is_offline = machines.shows_offline(key.machine, cx);
+        let icon = Icon::new(machines.machine_mark(key.machine, cx));
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .child(
+                div()
+                    .when(is_offline, |this| {
+                        this.debug_selector(|| format!("thread-card-offline-{}", key.thread.0))
+                    })
+                    .flex_none()
+                    .opacity(0.7)
+                    .child(icon.size(IconSize::XSmall).color(Color::Muted)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| format!("thread-card-machine-{}", key.thread.0))
+                    .min_w_0()
+                    .child(
+                        Label::new(machines.label(key.machine, cx))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+            )
+    }
+
+    /// t3code's draft row: a new thread with something typed and nothing sent, as a card
+    /// with its project, the first line of the text, and the machine and agent it will start
+    /// with, marked Draft as a card with unsent text is.
     pub(super) fn render_draft_row(
         &self,
         store: &Entity<ProjectStore>,
@@ -627,12 +627,8 @@ impl Sidebar {
         let project = store.read(cx).project(thread.project_id).cloned();
         let machines = self.machines.read(cx);
         let is_offline = machines.shows_offline(machine, cx);
-        let machine_label = (machine != MachineId::Local).then(|| {
-            render_machine_tag(
-                machines.machine_mark(machine, cx),
-                machines.label(machine, cx),
-            )
-        });
+        // As on the cards, with one project selected the project's line goes.
+        let shows_all_projects = machines.scope(cx) == Scope::All;
         let preview = markdown_text(thread.unsent_text.as_deref().unwrap_or_default().trim())
             .lines()
             .next()
@@ -643,12 +639,63 @@ impl Sidebar {
         let is_menu_open = self.is_row_menu_open(thread_id);
         let group_name =
             SharedString::from(format!("draft-row-{}-{}", machine.slug(), thread.id.0));
+        // Discard Draft takes the badge's place on hover, as on a card.
+        let badge = h_flex()
+            .relative()
+            .h_5()
+            .flex_none()
+            .child(
+                render_draft_badge(cx)
+                    .debug_selector(|| format!("draft-badge-{}", thread_id.thread.0))
+                    .when(!is_offline, |this| {
+                        this.group_hover(group_name.clone(), |this| this.invisible())
+                    }),
+            )
+            .when(!is_offline, |this| {
+                this.child(
+                    h_flex()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .visible_on_hover(group_name.clone())
+                        .child(render_discard_draft_button(thread_id, store.clone(), cx)),
+                )
+            });
+        let text = div()
+            .flex_1()
+            .min_w_0()
+            .child(Label::new(preview).weight(FontWeight::MEDIUM).truncate());
+        let (project_line, title_line) = if shows_all_projects {
+            let project_line = h_flex()
+                .h_5()
+                .min_w_0()
+                .gap_1p5()
+                .child(self.render_project_icon(machine, project.as_ref(), cx))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .children(project.as_ref().map(|project| {
+                            Label::new(self.machines.read(cx).project_label(machine, project, cx))
+                                .size(LabelSize::Small)
+                                .color(Color::Muted)
+                                .truncate()
+                        })),
+                )
+                .child(badge);
+            (Some(project_line), h_flex().mt_1().min_w_0().child(text))
+        } else {
+            (None, h_flex().min_w_0().gap_1p5().child(text).child(badge))
+        };
+        // The agent's icon is its identity, so it keeps its color, as on a card.
+        let agent_icon = thread_agent_icon(machine, &thread, Color::Default, cx);
         let row = v_flex()
             .id(thread_element_id("draft-row", thread_id))
             .debug_selector(|| format!("draft-row-{}", thread_id.thread.0))
             .group(group_name.clone())
             .w_full()
-            .h(CARD_HEIGHT)
+            .when(shows_all_projects, |row| row.h(CARD_HEIGHT))
             .px_2p5()
             .py_2()
             .rounded_md()
@@ -663,110 +710,22 @@ impl Sidebar {
             })
             .when(is_offline, |row| row.opacity(0.5))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::OpenThread(thread_id))))
+            .children(project_line)
+            .child(title_line)
+            // Where it will start, and with which agent.
             .child(
                 h_flex()
-                    .h_5()
-                    .min_w_0()
-                    .gap_1p5()
-                    .child(self.render_project_icon(machine, project.as_ref(), cx))
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .children(project.as_ref().map(|project| {
-                                Label::new(
-                                    self.machines.read(cx).project_label(machine, project, cx),
-                                )
-                                .size(LabelSize::Small)
-                                .color(Color::Muted)
-                                .truncate()
-                            }))
-                            .children(machine_label),
-                    )
-                    // Discard Draft takes the badge's place on hover, as on a card.
-                    .child(
-                        h_flex()
-                            .relative()
-                            .h_full()
-                            .flex_none()
-                            .child(
-                                render_draft_badge(cx)
-                                    .debug_selector(|| {
-                                        format!("draft-badge-{}", thread_id.thread.0)
-                                    })
-                                    .when(!is_offline, |this| {
-                                        this.group_hover(group_name.clone(), |this| {
-                                            this.invisible()
-                                        })
-                                    }),
-                            )
-                            .when(!is_offline, |this| {
-                                this.child(
-                                    h_flex()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .right_0()
-                                        .visible_on_hover(group_name)
-                                        .child(render_discard_draft_button(
-                                            thread_id,
-                                            store.clone(),
-                                            cx,
-                                        )),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
                     .mt_0p5()
                     .min_w_0()
-                    .child(Label::new(preview).weight(FontWeight::MEDIUM).truncate()),
+                    .gap_1p5()
+                    .child(self.render_machine_line(thread_id, cx))
+                    .child(div().flex_none().child(agent_icon.size(IconSize::Small))),
             );
         right_click_menu(thread_element_id("draft-menu", thread_id))
             .trigger(move |_, _, _| div().py_0p5().child(row))
             .menu(self.draft_menu(thread_id, cx))
             .into_any_element()
     }
-}
-
-/// A worktree's or pasture's icon before the card's branch, or the worktree icon when the
-/// project's own folder is a linked worktree.
-pub(super) fn render_checkout_marker(
-    thread_id: ThreadKey,
-    checkout: &ThreadCheckout,
-    color: Hsla,
-) -> Option<AnyElement> {
-    let (icon, tooltip) = match (&checkout.workspace, &checkout.head) {
-        (Some(workspace), _) => (
-            workspace_icon(workspace.kind),
-            describe_folder(workspace.kind, &checkout.folder),
-        ),
-        (
-            None,
-            Some(GitHead {
-                worktree: Some(worktree),
-                ..
-            }),
-        ) => (
-            IconName::GitWorktree,
-            describe_folder(WorkspaceKind::Worktree, worktree),
-        ),
-        _ => return None,
-    };
-    Some(
-        div()
-            .id(thread_element_id("thread-checkout", thread_id))
-            .flex_none()
-            .tooltip(Tooltip::text(tooltip))
-            .child(
-                Icon::new(icon)
-                    .size(IconSize::XSmall)
-                    .color(Color::Custom(color)),
-            )
-            .into_any_element(),
-    )
 }
 
 /// The gray "Draft" badge on unsent work, picked in `design/draft-cards/` over t3code's
@@ -871,19 +830,4 @@ fn render_discard_draft_button(
                 .read(cx)
                 .set_unsent_text(thread_id.thread, None, Vec::new(), cx);
         })
-}
-
-/// Which machine a thread is on, after its project's name, when it isn't this Mac.
-fn render_machine_tag(icon: IconName, label: SharedString) -> AnyElement {
-    h_flex()
-        .flex_none()
-        .gap_0p5()
-        .child(Icon::new(icon).size(IconSize::XSmall).color(Color::Muted))
-        .child(
-            Label::new(label)
-                .size(LabelSize::XSmall)
-                .color(Color::Muted)
-                .truncate(),
-        )
-        .into_any_element()
 }

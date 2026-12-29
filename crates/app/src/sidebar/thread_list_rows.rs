@@ -385,8 +385,9 @@ impl Sidebar {
             rem * 3.625
         };
         match row {
-            ThreadListRowKey::Draft(_) => CARD_HEIGHT.to_pixels(rem) + px(4.),
-            ThreadListRowKey::Card(_) | ThreadListRowKey::DragCard(_) => card_height,
+            ThreadListRowKey::Draft(_)
+            | ThreadListRowKey::Card(_)
+            | ThreadListRowKey::DragCard(_) => card_height,
             ThreadListRowKey::DraftDivider => px(1.) + rem * 0.75,
             ThreadListRowKey::Empty => px(32.),
             // 98 px at the default text size: its margins, line, gap and button.
@@ -697,11 +698,11 @@ impl Sidebar {
             ThreadListRow::Draft(_, store, thread) => {
                 self.render_draft_row(store, thread.clone(), cx)
             }
+            // The list doesn't count a row's own margins, so they're inside it.
             ThreadListRow::DraftDivider => div()
-                .mx_2p5()
-                .my_1p5()
-                .h_px()
-                .bg(cx.theme().colors().border)
+                .debug_selector(|| "draft-divider".into())
+                .py_1p5()
+                .child(div().mx_2p5().h_px().bg(cx.theme().colors().border))
                 .into_any_element(),
             ThreadListRow::Card {
                 key,

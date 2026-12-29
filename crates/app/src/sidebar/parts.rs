@@ -239,43 +239,6 @@ pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
     )
 }
 
-/// The branch a terminal's folder is on, or outside git, where the folder is. Under a title
-/// that isn't the repository's name, the branch says which repository it's in.
-pub(super) fn folder_branch_label(
-    folder: &projects::TerminalFolder,
-    title: Option<&str>,
-) -> Option<String> {
-    if folder.is_repository {
-        let branch = folder.branch.as_deref()?;
-        Some(repository_branch(
-            title,
-            folder.repository.as_deref(),
-            branch,
-        ))
-    } else {
-        Some(
-            folder
-                .display_path
-                .clone()
-                .unwrap_or_else(|| folder.path.display().to_string()),
-        )
-    }
-}
-
-/// `repository/branch`, unless the title already is the repository's name.
-pub(super) fn repository_branch(
-    title: Option<&str>,
-    repository: Option<&str>,
-    branch: &str,
-) -> String {
-    match (title, repository) {
-        (Some(title), Some(repository)) if title != repository => {
-            format!("{repository}/{branch}")
-        }
-        _ => branch.to_string(),
-    }
-}
-
 /// A chat's icon, in a slot as wide as a project's icon so names line up.
 pub(crate) fn render_chat_icon() -> AnyElement {
     h_flex()

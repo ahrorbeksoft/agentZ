@@ -134,3 +134,58 @@ fn a_refusal_leaves_undo_in_sight(cx: &mut TestAppContext) {
         assert!(store.thread(ThreadId(1)).expect("it").archived_at.is_none());
     });
 }
+
+/// A draft is a card's height with the machine it will start on, and as short as the cards are
+/// with one project selected; the line under it takes its room in the list.
+#[gpui::test]
+fn a_drafts_row_is_as_tall_as_a_card(cx: &mut TestAppContext) {
+    let (_, store, cx) = new_sidebar(cx);
+    show(
+        &store,
+        vec![thread(1, true, Some("Try the new")), thread(2, false, None)],
+        cx,
+    );
+    for selected in [false, true] {
+        if selected {
+            cx.update(|_, cx| {
+                let key = Machines::global(cx).read(cx).project_groups(cx)[0]
+                    .key
+                    .clone();
+                Machines::set_scope(crate::machines::Scope::Group(key), cx);
+            });
+            settle(cx);
+        }
+        let draft = bounds(cx, "draft-row-1");
+        let card = bounds(cx, "thread-card-2");
+        assert_eq!(draft.size.height, card.size.height, "selected: {selected}");
+        assert!(draft.contains(&bounds(cx, "thread-card-machine-1").center()));
+        assert!(draft.contains(&bounds(cx, "draft-badge-1").center()));
+        // 2 px around each row, and 13 for the line.
+        assert_eq!(card.top() - draft.bottom(), px(17.));
+    }
+}
+
+/// A search result keeps what its card says of the thread: one that waits for the user has
+/// its icon before the time, and one at rest none.
+#[gpui::test]
+fn a_search_result_has_its_threads_status(cx: &mut TestAppContext) {
+    let (sidebar, store, cx) = new_sidebar(cx);
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![thread(1, false, None), thread(2, false, None)],
+            blocked_threads: vec![ThreadId(1)],
+            ..Default::default()
+        },
+        cx,
+    );
+    sidebar.update(cx, |sidebar, cx| {
+        sidebar
+            .search
+            .update(cx, |search, cx| search.set_text("Thread", cx))
+    });
+    cx.run_until_parked();
+    let row = bounds(cx, "search-result-1");
+    assert!(row.contains(&bounds(cx, "search-status-1").center()));
+    assert!(cx.debug_bounds("search-status-2").is_none());
+}
