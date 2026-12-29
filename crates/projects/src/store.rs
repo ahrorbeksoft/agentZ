@@ -1,4 +1,4 @@
-//! The store's projects, scope and saving. The methods for threads and what the server
+//! The store's projects and saving. The methods for threads and what the server
 //! reports about them are in the submodules.
 
 mod folder_info;
@@ -12,8 +12,6 @@ mod workspaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
 
 use anyhow::Result;
 use collections::HashSet;
@@ -21,8 +19,9 @@ use collections::HashSet;
 pub(crate) use index::ThreadIndex;
 
 use crate::{
-    PersistedState, Project, ProjectIcon, ProjectId, ProjectScope, ProjectStore, ProjectsSnapshot,
-    RepositoryIdentity, Saver, TaskEnd, TaskOutcome, Thread, ThreadOrder, clock, read_state, task,
+    PersistedState, Project, ProjectIcon, ProjectId, ProjectStore, ProjectsSnapshot,
+    RepositoryIdentity, Saver, Task, TaskEnd, TaskOutcome, Thread, ThreadId, ThreadOrder, clock,
+    read_state, task,
 };
 
 impl ProjectStore {
@@ -60,7 +59,6 @@ impl ProjectStore {
             next_id: state.next_id,
             projects: state.projects,
             threads: state.threads,
-            scope: state.scope,
             thread_order: state.thread_order,
             archived_expanded: state.archived_expanded,
             workspaces_expanded: state.workspaces_expanded,
@@ -82,8 +80,9 @@ impl ProjectStore {
             local_servers: BTreeMap::new(),
             revision: 0,
             saved_revision: 0,
+            is_unsaved: false,
             saver: state_path.map(|path| Saver::new(path, "projects-saver")),
-            has_unsaved_activity: AtomicBool::new(false),
+            has_unsaved_activity: false,
             index: OnceLock::new(),
         };
         let highest_id = this
@@ -99,18 +98,13 @@ impl ProjectStore {
         this
     }
 
-    /// Drops the threads of projects that are gone, and the scope of one.
+    /// Drops the threads of projects that are gone.
     fn drop_orphans(&mut self) {
         let project_ids: HashSet<ProjectId> =
             self.projects.iter().map(|project| project.id).collect();
         self.threads.retain(|thread| {
             thread.in_workspaces() || thread.is_chat() || project_ids.contains(&thread.project_id)
         });
-        if let ProjectScope::Project(id) = self.scope
-            && !project_ids.contains(&id)
-        {
-            self.scope = ProjectScope::All;
-        }
         self.threads_changed();
     }
 
@@ -132,28 +126,6 @@ impl ProjectStore {
 
     pub fn project(&self, id: ProjectId) -> Option<&Project> {
         self.projects.iter().find(|project| project.id == id)
-    }
-
-    /// The project's threads in the current [`ThreadOrder`].
-    pub fn threads_for(&self, project_id: ProjectId) -> impl Iterator<Item = &Thread> {
-        let mut threads: Vec<&Thread> = self
-            .threads
-            .iter()
-            .filter(|thread| {
-                thread.project_id == project_id
-                    && thread.archived_at.is_none()
-                    && thread.task.is_none()
-            })
-            .collect();
-        match self.thread_order {
-            ThreadOrder::LastActivity => threads.sort_by(|a, b| {
-                b.last_activity_at
-                    .cmp(&a.last_activity_at)
-                    .then(b.id.cmp(&a.id))
-            }),
-            ThreadOrder::Created => threads.sort_by_key(|thread| std::cmp::Reverse(thread.id)),
-        }
-        threads.into_iter()
     }
 
     pub fn archived_expanded(&self) -> bool {
@@ -183,23 +155,6 @@ impl ProjectStore {
         self.chats_folder.as_deref()
     }
 
-    /// Unarchived threads of every visible project, in the current [`ThreadOrder`].
-    pub fn active_threads(&self) -> Vec<&Thread> {
-        let mut threads: Vec<&Thread> = self
-            .visible_projects()
-            .flat_map(|project| self.threads_for(project.id))
-            .collect();
-        match self.thread_order {
-            ThreadOrder::LastActivity => threads.sort_by(|a, b| {
-                b.last_activity_at
-                    .cmp(&a.last_activity_at)
-                    .then(b.id.cmp(&a.id))
-            }),
-            ThreadOrder::Created => threads.sort_by_key(|thread| std::cmp::Reverse(thread.id)),
-        }
-        threads
-    }
-
     pub fn thread_order(&self) -> ThreadOrder {
         self.thread_order
     }
@@ -207,53 +162,6 @@ impl ProjectStore {
     pub fn set_thread_order(&mut self, order: ThreadOrder) {
         if self.thread_order != order {
             self.thread_order = order;
-            self.changed();
-        }
-    }
-
-    fn latest_activity(&self, project_id: ProjectId) -> Option<SystemTime> {
-        self.threads
-            .iter()
-            .filter(|thread| thread.project_id == project_id)
-            .filter_map(|thread| thread.last_activity_at)
-            .max()
-    }
-
-    pub fn thread_count(&self, project_id: ProjectId) -> usize {
-        self.threads_for(project_id).count()
-    }
-
-    pub fn scope(&self) -> ProjectScope {
-        self.scope
-    }
-
-    /// The projects the current scope shows. With [`ThreadOrder::LastActivity`] the most
-    /// recently active project comes first; otherwise projects keep the order they were added.
-    pub fn visible_projects(&self) -> impl Iterator<Item = &Project> {
-        let scope = self.scope;
-        let mut projects: Vec<&Project> = self
-            .projects
-            .iter()
-            .filter(|project| match scope {
-                ProjectScope::All => true,
-                ProjectScope::Project(id) => project.id == id,
-            })
-            .collect();
-        if self.thread_order == ThreadOrder::LastActivity {
-            // Stable sort, so projects without threads keep their added order at the end.
-            projects.sort_by_key(|project| std::cmp::Reverse(self.latest_activity(project.id)));
-        }
-        projects.into_iter()
-    }
-
-    pub fn set_scope(&mut self, scope: ProjectScope) {
-        if let ProjectScope::Project(id) = scope
-            && self.project(id).is_none()
-        {
-            return;
-        }
-        if self.scope != scope {
-            self.scope = scope;
             self.changed();
         }
     }
@@ -279,7 +187,6 @@ impl ProjectStore {
         id
     }
 
-    /// Removes the project from the list. Nothing on disk is touched.
     /// Sets the project's display name; an empty name goes back to the folder name.
     pub fn set_project_name(&mut self, id: ProjectId, name: &str) {
         let name = name.trim();
@@ -343,44 +250,63 @@ impl ProjectStore {
         self.changed();
     }
 
+    /// Removes the project from the list, with its threads. Nothing on disk is touched.
     pub fn remove_project(&mut self, id: ProjectId) {
         let count_before = self.projects.len();
         self.projects.retain(|project| project.id != id);
         if self.projects.len() == count_before {
             return;
         }
-        self.threads.retain(|thread| thread.project_id != id);
-        let threads = &self.threads;
-        self.working_threads
-            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
-        self.blocked_threads
-            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
-        self.awaiting_input_threads
-            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
-        self.secret_threads
-            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
-        self.waiting_threads
-            .retain(|thread_id| threads.iter().any(|thread| thread.id == *thread_id));
-        self.busy_since
-            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
-        self.terminal_agents
-            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
-        self.terminal_commands
-            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
-        self.terminal_folders
-            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
-        self.drawer_terminals
-            .retain(|(thread_id, _), _| threads.iter().any(|thread| thread.id == *thread_id));
-        self.local_servers
-            .retain(|thread_id, _| threads.iter().any(|thread| thread.id == *thread_id));
-        if self.scope == ProjectScope::Project(id) {
-            self.scope = ProjectScope::All;
-        }
+        let (gone, kept) = std::mem::take(&mut self.threads)
+            .into_iter()
+            .partition(|thread| thread.project_id == id);
+        self.threads = kept;
+        let gone: Vec<Thread> = gone;
+        self.forget_reports(gone.iter().map(|thread| thread.id));
         self.changed();
     }
 
-    /// Everything in the store, for a client's copy.
+    /// Drops what the server reported of threads that are gone.
+    pub(crate) fn forget_reports(&mut self, threads: impl IntoIterator<Item = ThreadId>) {
+        for id in threads {
+            self.working_threads.remove(&id);
+            self.blocked_threads.remove(&id);
+            self.awaiting_input_threads.remove(&id);
+            self.secret_threads.remove(&id);
+            self.waiting_threads.remove(&id);
+            self.busy_since.remove(&id);
+            self.terminal_agents.remove(&id);
+            self.terminal_commands.remove(&id);
+            self.terminal_folders.remove(&id);
+            self.drawer_terminals
+                .retain(|(thread_id, _), _| *thread_id != id);
+            self.local_servers.remove(&id);
+        }
+    }
+
+    /// Everything in the store.
     pub fn snapshot(&self) -> ProjectsSnapshot {
+        self.snapshot_with(self.threads.clone())
+    }
+
+    /// Everything in the store as clients get it, each task lean ([`crate::Task::lean`]).
+    pub fn client_snapshot(&mut self) -> ProjectsSnapshot {
+        let threads = self
+            .threads
+            .iter_mut()
+            .map(|thread| {
+                // Out of the way meanwhile, so what clients don't get isn't copied.
+                let task = thread.task.take();
+                let mut copy = thread.clone();
+                copy.task = task.as_ref().map(Task::lean);
+                thread.task = task;
+                copy
+            })
+            .collect();
+        self.snapshot_with(threads)
+    }
+
+    fn snapshot_with(&self, threads: Vec<Thread>) -> ProjectsSnapshot {
         let mut working_threads: Vec<_> = self.working_threads.iter().copied().collect();
         working_threads.sort();
         let mut blocked_threads: Vec<_> = self.blocked_threads.iter().copied().collect();
@@ -399,8 +325,7 @@ impl ProjectStore {
             .collect();
         ProjectsSnapshot {
             projects: self.projects.clone(),
-            threads: self.threads.clone(),
-            scope: self.scope,
+            threads,
             thread_order: self.thread_order,
             archived_expanded: self.archived_expanded,
             workspaces_expanded: self.workspaces_expanded,
@@ -460,7 +385,6 @@ impl ProjectStore {
                 next_id: 0,
                 projects: std::mem::take(&mut snapshot.projects),
                 threads: std::mem::take(&mut snapshot.threads),
-                scope: snapshot.scope,
                 thread_order: snapshot.thread_order,
                 archived_expanded: snapshot.archived_expanded,
                 workspaces_expanded: snapshot.workspaces_expanded,
@@ -497,11 +421,32 @@ impl ProjectStore {
         }
     }
 
-    /// Writes the state now, and returns once it's written: whether it reached the disk.
-    pub fn flush_saves(&self) -> bool {
-        if self.has_unsaved_activity.load(Ordering::Relaxed) {
-            self.queue_save();
+    /// Hands what changed to the saver, which writes it soon after. The server does once for
+    /// all that came in at a time: a change copies every project and thread for it, and one
+    /// event can bring several, or hundreds as sessions are imported.
+    pub fn save_changes(&mut self) {
+        if !std::mem::take(&mut self.is_unsaved) {
+            return;
         }
+        self.has_unsaved_activity = false;
+        let Some(saver) = &self.saver else {
+            return;
+        };
+        saver.save(PersistedState {
+            next_id: self.next_id,
+            projects: self.projects.clone(),
+            threads: self.threads.clone(),
+            thread_order: self.thread_order,
+            archived_expanded: self.archived_expanded,
+            workspaces_expanded: self.workspaces_expanded,
+            workspace_shells: self.workspace_shells.clone(),
+        });
+    }
+
+    /// Writes the state now, and returns once it's written: whether it reached the disk.
+    pub fn flush_saves(&mut self) -> bool {
+        self.is_unsaved |= self.has_unsaved_activity;
+        self.save_changes();
         self.saver.as_ref().is_none_or(Saver::flush)
     }
 
@@ -524,28 +469,20 @@ impl ProjectStore {
         self.revision += 1;
     }
 
-    /// What's saved changed: clients hear of it, and the state file is written.
+    /// What's saved changed: clients hear of it, and the state file is written once the owner
+    /// is done ([`Self::save_changes`]).
     fn changed(&mut self) {
         self.revision += 1;
         self.saved_revision += 1;
+        self.is_unsaved = true;
         self.threads_changed();
-        self.queue_save();
     }
+}
 
-    fn queue_save(&self) {
-        self.has_unsaved_activity.store(false, Ordering::Relaxed);
-        let Some(saver) = &self.saver else {
-            return;
-        };
-        saver.save(PersistedState {
-            next_id: self.next_id,
-            projects: self.projects.clone(),
-            threads: self.threads.clone(),
-            scope: self.scope,
-            thread_order: self.thread_order,
-            archived_expanded: self.archived_expanded,
-            workspaces_expanded: self.workspaces_expanded,
-            workspace_shells: self.workspace_shells.clone(),
-        });
+impl Drop for ProjectStore {
+    /// Nothing is lost on quit: the saver writes what it's given before it goes.
+    fn drop(&mut self) {
+        self.is_unsaved |= self.has_unsaved_activity;
+        self.save_changes();
     }
 }

@@ -305,7 +305,7 @@ async fn a_steered_message_ends_the_turns_wait_for_a_thread() {
     let answers = answers(&client);
     assert_eq!(answers.len(), 5);
     for answer in answers {
-        assert!(answer.contains("\"timedOut\": true"), "{answer}");
+        assert!(answer.contains("\"timedOut\":true"), "{answer}");
     }
     assert!(client.thread(ConnectionId::Thread(busy)).is_working());
 }

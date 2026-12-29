@@ -6,6 +6,7 @@
 //! their paths (another machine's on request, copied over). Each publish is served to the
 //! user's browser by the pages server, whose link the answer carries.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use agentz_protocol::artifacts::{
@@ -49,7 +50,10 @@ impl Server {
                 let Some(path) = path.as_str() else {
                     return Err(invalid("files holds paths."));
                 };
-                attachments.push(absolute(path, "each file")?);
+                let path = absolute(path, "each file")?;
+                if !attachments.contains(&path) {
+                    attachments.push(path);
+                }
             }
         }
         let update = artifact_id(arguments)?;
@@ -58,9 +62,10 @@ impl Server {
                 .await
                 .map_err(|error| unreadable(&file, error))?;
             let mut files = Vec::with_capacity(attachments.len());
+            let mut taken = HashSet::new();
             for path in attachments {
                 let bytes = read_file(&path).await?;
-                files.push((file_name_of(&path), bytes));
+                files.push((free_name(file_name_of(&path), &mut taken), bytes));
             }
             Ok(Content::Document { source, files })
         };
@@ -504,10 +509,20 @@ impl Server {
             "version": version,
             "url": url,
         });
-        let is_design = self
-            .artifacts
-            .get(id)
-            .is_some_and(|artifact| artifact.kind == ArtifactKind::Design);
+        let artifact = self.artifacts.get(id);
+        let is_design = artifact.is_some_and(|artifact| artifact.kind == ArtifactKind::Design);
+        // The names the document's downloads got, as two files of one name can't both keep it.
+        if !is_design
+            && let Some(published) = artifact.and_then(|artifact| artifact.version(version))
+            && !published.files.is_empty()
+        {
+            let names: Vec<&str> = published
+                .files
+                .iter()
+                .map(|file| file.name.as_str())
+                .collect();
+            answer["files"] = json!(names);
+        }
         if is_design {
             let picks = self.artifacts.read_picks(id, version);
             if let Some(from) = picks.carried_from {
@@ -600,9 +615,21 @@ pub(super) async fn keep_fetched_file(
     let name = crate::artifacts::file_name(&name)
         .map_err(|error| invalid(format!("{error:#}")))?
         .to_string();
+    // Another machine names it, so it's checked as one of ours is made: hex, never a path.
+    let id = answer["artifactId"].as_str().unwrap_or_default();
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+    {
+        return Err(failure(
+            "operation_failed",
+            format!("{machine} answered with an artifact id that isn't one."),
+        ));
+    }
     let folder = folder
         .join(crate::artifacts::file_name(&machine).unwrap_or("machine"))
-        .join(answer["artifactId"].as_str().unwrap_or_default())
+        .join(id)
         .join(answer["version"].as_u64().unwrap_or_default().to_string());
     let path = folder.join(&name);
     let written = async {
@@ -679,6 +706,24 @@ fn file_name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// `name`, or with a number before its extension when it's taken: results-2.csv. Compared
+/// without case, as macOS and Windows keep one file for Results.csv and results.csv.
+fn free_name(name: String, taken: &mut HashSet<String>) -> String {
+    let given = Path::new(&name);
+    let stem = given.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = given
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    let mut free = name.clone();
+    let mut number = 2;
+    while !taken.insert(free.to_lowercase()) {
+        free = format!("{stem}-{number}{extension}");
+        number += 1;
+    }
+    free
 }
 
 fn unreadable(path: &Path, error: std::io::Error) -> Failure {
@@ -950,7 +995,54 @@ pub(super) fn definitions(design_defaults: &DesignDefaults) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ReadPage, read_page};
+    use super::*;
+
+    #[test]
+    fn files_of_one_name_each_get_their_own() {
+        let mut taken = HashSet::new();
+        let names: Vec<String> = [
+            "results.csv",
+            "Results.csv",
+            "results-2.csv",
+            "results.csv",
+            "README",
+            "README",
+        ]
+        .into_iter()
+        .map(|name| free_name(name.to_string(), &mut taken))
+        .collect();
+        assert_eq!(
+            names,
+            [
+                "results.csv",
+                "Results-2.csv",
+                "results-2-2.csv",
+                "results-3.csv",
+                "README",
+                "README-2",
+            ]
+        );
+    }
+
+    /// Another machine's answer can't have its file written outside the folder for them.
+    #[tokio::test]
+    async fn a_fetched_file_stays_in_its_folder() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let folder = temp.path().join("artifacts/fetched");
+        let answer = |id: &str| json!({"artifactId": id, "version": 1, "file": "notes.txt", "base64": "aGk="});
+        let outside = temp.path().join("skills");
+        for id in ["../../skills", "..", "", outside.to_str().expect("a path")] {
+            let kept = keep_fetched_file(folder.clone(), "devbox".into(), answer(id)).await;
+            assert!(kept.is_err(), "{id:?}");
+        }
+        assert!(!outside.exists());
+        let kept = keep_fetched_file(folder.clone(), "devbox".into(), answer("1a2b3c4d"))
+            .await
+            .expect("kept");
+        let path = folder.join("devbox/1a2b3c4d/1/notes.txt");
+        assert_eq!(kept["path"], json!(path));
+        assert_eq!(std::fs::read_to_string(path).expect("the file"), "hi");
+    }
 
     #[test]
     fn long_texts_are_read_in_pages_of_whole_lines() {

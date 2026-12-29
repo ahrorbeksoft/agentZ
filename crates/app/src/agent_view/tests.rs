@@ -691,10 +691,7 @@ fn install_agents(client: &Entity<ServerClient>, agents: &[(&str, &str)], cx: &m
                 icon: None,
             },
             supports_current_platform: true,
-            install_state: InstallState::Installed {
-                version: "1.0.0".into(),
-                update_available: false,
-            },
+            install_state: InstallState::installed("1.0.0"),
             custom_command: None,
             accounts: None,
         })

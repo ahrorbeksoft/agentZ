@@ -106,6 +106,10 @@ impl Sidebar {
             return false;
         }
         let cards = self.listed_cards(cx);
+        // Only cards are selected: a shelf's row opens, as without a modifier.
+        if !cards.contains(&key) {
+            return false;
+        }
         let open = self.active_thread.filter(|open| cards.contains(open));
         if is_toggle {
             self.selection.toggle(key, open);

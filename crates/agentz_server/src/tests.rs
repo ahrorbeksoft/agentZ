@@ -573,7 +573,7 @@ fn give_the_mock_an_account(data_dir: &Path) {
     std::fs::create_dir_all(data_dir.join("agents")).expect("agents folder");
     std::fs::write(
         &path,
-        r#"{"mock": {"accounts": [{"id": 1}], "last_id": 1, "colors_given": true}}"#,
+        r#"{"mock": {"accounts": [{"id": 1}], "last_id": 1}}"#,
     )
     .expect("the mock's account");
 }
@@ -830,16 +830,26 @@ impl TestClient {
     }
 }
 
+/// Runs git without the machine's own settings and `GIT_DIR`, as the server's own runs in tests
+/// do: a signing key there would be asked for, and a hook's variables name another repository.
 async fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    let output = child_process::output(
-        tokio::process::Command::new("git")
-            .args(args)
-            .current_dir(dir),
-    )
-    .await
-    .expect("git runs");
-    assert!(output.status.success(), "git {args:?} failed");
-    String::from_utf8_lossy(&output.stdout).into_owned()
+    crate::git::git(dir, args, &[])
+        .await
+        .unwrap_or_else(|error| panic!("{error:#}"))
+}
+
+/// Makes `dir` a repository on `main`, its first commit what's in it and `files`.
+async fn make_repository(dir: &std::path::Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("a folder");
+        std::fs::write(file, text).expect("a file");
+    }
+    git(dir, &["init", "-q", "-b", "main"]).await;
+    git(dir, &["config", "user.name", "Test"]).await;
+    git(dir, &["config", "user.email", "test@example.com"]).await;
+    git(dir, &["add", "."]).await;
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "first"]).await;
 }
 
 fn diff_files(diff: &ThreadDiff) -> Vec<(&str, FileChange, u32, u32)> {

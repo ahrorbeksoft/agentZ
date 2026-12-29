@@ -14,7 +14,7 @@ use agentz_protocol::{
 };
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashSet;
-use projects::ThreadId;
+use projects::{ThreadCreator, ThreadId};
 use util::ResultExt as _;
 
 use super::{ClientId, Server, kept_conversations};
@@ -56,6 +56,19 @@ impl Server {
         steer: Option<u64>,
         message_id: Option<u64>,
     ) -> Result<Response> {
+        self.prompt_from(connection, prompt, steer, message_id, None)
+    }
+
+    /// [`Server::prompt`], marked as coming from the agent that wrote it, if one did. An
+    /// agent's is plain text.
+    pub(super) fn prompt_from(
+        &mut self,
+        connection: ConnectionId,
+        prompt: Vec<PromptPart>,
+        steer: Option<u64>,
+        message_id: Option<u64>,
+        from: Option<ThreadCreator>,
+    ) -> Result<Response> {
         if let ConnectionId::Thread(thread_id) = connection {
             self.ensure_takes_messages(thread_id)?;
         }
@@ -73,7 +86,7 @@ impl Server {
                     self.set_up_workspace(thread_id, plan, prompt, message_id)?;
                     return Ok(Response::Ok);
                 }
-                match self.remake_workspace(thread_id, prompt, message_id)? {
+                match self.remake_workspace(thread_id, prompt, message_id, from)? {
                     Some(prompt) => prompt,
                     None => return Ok(Response::Ok),
                 }
@@ -105,7 +118,10 @@ impl Server {
                     thread.show_steering(message);
                     thread.steer(id, text)
                 }
-                None => thread.send_as(text, message_id),
+                None => match from {
+                    Some(from) => thread.send_from(text, from),
+                    None => thread.send_as(text, message_id),
+                },
             })?;
         } else {
             // Starts the thread's agent first, as plain text does.
@@ -446,7 +462,7 @@ impl Server {
                 let status = crate::git::git(
                     &root,
                     &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                    &[("GIT_OPTIONAL_LOCKS", "0")],
+                    &crate::folder_git::NO_LOCKS,
                 )
                 .await;
                 Ok(status

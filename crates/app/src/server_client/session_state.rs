@@ -40,8 +40,7 @@ impl ServerClient {
             .unwrap_or_default()
     }
 
-    /// What the account runs with: its settings, `None` being the External account, whose
-    /// are the agent's, with Shared's Environment and defaults where it uses them.
+    /// What the account runs with: its settings (the agent's own for `None`), with Shared's Environment and defaults where it uses them.
     pub fn account_settings(
         &self,
         agent_id: &AgentId,
@@ -80,13 +79,7 @@ impl ServerClient {
         let mut settings = previous.clone();
         change(&mut settings);
         for change in agent_settings_changes(&previous, &settings) {
-            self.send(
-                Request::UpdateSharedAccountSettings {
-                    agent_id: agent_id.clone(),
-                    change,
-                },
-                cx,
-            );
+            self.change_settings(agent_id, None, change, cx);
         }
     }
 
@@ -110,9 +103,9 @@ impl ServerClient {
         );
     }
 
-    /// Asks the server to change the account's settings (`None` being the External account's),
-    /// Shared's Environment or defaults while it uses them. The copy here follows when the
-    /// server says so. The options and modes an agent offers are the server's to remember, so
+    /// Asks the server to change the account's settings (the agent's own for `None`), Shared's
+    /// Environment or defaults while it uses them, and shows the change at once
+    /// (`settings_changes.rs`). The options and modes an agent offers are the server's to remember, so
     /// changes to them are ignored.
     pub fn update_account_settings(
         &mut self,
@@ -125,14 +118,17 @@ impl ServerClient {
         let mut settings = previous.clone();
         change(&mut settings);
         for change in agent_settings_changes(&previous, &settings) {
-            self.send(
-                Request::UpdateAgentSettings {
-                    agent_id: agent_id.clone(),
-                    account,
-                    change,
-                },
-                cx,
-            );
+            match account {
+                Some(_) => self.change_settings(agent_id, account, change, cx),
+                None => self.send(
+                    Request::UpdateAgentSettings {
+                        agent_id: agent_id.clone(),
+                        account,
+                        change,
+                    },
+                    cx,
+                ),
+            }
         }
     }
 
@@ -148,8 +144,8 @@ impl ServerClient {
         }
     }
 
-    /// The agent's accounts. An agent with none of agentZ's has only the External one. Shared,
-    /// as views ask for them on every frame: each account has its agent's whole model list.
+    /// The agent's accounts. Shared, as views ask for them on every frame: each account has its
+    /// agent's whole model list.
     pub fn accounts(&self, agent_id: &AgentId) -> Arc<AgentAccounts> {
         self.accounts.get(agent_id).cloned().unwrap_or_default()
     }
@@ -198,22 +194,6 @@ impl ServerClient {
     /// [`AgentAccounts::thread_color`], as `#rrggbb`.
     pub fn thread_color(&self, agent_id: &AgentId, account: Option<AccountId>) -> Option<&str> {
         self.accounts.get(agent_id)?.thread_color(account)
-    }
-
-    pub(super) fn set_accounts(
-        &mut self,
-        accounts: BTreeMap<AgentId, AgentAccounts>,
-        cx: &mut Context<Self>,
-    ) {
-        let known = self.accounts.iter().map(|(agent, known)| (agent, &**known));
-        if !accounts.iter().eq(known) {
-            self.accounts = accounts
-                .into_iter()
-                .map(|(agent_id, accounts)| (agent_id, Arc::new(accounts)))
-                .collect();
-            self.settings_revision += 1;
-            cx.notify();
-        }
     }
 
     pub fn skills(&self) -> &[Skill] {

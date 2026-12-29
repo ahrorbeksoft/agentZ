@@ -180,7 +180,7 @@ impl ProjectStore {
     pub fn record_terminal_activity(&mut self, id: ThreadId) {
         if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id) {
             thread.last_activity_at = Some(crate::clock::now());
-            *self.has_unsaved_activity.get_mut() = true;
+            self.has_unsaved_activity = true;
             self.runtime_changed();
         }
     }

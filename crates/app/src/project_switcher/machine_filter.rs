@@ -8,6 +8,7 @@ use ui::{Checkbox, ListItem, ListItemSpacing, ToggleState, prelude::*};
 
 use super::ProjectSwitcher;
 use crate::controls::fold_arrow;
+use crate::dialog_layout::list_row_icon;
 use crate::machines::{MachineId, Machines};
 
 impl ProjectSwitcher {
@@ -34,11 +35,7 @@ impl ProjectSwitcher {
         let header = ListItem::new("machine-filter-header")
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
-            .start_slot(
-                Icon::new(IconName::Server)
-                    .size(IconSize::Small)
-                    .color(Color::Muted),
-            )
+            .start_slot(list_row_icon(IconName::Server))
             .child(Label::new("Machines"))
             .end_slot(fold_arrow(expanded))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -76,7 +73,7 @@ impl ProjectSwitcher {
                                 is_shown.into(),
                             ))
                             .child(
-                                Icon::new(machines.machine_icon(machine, cx))
+                                Icon::new(machines.machine_mark(machine, cx))
                                     .size(IconSize::XSmall)
                                     .color(Color::Muted),
                             ),

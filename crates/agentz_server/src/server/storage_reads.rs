@@ -1,8 +1,10 @@
 //! Keeps [`Storage`] current for Settings › Storage (design/storage) while an app shows it
 //! (`Request::WatchStorage`): measured as it opens and as threads change, at most every few
 //! seconds, and walked through again every few minutes, since agents and builds fill
-//! worktrees without a word to the server.
+//! worktrees without a word to the server. An agent that asks for the sizes has them measured
+//! once.
 
+use std::collections::HashMap;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -30,6 +32,9 @@ pub(super) const STORAGE_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 pub(super) const LOG_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// How much of the end of a log that grew too large is kept.
 const KEPT_LOG_SIZE: u64 = 2 * 1024 * 1024;
+/// How long an agent asking for the sizes waits for them, under every agent's MCP timeout: a
+/// machine's checkouts can take minutes to walk through.
+const ANSWER_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 pub(super) struct StorageReads {
@@ -43,13 +48,17 @@ pub(super) struct StorageReads {
     fully_measured_at: Option<Instant>,
     /// The next measurement walks through the agents again: one was installed or removed.
     pub(super) agents_due: bool,
+    /// Agents' calls waiting for the next measurement ([`Server::with_storage_measured`]).
+    waiting: HashMap<u64, Box<dyn FnOnce(&mut Server) + Send>>,
+    next_waiting: u64,
 }
 
 impl Server {
     /// Measures what changed since the last measurement, or everything when that's due.
     pub(super) fn refresh_storage(&mut self) {
         let reads = &self.storage_reads;
-        if reads.reading || reads.scheduled || !self.has_storage_watchers() {
+        let is_wanted = self.has_storage_watchers() || !reads.waiting.is_empty();
+        if reads.reading || reads.scheduled || !is_wanted {
             return;
         }
         let full = reads
@@ -91,9 +100,41 @@ impl Server {
             server.storage = measured;
             server.forget_thread_storage();
             server.update_node_in_use();
+            for (_, done) in std::mem::take(&mut server.storage_reads.waiting) {
+                done(server);
+            }
             // Whatever changed meanwhile.
             server.refresh_storage();
         });
+    }
+
+    /// Runs `done` once the sizes are current, for a call that asks while no page shows them:
+    /// measured for it if that's due, and then no more. After [`ANSWER_WAIT`] it runs with
+    /// what there is, while the measurement goes on for the next one.
+    pub(super) fn with_storage_measured(
+        &mut self,
+        done: impl FnOnce(&mut Server) + Send + 'static,
+    ) {
+        let id = self.storage_reads.next_waiting;
+        self.storage_reads.next_waiting += 1;
+        self.storage_reads.waiting.insert(id, Box::new(done));
+        self.refresh_storage();
+        let answer = move |server: &mut Server| {
+            if let Some(done) = server.storage_reads.waiting.remove(&id) {
+                done(server);
+            }
+        };
+        if !self.is_measuring_storage() {
+            return answer(self);
+        }
+        self.spawn_then(tokio::time::sleep(ANSWER_WAIT), move |server, ()| {
+            answer(server)
+        });
+    }
+
+    /// Whether a measurement runs or is about to.
+    pub(super) fn is_measuring_storage(&self) -> bool {
+        self.storage_reads.reading || self.storage_reads.scheduled
     }
 
     /// Worktrees and pastures are walked through again at the next measurement: something
@@ -168,7 +209,8 @@ impl Server {
         }
     }
 
-    /// Whether a client shows Settings › Storage: only then is anything measured.
+    /// Whether a client shows Settings › Storage: only then, or for an agent's call, is
+    /// anything measured.
     fn has_storage_watchers(&self) -> bool {
         self.clients.values().any(|client| client.watches_storage)
     }

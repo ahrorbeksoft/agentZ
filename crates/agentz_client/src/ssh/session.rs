@@ -334,7 +334,13 @@ impl Ssh {
     /// The machine's platform, and the hash and size of the server installed there, in one
     /// round trip on Macs and Linux, and in a second, in PowerShell, on Windows (herdr's
     /// `detect_remote_platform`): when `/bin/sh` isn't there, or `uname` names MSYS.
+    /// One known to be Windows is asked in PowerShell alone, while it still is.
     pub(super) async fn probe(&self) -> Result<(RemotePlatform, Option<(String, u64)>)> {
+        if windows_host::known(&self.target) == Some(true)
+            && let Ok(probed) = self.probe_windows().await
+        {
+            return Ok(probed);
+        }
         let directory = INSTALL_DIRECTORY;
         let script = format!(
             "uname -s; uname -m\n\
@@ -360,16 +366,16 @@ impl Ssh {
         } else {
             Some(failure_message(&output.status, &output.stderr))
         };
-        let printed = match self
+        self.probe_windows().await.map_err(|error| {
+            // What the Unix shell said, unless there was one, as MSYS has.
+            unix_failure.map_or(error, |unix_failure| anyhow!("{unix_failure}"))
+        })
+    }
+
+    async fn probe_windows(&self) -> Result<(RemotePlatform, Option<(String, u64)>)> {
+        let printed = self
             .run_command(&windows_host::command(&windows_host::probe_script()))
-            .await
-        {
-            Ok(printed) => printed,
-            Err(error) => match unix_failure {
-                Some(unix_failure) => bail!("{unix_failure}"),
-                None => return Err(error),
-            },
-        };
+            .await?;
         let mut lines = printed.lines();
         if lines.next().map(str::trim) != Some("Windows") {
             bail!("the machine answered neither as Unix nor as Windows");

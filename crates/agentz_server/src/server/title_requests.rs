@@ -8,14 +8,32 @@ use agentz_protocol::title_generation::TitleGeneration;
 use anyhow::{Context as _, Result, anyhow};
 use projects::ThreadId;
 
-use super::{ClientId, Server};
+use super::{ClientId, Server, thread_title_from_prompt};
 use crate::title_generation::{self, Speaker};
 use crate::transcripts;
+
+/// How often a thread's title may fail before the CLI isn't asked for it any more: one that's
+/// logged out or uninstalled would otherwise run after every turn.
+const MAX_TITLE_FAILURES: u32 = 2;
+
+/// How generating a thread's title goes, until it has one.
+#[derive(Default)]
+pub(super) struct TitleTry {
+    failures: u32,
+    /// The CLI is writing it now.
+    asking: bool,
+    /// The title the agent gave meanwhile, which it sends once: shown if the CLI fails.
+    agents_title: Option<String>,
+}
 
 impl Server {
     pub(super) fn set_title_generation(&mut self, settings: TitleGeneration) -> Result<Response> {
         title_generation::save(&self.data_dir, &settings)?;
         self.title_generation.settings = settings;
+        // Another CLI, or this one put right, gets its tries.
+        for title_try in self.title_tries.values_mut() {
+            title_try.failures = 0;
+        }
         // A CLI installed since the last look shows up as the user picks one.
         self.find_title_providers();
         Ok(Response::Ok)
@@ -33,13 +51,18 @@ impl Server {
         );
     }
 
-    /// Whether the agent's own title for the thread should show: not once one was generated.
-    pub(super) fn takes_agents_title(&self, thread_id: ThreadId) -> bool {
-        !self.generated_titles.contains(&thread_id)
-            && self
-                .projects
-                .thread(thread_id)
-                .is_none_or(|thread| !thread.has_generated_title)
+    /// Whether the agent's own `title` for the thread should show: not once one was generated.
+    /// While one is being written it's kept, for a CLI that fails.
+    pub(super) fn takes_agents_title(&mut self, thread_id: ThreadId, title: &str) -> bool {
+        if let Some(title_try) = self.title_tries.get_mut(&thread_id)
+            && title_try.asking
+        {
+            title_try.agents_title = Some(title.to_string());
+            return false;
+        }
+        self.projects
+            .thread(thread_id)
+            .is_none_or(|thread| !thread.has_generated_title)
     }
 
     /// Asks the chosen CLI for a title, from the thread's first message, once its first turn
@@ -47,7 +70,9 @@ impl Server {
     pub(super) fn title_after_first_turn(&mut self, thread_id: ThreadId) {
         let settings = self.title_generation.settings.clone();
         if !settings.enabled
-            || self.generated_titles.contains(&thread_id)
+            || self.title_tries.get(&thread_id).is_some_and(|title_try| {
+                title_try.asking || title_try.failures >= MAX_TITLE_FAILURES
+            })
             || self
                 .projects
                 .thread(thread_id)
@@ -72,12 +97,15 @@ impl Server {
         else {
             return;
         };
-        self.generated_titles.insert(thread_id);
+        self.title_tries.entry(thread_id).or_default().asking = true;
         let search_path = self.title_generation_path.clone();
         self.spawn_then(
             title_generation::generate(settings, title_generation::prompt(&message), search_path),
             move |server, result| match result {
+                // The user had the thread titled again meanwhile, and that title stays.
+                _ if !server.is_asking_for_title(thread_id) => {}
                 Ok(title) => {
+                    server.title_tries.remove(&thread_id);
                     // Kept as the automatic title, so it never replaces the user's own.
                     server.projects.set_generated_title(thread_id, title);
                     server.name_branch_after_title(thread_id);
@@ -86,10 +114,30 @@ impl Server {
                     log::warn!(
                         "couldn't generate a title for thread {}: {error:#}",
                         thread_id.0
-                    )
+                    );
+                    server.title_failed(thread_id);
                 }
             },
         );
+    }
+
+    fn is_asking_for_title(&self, thread_id: ThreadId) -> bool {
+        self.title_tries
+            .get(&thread_id)
+            .is_some_and(|title_try| title_try.asking)
+    }
+
+    /// The CLI gave no title: the agent's shows, now or when it gives one, and the CLI is asked
+    /// again after the next turn unless it failed too often.
+    fn title_failed(&mut self, thread_id: ThreadId) {
+        let title_try = self.title_tries.entry(thread_id).or_default();
+        title_try.failures += 1;
+        title_try.asking = false;
+        if let Some(title) = title_try.agents_title.take() {
+            self.projects
+                .rename_thread(thread_id, thread_title_from_prompt(&title));
+            self.name_branch_after_title(thread_id);
+        }
     }
 
     /// Titles the thread again from its conversation so far (t3code's Regenerate title), over
@@ -138,6 +186,8 @@ impl Server {
             },
             move |server, result| {
                 let result = result.map(|title| {
+                    // It has its title now, whatever comes of the one after its first turn.
+                    server.title_tries.remove(&thread_id);
                     server.projects.set_generated_title(thread_id, title);
                     // Asked for, the new title shows even over a name the user gave.
                     if server

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
-use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
+use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions, InstallState};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window};
 use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, DropdownMenu, PopoverMenu, ScrollableHandle as _, Tooltip, prelude::*};
@@ -29,7 +29,7 @@ use super::{
 use crate::agent_icons::agent_logo_or;
 use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::confirm_dialog::ConfirmRequest;
-use crate::controls::{ActionButton, ActionStyle, failed_badge, icon_tile, status_badge};
+use crate::controls::{ActionButton, failed_badge, icon_tile, status_badge};
 use crate::elicitation_card::sync_elicitation_cards;
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
@@ -71,11 +71,11 @@ impl SettingsPage {
                 let picker = self.render_account_picker(window, cx);
                 return std::iter::once(heading)
                     .chain(picker.map(ContentRow::section))
-                    .chain(self.render_agent_models(cx))
+                    .chain(self.render_agent_models(window, cx))
                     .collect();
             }
             AgentTab::Defaults => self.render_agent_defaults(window, cx),
-            AgentTab::Environment => self.render_agent_env(cx),
+            AgentTab::Environment => self.render_agent_env(window, cx),
             AgentTab::Threads => self.render_agent_threads(window, cx),
         };
         let picker = match panel.tab {
@@ -112,17 +112,21 @@ impl SettingsPage {
             .unwrap_or_else(|| connection.agent_name().clone());
         let has_accounts = listing.is_some_and(|listing| listing.accounts.is_some());
         let badge = match panel.agent_state(has_accounts, cx) {
-            AccountState::Connecting => status_badge("Starting…", colors.text_muted),
+            AccountState::Connecting => status_badge("Starting…", colors.text_muted, cx),
             AccountState::Failed => failed_badge("Couldn't start", cx),
-            AccountState::LoggingIn => status_badge("Logging in…", colors.text_accent),
-            AccountState::LoggedIn => status_badge("Logged in", status_colors.success),
-            AccountState::LoggedOut => status_badge("Not logged in", status_colors.warning),
+            AccountState::LoggingIn => status_badge("Logging in…", colors.text_accent, cx),
+            AccountState::LoggedIn => status_badge("Logged in", status_colors.success, cx),
+            AccountState::LoggedOut => status_badge("Not logged in", status_colors.warning, cx),
         };
         let (version, update_available) = listing
             .and_then(installed_version)
             .map_or((None, false), |(version, update_available)| {
                 (Some(version), update_available)
             });
+        let update_error = listing.and_then(|agent| match &agent.install_state {
+            InstallState::Installed { update_error, .. } => update_error.clone(),
+            _ => None,
+        });
         let description = listing
             .map(|agent| agent.description().clone())
             .filter(|description| !description.trim().is_empty());
@@ -234,11 +238,17 @@ impl SettingsPage {
                     ),
             )
             .when(update_available, |row| {
-                row.child(
-                    ActionButton::new("agent-update", "Update")
-                        .style(ActionStyle::Primary)
-                        .on_click(self.install_listener(&id, cx)),
-                )
+                let install = self.install_listener(&id, cx);
+                row.child(match update_error {
+                    Some(error) => div()
+                        .id("agent-update-error")
+                        .tooltip(Tooltip::text(error))
+                        .child(ActionButton::new("agent-update", "Retry").on_click(install))
+                        .into_any_element(),
+                    None => ActionButton::new("agent-update", "Update")
+                        .on_click(install)
+                        .into_any_element(),
+                })
             })
             .child(menu)
             .into_any_element()
@@ -271,7 +281,7 @@ impl SettingsPage {
                         .mb(px(-1.))
                         .border_b_2()
                         .border_color(if is_current {
-                            colors.text_accent
+                            colors.border_focused
                         } else {
                             gpui::transparent_black()
                         })
@@ -455,6 +465,8 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Another agent's, or this one's to be read again.
+        self.flush_env(cx);
         let client = self.agents_client(cx);
         // The tabs open on the account for new threads.
         let accounts = client.read(cx).accounts(id);
@@ -533,16 +545,6 @@ impl SettingsPage {
                 .and_then(|panel| panel.session_mut(account))
             {
                 sync_elicitation_cards(&mut session.elicitation_cards, &connection, None, cx);
-                let thread = connection.read(cx);
-                let was_authenticating =
-                    std::mem::replace(&mut session.was_authenticating, thread.is_authenticating());
-                // A finished login settles the account change.
-                if was_authenticating
-                    && !thread.is_authenticating()
-                    && thread.auth_error().is_none()
-                {
-                    session.changing_account = false;
-                }
             }
             cx.notify()
         });
@@ -550,8 +552,6 @@ impl SettingsPage {
             connection,
             login,
             elicitation_cards: Vec::new(),
-            changing_account: false,
-            was_authenticating: false,
             _subscription: subscription,
         }
     }
@@ -706,18 +706,13 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Asks first, as t3code does: logging out affects every thread on the account. An agent
-    /// that can have more than one names the account (`account_name`).
+    /// Asks first, as t3code does: logging out affects every thread on the account.
     pub(super) fn confirm_logout(
         &mut self,
         account: Option<AccountId>,
-        account_name: Option<SharedString>,
+        account_name: SharedString,
         cx: &mut Context<Self>,
     ) {
-        let Some(panel) = self.agent_panel() else {
-            return;
-        };
-        let agent_name = panel.external.connection.read(cx).agent_name().clone();
         let page = cx.weak_entity();
         let log_out = move |_: &mut Window, cx: &mut App| {
             page.update(cx, |page, cx| {
@@ -725,7 +720,6 @@ impl SettingsPage {
                     .agent_panel_mut()
                     .and_then(|panel| panel.session_mut(account))
                 {
-                    session.changing_account = false;
                     session
                         .connection
                         .update(cx, |connection, cx| connection.logout(cx));
@@ -733,13 +727,10 @@ impl SettingsPage {
             })
             .log_err();
         };
-        let request = match account_name {
-            Some(name) => {
-                ConfirmRequest::account_logout(&name, &agent_name, account.is_none(), log_out)
-            }
-            None => ConfirmRequest::logout(&agent_name, log_out),
-        };
-        cx.emit(SettingsPageEvent::Confirm(request));
+        cx.emit(SettingsPageEvent::Confirm(ConfirmRequest::account_logout(
+            &account_name,
+            log_out,
+        )));
     }
 
     pub(super) fn confirm_uninstall(
@@ -769,7 +760,7 @@ impl SettingsPage {
             confirm_label: verb.into(),
             check: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {

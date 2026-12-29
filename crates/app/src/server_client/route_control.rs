@@ -234,8 +234,8 @@ mod tests {
     use super::*;
     use crate::app_settings::{MachineProfile, SavedRoute};
     use crate::machines::MachineId;
-    use crate::server_client::FoundRoute;
     use crate::server_client::connection::ProbeDepth;
+    use crate::server_client::{FoundRoute, Retry};
 
     fn devbox(cx: &mut TestAppContext) -> gpui::Entity<ServerClient> {
         cx.update(|cx| {
@@ -393,16 +393,21 @@ mod tests {
             ..profile()
         };
         let away = MachineStatus::Reconnecting("no route answered".into());
+        let waiting = |client: &mut ServerClient| {
+            let (retry_now, retries) = futures::channel::oneshot::channel();
+            client.retry_now = Some(retry_now);
+            retries
+        };
         client.update(cx, |client, cx| {
             client.set_route_settings(&profile, &RouteKind::DEFAULT_ORDER, cx);
             client.set_status_for_test(away, cx);
-            let mut retries = client.retry_requests_for_test();
+            let mut retries = waiting(client);
             client.set_found_routes(vec![here.clone()], cx);
-            assert!(matches!(retries.try_recv(), Ok(Some(_))), "tried now");
+            assert_eq!(retries.try_recv(), Ok(Some(Retry::Found)), "tried now");
 
-            let mut retries = client.retry_requests_for_test();
+            let mut retries = waiting(client);
             client.set_found_routes(Vec::new(), cx);
-            assert!(matches!(retries.try_recv(), Ok(None)), "nothing to try");
+            assert_eq!(retries.try_recv(), Ok(None), "nothing to try");
 
             client.set_online_for_test(cx);
             client.routes.in_use = Some(here.route.clone());

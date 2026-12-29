@@ -91,6 +91,41 @@ pub(crate) async fn write(key: &str, value: String) -> Result<()> {
     written.context("writing a machine's copy")
 }
 
+/// The keys there's a copy for.
+pub(crate) async fn keys() -> Result<Vec<String>> {
+    let database = open().await?;
+    let keys = async {
+        let request = database
+            .transaction_with_str(STORE)
+            .and_then(|transaction| transaction.object_store(STORE))
+            .and_then(|store| store.get_all_keys())
+            .map_err(js_error)?;
+        finished(&request).await
+    }
+    .await;
+    database.close();
+    Ok(js_sys::Array::from(&keys?)
+        .iter()
+        .filter_map(|key| key.as_string())
+        .collect())
+}
+
+/// Deletes the copy kept for `key`; one that's gone already is done.
+pub(crate) async fn delete(key: &str) -> Result<()> {
+    let database = open().await?;
+    let deleted = async {
+        let request = database
+            .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
+            .and_then(|transaction| transaction.object_store(STORE))
+            .and_then(|store| store.delete(&JsValue::from_str(key)))
+            .map_err(js_error)?;
+        finished(&request).await.map(drop)
+    }
+    .await;
+    database.close();
+    deleted.context("deleting a machine's copy")
+}
+
 /// Deletes every machine's copy (Delete local data). Done when it's gone, or when the
 /// browser says it can't be yet (another tab holds it open for a moment).
 pub(crate) async fn delete_all() -> Result<()> {

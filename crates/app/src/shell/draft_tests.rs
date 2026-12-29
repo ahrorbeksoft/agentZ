@@ -72,10 +72,7 @@ pub(super) fn install_mock_agent(cx: &mut App) {
                         icon: None,
                     },
                     supports_current_platform: true,
-                    install_state: InstallState::Installed {
-                        version: "1.0.0".into(),
-                        update_available: false,
-                    },
+                    install_state: InstallState::installed("1.0.0"),
                     custom_command: None,
                     accounts: None,
                 }],
@@ -144,7 +141,7 @@ fn launch_opens_a_draft_in_the_latest_threads_project(cx: &mut TestAppContext) {
     cx.run_until_parked();
     // Nothing until the session says what there is.
     assert!(created.borrow().is_empty());
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_none());
 
     store.update(cx, |store, cx| {
         store.set_snapshot(demo_snapshot(&[], &[]), cx)
@@ -246,8 +243,8 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let open_folder = cx
-        .debug_bounds("welcome-Open Folder…")
-        .expect("Open Folder is listed");
+        .debug_bounds("welcome-Add Project…")
+        .expect("Add Project is listed");
     let install = cx
         .debug_bounds("welcome-Install an Agent…")
         .expect("installing an agent is listed");
@@ -267,7 +264,7 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
     cx.update(|_, cx| install_mock_agent(cx));
     cx.run_until_parked();
     assert!(cx.debug_bounds("welcome-Install an Agent…").is_none());
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_some());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_some());
 
     // The first project opens a draft in it.
     store.update(cx, |store, cx| {
@@ -281,7 +278,7 @@ fn the_welcome_page_shows_until_the_first_project(cx: &mut TestAppContext) {
         )
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("welcome-Open Folder…").is_none());
+    assert!(cx.debug_bounds("welcome-Add Project…").is_none());
     assert_eq!(*created.borrow(), [ProjectId(1)]);
     assert_eq!(active_thread(&shell, cx), Some(8));
 }

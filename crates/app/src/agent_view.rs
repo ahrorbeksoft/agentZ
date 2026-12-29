@@ -143,6 +143,8 @@ pub(crate) const THREAD_KEY_CONTEXT: &str = "AgentThread";
 /// The find bar's, around its query.
 pub(crate) const FIND_KEY_CONTEXT: &str = "AgentThreadFind";
 
+pub(crate) use dictation::ToggleDictation;
+
 gpui::actions!(
     agent,
     [
@@ -286,6 +288,11 @@ pub enum AgentViewEvent {
     TerminalClosed(u32),
     /// Manage Models…, from the model picker: the agent's Models tab on the thread's machine.
     OpenAgentModels {
+        agent_id: AgentId,
+    },
+    /// The notice of a new thread whose agent has no account yet: Add Account on the agent's
+    /// page, on the thread's machine.
+    AddAccount {
         agent_id: AgentId,
     },
     /// A tool row's link to the setting an agent changed, on the thread's machine.

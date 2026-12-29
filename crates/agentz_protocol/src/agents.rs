@@ -105,11 +105,56 @@ pub struct AgentIcon {
 pub enum InstallState {
     NotInstalled,
     Installing,
+    /// The version there keeps working while a newer one installs, and when that fails.
     Installed {
         version: SharedString,
         update_available: bool,
+        #[serde(default)]
+        is_updating: bool,
+        /// Why the last try to update it failed.
+        #[serde(default)]
+        update_error: Option<SharedString>,
     },
+    /// Its first install failed.
     Failed(SharedString),
+}
+
+impl InstallState {
+    /// Installed, with nothing newer.
+    pub fn installed(version: impl Into<SharedString>) -> Self {
+        Self::Installed {
+            version: version.into(),
+            update_available: false,
+            is_updating: false,
+            update_error: None,
+        }
+    }
+
+    /// Installed, with a newer version in the registry.
+    pub fn outdated(version: impl Into<SharedString>) -> Self {
+        Self::Installed {
+            version: version.into(),
+            update_available: true,
+            is_updating: false,
+            update_error: None,
+        }
+    }
+
+    pub fn is_installed(&self) -> bool {
+        matches!(self, Self::Installed { .. })
+    }
+
+    /// Installing for the first time, or updating.
+    pub fn is_installing(&self) -> bool {
+        matches!(
+            self,
+            Self::Installing
+                | Self::Installed {
+                    is_updating: true,
+                    ..
+                }
+        )
+    }
 }
 
 /// An agent in the registry, as clients list it.

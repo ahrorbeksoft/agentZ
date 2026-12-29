@@ -5,6 +5,7 @@
 //! picks in `picks/<version>.json`. Deleting the thread that published one keeps it; deleting
 //! the artifact removes the folder.
 
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -251,8 +252,14 @@ impl ArtifactStore {
             }
         };
         let mut entries = Vec::with_capacity(files.len());
+        let mut names = HashSet::new();
         for (name, bytes) in &files {
             let name = file_name(name)?;
+            // Without case, as macOS and Windows would keep only the last of the two.
+            ensure!(
+                names.insert(name.to_lowercase()),
+                "two files are named {name}"
+            );
             ensure!(
                 bytes.len() as u64 <= MAX_ARTIFACT_SIZE,
                 "{name} is over 16 MiB"

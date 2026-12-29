@@ -16,7 +16,7 @@ use gpui::Context;
 use web_time::Instant;
 
 use super::network::{KeptToken, this_mac_name};
-use super::{ServerClient, Transport};
+use super::{Retry, ServerClient, Transport};
 use crate::app_settings::{MachineProfile, SavedRoute};
 
 /// How many of a machine's route changes are kept (topic 10 D).
@@ -190,12 +190,6 @@ pub(crate) fn saved_route(address: &str) -> Route {
         _ => RouteKind::ThisNetwork,
     };
     Route::new(kind, address, host)
-}
-
-/// Whether `address` is a Cloud Relay tunnel's, which takes the account's access alone.
-#[cfg(target_family = "wasm")]
-pub(crate) fn is_relay_address(address: &str) -> bool {
-    is_relay_host(address_host(address))
 }
 
 /// The host of `host:port`, `[v6]:port` or a URL (`wss://t-abc.1lc.uz/connect`).
@@ -442,7 +436,7 @@ impl ServerClient {
                 probe_now.unbounded_send(false).ok();
             }
         } else if self.routes.found.iter().any(|found| gained(&found.route)) {
-            self.retry();
+            self.stop_waiting(Retry::Found);
         }
         cx.notify();
     }

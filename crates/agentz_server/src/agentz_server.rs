@@ -21,6 +21,7 @@ mod editors;
 mod exit_route;
 mod favicons;
 mod folder_git;
+mod folder_links;
 mod git;
 mod git_actions;
 #[cfg(unix)]
@@ -51,6 +52,7 @@ pub mod service;
 #[cfg(windows)]
 #[path = "service_windows.rs"]
 pub mod service;
+mod service_shared;
 mod skills;
 mod storage;
 mod system_open;

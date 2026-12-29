@@ -98,11 +98,20 @@ fn holding_cmd_shows_the_cards_keys(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    // From the message box, whose own binding of the keys hid which they are.
+    let in_composer = cx.update(|window, _| {
+        window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(crate::agent_view::KEY_CONTEXT))
+    });
+    assert!(in_composer);
 
     cx.simulate_modifiers_change(secondary);
     cx.executor().advance_clock(JUMP_HINT_DELAY);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("jump-hint-1").is_some());
+    let hint = cx.debug_bounds("jump-hint-1").expect("the card's key");
+    assert!(hint.size.width > px(16.), "a key is in it: {hint:?}");
     assert!(cx.debug_bounds("jump-hint-3").is_some());
     assert!(cx.debug_bounds("jump-hint-4").is_none());
     cx.simulate_modifiers_change(Modifiers::none());

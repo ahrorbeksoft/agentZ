@@ -63,6 +63,7 @@ impl ServerClient {
         self.is_outdated = is_outdated;
         self.newer_server = None;
         self.status = MachineStatus::Online;
+        self.is_trying = false;
         self.routes.checking = false;
         #[cfg(not(target_family = "wasm"))]
         {
@@ -106,7 +107,8 @@ impl ServerClient {
         let uploading = self.upload_progress.take().is_some();
         #[cfg(target_family = "wasm")]
         let uploading = false;
-        let changed = self.connection.is_some() || self.status != status || uploading;
+        let was_trying = std::mem::take(&mut self.is_trying);
+        let changed = self.connection.is_some() || self.status != status || was_trying || uploading;
         self.connection = None;
         self.check_connection = None;
         self.routes.checking = false;
@@ -247,11 +249,7 @@ impl ServerClient {
             }
             Event::Registry(registry) => self.set_registry(registry, cx),
             Event::AgentSettings(agent_settings) => self.set_agent_settings(agent_settings, cx),
-            Event::Accounts(update) => {
-                let mut accounts = self.accounts_snapshot();
-                update.apply(&mut accounts);
-                self.set_accounts(accounts, cx)
-            }
+            Event::Accounts(update) => self.update_accounts(update, cx),
             Event::Skills(skills) => self.set_skills(skills, cx),
             Event::Instructions { settings, warnings } => {
                 self.set_instructions(settings, warnings, cx)
@@ -341,15 +339,12 @@ impl ServerClient {
                 }
             }
             Event::RelayToolCall(call) => cx.emit(ServerClientEvent::RelayToolCall(call)),
-            Event::AppCall {
-                call_id,
-                call,
-                from,
-            } => cx.emit(ServerClientEvent::AppCall {
-                call_id,
-                call,
-                from,
-            }),
+            Event::StopRelayedCommand { machine, command } => {
+                cx.emit(ServerClientEvent::StopRelayedCommand { machine, command })
+            }
+            Event::AppCall { call_id, call } => {
+                cx.emit(ServerClientEvent::AppCall { call_id, call })
+            }
             Event::ActivityChanged => cx.emit(ServerClientEvent::ActivityChanged),
         }
     }
@@ -465,8 +460,8 @@ pub(super) async fn maintain_connection(
             Some(connected) => Ok(connected),
             None => {
                 let shown = this.update(cx, |this, cx| {
-                    if this.status != MachineStatus::Connecting {
-                        this.status = MachineStatus::Connecting;
+                    if !this.is_connecting() {
+                        this.is_trying = true;
                         cx.notify();
                     }
                 });
@@ -496,7 +491,7 @@ pub(super) async fn maintain_connection(
                         let Ok((registry_hash, projects)) = this.read_with(cx, |this, cx| {
                             (
                                 this.registry.read(cx).known_hash(),
-                                this.projects_revision(),
+                                this.resumed_projects_revision(),
                             )
                         }) else {
                             return;
@@ -731,8 +726,10 @@ pub(super) async fn maintain_connection(
             _ => delay,
         };
         log::warn!("{status:?}; retrying in {wait:?}");
+        let mut asked = false;
         futures::select_biased! {
             retry = retry_requested.fuse() => {
+                asked = retry == Ok(Retry::Asked);
                 if retry != Ok(Retry::Woke) {
                     delay = min_delay;
                 }
@@ -743,7 +740,10 @@ pub(super) async fn maintain_connection(
         }
         if this
             .update(cx, |this, cx| {
-                this.status = MachineStatus::Connecting;
+                match asked {
+                    true => this.status = MachineStatus::Connecting,
+                    false => this.is_trying = true,
+                }
                 cx.notify();
             })
             .is_err()

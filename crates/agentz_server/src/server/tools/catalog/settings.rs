@@ -9,8 +9,8 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::artifacts::{ArtifactId, DesignSettings};
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::setup::{AppCall, SharedCall};
-use agentz_protocol::storage::{CleanupRules, StorageCache};
-use agentz_protocol::usage_stats::{ModelPrice, UsageRange, UsageStatsQuery};
+use agentz_protocol::storage::{CheckoutStorage, CleanupRules, Storage, StorageCache};
+use agentz_protocol::usage_stats::ModelPrice;
 use agentz_protocol::workspace::WorkspaceRemoval;
 use agentz_protocol::{Request, Response};
 use projects::ThreadOrder;
@@ -19,8 +19,7 @@ use agentz_protocol::setup::APP_SETTING_KEYS;
 
 use super::super::pages::with_page;
 use super::{
-    CatalogAction, Failure, Server, Tool, arg, bare, failure, invalid, request, request_then,
-    via_app,
+    CatalogAction, Failure, Server, Tool, answered, arg, bare, invalid, request, usage, via_app,
 };
 
 /// The settings tools' [`CatalogAction`], or `None` for another area's.
@@ -35,16 +34,16 @@ pub(super) fn action(
         "agentz_terminal_shell" => Some(terminal_shell(arguments)),
         "agentz_title_generation_set" => Some(title_generation_set(server, arguments)),
         "agentz_storage_status" => Some(storage_status()),
-        "agentz_cleanup_rules" => Some(cleanup_rules(server, arguments)),
+        "agentz_cleanup_rules" => Some(cleanup_rules(arguments)),
         "agentz_clean_up_now" => Some(clean_up_now()),
-        "agentz_clean_build_output" => Some(clean_build_output(server, arguments)),
-        "agentz_storage_clear" => Some(storage_clear(server, arguments)),
+        "agentz_clean_build_output" => Some(clean_build_output(arguments)),
+        "agentz_storage_clear" => Some(storage_clear(arguments)),
         "agentz_project_rename" => Some(project_rename(server, arguments)),
         "agentz_project_icon" => Some(project_icon(server, arguments)),
-        "agentz_workspace_remove" => Some(workspace_remove(server, arguments)),
-        "agentz_usage_stats" => Some(usage_stats(server, arguments)),
-        "agentz_model_price" => Some(model_price(server, arguments)),
-        "agentz_artifact_delete" => Some(artifact_delete(server, arguments)),
+        "agentz_workspace_remove" => Some(workspace_remove(arguments)),
+        "agentz_usage_stats" => Some(usage::usage_stats(arguments)),
+        "agentz_model_price" => Some(model_price(arguments)),
+        "agentz_artifact_delete" => Some(artifact_delete(arguments)),
         "agentz_activity_list" => Some(activity_list(server, arguments)),
         "agentz_thread_order" => Some(thread_order(arguments)),
         _ => None,
@@ -77,35 +76,49 @@ pub(super) const SERVER_KEYS: [&str; 12] = [
     "design_settings",
 ];
 
+/// Whether `scope` asks for Shared's copy of a server-kept `key`: a refusal for one Shared
+/// doesn't hold, rather than this machine's in its place. The app's own keys have no scope.
+fn asks_for_shared(arguments: &Map<String, Value>, key: &str) -> Result<bool, Failure> {
+    if arg::text(arguments, "scope") != "shared" {
+        return Ok(false);
+    }
+    match key {
+        "design_settings" => Err(invalid(
+            "Shared's design_settings can't be read or set here; the user does that in Settings.",
+        )),
+        "title_generation" | "cleanup_rules" => Ok(true),
+        key if SERVER_KEYS.contains(&key) => Err(invalid(format!(
+            "{key} is each machine's own; Shared doesn't hold it."
+        ))),
+        _ => Ok(true),
+    }
+}
+
 fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let key = key(arguments)?;
-    let shared = arg::opt_text(arguments, "scope").as_deref() == Some("shared");
+    let shared = asks_for_shared(arguments, &key)?;
     // The server-kept keys answer from the server itself; Shared's from the app.
     let value = match key.as_str() {
-        "thread_order" if !shared => serde_json::to_value(match server.projects.thread_order() {
+        "thread_order" => serde_json::to_value(match server.projects.thread_order() {
             ThreadOrder::LastActivity => "last_activity",
             ThreadOrder::Created => "created",
         })
         .unwrap_or_default(),
-        "terminal_shell" if !shared => {
-            serde_json::to_value(&server.chosen_shell).unwrap_or_default()
-        }
+        "terminal_shell" => serde_json::to_value(&server.chosen_shell).unwrap_or_default(),
         "title_generation" if !shared => {
             serde_json::to_value(&server.title_generation.settings).unwrap_or_default()
         }
         "cleanup_rules" if !shared => {
             serde_json::to_value(&server.storage.cleanup.rules).unwrap_or_default()
         }
-        "model_preferences" if !shared => {
-            serde_json::to_value(&server.model_preferences).unwrap_or_default()
-        }
-        "acp_v2" if !shared => json!(server.acp_v2),
-        "prompt_suggestions" if !shared => json!(server.prompt_suggestions),
-        "continue_after_restarts" if !shared => json!(server.restarts.enabled),
-        "native_subagents" if !shared => json!(server.native_subagents),
-        "subthread_limit" if !shared => json!(server.subthread_limit),
-        "auto_archive" if !shared => json!(server.auto_archive_days),
-        "design_settings" if !shared => {
+        "model_preferences" => serde_json::to_value(&server.model_preferences).unwrap_or_default(),
+        "acp_v2" => json!(server.acp_v2),
+        "prompt_suggestions" => json!(server.prompt_suggestions),
+        "continue_after_restarts" => json!(server.restarts.enabled),
+        "native_subagents" => json!(server.native_subagents),
+        "subthread_limit" => json!(server.subthread_limit),
+        "auto_archive" => json!(server.auto_archive_days),
+        "design_settings" => {
             serde_json::to_value(server.artifacts.design_settings()).unwrap_or_default()
         }
         "title_generation" => {
@@ -114,7 +127,6 @@ fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
                 Vec::new(),
                 String::new(),
                 AppCall::Shared(SharedCall::GetTitleGeneration),
-                None,
             ));
         }
         "cleanup_rules" => {
@@ -123,7 +135,6 @@ fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
                 Vec::new(),
                 String::new(),
                 AppCall::Shared(SharedCall::GetCleanupRules),
-                None,
             ));
         }
         key if APP_SETTING_KEYS.contains(&key) => {
@@ -134,7 +145,6 @@ fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
                 AppCall::GetSetting {
                     key: key.to_string(),
                 },
-                None,
             ));
         }
         _ => {
@@ -158,6 +168,7 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     if !arg::has(arguments, "value") {
         return Err(invalid("value is required (null clears what takes it)."));
     }
+    asks_for_shared(arguments, &key)?;
     let value = arguments["value"].clone();
     // The server-kept keys route to the dedicated actions, so their own checks run.
     match key.as_str() {
@@ -187,7 +198,7 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             if let Some(scope) = arguments.get("scope") {
                 routed.insert("scope".to_string(), scope.clone());
             }
-            return cleanup_rules(server, &routed);
+            return cleanup_rules(&routed);
         }
         "model_preferences" => {
             let preferences: std::collections::BTreeMap<AgentId, ModelPreferences> =
@@ -270,13 +281,11 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             "key must be one of the app's settings or {SERVER_KEYS:?}."
         )));
     }
-    let _ = server;
     let action = via_app(
         format!("Set the app's {key}"),
         vec!["The app's own setting changes on the device the app runs on.".to_string()],
         format!("agentz_settings_set:{key}"),
-        AppCall::SetSetting { key: key, value },
-        None,
+        AppCall::SetSetting { key, value },
     );
     Ok(action)
 }
@@ -298,21 +307,10 @@ fn terminal_shell(arguments: &Map<String, Value>) -> Result<CatalogAction, Failu
         "Set the terminal's shell".to_string(),
         Vec::new(),
         "agentz_terminal_shell".to_string(),
-        request_then(
-            Request::SetTerminalShell(shell),
-            |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::TerminalShells(_)) | Ok(Response::Ok) => {
-                            Ok(json!({"set": true}))
-                        }
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
-            },
-        ),
+        answered(Request::SetTerminalShell(shell), |_, response| {
+            matches!(response, Response::TerminalShells(_) | Response::Ok)
+                .then(|| json!({"set": true}))
+        }),
     ))
 }
 
@@ -334,13 +332,11 @@ fn title_generation_set(
         return Err(invalid("Nothing changes: give a title setting."));
     }
     if arg::opt_text(arguments, "scope").as_deref() == Some("shared") {
-        let _ = server;
         return Ok(via_app(
             "Set Shared's title generation".to_string(),
             vec!["Every machine that follows Shared titles threads by it.".to_string()],
             "agentz_title_generation_set".to_string(),
             AppCall::Shared(SharedCall::SetTitleGeneration(patch)),
-            None,
         ));
     }
     let parsed = patch.applied_to(&server.title_generation.settings);
@@ -361,33 +357,61 @@ fn storage_status() -> Result<CatalogAction, Failure> {
         Vec::new(),
         String::new(),
         Box::new(|server: &mut Server, finish| {
-            let storage = &server.storage;
-            finish(
-                server,
-                Ok(json!({
-                    "dataFolder": storage.data_folder,
-                    "measured": storage.measured,
-                    "threads": storage.threads.len(),
-                    "checkouts": storage.checkouts.len(),
-                    "agents": storage.agents.len(),
-                    "registryCache": storage.registry_cache,
-                    "serverLog": storage.server_log,
-                    "node": storage.node.as_ref().map(|node| node.bytes),
-                })),
-            );
+            server.with_storage_measured(move |server| {
+                let status = storage_summary(&server.storage, server.is_measuring_storage());
+                finish(server, Ok(status));
+            });
         }),
     ))
 }
 
-fn cleanup_rules(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+/// What takes the room, as Settings › Storage adds it up, with the largest checkouts: a
+/// machine can have hundreds.
+fn storage_summary(storage: &Storage, measuring: bool) -> Value {
+    const LARGEST: usize = 10;
+    let mut largest: Vec<&CheckoutStorage> = storage.checkouts.iter().collect();
+    largest.sort_by_key(|checkout| std::cmp::Reverse(checkout.bytes));
+    largest.truncate(LARGEST);
+    json!({
+        "dataFolder": storage.data_folder,
+        "measured": storage.measured,
+        "measuring": measuring,
+        "threads": {
+            "count": storage.threads.len(),
+            "bytes": storage.threads.iter().map(|thread| thread.bytes).sum::<u64>(),
+        },
+        "checkouts": {
+            "count": storage.checkouts.len(),
+            "bytes": storage.checkouts.iter().map(|checkout| checkout.bytes).sum::<u64>(),
+            "buildOutputBytes": storage.build_output_bytes(),
+            "largest": largest
+                .iter()
+                .map(|checkout| json!({
+                    "path": checkout.path,
+                    "kind": checkout.kind,
+                    "branch": checkout.branch,
+                    "bytes": checkout.bytes,
+                    "buildOutputBytes": checkout.build_bytes,
+                    "uncommittedFiles": checkout.changed_files,
+                }))
+                .collect::<Vec<_>>(),
+        },
+        "agents": {
+            "count": storage.agents.len(),
+            "bytes": storage.agents.iter().map(|agent| agent.bytes).sum::<u64>(),
+        },
+        "registryCache": storage.registry_cache,
+        "serverLog": storage.server_log,
+        "node": storage.node.as_ref().map(|node| node.bytes),
+        "cleanupRules": storage.cleanup.rules,
+    })
+}
+
+fn cleanup_rules(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let rules = arguments.get("rules").cloned().unwrap_or(Value::Null);
     let parsed: CleanupRules =
         serde_json::from_value(rules).map_err(|error| invalid(format!("rules: {error}")))?;
     if arg::opt_text(arguments, "scope").as_deref() == Some("shared") {
-        let _ = server;
         return Ok(via_app(
             "Set Shared's cleanup rules".to_string(),
             vec![
@@ -395,7 +419,6 @@ fn cleanup_rules(
             ],
             "agentz_cleanup_rules".to_string(),
             AppCall::Shared(SharedCall::SetCleanupRules(parsed)),
-            None,
         ));
     }
     Ok(bare(
@@ -420,12 +443,8 @@ fn clean_up_now() -> Result<CatalogAction, Failure> {
     ))
 }
 
-fn clean_build_output(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn clean_build_output(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let pasture = arg::opt_text(arguments, "path").map(std::path::PathBuf::from);
-    let _ = server;
     Ok(bare(
         match &pasture {
             Some(pasture) => format!("Clean build output of {}", pasture.display()),
@@ -436,34 +455,24 @@ fn clean_build_output(
                 .to_string(),
         ],
         "agentz_clean_build_output".to_string(),
-        request_then(
+        answered(
             Request::CleanBuildOutput(pasture),
-            |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::BuildOutputCleaned(bytes)) => Ok(json!({"freedBytes": bytes})),
-                        Ok(Response::Ok) => Ok(json!({"cleaned": true})),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
+            |_, response| match response {
+                Response::BuildOutputCleaned(bytes) => Some(json!({"freedBytes": bytes})),
+                Response::Ok => Some(json!({"cleaned": true})),
+                _ => None,
             },
         ),
     ))
 }
 
-fn storage_clear(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn storage_clear(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let cache = match arg::text(arguments, "cache").as_str() {
         "node" => StorageCache::Node,
         "server_log" => StorageCache::ServerLog,
         "registry_cache" => StorageCache::RegistryCache,
         other => return Err(invalid(format!("cache can't be {other}."))),
     };
-    let _ = server;
     Ok(bare(
         format!("Clear the {cache:?} cache"),
         Vec::new(),
@@ -526,13 +535,9 @@ fn project_icon(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     ))
 }
 
-fn workspace_remove(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn workspace_remove(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let path = arg::text(arguments, "path");
     let force = arg::boolean(arguments, "force");
-    let _ = server;
     Ok(bare(
         format!("Remove the workspace {path}"),
         vec![if force {
@@ -544,95 +549,25 @@ fn workspace_remove(
         format!("agentz_workspace_remove:{path}"),
         // Removing answers with how it went, not a bare `Ok`: a folder with work it would
         // lose is kept until asked again with `force`.
-        request_then(
+        answered(
             Request::RemoveWorkspace {
                 path: std::path::PathBuf::from(path),
                 force,
             },
-            |server, result, finish| {
-                let answer = match result {
-                    Ok(Response::WorkspaceRemoval(WorkspaceRemoval::Removed)) => {
-                        Ok(json!({"removed": true}))
-                    }
-                    Ok(Response::WorkspaceRemoval(WorkspaceRemoval::NeedsConfirmation(reason))) => {
-                        Ok(json!({"removed": false, "needsForce": reason}))
-                    }
-                    Ok(_) => Err(failure(
-                        "orchestration_error",
-                        "the request answered with an unexpected response kind".to_string(),
-                    )),
-                    Err(error) => Err(failure("orchestration_error", error.to_string())),
-                };
-                finish(server, answer);
+            |_, response| match response {
+                Response::WorkspaceRemoval(WorkspaceRemoval::Removed) => {
+                    Some(json!({"removed": true}))
+                }
+                Response::WorkspaceRemoval(WorkspaceRemoval::NeedsConfirmation(reason)) => {
+                    Some(json!({"removed": false, "needsForce": reason}))
+                }
+                _ => None,
             },
         ),
     ))
 }
 
-fn usage_stats(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
-    let days: i64 = match arg::opt_text(arguments, "range").as_deref() {
-        None | Some("week") => 7,
-        Some("day") => 1,
-        Some("month") => 30,
-        Some("year") => 365,
-        Some(range) => return Err(invalid(format!("{range} isn't a range."))),
-    };
-    let time_zone = arg::opt_text(arguments, "timeZone").unwrap_or_default();
-    let mut external = std::collections::BTreeSet::new();
-    if let Some(agents) = arguments.get("external") {
-        let Some(agents) = agents.as_array() else {
-            return Err(invalid("external must be a list of agent ids."));
-        };
-        for agent in agents {
-            let Some(agent) = agent.as_str() else {
-                return Err(invalid("external's entries are agent ids."));
-            };
-            external.insert(AgentId::new(agent));
-        }
-    }
-    let refresh = arg::boolean(arguments, "refresh");
-    let _ = server;
-    let today = jiff::Timestamp::now()
-        .to_zoned(jiff::tz::TimeZone::UTC)
-        .date();
-    let since = today
-        .checked_sub(jiff::Span::new().days(days.max(1) - 1))
-        .unwrap_or(today);
-    Ok(bare(
-        String::new(),
-        Vec::new(),
-        String::new(),
-        request_then(
-            Request::UsageStats(UsageStatsQuery {
-                range: UsageRange::Days {
-                    since: since.to_string(),
-                    until: today.to_string(),
-                },
-                time_zone,
-                external,
-                refresh,
-            }),
-            |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::UsageStats(stats)) => Ok(json!({
-                            "machineId": stats.machine_id,
-                            "scanning": stats.scanning.is_some(),
-                            "sources": stats.sources.len(),
-                            "periods": serde_json::to_value(&stats.periods).unwrap_or_default(),
-                            "sessions": serde_json::to_value(&stats.sessions).unwrap_or_default(),
-                        })),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
-            },
-        ),
-    ))
-}
-
-fn model_price(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+fn model_price(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let model = arg::text(arguments, "model");
     // The price object: {input, output, cacheRead?, cacheWrite?} dollars per million,
     // {sameAs: model} to price as another, or null to clear.
@@ -662,7 +597,6 @@ fn model_price(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             }
         }
     };
-    let _ = server;
     Ok(bare(
         format!("Set the price of {model}"),
         Vec::new(),
@@ -674,12 +608,8 @@ fn model_price(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
     ))
 }
 
-fn artifact_delete(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn artifact_delete(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let id = arg::text(arguments, "id");
-    let _ = server;
     Ok(bare(
         format!("Delete the artifact {id}"),
         vec!["It and all its versions are deleted.".to_string()],
@@ -704,7 +634,6 @@ fn activity_list(
         Vec::new(),
         String::new(),
         Box::new(move |server: &mut Server, finish| {
-            let _ = server;
             finish(
                 server,
                 Ok(with_page(json!({}), "activity", &entries, page, |entry| {

@@ -309,8 +309,8 @@ fn parse_codex_models(output: &[u8]) -> Option<Vec<TitleModel>> {
 }
 
 /// t3code's current Claude models, with their efforts (its prompt-injected ones left out), then
-/// the ones they replaced, so a setting that names one still shows its name and efforts, and
-/// Haiku 4.5, its text generation default, which takes none.
+/// the ones they replaced, so a setting that names one still shows its name and efforts. Haiku
+/// 4.5 takes none.
 fn claude_models() -> Vec<TitleModel> {
     let efforts = effort_list(&["low", "medium", "high", "xhigh", "max"]);
     let mut models: Vec<TitleModel> = [
@@ -330,11 +330,24 @@ fn claude_models() -> Vec<TitleModel> {
     })
     .collect();
     models.push(TitleModel {
-        id: TitleProvider::Claude.default_model().to_string(),
+        id: "claude-haiku-4-5".to_string(),
         name: "Claude Haiku 4.5".to_string(),
         efforts: Vec::new(),
     });
     models
+}
+
+/// The effort Claude is run with: none for a model that takes none, and for one that isn't
+/// listed only what was chosen.
+fn claude_effort(settings: &TitleGeneration) -> Option<&str> {
+    match claude_models()
+        .iter()
+        .find(|model| model.id == settings.model())
+    {
+        Some(model) if model.efforts.is_empty() => None,
+        Some(_) => settings.effort(),
+        None => settings.effort.as_deref(),
+    }
 }
 
 /// t3code's `limitTitleMessage`: a long message keeps its start and its end.
@@ -567,7 +580,9 @@ pub(crate) async fn ask(
         )
     })?;
     // The CLI needs only the prompt, not anything of the checkout.
-    let directory = std::env::temp_dir().join(format!("agentz-title-{}", uuid::Uuid::new_v4()));
+    // Stats knows the run's history by this name.
+    let marker = crate::usage_history::TITLE_RUN_MARKER;
+    let directory = std::env::temp_dir().join(format!("{marker}{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory)
         .with_context(|| format!("creating {}", directory.display()))?;
     let result = run(settings, &program, &directory, prompt, field, search_path).await;
@@ -628,7 +643,7 @@ async fn run(
             command
                 .args(["-p", "--output-format", "json", "--json-schema", &schema])
                 .args(["--model", settings.model()]);
-            if let Some(effort) = settings.effort() {
+            if let Some(effort) = claude_effort(settings) {
                 command.args(["--effort", effort]);
             }
             command

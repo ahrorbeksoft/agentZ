@@ -12,7 +12,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use gpui::{Anchor, AnyElement, FontWeight, Window, anchored, deferred, point};
-use ui::{ScrollAxes, Scrollbars, Tooltip, WithScrollbar as _, prelude::*};
+use ui::{ScrollAxes, Scrollbars, Tooltip, WithScrollbar as _, control_accent, prelude::*};
 
 use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
 use super::super::{FlyoutKey, ModelPicker};
@@ -425,10 +425,16 @@ impl ModelPicker {
         let colors = cx.theme().colors();
         let id = setting.id.clone();
         let description = setting.description.clone();
-        let track_bg = if is_on {
-            colors.text_accent
+        // `ui::Switch`'s colors on a track that fits the row.
+        let control = control_accent(cx);
+        let (track, border, knob) = if is_on {
+            (control.fill, control.fill, control.thumb)
         } else {
-            colors.text.opacity(0.16)
+            (
+                colors.element_disabled,
+                control.edge,
+                colors.text.opacity(0.5),
+            )
         };
 
         h_flex()
@@ -460,12 +466,14 @@ impl ModelPicker {
                     .flex_none()
                     .w(sized(28.))
                     .h(sized(16.))
-                    .p(sized(2.))
+                    .px(sized(1.))
                     .rounded_full()
-                    .bg(track_bg)
+                    .border_1()
+                    .border_color(border)
+                    .bg(track)
                     .when(is_on, |track| track.justify_end())
                     .when(!is_on, |track| track.justify_start())
-                    .child(div().size(sized(12.)).rounded_full().bg(gpui::white())),
+                    .child(div().size(sized(12.)).rounded_full().bg(knob)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_flyout = None;

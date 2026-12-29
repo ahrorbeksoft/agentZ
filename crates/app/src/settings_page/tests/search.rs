@@ -132,6 +132,7 @@ fn reset_to_default_puts_a_changed_setting_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!is_drawn("reset-to-default-Thread order", cx));
     let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
     cx.update(|_, cx| {
         let store = client.read(cx).projects().clone();
         store.update(cx, |store, cx| {
@@ -148,4 +149,13 @@ fn reset_to_default_puts_a_changed_setting_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let sent = client.read_with(cx, |client, _| client.sent_for_test());
     assert!(sent.contains(&Request::SetThreadOrder(projects::ThreadOrder::default())));
+}
+
+/// A surface is found by its name, which is only on its card.
+#[gpui::test]
+fn search_finds_a_surface_by_its_name(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    search(&page, "ocean light", cx);
+    assert!(is_drawn("surface-ocean-light", cx));
+    assert!(!is_drawn("surface-ocean", cx), "the dark surfaces");
 }

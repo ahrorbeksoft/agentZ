@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use agentz_protocol::ConnectionId;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
 use agentz_protocol::thread::{ConnectionStatus, Entry, ThreadView};
 use futures::FutureExt as _;
@@ -15,13 +15,18 @@ use serde_json::{Value, json};
 use super::tasks::read_only_subagent;
 use super::{
     Arguments, Caller, Continuation, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT,
-    DEFAULT_PATCH_CHARS, DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT,
-    MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS,
+    DEFAULT_PATCH_CHARS, DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, Failure, FollowUp,
+    LOAD_WAIT, MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS,
     MAX_PATCH_CHARS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step,
     account_key, failure, fusion, invalid, last_agent_message, pages, plan_status, text_item,
     truncate,
 };
 use crate::server::kept_conversations;
+
+/// The most the items of an `agentz_thread_read` page hold together, for the same limit as a
+/// list's page ([`pages`]). More than a list's, as a thread takes many pages and each costs the
+/// agent a request; even all CJK text (3 bytes a character) stays under it.
+const MAX_READ_RESULT_BYTES: usize = 60_000;
 
 /// The items `agentz_thread_read` asks for.
 struct AskedItems {
@@ -75,7 +80,7 @@ impl Server {
             .registry_snapshot()
             .agents
             .iter()
-            .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+            .filter(|agent| agent.install_state.is_installed())
             // Only those agentZ runs: on an account it keeps.
             .filter_map(|agent| {
                 let default_account = self.accounts.get(agent.id()).new_thread_account();
@@ -354,6 +359,7 @@ impl Server {
             )));
         }
         let mut items = Vec::new();
+        let mut bytes = 0;
         let mut has_more = false;
         for (position, entry) in conversation.entries().iter().enumerate().skip(start) {
             let item = match entry {
@@ -397,7 +403,9 @@ impl Server {
                 | Entry::Compaction(_)
                 | Entry::Unloaded => continue,
             };
-            if items.len() == limit {
+            // Never none, so reading on always moves on.
+            bytes += serde_json::to_string(&item).map_or(0, |item| item.len());
+            if items.len() == limit || (!items.is_empty() && bytes > MAX_READ_RESULT_BYTES) {
                 has_more = true;
                 break;
             }
@@ -419,6 +427,35 @@ impl Server {
             "nextPosition": next_position,
             "hasMore": has_more,
         })))
+    }
+
+    /// Starts the thread's agent for a message, or says why it can't take one. `whose` is what
+    /// the caller knows it as: a "thread", or its "task".
+    pub(super) fn ready_for_message(
+        &mut self,
+        thread_id: ThreadId,
+        whose: &str,
+    ) -> Result<(), Failure> {
+        self.start(thread_id)?;
+        let refused = |reason: &str| {
+            Err(failure(
+                "thread_not_sendable",
+                format!("The {whose}'s agent {reason}"),
+            ))
+        };
+        match self.thread_status(thread_id) {
+            "failed" => return refused("failed to start."),
+            "needs_login" => return refused("needs the user to log in."),
+            _ => {}
+        }
+        if self
+            .threads
+            .get(&thread_id)
+            .is_some_and(|thread| thread.lost_history().is_some())
+        {
+            return refused("couldn't load its conversation, and the user decides how it goes on.");
+        }
+        Ok(())
     }
 
     pub(super) fn thread_send(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -461,33 +498,7 @@ impl Server {
                 "The thread is a delegated task. Use task_send, task_status or task_cancel.",
             ));
         }
-        self.start(thread_id)?;
-        match self.thread_status(thread_id) {
-            "failed" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The thread's agent failed to start.",
-                ));
-            }
-            "needs_login" => {
-                return Err(failure(
-                    "thread_not_sendable",
-                    "The thread's agent needs the user to log in.",
-                ));
-            }
-            _ => {}
-        }
-        if self
-            .threads
-            .get(&thread_id)
-            .is_some_and(|thread| thread.lost_history().is_some())
-        {
-            return Err(failure(
-                "thread_not_sendable",
-                "The thread's agent couldn't load its conversation, and the user decides how it \
-                 goes on.",
-            ));
-        }
+        self.ready_for_message(thread_id, "thread")?;
         let from = caller.creator();
         let delivery = if !self.is_busy(thread_id) {
             self.leave_dead_connection(thread_id);

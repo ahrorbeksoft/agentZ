@@ -11,7 +11,7 @@ use agentz_client::Connection;
 #[cfg(not(target_family = "wasm"))]
 use agentz_client::ssh::{Ssh, UploadProgress};
 use agentz_protocol::accounts::AgentAccount;
-use agentz_protocol::agents::{AgentId, AgentSettings, InstallState};
+use agentz_protocol::agents::{AgentId, AgentSettings};
 use agentz_protocol::artifacts::{
     Artifact, ArtifactRequest, Artifacts, DesignDefaults, DesignSettings, PageTheme,
 };
@@ -62,6 +62,7 @@ mod routes;
 #[cfg(not(target_family = "wasm"))]
 mod server_binary;
 mod session_state;
+mod settings_changes;
 #[cfg(target_family = "wasm")]
 pub(crate) mod web;
 
@@ -71,8 +72,6 @@ use connection::maintain_connection;
 pub use machine_load::MachineLoadFeed;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use network::{keep_token, this_mac_name};
-#[cfg(target_family = "wasm")]
-pub(crate) use routes::is_relay_address;
 pub use routes::{FoundRoute, RouteSource, RouteStatus, route_icon, route_mark};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use server_binary::{release_server_binary, server_binary};
@@ -118,6 +117,7 @@ pub enum Transport {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MachineStatus {
+    /// With no failure yet: at first, just after a drop, or when asked to connect again.
     Connecting,
     Online,
     /// Retrying after the error.
@@ -141,6 +141,9 @@ enum Retry {
     Asked,
     /// The Mac woke: the network may need a moment, and the backoff stays.
     Woke,
+    /// A way to the machine showed up: the backoff starts over, and until it connects it says
+    /// why it's away, as nobody asked.
+    Found,
 }
 
 /// What came of asking a server to update.
@@ -158,6 +161,8 @@ pub enum ServerUpdate {
 pub enum ServerClientEvent {
     /// An agent on this machine wants a tool run on another.
     RelayToolCall(RelayToolCall),
+    /// The agent's call that runs a command on another machine is gone, so it stops there.
+    StopRelayedCommand { machine: String, command: String },
     /// Another machine's pages server needs this machine's artifacts answered.
     RelayArtifact {
         relay_id: u64,
@@ -175,7 +180,6 @@ pub enum ServerClientEvent {
     AppCall {
         call_id: u64,
         call: agentz_protocol::setup::AppCall,
-        from: agentz_protocol::setup::ToolOrigin,
     },
     /// The server's activity log changed ([`Event::ActivityChanged`]).
     ActivityChanged,
@@ -190,6 +194,9 @@ pub struct ServerClient {
     transport: Transport,
     connection: Option<Connection>,
     status: MachineStatus,
+    /// Connecting again after a failure, which `status` goes on telling: the machine is as
+    /// unreachable while it's tried as while the next try is waited for.
+    is_trying: bool,
     /// The machine's server is older than the one installed there now, and keeps running
     /// until the user restarts it.
     is_outdated: bool,
@@ -201,8 +208,10 @@ pub struct ServerClient {
     projects: Entity<ProjectStore>,
     registry: Entity<AgentRegistryStore>,
     agent_settings: BTreeMap<AgentId, AgentSettings>,
-    /// Each agent's accounts, for those that have any of agentZ's or a read of the External one.
+    /// Each agent's accounts, for those that have any, with `settings_changes` over the
+    /// server's.
     accounts: SharedAccounts,
+    settings_changes: settings_changes::SettingsChanges,
     /// Raised whenever `agent_settings` or `accounts` change, so views that derive from them
     /// (the model picker) redo their work only then, not on every notification.
     settings_revision: u64,
@@ -331,12 +340,14 @@ impl ServerClient {
                 transport,
                 connection: None,
                 status: MachineStatus::Connecting,
+                is_trying: false,
                 is_outdated: false,
                 newer_server: None,
                 projects,
                 registry,
                 agent_settings: BTreeMap::new(),
                 accounts: BTreeMap::new(),
+                settings_changes: Default::default(),
                 settings_revision: 0,
                 skills: Vec::new(),
                 instructions: Instructions::default(),
@@ -450,7 +461,7 @@ impl ServerClient {
 
     /// Whether it's being connected to now, rather than waiting to try again.
     pub fn is_connecting(&self) -> bool {
-        self.status == MachineStatus::Connecting
+        self.status == MachineStatus::Connecting || self.is_trying
     }
 
     /// Whether what's kept of the machine's settings is the server's, this connection.
@@ -459,10 +470,10 @@ impl ServerClient {
     }
 
     pub fn is_installed(&self, agent_id: &AgentId, cx: &App) -> bool {
-        matches!(
-            self.registry.read(cx).install_state(agent_id),
-            InstallState::Installed { .. }
-        )
+        self.registry
+            .read(cx)
+            .install_state(agent_id)
+            .is_installed()
     }
 
     /// The agent a new draft on this machine starts with: that of its newest thread, as t3code
@@ -542,8 +553,7 @@ impl ServerClient {
     #[cfg(not(target_family = "wasm"))]
     /// How far installing the server on the machine is, while connecting to it.
     pub fn upload_progress(&self) -> Option<UploadProgress> {
-        self.upload_progress
-            .filter(|_| self.status == MachineStatus::Connecting)
+        self.upload_progress.filter(|_| self.is_connecting())
     }
 
     pub fn is_outdated(&self) -> bool {
@@ -768,8 +778,12 @@ impl ServerClient {
     /// Tries again now instead of waiting out the backoff, as after fixing what needed
     /// attention.
     pub fn retry(&mut self) {
+        self.stop_waiting(Retry::Asked);
+    }
+
+    fn stop_waiting(&mut self, why: Retry) {
         if let Some(retry_now) = self.retry_now.take() {
-            retry_now.send(Retry::Asked).ok();
+            retry_now.send(why).ok();
         }
     }
 
@@ -801,9 +815,7 @@ impl ServerClient {
         if let Some(probe_now) = &self.routes.probe_now {
             probe_now.unbounded_send(false).ok();
         }
-        if let Some(retry_now) = self.retry_now.take() {
-            retry_now.send(Retry::Woke).ok();
-        }
+        self.stop_waiting(Retry::Woke);
     }
 
     /// Whether the connected server has the feature. An older server lacks newer ones.
@@ -859,6 +871,30 @@ impl ServerClient {
             if let Err(error) = response.await {
                 log::error!("{description} failed: {error:#}");
             }
+        })
+        .detach();
+    }
+
+    /// [`Self::send`] for a change the app's copy of the projects shows already: if it fails,
+    /// the copy is put right as the next session starts.
+    pub fn send_change(client: &Entity<Self>, request: Request, cx: &mut App) {
+        let description = request_name(&request);
+        let response = client.update(cx, |client, _| {
+            client.change_sent();
+            client.request(request)
+        });
+        let client = client.downgrade();
+        cx.spawn(async move |cx| {
+            let failed = match response.await {
+                Ok(_) => false,
+                Err(error) => {
+                    log::error!("{description} failed: {error:#}");
+                    true
+                }
+            };
+            client
+                .update(cx, |client, _| client.change_answered(failed))
+                .ok();
         })
         .detach();
     }

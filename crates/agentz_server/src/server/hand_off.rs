@@ -202,11 +202,16 @@ impl Server {
                         .find(|(_, session_thread)| *session_thread == thread_id)
                         .map(|(token, _)| token.clone());
                     let mcp_token = self.mcp_proxy.token_of(*thread_id);
+                    let mcp_routes = mcp_token
+                        .as_deref()
+                        .map(|token| self.mcp_proxy.hand_off_routes(token))
+                        .unwrap_or_default();
                     agents.push(HandedOffThread {
                         thread_id: *thread_id,
                         agent: handed.snapshot,
                         token,
                         mcp_token,
+                        mcp_routes,
                     });
                     agent_pipes.push(AgentPipes {
                         stdin: handed.stdin,
@@ -300,26 +305,20 @@ impl Server {
         reply: HandOffReply,
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
-        handover: Result<(Handover, bool)>,
+        handover: Result<Handover>,
     ) {
         self.handing_off = false;
-        let result =
-            handover.and_then(|(handover, took_agents)| handover.commit().map(|()| took_agents));
-        match result {
-            Ok(took_agents) => {
+        match handover.and_then(Handover::commit) {
+            Ok(()) => {
                 self.detach_terminals(&keys);
                 if let Some(pages) = &self.pages {
                     pages.stop_listening();
                 }
                 self.network.exit_handed_off();
                 self.exit_routes.handed_off();
-                // A server from before agents were handed over didn't take them: they end with
-                // this one, as they did then.
-                if took_agents {
-                    for thread_id in &threads {
-                        if let Some(thread) = self.threads.get_mut(thread_id) {
-                            thread.release();
-                        }
+                for thread_id in &threads {
+                    if let Some(thread) = self.threads.get_mut(thread_id) {
+                        thread.release();
                     }
                 }
                 // The new server owns the state files now.
@@ -404,18 +403,20 @@ impl Server {
                 })
             {
                 self.mcp_proxy.register(
-                    mcp_token,
+                    mcp_token.clone(),
                     crate::mcp_proxy::Session {
                         thread_id,
                         routes: crate::mcp_proxy::plan_routes(&self.mcp_servers, &session_account),
                         account: session_account,
                     },
                 );
+                self.mcp_proxy.adopt_routes(&mcp_token, handed.mcp_routes);
             }
             // The server before saved it as it handed the thread over.
             if let Some(revision) = thread.conversation_revision() {
                 self.saved_transcripts.insert(thread_id, revision);
             }
+            self.adopt_setup_cards(thread_id, &mut thread);
             let connection = ConnectionId::Thread(thread_id);
             self.forward(inbox, move |message| {
                 super::Input::Thread(connection, message)

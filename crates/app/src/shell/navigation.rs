@@ -444,6 +444,12 @@ impl Shell {
                 AgentViewEvent::OpenAgentModels { agent_id } => {
                     this.open_agent_models(key.machine, agent_id, window, cx)
                 }
+                AgentViewEvent::AddAccount { agent_id } => {
+                    this.open_agent_accounts(key.machine, agent_id, window, cx);
+                    if let Some((page, _)) = &this.settings_page {
+                        page.update(cx, |page, cx| page.add_account(window, cx));
+                    }
+                }
                 AgentViewEvent::OpenSettingsPlace(place) => {
                     this.open_settings_place(key.machine, place, window, cx)
                 }
@@ -575,8 +581,14 @@ impl Shell {
             .iter()
             .any(|context| context.contains(terminal_view::KEY_CONTEXT));
         let can_show = !self.has_sheet() && !in_terminal;
+        // In the message box the first numbers pick the user's favorite models.
+        let taken = if can_show {
+            self.focused_composer_favorites(window, cx)
+        } else {
+            0
+        };
         self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.modifiers_changed(event.modifiers, can_show, cx)
+            sidebar.modifiers_changed(event.modifiers, can_show, taken, cx)
         });
     }
 

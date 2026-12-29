@@ -22,7 +22,6 @@ log.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 # Clocks that work in a browser too, for when a frame last came in.
 web-time.workspace = true
 
@@ -33,6 +32,7 @@ child_process.workspace = true
 http_client_tls.workspace = true
 libc.workspace = true
 rustls.workspace = true
+semver.workspace = true
 # The mDNS responder and browser where there's no dns-sd (Linux and Windows).
 socket2 = { version = "0.6", features = ["all"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }

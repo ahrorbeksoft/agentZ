@@ -16,11 +16,12 @@ use gpui::{
 use projects::ThreadId;
 use text_input::{TextInput, TextInputEvent};
 use ui::{
-    ButtonLike, ContextMenu, HighlightedLabel, ListItem, ListItemSpacing, ToggleButtonGroup,
-    ToggleButtonGroupStyle, ToggleButtonSimple, WithScrollbar as _, prelude::*, right_click_menu,
+    ButtonLike, ContextMenu, HighlightedLabel, ListItem, ListItemSpacing, ToggleButtonSimple,
+    WithScrollbar as _, prelude::*, right_click_menu,
 };
 use util::ResultExt as _;
 
+use crate::controls::choice_switch;
 use crate::machines::{MachineId, Machines, Scope, ThreadKey};
 use crate::times::format_relative_time;
 use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
@@ -500,22 +501,19 @@ impl ArtifactsList {
                 cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)),
             )
         };
-        ToggleButtonGroup::single_row(
+        choice_switch(
             "artifacts-list-kinds",
             [
                 tab("All", KindFilter::All, cx),
                 tab("Documents", KindFilter::Documents, cx),
                 tab("Designs", KindFilter::Designs, cx),
             ],
+            match self.filter {
+                KindFilter::All => 0,
+                KindFilter::Documents => 1,
+                KindFilter::Designs => 2,
+            },
         )
-        .style(ToggleButtonGroupStyle::Outlined)
-        .auto_width()
-        .label_size(LabelSize::Small)
-        .selected_index(match self.filter {
-            KindFilter::All => 0,
-            KindFilter::Documents => 1,
-            KindFilter::Designs => 2,
-        })
     }
 }
 
@@ -637,20 +635,7 @@ impl Render for ArtifactsList {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(divider)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .child(self.search.clone()),
-            )
+            .child(crate::dialog_layout::picker_search_row(&self.search, cx))
             .child(
                 h_flex()
                     .px_2()

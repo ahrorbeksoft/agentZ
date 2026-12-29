@@ -2,16 +2,19 @@
 //! registry's install, update and uninstall, custom agents, and the sessions an agent
 //! keeps to import as threads.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value, json};
 
 use agentz_protocol::agents::{
-    AgentId, AgentSession, AgentSessions, CustomAgentChange, InstallState,
+    AgentCommand, AgentId, AgentSession, AgentSessions, CustomAgentChange, InstallState,
 };
 use agentz_protocol::{Request, Response};
 
 use super::super::pages::with_page;
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request, request_then,
+    CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, failure, invalid,
+    is_secret_named, request, secret_refused, shown_args,
 };
 
 /// The agents tools' [`CatalogAction`], or `None` for another area's.
@@ -34,16 +37,6 @@ pub(super) fn action(
     }
 }
 
-/// The registry or custom agent `agentId` names.
-fn agent(server: &Server, arguments: &Map<String, Value>) -> Result<AgentId, Failure> {
-    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
-    if server.registry.agent(&agent_id).is_some() || server.custom_agents.contains_key(&agent_id) {
-        Ok(agent_id)
-    } else {
-        Err(invalid(format!("There's no agent {agent_id}.")))
-    }
-}
-
 fn agent_list() -> Result<CatalogAction, Failure> {
     let start: Start = Box::new(move |server, finish| {
         let mut agents: Vec<Value> = server
@@ -55,7 +48,7 @@ fn agent_list() -> Result<CatalogAction, Failure> {
                     "agentId": agent.id().to_string(),
                     "name": agent.name().to_string(),
                     "description": agent.description().to_string(),
-                    "installed": matches!(server.registry.install_state(agent.id()), InstallState::Installed { .. }),
+                    "installed": server.registry.install_state(agent.id()).is_installed(),
                     "updateAvailable": matches!(
                         server.registry.install_state(agent.id()),
                         InstallState::Installed { update_available: true, .. }
@@ -64,16 +57,31 @@ fn agent_list() -> Result<CatalogAction, Failure> {
             })
             .collect();
         for (agent_id, custom) in &server.custom_agents {
+            let env = custom_agent_env(server, agent_id, &custom.command);
             agents.push(json!({
                 "agentId": agent_id.to_string(),
                 "name": custom.name.to_string(),
                 "custom": true,
                 "command": custom.command.path.display().to_string(),
+                "args": shown_args(custom.command.args.iter().map(String::as_str)),
+                "env": env.keys().collect::<Vec<_>>(),
             }));
         }
         finish(server, Ok(json!({"agents": agents})));
     });
     Ok(bare(String::new(), Vec::new(), String::new(), start))
+}
+
+/// A custom agent's Environment: its settings', over what a hand-written `custom.json` gives
+/// its command.
+fn custom_agent_env(
+    server: &Server,
+    agent_id: &AgentId,
+    command: &AgentCommand,
+) -> BTreeMap<String, String> {
+    let mut env: BTreeMap<String, String> = command.env.clone().into_iter().collect();
+    env.extend(server.account_settings(agent_id, None).env);
+    env
 }
 
 fn agent_install(
@@ -85,10 +93,7 @@ fn agent_install(
         return Err(invalid(format!("{agent_id} is a custom agent already.")));
     }
     // An installed agent's install is an update.
-    if matches!(
-        server.registry.install_state(&agent_id),
-        InstallState::Installed { .. }
-    ) {
+    if server.registry.install_state(&agent_id).is_installed() {
         return Err(invalid(format!(
             "{agent_id} is installed already; update it with agentz_agent_update."
         )));
@@ -112,6 +117,9 @@ fn agent_install(
 fn agent_update(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     match server.registry.install_state(&agent_id) {
+        state if state.is_installing() => {
+            return Err(invalid(format!("{agent_id} is installing already.")));
+        }
         InstallState::Installed { .. } => {}
         InstallState::NotInstalled => {
             return Err(invalid(format!(
@@ -145,10 +153,14 @@ fn agent_uninstall(
             "{agent_id} is a custom agent; remove it with agentz_custom_agent_remove."
         )));
     }
-    if !matches!(
-        server.registry.install_state(&agent_id),
-        InstallState::Installed { .. }
-    ) {
+    let state = server.registry.install_state(&agent_id);
+    // The registry leaves an agent alone whose files are being replaced.
+    if state.is_installing() {
+        return Err(invalid(format!(
+            "{agent_id} can't be uninstalled while it's installing."
+        )));
+    }
+    if !state.is_installed() {
         return Err(invalid(format!("{agent_id} isn't installed.")));
     }
     let name = agent_id.to_string();
@@ -184,35 +196,37 @@ fn custom_agent_save(
 ) -> Result<CatalogAction, Failure> {
     let name = arg::text(arguments, "name");
     let agent_id = arg::opt_text(arguments, "agentId").map(AgentId::new);
-    // `command` is a string, `args`/`env` its parts; `reject_secrets` already refused
-    // secret-looking env values.
-    let command = agentz_protocol::agents::AgentCommand {
-        path: arg::text(arguments, "command").into(),
-        args: arguments
-            .get("args")
-            .and_then(Value::as_array)
-            .map(|args| {
-                args.iter()
-                    .filter_map(|arg| arg.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        env: arguments
-            .get("env")
-            .and_then(Value::as_object)
-            .map(|env| {
-                env.iter()
-                    .filter_map(|(key, value)| {
-                        value.as_str().map(|value| (key.clone(), value.to_string()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        env_remove: Vec::new(),
-    };
-    let updating = agent_id
+    // One that's changed keeps what the call leaves out: its arguments and its Environment.
+    let stored = agent_id
         .as_ref()
-        .is_some_and(|agent_id| server.custom_agents.contains_key(agent_id));
+        .and_then(|agent_id| server.custom_agents.get(agent_id).zip(Some(agent_id)));
+    let updating = stored.is_some();
+    let stored_command = stored.map(|(custom, _)| &custom.command);
+    let mut env = stored.map_or_else(BTreeMap::new, |(custom, agent_id)| {
+        custom_agent_env(server, agent_id, &custom.command)
+    });
+    if let Some(given) = arguments.get("env").and_then(Value::as_object) {
+        for (key, value) in given {
+            if is_secret_named(key) {
+                return Err(secret_refused(key));
+            }
+            if let Some(value) = value.as_str() {
+                env.insert(key.clone(), value.to_string());
+            }
+        }
+    }
+    let command = AgentCommand {
+        path: arg::text(arguments, "command").into(),
+        args: match arguments.get("args").and_then(Value::as_array) {
+            Some(args) => args
+                .iter()
+                .filter_map(|arg| arg.as_str().map(String::from))
+                .collect(),
+            None => stored_command.map_or_else(Vec::new, |command| command.args.clone()),
+        },
+        env: env.into_iter().collect(),
+        env_remove: stored_command.map_or_else(Vec::new, |command| command.env_remove.clone()),
+    };
     let target = agent_id
         .as_ref()
         .map(|id| id.to_string())
@@ -225,25 +239,24 @@ fn custom_agent_save(
             format!("A custom agent {name} runs {}", command.path.display())
         }],
         format!("agentz_custom_agent_save:{target}"),
-        request_then(
-            Request::SaveCustomAgent(CustomAgentChange {
+        Box::new(move |server: &mut Server, finish| {
+            let change = CustomAgentChange {
                 agent_id,
                 name: name.clone(),
                 command,
-            }),
-            move |server, result, finish| {
+            };
+            // Its variables are for its sessions, which start from the command and never read
+            // the agent's own settings: those are where Settings' form keeps them.
+            server.check_and_keep_agent(change, true, move |server, saved| {
                 finish(
                     server,
-                    match result {
-                        Ok(Response::CustomAgentSaved(agent_id)) => {
-                            Ok(json!({"agentId": agent_id.to_string(), "saved": name}))
-                        }
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
+                    match saved {
+                        Ok(agent_id) => Ok(json!({"agentId": agent_id.to_string(), "saved": name})),
+                        Err(error) => Err(failure("orchestration_error", format!("{error:#}"))),
                     },
                 );
-            },
-        ),
+            });
+        }),
     );
     Ok(action)
 }
@@ -284,40 +297,34 @@ fn agent_sessions_list(
         String::new(),
         Vec::new(),
         String::new(),
-        request_then(
+        answered(
             Request::ListAgentSessions { agent_id, account },
-            move |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::AgentSessions(AgentSessions::Listed(mut sessions))) => {
-                            if let Some(text) = &title_contains {
-                                sessions.retain(|session| {
-                                    session
-                                        .title
-                                        .as_ref()
-                                        .is_some_and(|title| title.to_lowercase().contains(text))
-                                });
-                            }
-                            sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
-                            Ok(with_page(
-                                json!({}),
-                                "sessions",
-                                &sessions,
-                                page,
-                                session_row,
-                            ))
-                        }
-                        Ok(Response::AgentSessions(AgentSessions::Unsupported)) => Ok(json!({
-                            "unsupported": true,
-                        })),
-                        Ok(Response::AgentSessions(AgentSessions::LoggedOut)) => Ok(json!({
-                            "loggedOut": true,
-                        })),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
+            move |_, response| match response {
+                Response::AgentSessions(AgentSessions::Listed(mut sessions)) => {
+                    if let Some(text) = &title_contains {
+                        sessions.retain(|session| {
+                            session
+                                .title
+                                .as_ref()
+                                .is_some_and(|title| title.to_lowercase().contains(text))
+                        });
+                    }
+                    sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
+                    Some(with_page(
+                        json!({}),
+                        "sessions",
+                        &sessions,
+                        page,
+                        session_row,
+                    ))
+                }
+                Response::AgentSessions(AgentSessions::Unsupported) => {
+                    Some(json!({"unsupported": true}))
+                }
+                Response::AgentSessions(AgentSessions::LoggedOut) => {
+                    Some(json!({"loggedOut": true}))
+                }
+                _ => None,
             },
         ),
     ))

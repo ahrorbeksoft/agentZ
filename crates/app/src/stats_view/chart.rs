@@ -17,6 +17,11 @@ const CHART_HEIGHT: Pixels = px(250.);
 /// The y axis' labels' column, and the period labels' row under the bars.
 const AXIS_WIDTH: Pixels = px(52.);
 const TICKS_HEIGHT: Pixels = px(24.);
+/// The room over the highest line, for its figure.
+const CHART_TOP: Pixels = px(8.);
+const AXIS_FIGURE_HEIGHT: Pixels = px(16.);
+/// The least height a bar's part has with a gap under it: a lower one would be gone.
+const GAPPED_PART: Pixels = px(2.);
 
 /// A bar's parts, bottom up: each agent, costliest first.
 fn parts(bar: &ChartBar, merged: &MergedStats, metric: StatsMetric) -> Vec<(usize, f64)> {
@@ -56,21 +61,23 @@ fn nice_ceiling(peak: f64) -> f64 {
     nice_step * 3.
 }
 
-/// A gridline's figure. Under $10 it keeps its cents; zero renders as "0".
-fn axis_label(metric: StatsMetric, value: f64) -> String {
+/// A gridline's figure, with cents when the gridlines aren't whole dollars apart, so all of them
+/// read alike; zero renders as "0".
+fn axis_label(metric: StatsMetric, value: f64, step: f64) -> String {
     if value <= 0. {
         return "0".to_string();
     }
     match metric {
-        StatsMetric::Cost if value < 10. => format!("${value:.2}"),
+        StatsMetric::Cost if (step - step.round()).abs() > 1e-6 => format!("${value:.2}"),
         StatsMetric::Cost => format!("${value:.0}"),
         StatsMetric::Tokens => format::tokens(value.round() as u64),
     }
 }
 
 /// X-axis tick indexes: every 4 hours on 24 h (`00:00, 04:00, ..., 23:00`), or ~6 evenly spaced
-/// ticks across multi-day ranges.
-fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
+/// ticks across multi-day ranges. On a phone, where their labels would run into each other, half
+/// as many.
+fn x_tick_indexes(count: usize, range: StatsRange, is_phone: bool) -> Vec<usize> {
     if count == 0 {
         return Vec::new();
     }
@@ -78,12 +85,16 @@ fn x_tick_indexes(count: usize, range: StatsRange) -> Vec<usize> {
         return vec![0];
     }
     if range == StatsRange::Day && count == 24 {
-        return vec![0, 4, 8, 12, 16, 20, 23];
+        return if is_phone {
+            vec![0, 8, 16, 23]
+        } else {
+            vec![0, 4, 8, 12, 16, 20, 23]
+        };
     }
-    if count <= 7 {
+    if count <= 7 && !is_phone {
         return (0..count).collect();
     }
-    let steps = 5.min(count - 1);
+    let steps = if is_phone { 3 } else { 5 }.min(count - 1);
     let mut indexes: Vec<usize> = (0..=steps)
         .map(|i| (i * (count - 1) + steps / 2) / steps)
         .collect();
@@ -97,6 +108,7 @@ pub(super) fn render_chart(
     range: StatsRange,
     names: &Names,
     hovered: Option<usize>,
+    is_phone: bool,
     cx: &mut Context<StatsView>,
 ) -> AnyElement {
     let colors = cx.theme().colors().clone();
@@ -131,44 +143,65 @@ pub(super) fn render_chart(
         } else {
             colors.border
         };
-        div().absolute().left_0().right_0().top(top).child(
-            h_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .w(AXIS_WIDTH)
-                        .flex_none()
-                        .mt(px(-8.))
-                        .flex()
-                        .justify_end()
-                        .child(
-                            Label::new(if ceiling > 0. {
-                                axis_label(metric, ceiling * fraction as f64)
-                            } else {
-                                String::new()
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        ),
-                )
-                .child(div().flex_1().h_px().bg(line_color)),
-        )
+        // The line is at its figure's height, the lowest one at the bars' foot, and the figure
+        // centered on it.
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(top)
+            .h_px()
+            .debug_selector(move || format!("stats-line-{fraction:.2}"))
+            .child(
+                h_flex()
+                    .absolute()
+                    .left_0()
+                    .w(AXIS_WIDTH)
+                    .top(-AXIS_FIGURE_HEIGHT / 2.)
+                    .h(AXIS_FIGURE_HEIGHT)
+                    .justify_end()
+                    .child(
+                        Label::new(if ceiling > 0. {
+                            axis_label(metric, ceiling * fraction as f64, ceiling / 3.)
+                        } else {
+                            String::new()
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(AXIS_WIDTH + px(8.))
+                    .right_0()
+                    .h_px()
+                    .bg(line_color),
+            )
     });
 
     let count = bars.len();
+    let plot_height = CHART_HEIGHT - CHART_TOP - TICKS_HEIGHT;
     let columns = bars.iter().enumerate().map(|(index, parts)| {
         let segments = parts.iter().rev().enumerate().map(|(pos, (agent, value))| {
             let is_top = pos == 0;
+            let is_lowest = pos + 1 == parts.len();
             let height = if ceiling > 0. {
                 (*value / ceiling) as f32
             } else {
                 0.
             };
+            // The parts are told apart by more than their colors: by a gap in the card's between
+            // them.
+            let has_gap = !is_lowest && plot_height * height >= GAPPED_PART;
             div()
                 .w_full()
                 .flex_none()
                 .h(relative(height))
                 .when(is_top, |bar| bar.rounded_t(px(3.5)))
+                .when(has_gap, |bar| {
+                    bar.border_b_1().border_color(colors.panel_background)
+                })
                 .bg(looks[*agent].color)
         });
         div()
@@ -194,7 +227,7 @@ pub(super) fn render_chart(
             .children(segments)
     });
 
-    let ticks = x_tick_indexes(count, range)
+    let ticks = x_tick_indexes(count, range, is_phone)
         .into_iter()
         .filter_map(|index| Some((index, merged.chart.get(index)?)))
         .map(|(index, bar)| {
@@ -221,11 +254,11 @@ pub(super) fn render_chart(
         .relative()
         .w_full()
         .h(CHART_HEIGHT)
-        .pt(px(8.))
+        .pt(CHART_TOP)
         .child(
             div()
                 .absolute()
-                .top(px(8.))
+                .top(CHART_TOP)
                 .left_0()
                 .right_0()
                 .bottom(TICKS_HEIGHT)
@@ -234,7 +267,7 @@ pub(super) fn render_chart(
         .child(
             h_flex()
                 .absolute()
-                .top(px(8.))
+                .top(CHART_TOP)
                 .left(AXIS_WIDTH + px(8.))
                 .right_0()
                 .bottom(TICKS_HEIGHT)
@@ -375,12 +408,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn small_costs_keep_their_cents_on_the_axis() {
-        assert_eq!(axis_label(StatsMetric::Cost, 0.), "0");
-        assert_eq!(axis_label(StatsMetric::Cost, 2.48), "$2.48");
-        assert_eq!(axis_label(StatsMetric::Cost, 0.3), "$0.30");
-        assert_eq!(axis_label(StatsMetric::Cost, 42.6), "$43");
-        assert_eq!(axis_label(StatsMetric::Tokens, 98_400_000.), "98.4M");
+    fn the_axis_has_cents_on_every_figure_or_on_none() {
+        let axis = |ceiling: f64| {
+            [1., 2., 3.].map(|line| {
+                let step = ceiling / 3.;
+                axis_label(StatsMetric::Cost, step * line, step)
+            })
+        };
+        assert_eq!(axis(15.), ["$5", "$10", "$15"]);
+        assert_eq!(axis(4.5), ["$1.50", "$3.00", "$4.50"]);
+        assert_eq!(axis(22.5), ["$7.50", "$15.00", "$22.50"]);
+        assert_eq!(axis(0.9), ["$0.30", "$0.60", "$0.90"]);
+        assert_eq!(axis_label(StatsMetric::Cost, 0., 5.), "0");
+        assert_eq!(
+            axis_label(StatsMetric::Tokens, 98_400_000., 98_400_000.),
+            "98.4M"
+        );
     }
 
     #[test]
@@ -393,8 +436,12 @@ mod tests {
     #[test]
     fn hourly_chart_has_four_hour_ticks() {
         assert_eq!(
-            x_tick_indexes(24, StatsRange::Day),
+            x_tick_indexes(24, StatsRange::Day, false),
             vec![0, 4, 8, 12, 16, 20, 23]
+        );
+        assert_eq!(
+            x_tick_indexes(30, StatsRange::Month, true),
+            vec![0, 10, 19, 29]
         );
     }
 }

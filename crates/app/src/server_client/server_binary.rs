@@ -127,6 +127,12 @@ pub(super) async fn download_remote_server(
     if path.is_file() {
         return Ok(path);
     }
+    // One at a time: after an update every machine connects, and wants the same one.
+    static DOWNLOADING: futures::lock::Mutex<()> = futures::lock::Mutex::new(());
+    let _downloading = DOWNLOADING.lock().await;
+    if path.is_file() {
+        return Ok(path);
+    }
     log::info!("downloading agentz-server for {platform} from agentZ {tag}");
     let download = async {
         let release = releases::read_release(http_client, releases_url, Some(tag)).await?;

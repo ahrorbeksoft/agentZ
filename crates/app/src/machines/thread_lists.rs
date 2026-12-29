@@ -404,7 +404,7 @@ impl Machines {
     }
 
     /// Unarchived terminal threads of the visible projects running no agent CLI, latest active
-    /// first, for the sidebar's Shells shelf.
+    /// first, for the sidebar's Terminals shelf.
     pub fn shell_threads(&self, cx: &App) -> Vec<(MachineId, Thread)> {
         let scope = self.scope(cx);
         let cached = self.cached_project_groups(cx);

@@ -59,6 +59,8 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Vec<OwnedMenu>>,
     pub(crate) app_lifecycle_callback: RefCell<Option<Box<dyn FnMut(AppLifecyclePhase)>>>,
     pub(crate) memory_warning_callback: RefCell<Option<Box<dyn FnMut()>>>,
+    reduce_motion: Cell<bool>,
+    reduce_motion_callback: RefCell<Option<Box<dyn FnMut()>>>,
 }
 
 #[derive(Clone)]
@@ -274,6 +276,8 @@ impl TestPlatform {
             menus: Default::default(),
             app_lifecycle_callback: Default::default(),
             memory_warning_callback: Default::default(),
+            reduce_motion: Cell::new(false),
+            reduce_motion_callback: Default::default(),
         })
     }
 
@@ -434,6 +438,18 @@ impl TestPlatform {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_idle_sleep_prevention_fails(&self, fails: bool) {
         self.idle_sleep_prevention_fails.set(fails);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_system_reduce_motion(&self, reduce_motion: bool) {
+        self.reduce_motion.set(reduce_motion);
+        let callback = self.reduce_motion_callback.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.reduce_motion_callback
+                .borrow_mut()
+                .get_or_insert(callback);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -625,6 +641,14 @@ impl Platform for TestPlatform {
             renderer,
         );
         Ok(Box::new(window))
+    }
+
+    fn reduce_motion(&self) -> bool {
+        self.reduce_motion.get()
+    }
+
+    fn on_reduce_motion_change(&self, callback: Box<dyn FnMut()>) {
+        *self.reduce_motion_callback.borrow_mut() = Some(callback);
     }
 
     fn window_appearance(&self) -> WindowAppearance {

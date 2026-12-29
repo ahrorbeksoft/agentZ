@@ -70,9 +70,13 @@ pub(crate) struct ThreadTerminal {
 }
 
 impl ThreadTerminal {
-    /// What it's called: what runs in it.
+    /// What it's called: what runs in it, else "Terminal", with its number from the second on.
     pub fn name(&self) -> SharedString {
-        self.program.clone().unwrap_or_else(|| "Shell".into())
+        match (&self.program, self.number) {
+            (Some(program), _) => program.clone(),
+            (None, 0 | 1) => "Terminal".into(),
+            (None, number) => format!("Terminal {number}").into(),
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -176,7 +180,7 @@ pub(crate) fn ask_to_close(
     cx: &mut App,
 ) -> oneshot::Receiver<usize> {
     window.prompt(
-        PromptLevel::Warning,
+        PromptLevel::Info,
         &format!("Close “{program}”?"),
         Some("It's still running, and closing the terminal ends it."),
         &["Close", "Cancel"],

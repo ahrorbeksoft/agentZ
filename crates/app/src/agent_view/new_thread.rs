@@ -6,7 +6,7 @@ use util::ResultExt as _;
 
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::project_info::render_project_icon;
-use crate::{NewChat, OpenFolder};
+use crate::{AddProject, NewChat};
 
 use super::composer::ComposerStyle;
 use super::{AgentView, with_scrollbar};
@@ -96,12 +96,17 @@ impl AgentView {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(self.render_message_editor(
-                                ComposerStyle::NewThread,
-                                self.render_no_images_notice(cx).into_iter().collect(),
-                                window,
-                                cx,
-                            ))
+                            .child(
+                                self.render_message_editor(
+                                    ComposerStyle::NewThread,
+                                    self.render_account_notice(cx)
+                                        .into_iter()
+                                        .chain(self.render_no_images_notice(cx))
+                                        .collect(),
+                                    window,
+                                    cx,
+                                ),
+                            )
                             // Where a thread has its panel, the strip's pickers are there
                             // (`design/thread-panel`, topic 4 A).
                             .when(!self.has_own_panel(), |this| {
@@ -289,7 +294,7 @@ impl AgentView {
                         ContextMenuEntry::new("Add Project…")
                             .icon(IconName::FolderOpen)
                             .icon_color(Color::Muted)
-                            .handler(|window, cx| window.dispatch_action(Box::new(OpenFolder), cx)),
+                            .handler(|window, cx| window.dispatch_action(Box::new(AddProject), cx)),
                     )
                 }))
             })

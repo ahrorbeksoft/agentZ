@@ -15,7 +15,7 @@ use ui::{Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
-use crate::settings_page::{AccountEntry, account_entry};
+use crate::settings_page::account_entry;
 use crate::times::format_span;
 use crate::usage_limits::reset_phrase;
 
@@ -193,7 +193,7 @@ impl AgentView {
         let reached = self.limit_reached(now, cx)?;
         let has_accounts = reached.accounts.listed().len() > 1;
         let own = account_entry(&reached.accounts, reached.account);
-        let who = has_accounts.then(|| account_phrase(&own, true));
+        let who = has_accounts.then(|| own.name.to_string());
         let agent_name = self.agent_name(cx);
         let (title, body) = limit_notice_text(
             who.as_deref(),
@@ -293,7 +293,6 @@ impl AgentView {
 pub(super) struct LimitReached {
     agent_id: AgentId,
     accounts: Arc<AgentAccounts>,
-    /// `None` being the External one.
     account: Option<AccountId>,
     pub(super) window: LimitWindow,
     /// The read that found it.
@@ -355,18 +354,4 @@ fn label_in_sentence(label: &str) -> String {
         .next()
         .map(|first| first.to_lowercase().chain(characters).collect())
         .unwrap_or_default()
-}
-
-/// How the limit notice names an account in a sentence.
-fn account_phrase(entry: &AccountEntry, starts_sentence: bool) -> String {
-    // Unnamed, the External account goes by "External", which isn't a name.
-    if entry.account.is_none() && !entry.is_named {
-        if starts_sentence {
-            "The External account".to_string()
-        } else {
-            "the External account".to_string()
-        }
-    } else {
-        entry.name.to_string()
-    }
 }

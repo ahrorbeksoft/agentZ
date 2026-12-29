@@ -157,7 +157,7 @@ fn display_names_drop_the_effort_words() {
         ("Claude Fable 5.1 Low", "Claude Fable 5.1"),
         ("Gemini 4 Neon High", "Gemini 4 Neon"),
     ] {
-        assert_eq!(display_name("any-value", name), shown, "{name}");
+        assert_eq!(display_name(name), shown, "{name}");
     }
 }
 
@@ -175,7 +175,7 @@ fn display_names_keep_variants_and_unknown_names() {
         "SWE-2.1 Priority",
         "GPT-6 Luna",
     ] {
-        assert_eq!(display_name("any-value", name), name, "{name}");
+        assert_eq!(display_name(name), name, "{name}");
     }
 }
 

@@ -23,14 +23,7 @@ fn devin_options(current: &str) -> Vec<acp::SessionConfigOption> {
 
 /// Devin installed, speaking the fusion grammar.
 fn devin_listing() -> AgentListing {
-    let mut listing = listing(
-        "devin",
-        "Devin",
-        InstallState::Installed {
-            version: "3.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut listing = listing("devin", "Devin", InstallState::installed("3.0.0"));
     listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/devin".into(),
         model_grammar: ModelGrammar::Devin,

@@ -68,6 +68,8 @@ impl Anchored {
     /// If the element doesn't fit in the window, it moves to the other side of `target`, as
     /// long as that side fits better. A submenu moves from the right of its row to the left,
     /// and a dropdown moves from below its button to above. The offset flips with it.
+    /// An element beside `target` that fits on neither side goes below it, or above it if
+    /// that fits better, so it doesn't cover it.
     /// [`AnchoredFitMode::SwitchAnchor`] has no effect here.
     pub fn attach(mut self, target: Bounds<Pixels>, corner: Anchor) -> Self {
         self.placement = Placement::Attached { target, corner };
@@ -228,6 +230,33 @@ impl Element for Anchored {
                     offset = flipped_offset;
                     desired = flipped;
                 }
+            }
+
+            // Slid back into the window, an element that fits on neither side would cover its
+            // target, and a click meant for a submenu's row would pick from the submenu.
+            let corner_side = side_along(corner, Axis::Horizontal);
+            let is_beside_target = corner_side != Ordering::Equal
+                && side_along(anchor, Axis::Horizontal) == corner_side.reverse();
+            if is_beside_target && overflow_along(desired, Axis::Horizontal) > px(0.) {
+                let place = |corner: Anchor, anchor: Anchor| {
+                    let (_, placed) = self.position_mode.get_position_and_bounds(
+                        Some(target.corner(corner)),
+                        anchor,
+                        children_bounds.size,
+                        bounds,
+                        None,
+                    );
+                    placed
+                };
+                let below = place(Anchor::BottomLeft, Anchor::TopLeft);
+                let above = place(Anchor::TopLeft, Anchor::BottomLeft);
+                desired = if overflow_along(above, Axis::Vertical)
+                    < overflow_along(below, Axis::Vertical)
+                {
+                    above
+                } else {
+                    below
+                };
             }
         } else if self.fit_mode == AnchoredFitMode::SwitchAnchor {
             let mut anchor = self.anchor;
@@ -574,19 +603,17 @@ mod tests {
             // Ends 4px from the window edge. That's inside the snap margin but still fits,
             // so it stays.
             (trigger(498., 100.), submenu, point(px(596.), px(104.))),
-            // Doesn't fit on either side. The left sticks out less, so it goes left and
-            // slides back into the window.
+            // Doesn't fit on either side, so it goes below its trigger rather than over it.
             (
                 Bounds::new(point(px(180.), px(100.)), size(px(500.), px(20.))),
                 submenu,
-                point(px(8.), px(104.)),
+                point(px(180.), px(120.)),
             ),
-            // Doesn't fit on either side, but the right sticks out less, so it stays right
-            // and slides back into the window.
+            // Nor is there room below, so it goes above.
             (
-                Bounds::new(point(px(50.), px(100.)), size(px(650.), px(20.))),
+                Bounds::new(point(px(180.), px(400.)), size(px(500.), px(20.))),
                 submenu,
-                point(px(592.), px(104.)),
+                point(px(180.), px(100.)),
             ),
             // A dropdown that runs off the right edge slides left. It never moves beside its
             // button.

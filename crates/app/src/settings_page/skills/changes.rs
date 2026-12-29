@@ -121,6 +121,7 @@ impl SettingsPage {
             client,
             Request::DeleteSkill(name),
             "Couldn't delete the skill",
+            |_| {},
             cx,
         );
     }
@@ -200,22 +201,25 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Sends a change to the machine the skill was listed on, to say why if it fails.
+    /// Sends a change to the machine the skill was listed on, to say why if it fails, after
+    /// `done`, which runs once it's answered either way.
     pub(super) fn send_skill_request(
         &mut self,
         client: &Entity<ServerClient>,
         request: Request,
         failure: &'static str,
+        done: impl FnOnce(&mut Self) + 'static,
         cx: &mut Context<Self>,
     ) {
         self.skill_error = None;
         let response = client.read(cx).request(request);
         cx.spawn(async move |this, cx| {
-            let Err(error) = response.await else {
-                return;
-            };
+            let answered = response.await;
             this.update(cx, |this, cx| {
-                this.skill_error = Some(format!("{failure}: {error:#}").into());
+                done(this);
+                if let Err(error) = answered {
+                    this.skill_error = Some(format!("{failure}: {error:#}").into());
+                }
                 cx.notify();
             })
             .log_err();

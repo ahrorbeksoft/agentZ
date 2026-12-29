@@ -474,3 +474,50 @@ fn every_machine_is_asked_and_says_where_it_is(cx: &mut gpui::TestAppContext) {
     assert_eq!(merged.total.agentz.tokens.input, 100);
     assert_eq!(store.read_with(cx, |store, _| store.partial().count()), 2);
 }
+
+/// A machine that connects after Stats asked is asked then, once.
+#[gpui::test]
+fn a_machine_that_connects_later_is_asked(cx: &mut gpui::TestAppContext) {
+    let asked = Rc::new(Cell::new(0));
+    let (store, devbox) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let devbox = ServerClient::new_for_test(DEVBOX, "devbox1".into(), cx);
+        crate::machines::init_for_test(vec![devbox.clone()], cx);
+        let store = UsageStatsStore::new(cx);
+        store.update(cx, |store, cx| {
+            store.ask(StatsRange::Week, BTreeSet::new(), false, cx)
+        });
+        devbox.update(cx, |client, _| {
+            client.add_capability_for_test(CAPABILITY_USAGE_STATS);
+            let asked = asked.clone();
+            client.answer_for_test(move |request| {
+                matches!(request, Request::UsageStats(_)).then(|| {
+                    asked.set(asked.get() + 1);
+                    Response::UsageStats(stats(
+                        "devbox",
+                        vec![bucket(account(1), "m", project(1), 100, 1.0)],
+                        Vec::new(),
+                    ))
+                })
+            });
+        });
+        (store, devbox)
+    });
+    let state = |cx: &mut gpui::TestAppContext| {
+        store.read_with(cx, |store, _| store.machines()[0].state.clone())
+    };
+    let changed = |cx: &mut gpui::TestAppContext| {
+        store.update(cx, |store, cx| store.machines_changed(cx));
+        cx.run_until_parked();
+    };
+    changed(cx);
+    assert_eq!(state(cx), MachineState::CantBeReached);
+    assert_eq!(asked.get(), 0);
+
+    devbox.update(cx, |client, cx| client.set_online_for_test(cx));
+    changed(cx);
+    assert_eq!(state(cx), MachineState::Answered);
+    assert_eq!(asked.get(), 1);
+    changed(cx);
+    assert_eq!(asked.get(), 1, "one ask per connection");
+}

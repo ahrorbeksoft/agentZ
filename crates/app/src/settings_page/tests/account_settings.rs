@@ -6,14 +6,7 @@ use super::*;
 #[gpui::test]
 fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         copies_settings_files: true,
@@ -210,6 +203,38 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
         change: AgentSettingsChange::SetEnv(BTreeMap::new()),
     }));
 
+    // What's typed is saved a moment after the last letter, or as another account is picked.
+    let type_value = |value: &str, cx: &mut gpui::VisualTestContext| {
+        page.update(cx, |page, cx| {
+            let row = super::super::agent_env::new_variable_row("DEBUG", value, cx);
+            if let Some(panel) = page.agent_panel_mut() {
+                panel.env_rows = vec![row];
+            }
+            page.env_changed(cx);
+        })
+    };
+    let set_debug = |value: &str| Request::UpdateAgentSettings {
+        agent_id: AgentId::new("mock"),
+        account: Some(AccountId(1)),
+        change: AgentSettingsChange::SetEnv(BTreeMap::from([(
+            "DEBUG".to_string(),
+            value.to_string(),
+        )])),
+    };
+    type_value("1", cx);
+    type_value("12", cx);
+    assert!(!sent(&set_debug("12")));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(sent(&set_debug("12")) && !sent(&set_debug("1")));
+    type_value("123", cx);
+    click("account-picker", cx);
+    click("account-picker-3", cx);
+    assert!(sent(&set_debug("123")));
+    click("account-picker", cx);
+    click("account-picker-1", cx);
+
     // The Threads tab lists the picked account's sessions, and lists again for another.
     click("agent-tab-threads", cx);
     assert!(sent(&list_sessions(Some(AccountId(1)))));
@@ -260,14 +285,7 @@ fn the_tabs_show_the_picked_accounts_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn accounts_use_shared_settings_unless_they_set_their_own(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()
@@ -533,14 +551,7 @@ fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut Test
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
                 RegistrySnapshot {
-                    agents: vec![listing(
-                        "mock",
-                        "Mock",
-                        InstallState::Installed {
-                            version: "2.0.0".into(),
-                            update_available: false,
-                        },
-                    )],
+                    agents: vec![listing("mock", "Mock", InstallState::installed("2.0.0"))],
                     is_fetching: false,
                     fetch_error: None,
                 },
@@ -641,14 +652,7 @@ fn the_models_tab_stars_hides_orders_and_filters_the_agents_models(cx: &mut Test
 #[gpui::test]
 fn an_account_can_keep_its_own_models(cx: &mut TestAppContext) {
     let mock = AgentId::new("mock");
-    let mut mock_listing = listing(
-        "mock",
-        "Mock",
-        InstallState::Installed {
-            version: "2.0.0".into(),
-            update_available: false,
-        },
-    );
+    let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
     mock_listing.accounts = Some(AccountSupport {
         folder: "/tmp/agentz-test/accounts/mock".into(),
         ..AccountSupport::default()

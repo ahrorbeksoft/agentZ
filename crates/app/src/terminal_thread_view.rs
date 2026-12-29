@@ -210,7 +210,7 @@ impl TerminalThreadView {
             return;
         };
         let answer = window.prompt(
-            PromptLevel::Warning,
+            PromptLevel::Info,
             &format!("Close “{program}”?"),
             Some("It's still running, and closing the terminal ends it."),
             &["Close", "Cancel"],
@@ -259,7 +259,7 @@ impl TerminalThreadView {
                 } else {
                     ButtonStyle::Subtle
                 })
-                .tooltip(Tooltip::text("Run the command again"))
+                .tooltip(Tooltip::text("Run Again"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.terminal
                         .update(cx, |terminal, cx| terminal.restart(cx));
@@ -279,7 +279,7 @@ impl TerminalThreadView {
             .command
             .command
             .clone()
-            .unwrap_or_else(|| "login shell".to_string());
+            .unwrap_or_else(|| "Terminal".to_string());
         h_flex()
             .h(TOOLBAR_HEIGHT)
             .flex_none()
@@ -384,7 +384,9 @@ mod tests {
     fn cmd_w_closes_the_terminal_thread(cx: &mut TestAppContext) {
         let client = cx.update(|cx| {
             crate::init_for_test(cx);
-            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
+            let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+            client.update(cx, |client, cx| client.set_online_for_test(cx));
+            client
         });
         let thread: projects::Thread = serde_json::from_value(serde_json::json!({
             "id": 1,

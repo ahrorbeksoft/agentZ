@@ -7,6 +7,7 @@
 //! insets are the Limits tab's (`design/usage-3` topics 1 A, 2 B, 4 A).
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
@@ -22,9 +23,9 @@ use super::external::external_agents;
 use super::figures::{render_share, render_tiles, type_segments};
 use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
-use crate::machines::MachineId;
+use crate::machines::{MachineId, Machines};
 use crate::settings_page::render_row_description;
-use crate::sheet_header::{join_names, machine_filter};
+use crate::sheet_header::{Reach, join_names, machine_filter, machine_reach};
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
 pub(crate) struct StatsBody {
@@ -34,6 +35,9 @@ pub(crate) struct StatsBody {
     asked: Option<(StatsRange, BTreeSet<AgentId>)>,
     pub(super) hovered_bar: Option<usize>,
     pub(super) details: Option<Details>,
+    /// The answers added up as last drawn, until something they're made of changes: the sheet
+    /// draws again with every scroll step and every bar the pointer crosses.
+    merged: Option<Rc<MergedStats>>,
     scroll: ScrollHandle,
 }
 
@@ -44,6 +48,7 @@ impl StatsBody {
             asked: None,
             hovered_bar: None,
             details: None,
+            merged: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -59,6 +64,14 @@ impl StatsBody {
         let (range, external) = asking;
         self.store
             .update(cx, |store, cx| store.ask(range, external, false, cx));
+    }
+
+    /// A machine connected, went away, or has other agents, accounts or projects.
+    pub(crate) fn machines_changed(&mut self, filters: &StatsFilters, cx: &mut App) {
+        self.forget_merged();
+        self.sync(filters, cx);
+        self.store
+            .update(cx, |store, cx| store.machines_changed(cx));
     }
 
     /// ↻: every machine scans again now.
@@ -104,11 +117,122 @@ impl StatsBody {
         }
     }
 
-    pub(super) fn merged(&self, filters: &StatsFilters, cx: &App) -> MergedStats {
-        self.store
+    pub(super) fn merged(&mut self, filters: &StatsFilters, cx: &App) -> Rc<MergedStats> {
+        if let Some(merged) = &self.merged {
+            return merged.clone();
+        }
+        let merged = Rc::new(
+            self.store
+                .read(cx)
+                .merged(&self.stats_filter(filters, cx), cx)
+                .with_external(filters.include_external),
+        );
+        self.merged = Some(merged.clone());
+        merged
+    }
+
+    /// Has the next draw add the answers up again.
+    pub(super) fn forget_merged(&mut self) {
+        self.merged = None;
+    }
+
+    /// A sentence for each reason a shown machine's figures aren't in the totals, or are only
+    /// as last read (`design/usage-stats` topic 17 A's words, at the foot, where they don't
+    /// move the page).
+    fn left_out(&self, cx: &App) -> Vec<String> {
+        let shown_machines = machine_filter(cx);
+        let machines = Machines::global(cx).read(cx);
+        let mut connecting = Vec::new();
+        let mut unreachable = Vec::new();
+        let mut out_of_date = Vec::new();
+        let mut needs_update = Vec::new();
+        let mut failed = Vec::new();
+        for stats in self
+            .store
             .read(cx)
-            .merged(&self.stats_filter(filters, cx), cx)
-            .with_external(filters.include_external)
+            .partial()
+            .filter(|stats| shown_machines.shows(&stats.machine))
+        {
+            let name = machines.label(stats.machine, cx);
+            match &stats.state {
+                MachineState::CantBeReached if stats.answer.is_some() => out_of_date.push(name),
+                MachineState::CantBeReached
+                    if machine_reach(stats.machine, cx) == Reach::Connecting =>
+                {
+                    connecting.push(name)
+                }
+                MachineState::CantBeReached => unreachable.push(name),
+                MachineState::UpdateRequired => needs_update.push(name),
+                MachineState::Failed(why) => failed.push(format!(
+                    "{name} couldn't count its usage: {}.",
+                    why.trim_end_matches('.')
+                )),
+                MachineState::Asking | MachineState::Scanning(_) | MachineState::Answered => {}
+            }
+        }
+        let its = |names: &[SharedString]| if names.len() == 1 { "its" } else { "their" };
+        let mut sentences = Vec::new();
+        if !connecting.is_empty() {
+            sentences.push(format!(
+                "{} {} still connecting, so {} usage isn't counted yet.",
+                join_names(&connecting),
+                if connecting.len() == 1 { "is" } else { "are" },
+                its(&connecting)
+            ));
+        }
+        if !unreachable.is_empty() {
+            sentences.push(format!(
+                "{} can't be reached, so {} usage isn't counted.",
+                join_names(&unreachable),
+                its(&unreachable)
+            ));
+        }
+        if !out_of_date.is_empty() {
+            sentences.push(format!(
+                "{} can't be reached, so {} usage may be out of date.",
+                join_names(&out_of_date),
+                its(&out_of_date)
+            ));
+        }
+        if !needs_update.is_empty() {
+            sentences.push(format!(
+                "{} {} an update, so {} usage isn't counted.",
+                join_names(&needs_update),
+                if needs_update.len() == 1 {
+                    "needs"
+                } else {
+                    "need"
+                },
+                its(&needs_update)
+            ));
+        }
+        sentences.extend(failed);
+        sentences
+    }
+
+    /// What the table says with no figures to show: that no machine answered, when none did.
+    pub(super) fn empty_text(
+        &self,
+        filters: &StatsFilters,
+        merged: &MergedStats,
+        cx: &App,
+    ) -> Option<String> {
+        if self.pending(cx) || !merged.total.agentz.is_empty() {
+            return None;
+        }
+        let shown_machines = machine_filter(cx);
+        let answered = self
+            .store
+            .read(cx)
+            .machines()
+            .iter()
+            .any(|stats| shown_machines.shows(&stats.machine) && stats.state.is_done());
+        let left_out = self.left_out(cx);
+        Some(if answered || left_out.is_empty() {
+            format!("No usage in the {}.", filters.range.label().to_lowercase())
+        } else {
+            left_out.join(" ")
+        })
     }
 
     /// The machines shown whose figures are still coming.
@@ -120,9 +244,9 @@ impl StatsBody {
             .any(|stats| shown_machines.shows(&stats.machine) && still_coming(&stats.state))
     }
 
-    /// The note at the foot (topic 16 C), with the prices' date and the agents whose
-    /// history isn't counted.
-    fn render_foot(merged: &MergedStats, names: &Names) -> AnyElement {
+    /// The note at the foot (topic 16 C), with the prices' date, the agents whose history isn't
+    /// counted and the machines whose figures aren't in.
+    fn render_foot(&self, merged: &MergedStats, names: &Names, cx: &App) -> AnyElement {
         let mut note =
             "Costs are API-equivalent estimates from published prices, not your bill.".to_string();
         if let Some(updated) = merged.prices_updated_at {
@@ -144,6 +268,10 @@ impl StatsBody {
                 join_names(&uncounted)
             ));
         }
+        for sentence in self.left_out(cx) {
+            note.push(' ');
+            note.push_str(&sentence);
+        }
         div()
             .debug_selector(|| "stats-foot".into())
             .pt_2()
@@ -163,8 +291,13 @@ impl StatsBody {
         let names = Names::new(merged, cx);
         let pending = self.pending(cx);
         let metric = filters.metric;
-        let empty = (!pending && merged.total.agentz.is_empty())
-            .then(|| format!("No usage in the {}.", filters.range.label().to_lowercase()));
+        let empty = self.empty_text(filters, merged, cx);
+        let is_phone = crate::responsive::is_phone(window);
+        let agents = merged
+            .agents
+            .iter()
+            .filter(|row| !row.figures.agentz.is_empty())
+            .count();
         let lines = lines(filters.breakdown, merged, &names, cx);
         let by_type = match metric {
             StatsMetric::Cost => "Cost by type",
@@ -194,13 +327,19 @@ impl StatsBody {
                     .mx_auto()
                     .gap(px(16.))
                     .child(div().flex_none().child(toolbar))
-                    .child(dim(div(), 0.55).child(render_tiles(&merged.total.agentz, metric, cx)))
+                    .child(dim(div(), 0.55).child(render_tiles(
+                        &merged.total.agentz,
+                        agents,
+                        metric,
+                        cx,
+                    )))
                     .child(dim(div(), 0.7).child(render_chart(
                         merged,
                         metric,
                         filters.range,
                         &names,
                         self.hovered_bar,
+                        is_phone,
                         cx,
                     )))
                     .child(dim(div(), 0.55).child(render_share(
@@ -214,9 +353,10 @@ impl StatsBody {
                         merged,
                         metric,
                         empty,
+                        is_phone,
                         cx,
                     )))
-                    .child(Self::render_foot(merged, &names)),
+                    .child(self.render_foot(merged, &names, cx)),
             );
         v_flex()
             .size_full()
