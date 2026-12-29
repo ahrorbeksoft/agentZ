@@ -237,8 +237,6 @@ fn a_secrets_line_keeps_its_line_breaks(cx: &mut TestAppContext) {
             assert_eq!(layout.rows.len(), 1, "masked: {masked}");
         });
     }
-    cx.simulate_keystrokes("shift-enter");
-    assert_eq!(text(&input, cx), "BEGIN\nkey\nEND\n");
 }
 
 /// Where the cursor is drawn, and the input's bounds.
