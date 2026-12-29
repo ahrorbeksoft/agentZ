@@ -18,13 +18,3 @@ Russian with the second one active. Every xkb layout gives the shortcut its comm
 reads keys (`gpui_linux/src/linux/platform.rs`).
 
 Left to try: a full GNOME or KDE session, where the desktop could take Ctrl-, itself.
-
-## Features
-
-### Artifacts move with their thread to another machine
-
-From the Artifacts 2 round (`design/artifacts-2/`, decided in its intro and topic 7): an
-artifact moves with its thread when the thread goes on on another machine. Nothing moves a
-thread to another machine yet (Continue with Another Agent, workspace handoff and the limit
-notice stay on its machine), so this waits for that. Until then, a thread can't publish a new
-version of another machine's artifact ("there's no artifact … to update").
