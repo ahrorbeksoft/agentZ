@@ -54,12 +54,17 @@ impl PhoneRow {
     }
 }
 
+/// Under this width in the text's size, a row's status goes to its second line.
+const TIGHT_ROW_REMS: f32 = 20.;
+
 impl Sidebar {
     pub(super) fn render_phone_home(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.phone_rows_are_tight =
+            window.viewport_size().width < window.rem_size() * TIGHT_ROW_REMS;
         let insets = SafeAreaInsets::current();
         let query = self.search_query(cx);
         let has_query = !query.is_empty();
@@ -655,6 +660,13 @@ impl Sidebar {
             }
         };
 
+        // In large text the title needs its line, and what it's doing goes before when it did.
+        let status_is_below = self.phone_rows_are_tight && row.status.is_some();
+        let (right, below) = if status_is_below {
+            (None, Some(right))
+        } else {
+            (Some(right), None)
+        };
         let title_line = if is_renaming {
             self.render_rename_input(cx)
         } else {
@@ -676,7 +688,7 @@ impl Sidebar {
                     ),
                 )
                 .children(pin)
-                .child(right)
+                .children(right)
                 .into_any_element()
         };
 
@@ -734,10 +746,12 @@ impl Sidebar {
                         .child(words(working_subthreads.to_string().into(), Color::Muted)),
                 )
             })
+            .children(below)
             // Its status has the first line's end.
-            .when(row.status.is_some() && !age.is_empty(), |line| {
-                line.child(words(age, Color::Placeholder))
-            })
+            .when(
+                row.status.is_some() && !status_is_below && !age.is_empty(),
+                |line| line.child(words(age, Color::Placeholder)),
+            )
             .when(shows_project, |line| {
                 line.child(div().flex_none().child(
                     thread_agent_icon(machine, thread, Color::Default, cx).size(IconSize::Small),

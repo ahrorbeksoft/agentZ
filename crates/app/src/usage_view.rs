@@ -33,7 +33,7 @@ use gpui::{
     Subscription, Task, Window,
 };
 use serde::{Deserialize, Serialize};
-use ui::{WithScrollbar as _, prelude::*};
+use ui::{WithScrollbar as _, prelude::*, utils::has_touch_sizes};
 use util::ResultExt as _;
 
 use crate::agent_icons::agent_logo;
@@ -104,6 +104,8 @@ pub struct UsageView {
     timeline_zoom: TimelineZoom,
     /// The timeline's tracks' width when last drawn.
     timeline_width: Pixels,
+    /// The narrowest a limit's meter is drawn, wider in a phone's text.
+    least_meter_width: Pixels,
     /// Each agent's ↻ in progress.
     refreshes: HashMap<AgentId, Refresh>,
     /// Accounts whose Use Reset is on its way.
@@ -146,6 +148,7 @@ impl UsageView {
             machines,
             timeline_zoom: TimelineZoom::default(),
             timeline_width: px(488.),
+            least_meter_width: rows::LEAST_METER_WIDTH,
             refreshes: HashMap::new(),
             using_resets: HashSet::new(),
             scroll: ScrollHandle::new(),
@@ -626,6 +629,11 @@ impl UsageView {
 impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
+        self.least_meter_width = if has_touch_sizes(cx) {
+            rows::LEAST_METER_WIDTH.max(window.rem_size() * rows::LEAST_METER_REMS)
+        } else {
+            rows::LEAST_METER_WIDTH
+        };
         let agents = self.usage_agents(cx);
         let header = self.render_header(window, cx);
         let status = self.render_status_line(cx);

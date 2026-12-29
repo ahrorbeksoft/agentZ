@@ -207,6 +207,8 @@ pub struct Sidebar {
     archived_shown: usize,
     /// The phone's Archived is open: folded each time the app starts, as Snoozed is.
     phone_archived_expanded: bool,
+    /// Whether the phone's text is too large for a title and its status on one line.
+    phone_rows_are_tight: bool,
     /// Whether the Terminals shelf is open. This window's alone.
     shells_expanded: bool,
     /// Whether the Working group is open. This window's alone.
@@ -336,6 +338,7 @@ impl Sidebar {
             threads_data_revision: 0,
             archived_shown: ARCHIVED_INITIAL_COUNT,
             phone_archived_expanded: false,
+            phone_rows_are_tight: false,
             shells_expanded: true,
             working_expanded: true,
             snoozed_expanded: false,
