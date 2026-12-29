@@ -79,8 +79,8 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Panel widths",
-            "Whose widths the thread panel and Changes keep when you drag their edges: each \
-             thread its own, or one each for every thread. Both are kept on this device.",
+            "Whose widths the thread panel and the side panel keep when you drag their edges: \
+             each thread its own, or one each for every thread. Both are kept on this device.",
             div()
                 .debug_selector(|| "panel-widths".to_string())
                 .child(DropdownMenu::new("panel-widths", current.label(), menu).settings_select())

@@ -17,6 +17,7 @@ use super::super::rows::{
 };
 use crate::app_settings::DictationSettings;
 use crate::dictation::models::{DictationModels, PackStatus};
+use crate::machines::LOCAL_MACHINE_IN_SENTENCE;
 use crate::status_marks::render_failed_icon;
 
 /// A download's size as Finder writes it.
@@ -96,10 +97,12 @@ impl SettingsPage {
             vec![auto_detect],
             if cfg!(target_family = "wasm") {
                 "Speech is recognized in this browser with Telegram's tinyasr models, kept by the browser."
-            } else if cfg!(target_os = "macos") {
-                "Speech is recognized on this Mac with Telegram's tinyasr models."
+                    .to_string()
             } else {
-                "Speech is recognized on this computer with Telegram's tinyasr models."
+                format!(
+                    "Speech is recognized on {LOCAL_MACHINE_IN_SENTENCE} with Telegram's tinyasr \
+                     models."
+                )
             },
             cx,
         )];
@@ -171,25 +174,22 @@ impl SettingsPage {
         let writing = self.render_writing_system_menu(code, settings, window, cx);
         let app_settings = self.app_settings.clone();
         let tick = (!settings.auto_detect).then(|| {
-            let ticked = settings.ticked.iter().any(|language| language == code);
+            let ticked_languages = settings.ticked_languages();
+            let ticked = ticked_languages.iter().any(|language| language == code);
+            let is_last = ticked && ticked_languages.len() == 1;
             let app_settings = app_settings.clone();
             Checkbox::new(
                 SharedString::from(format!("dictation-tick-{code}")),
                 ToggleState::from(ticked),
             )
+            .disabled(is_last)
+            .when(is_last, |tick| {
+                tick.tooltip(Tooltip::text("At least one language stays ticked"))
+            })
             .on_click(move |state, _, cx| {
                 let on = *state == ToggleState::Selected;
                 app_settings.update(cx, |store, cx| {
-                    store.update(
-                        |settings| {
-                            let ticked = &mut settings.dictation.ticked;
-                            ticked.retain(|language| language != code);
-                            if on {
-                                ticked.push(code.to_string());
-                            }
-                        },
-                        cx,
-                    )
+                    store.update(|settings| settings.dictation.tick(code, on), cx)
                 })
             })
         });

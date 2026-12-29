@@ -163,6 +163,8 @@ fn copy_button(id: &'static str, text: String, tooltip: &'static str) -> AnyElem
 fn link(id: &'static str, label: &'static str, url: &'static str) -> AnyElement {
     div()
         .debug_selector(move || id.to_string())
+        // The button's own padding, so its words start where the text over it does.
+        .ml_neg_1()
         .child(
             Button::new(id, label)
                 .style(ButtonStyle::Subtle)

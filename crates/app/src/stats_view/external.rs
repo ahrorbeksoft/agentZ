@@ -52,7 +52,7 @@ fn folders_note(store: &UsageStatsStore) -> String {
         .collect();
     format!(
         "Reads {} on every machine, for numbers only.",
-        crate::sheet_header::join_names(&names)
+        crate::names::join_names(&names)
     )
 }
 

@@ -94,7 +94,18 @@ fn microphone_name<'a>(inventory: &'a Inventory, uid: &str) -> Option<&'a str> {
 
 fn microphone_label(settings: &DictationSettings, inventory: &Inventory) -> SharedString {
     match &settings.microphone {
-        Some(uid) => microphone_name(inventory, uid).unwrap_or(uid).into(),
+        Some(uid) => match (microphone_name(inventory, uid), &settings.microphone_name) {
+            (Some(name), _) => name.to_string().into(),
+            // Not asked yet which there are.
+            (None, Some(name))
+                if inventory.microphones.is_empty()
+                    && inventory.microphone_permission == PermissionStatus::Unknown =>
+            {
+                name.clone().into()
+            }
+            (None, Some(name)) => format!("{name} · not connected").into(),
+            (None, None) => "Not connected".into(),
+        },
         None => inventory
             .automatic_microphone
             .as_deref()
@@ -153,22 +164,19 @@ impl SettingsPage {
         dictation::fn_key::read_again(cx);
     }
 
-    /// While the shortcut is recording, the next keystroke with a modifier becomes it;
-    /// Escape only stops recording.
+    /// While the shortcut is recording, the next keystroke with a modifier becomes it. Escape
+    /// is bound, so it's [`super::SettingsPage::escape`] that stops recording.
     pub(super) fn capture_dictation_key(
         &mut self,
         event: &gpui::KeyDownEvent,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.dictation_key_capture {
+        // A key for a field the user went to instead passes through here too.
+        if !self.dictation_key_capture || !self.focus_handle.is_focused(window) {
             return;
         }
         cx.stop_propagation();
-        if event.keystroke.key == "escape" {
-            self.dictation_key_capture = false;
-            cx.notify();
-            return;
-        }
         if !can_be_shortcut(&event.keystroke) {
             return;
         }
@@ -419,7 +427,7 @@ impl SettingsPage {
                 menu = menu.separator();
             }
             for device in &devices {
-                let uid = device.uid.clone();
+                let (uid, name) = (device.uid.clone(), device.name.clone());
                 let checked = current.as_ref() == Some(&uid);
                 let app_settings = app_settings.clone();
                 menu = menu.toggleable_entry(
@@ -430,7 +438,10 @@ impl SettingsPage {
                     move |_, cx| {
                         app_settings.update(cx, |store, cx| {
                             store.update(
-                                |settings| settings.dictation.microphone = Some(uid.clone()),
+                                |settings| {
+                                    settings.dictation.microphone = Some(uid.clone());
+                                    settings.dictation.microphone_name = Some(name.clone());
+                                },
                                 cx,
                             )
                         })

@@ -1,8 +1,57 @@
 //! Touch-sized controls shared by the phone's docks and sheets (`design/mobile-view`): a 44 px
 //! button with no icons, key bindings or tooltips, which a small screen can reach with a thumb.
 
-use gpui::{App, Div, ElementId, SharedString, Stateful, px};
+use gpui::{App, ClickEvent, Div, ElementId, Entity, SharedString, Stateful, Window, px};
+use text_input::TextInput;
 use ui::prelude::*;
+
+use crate::responsive::TOUCH_TARGET_MIN;
+
+/// A phone list's search field (`top-nav-B`): 16 px text, so iOS doesn't zoom into it, and a
+/// Clear big enough to touch while there's something to clear. `id` names it, and its Clear
+/// `{id}-clear`.
+pub(crate) fn phone_search_field(
+    id: &'static str,
+    input: Entity<TextInput>,
+    clear: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+    cx: &App,
+) -> Stateful<Div> {
+    let clear_id = SharedString::from(format!("{id}-clear"));
+    h_flex()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_1()
+        .min_w_0()
+        .h(px(38.))
+        .px_3()
+        .gap_2()
+        .items_center()
+        .rounded(px(10.))
+        .bg(cx.theme().colors().editor_background)
+        .child(
+            Icon::new(IconName::MagnifyingGlass)
+                .size(IconSize::Small)
+                .color(Color::Placeholder),
+        )
+        .child(div().flex_1().min_w_0().text_size(px(16.)).child(input))
+        .children(clear.map(|clear| {
+            div()
+                .id(clear_id.clone())
+                .debug_selector(move || clear_id.to_string())
+                .size(TOUCH_TARGET_MIN)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(clear)
+                .child(
+                    Icon::new(IconName::Close)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+        }))
+}
 
 /// A touch target's button: 44 px high, rounded 12, the label centered at 16 px. The primary
 /// action is the accent's fill; the rest are the hover fill's quiet buttons.

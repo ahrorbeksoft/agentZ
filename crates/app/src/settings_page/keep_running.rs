@@ -14,6 +14,13 @@ use crate::machines::MachineId;
 impl SettingsPage {
     /// Reads the service's state, and since when this Mac's server runs.
     pub(super) fn read_keep_running(&mut self, cx: &mut Context<Self>) {
+        self.keep_running.error = None;
+        self.read_boot_service(cx);
+    }
+
+    /// Reads it without clearing why a change failed, which the read after one would wipe
+    /// before it's seen: `service status` works even when installing didn't.
+    fn read_boot_service(&mut self, cx: &mut Context<Self>) {
         // A browser has no server of its own, and doesn't show the row.
         if cfg!(target_family = "wasm") || self.keep_running.changing_to.is_some() {
             return;
@@ -33,11 +40,12 @@ impl SettingsPage {
                 match status {
                     Ok(status) => {
                         this.keep_running.status = Some(status);
-                        this.keep_running.error = None;
                     }
                     Err(error) => {
                         log::error!("reading the boot service failed: {error:#}");
-                        this.keep_running.error = Some(format!("{error:#}").into());
+                        this.keep_running
+                            .error
+                            .get_or_insert_with(|| format!("{error:#}").into());
                     }
                 }
                 this.keep_running.up_since = up_since;
@@ -85,7 +93,7 @@ impl SettingsPage {
                     }
                 }
                 this.keep_running.task = None;
-                this.read_keep_running(cx);
+                this.read_boot_service(cx);
                 cx.notify();
             })
             .ok();
@@ -127,11 +135,15 @@ impl SettingsPage {
             "Keep running",
             description,
             status,
-            Switch::new("keep-running", keep_running.is_on().into())
-                .disabled(keep_running.changing_to.is_some())
-                .on_click(cx.listener(|this, state, _, cx| {
-                    this.set_keep_running(*state == ToggleState::Selected, cx)
-                }))
+            div()
+                .debug_selector(|| "keep-running".into())
+                .child(
+                    Switch::new("keep-running", keep_running.is_on().into())
+                        .disabled(keep_running.changing_to.is_some())
+                        .on_click(cx.listener(|this, state, _, cx| {
+                            this.set_keep_running(*state == ToggleState::Selected, cx)
+                        })),
+                )
                 .into_any_element(),
             cx,
         )

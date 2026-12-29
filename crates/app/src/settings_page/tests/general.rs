@@ -3,6 +3,8 @@
 //! size.
 
 use super::*;
+use crate::settings_page::sharing::MachineScope;
+use crate::shared_settings::SharedSection;
 use crate::text_size;
 
 #[gpui::test]
@@ -809,4 +811,41 @@ fn the_shell_row_picks_from_the_shells_the_server_found(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert!(cx.debug_bounds("terminal-shell").is_none());
     drop(client);
+}
+
+/// The machine picked on one page is the one every page shows, and General's Keep running,
+/// which is this computer's service, isn't offered as another machine's.
+#[gpui::test]
+fn the_machine_picked_stays_from_page_to_page(cx: &mut TestAppContext) {
+    let (_local, devbox) = machines_with_copies(cx);
+    let devbox = devbox.read_with(cx, |client, _| client.machine());
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("keep-running").is_some());
+
+    page.update(cx, |page, cx| {
+        page.show_scope(MachineScope::Machine(devbox), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("keep-running").is_none());
+    assert!(cx.debug_bounds("use-shared-general").is_some());
+    assert!(cx.debug_bounds("use-shared-experimental").is_some());
+    for section in [
+        Section::ThreadTitles,
+        Section::Skills,
+        Section::Agents,
+        Section::Storage,
+    ] {
+        page.update_in(cx, |page, window, cx| {
+            page.select(section, window, cx);
+            assert_eq!(page.behavior_view(cx), MachineScope::Machine(devbox));
+            assert_eq!(page.storage_view(cx), MachineScope::Machine(devbox));
+            assert_eq!(
+                page.lists_view(SharedSection::Skills, cx),
+                MachineScope::Machine(devbox)
+            );
+            assert_eq!(page.agents_machine, devbox);
+        });
+    }
 }

@@ -11,7 +11,11 @@ use util::ResultExt as _;
 
 use super::search::{is_kept, searchable, searched_section, section_rows, wrap_section};
 use super::{CONTENT_WIDTH, SECTION_SPACING, SettingsPage};
+use crate::controls::FIELD_HEIGHT;
 use crate::quick_loading::loading_line;
+
+/// The narrowest a row's words get beside its control.
+const TEXT_MIN_WIDTH: Rems = rems(11.);
 
 /// Zed's Reset to Default: puts a setting back, offered while it differs from its default.
 pub(super) type ResetToDefault = Box<dyn Fn(&mut Window, &mut App)>;
@@ -91,8 +95,11 @@ pub(super) trait SettingsSelect {
 
 impl SettingsSelect for DropdownMenu {
     fn settings_select(self) -> Self {
+        // Most stand at a row's right end, where a menu hung from the left edge would reach
+        // out over the app behind Settings.
         self.style(DropdownStyle::Bordered)
             .trigger_icon(IconName::ChevronDown)
+            .attach(gpui::Anchor::BottomRight)
     }
 }
 
@@ -221,7 +228,7 @@ pub(super) fn render_stepper(
     };
     h_flex()
         .debug_selector(move || id.to_string())
-        .h(px(28.))
+        .h(FIELD_HEIGHT)
         .px_0p5()
         .gap_1()
         .rounded_md()
@@ -418,7 +425,8 @@ fn render_row_layout(
         .child(
             v_flex()
                 .flex_1()
-                .min_w_0()
+                // Less than this and the control goes under the words, as the row wraps.
+                .min_w(TEXT_MIN_WIDTH)
                 .gap_0p5()
                 .child(
                     h_flex()
@@ -439,7 +447,7 @@ fn render_row_layout(
                 })
                 .children(status),
         )
-        .children(control.map(|control| div().flex_none().child(control)))
+        .children(control.map(|control| div().max_w_full().child(control)))
         .into_any_element();
     searchable(&title, &description, row, cx)
 }

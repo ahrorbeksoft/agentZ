@@ -3,7 +3,6 @@
 //! module.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentListing, AgentSessions};
@@ -397,6 +396,7 @@ impl SettingsPage {
                     div().debug_selector(|| "account-picker".into()).child(
                         DropdownMenu::new_with_element("account-picker", label, menu)
                             .settings_select()
+                            .attach(gpui::Anchor::BottomLeft)
                             .trigger_size(ButtonSize::Compact),
                     ),
                 )
@@ -734,9 +734,7 @@ impl SettingsPage {
             .log_err();
         };
         let request = match account_name {
-            Some(name) => {
-                ConfirmRequest::account_logout(&name, &agent_name, account.is_none(), log_out)
-            }
+            Some(name) => ConfirmRequest::account_logout(&name, log_out),
             None => ConfirmRequest::logout(&agent_name, log_out),
         };
         cx.emit(SettingsPageEvent::Confirm(request));
@@ -765,12 +763,8 @@ impl SettingsPage {
             icon: IconName::Trash,
             title: format!("{verb} {name}?").into(),
             message: format!("Threads that use it can't continue until it's {again} again.").into(),
-            detail: None,
             confirm_label: verb.into(),
-            check: None,
-            cancel_label: "Cancel".into(),
-            is_destructive: true,
-            on_confirm: Rc::new(move |window, cx| {
+            ..ConfirmRequest::destructive(move |window, cx| {
                 registry.update(cx, |registry, cx| {
                     if is_custom {
                         registry.remove_custom_agent(&id, cx)
@@ -784,7 +778,7 @@ impl SettingsPage {
                     }
                 })
                 .log_err();
-            }),
+            })
         }));
     }
 }

@@ -39,11 +39,12 @@ use crate::agent_icons::agent_logo;
 use crate::app_settings::AppSettingsStore;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::{MachineId, Machines};
+use crate::names::join_names;
 use crate::quick_loading::loading_line;
 use crate::settings_page::{SETTINGS_CORNER_RADIUS, counts_as_installed};
 use crate::sheet_header::{
-    self, CloseSheet, MachineFilter, Reach, join_names, machine_filter, machine_reach,
-    machine_state, render_sheet_header,
+    self, CloseSheet, MachineFilter, Reach, machine_filter, machine_reach, machine_state,
+    render_sheet_header,
 };
 use crate::usage_timeline::{TimelineAccount, TimelineAgent, TimelineZoom, UsageTimeline};
 use accounts::{

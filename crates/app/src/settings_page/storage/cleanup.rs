@@ -105,10 +105,10 @@ impl SettingsPage {
     ) -> AnyElement {
         let rules = cleanup.rules.clone();
         let colors = cx.theme().colors().clone();
-        let has_remotes = self.machines.read(cx).has_remotes();
+        let has_multiple = self.has_multiple_machines(cx);
         let follows = !self.sets_own(machine, SharedSection::CleanupRules, cx);
         let mut rows = Vec::new();
-        if has_remotes {
+        if has_multiple {
             let shared = self
                 .shared_settings(cx)
                 .cleanup_rules
@@ -121,7 +121,7 @@ impl SettingsPage {
                 cx,
             ));
         }
-        if !has_remotes || !follows {
+        if !has_multiple || !follows {
             let client = client.clone();
             let store = self.app_settings.clone();
             // With only this Mac, its rules are Shared's while it follows them.
@@ -561,11 +561,11 @@ fn render_cleanup_entry(entry: &CleanupEntry, cx: &App) -> AnyElement {
                 .child(Label::new(name).truncate())
                 .child(
                     Label::new(detail)
-                        .size(LabelSize::XSmall)
+                        .size(LabelSize::Small)
                         .color(if is_failed {
                             Color::Error
                         } else {
-                            Color::Placeholder
+                            Color::Muted
                         })
                         .when(!is_failed, |label| label.truncate()),
                 ),
@@ -581,7 +581,6 @@ fn render_cleanup_entry(entry: &CleanupEntry, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A line under the last run's results.
 /// What "Use shared settings" means for cleanup: "2 of 5 rules on".
 fn cleanup_summary(rules: &CleanupRules) -> String {
     match CleanupRule::ALL
@@ -594,6 +593,7 @@ fn cleanup_summary(rules: &CleanupRules) -> String {
     }
 }
 
+/// A line under the last run's results.
 fn render_cleanup_note(text: String) -> AnyElement {
     div()
         .pl_8()

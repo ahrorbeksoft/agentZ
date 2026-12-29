@@ -9,7 +9,6 @@ use std::rc::Rc;
 use agentz_protocol::workspace::WorkspaceRemoval;
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use projects::{Project, ProjectIcon, Workspace};
-use text_input::TextInput;
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 use util::ResultExt as _;
 
@@ -17,6 +16,7 @@ use super::header::PageHeader;
 use super::rows::{on_page, render_row, render_section, render_section_with_note};
 use super::search::wrap_section;
 use super::{Section, SettingsPage, SettingsPageEvent};
+use crate::controls::text_field;
 use crate::machines::{GroupKey, MachineId, Machines, ProjectGroupingMode, ProjectKey};
 use crate::project_icon_picker::{ProjectIconPicker, ProjectImagePicker};
 use crate::project_info::{render_project_icon, workspace_icon};
@@ -98,11 +98,16 @@ impl SettingsPage {
     }
 
     /// Gives the project's group the icon. An image inside the project is in every copy; one
-    /// outside it was picked on this Mac, so only this Mac's checkouts take it.
-    pub(super) fn set_group_icon(&self, key: ProjectKey, icon: Option<ProjectIcon>, cx: &mut App) {
-        let is_outside = matches!(&icon, Some(ProjectIcon::Image { path }) if path.is_absolute());
+    /// outside it is on one machine, `file_on`, so only that machine's checkouts take it.
+    pub(super) fn set_group_icon(
+        &self,
+        key: ProjectKey,
+        icon: Option<ProjectIcon>,
+        file_on: Option<MachineId>,
+        cx: &mut App,
+    ) {
         for (member, project) in self.group_members(key, cx) {
-            if project.icon == icon || (is_outside && member.machine != MachineId::Local) {
+            if project.icon == icon || file_on.is_some_and(|machine| member.machine != machine) {
                 continue;
             }
             if let Some(store) = self.machines.read(cx).projects(member.machine, cx) {
@@ -126,8 +131,10 @@ impl SettingsPage {
                 project.icon.as_ref(),
                 &name,
                 move |icon, _, cx| {
-                    page.update(cx, |page, cx| page.set_group_icon(key, Some(icon), cx))
-                        .log_err();
+                    page.update(cx, |page, cx| {
+                        page.set_group_icon(key, Some(icon), None, cx)
+                    })
+                    .log_err();
                 },
                 window,
                 cx,
@@ -167,7 +174,8 @@ impl SettingsPage {
                 name,
                 move |path, _, cx| {
                     page.update(cx, |page, cx| {
-                        page.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+                        // One of the project's own files, which every copy has.
+                        page.set_group_icon(key, Some(ProjectIcon::Image { path }), None, cx)
                     })
                     .log_err();
                 },
@@ -211,7 +219,13 @@ impl SettingsPage {
                 response => anyhow::bail!("unexpected response: {response:?}"),
             };
             this.update(cx, |this, cx| {
-                this.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+                // The machine that keeps the picture is the only one with the file.
+                this.set_group_icon(
+                    key,
+                    Some(ProjectIcon::Image { path }),
+                    Some(key.machine),
+                    cx,
+                )
             })?;
             Ok(())
         })
@@ -238,7 +252,12 @@ impl SettingsPage {
             };
             if let Some(path) = path {
                 this.update(cx, |this, cx| {
-                    this.set_group_icon(key, Some(ProjectIcon::Image { path }), cx)
+                    this.set_group_icon(
+                        key,
+                        Some(ProjectIcon::Image { path }),
+                        Some(MachineId::Local),
+                        cx,
+                    )
                 })
                 .ok();
             }
@@ -522,7 +541,6 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let colors = cx.theme().colors().clone();
         let copies = self.group_members(key, cx);
         let (shared_key, shared) = copies
             .first()
@@ -537,19 +555,6 @@ impl SettingsPage {
             Some(ProjectIcon::Image { path }) => path.display().to_string().into(),
         };
         let has_icon = copies.iter().any(|(_, copy)| copy.icon.is_some());
-        let input_box = |input: Entity<TextInput>, width: Pixels| {
-            div()
-                .w(width)
-                .h(px(28.))
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.editor_background)
-                .child(input)
-        };
         let icon_controls = h_flex()
             .gap_2()
             .child(
@@ -586,7 +591,7 @@ impl SettingsPage {
                         Button::new("reset-icon", "Reset")
                             .style(ButtonStyle::Subtle)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_group_icon(shared_key, None, cx)
+                                this.set_group_icon(shared_key, None, None, cx)
                             })),
                     ),
                 )
@@ -609,7 +614,7 @@ impl SettingsPage {
                     if is_combined {
                         "Remove…"
                     } else {
-                        "Remove Project"
+                        "Remove Project…"
                     },
                 )
                 .style(ButtonStyle::Outlined)
@@ -628,7 +633,7 @@ impl SettingsPage {
             render_row(
                 format!("Remove from {machine_label}"),
                 format!(
-                    "Removes this copy and its threads from agentZ. {} Files on disk are not \
+                    "Removes this copy and its threads from agentZ. {} Nothing on disk is \
                      touched.",
                     kept_copies(key, &copies, cx)
                 ),
@@ -638,7 +643,7 @@ impl SettingsPage {
         } else {
             render_row(
                 "Remove project",
-                "Removes the project and its threads from agentZ. Files on disk are not touched.",
+                "Removes the project and its threads from agentZ. Nothing on disk is touched.",
                 remove_button,
                 cx,
             )
@@ -649,7 +654,12 @@ impl SettingsPage {
                 render_row(
                     "Name",
                     "Shown in the sidebar and thread lists. Leave it empty for the folder name.",
-                    input_box(self.name_input.clone(), px(256.)).into_any_element(),
+                    div()
+                        .debug_selector(|| "project-name".into())
+                        .w(px(256.))
+                        .max_w_full()
+                        .child(text_field(&self.name_input, false, window, cx))
+                        .into_any_element(),
                     cx,
                 ),
                 render_row(

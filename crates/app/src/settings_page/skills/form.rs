@@ -9,14 +9,11 @@ use ui::{Divider, prelude::*};
 use util::ResultExt as _;
 
 use super::super::sharing::MachineScope;
-use super::super::{SettingsPage, new_text_input};
+use super::super::{MULTILINE_BODY_KEY_CONTEXT, SettingsPage, new_text_input};
 use super::{SkillsPage, render_error};
 use crate::controls::{ActionButton, ActionStyle, field_frame, field_label, text_field};
 use crate::shared_settings::{SharedSection, skill_files};
 
-/// The key context of Create a Skill's body, where Enter starts a new line (bound in
-/// [`super::init`]).
-const SKILL_BODY_KEY_CONTEXT: &str = "SkillBody";
 const BODY_MAX_LINES: usize = 24;
 
 pub(in super::super) struct SkillForm {
@@ -218,7 +215,7 @@ impl SettingsPage {
             .child(Label::new("Skill Content"))
             .child(
                 div()
-                    .key_context(SKILL_BODY_KEY_CONTEXT)
+                    .key_context(MULTILINE_BODY_KEY_CONTEXT)
                     .debug_selector(|| "skill-body".into())
                     .child(
                         field_frame(is_body_focused, form.body_error.is_some(), cx)

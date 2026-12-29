@@ -13,6 +13,7 @@ use gpui::{AnyElement, App, Context, Entity, WeakEntity};
 use ui::prelude::*;
 use util::ResultExt as _;
 
+use super::SharingPart;
 use crate::server_client::ServerClient;
 use crate::settings_page::SettingsPage;
 use crate::settings_page::account_sync::{connected_client, machine_label};
@@ -148,7 +149,7 @@ impl SettingsPage {
             "Your machines using {}",
             label.replacen("This ", "this ", 1)
         );
-        Some(render_section(title, rows, cx))
+        Some(self.with_error(SharingPart::Machines, render_section(title, rows, cx)))
     }
 }
 
@@ -230,7 +231,7 @@ fn revoke_machine(
     cx.spawn(async move |cx| {
         let error = revoked.await.err();
         page.update(cx, |page, cx| {
-            page.sharing_page.error = error.map(|error| format!("{error:#}").into());
+            page.sharing_page.finished(SharingPart::Machines, error);
             cx.notify();
         })
         .log_err();

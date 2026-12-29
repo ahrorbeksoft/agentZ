@@ -4,14 +4,17 @@
 //! thread's); the instructions, Built-in or Custom; and Try It, which cleans up Ovoz's test
 //! sentence and shows what came back and how long it took, or why it failed.
 
-use agentz_protocol::title_generation::{
-    TitleGeneration, TitleProvider, TitleProviderInfo, effort_label,
-};
-use gpui::{AnyElement, Context, Focusable as _, Task, Window, px};
-use ui::{ContextMenu, ContextMenuEntry, DropdownMenu, IconPosition, Switch, prelude::*};
+use std::rc::Rc;
 
-use super::super::SettingsPage;
+use agentz_protocol::title_generation::{TitleGeneration, TitleProviderInfo};
+use gpui::{AnyElement, Context, Focusable as _, Task, Window, px};
+use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
+
+use super::super::appearance::shortcut_text;
+use super::super::cli_rows::{CliRows, render_cli_rows};
 use super::super::rows::{SettingsSelect as _, render_row, render_section_with_note};
+use super::super::search::wrap_row;
+use super::super::{MULTILINE_BODY_KEY_CONTEXT, SettingsPage};
 use crate::app_settings::{CleanupInstructions, DictationCleanup, DictationSettings};
 use crate::controls::field_frame;
 use crate::dictation::cleanup;
@@ -105,8 +108,11 @@ impl SettingsPage {
         render_section_with_note(
             "Clean-up",
             rows,
-            "Shorter dictations go in as heard. While it works the words stay dimmed; Skip or \
-             Escape keeps them as heard, and ⌘Z after it brings them back.",
+            format!(
+                "Shorter dictations go in as heard. While it works the words stay dimmed; Skip \
+                 or Escape keeps them as heard, and {} after it brings them back.",
+                shortcut_text("Z", cx.platform_info().is_mac())
+            ),
             cx,
         )
     }
@@ -198,7 +204,7 @@ impl SettingsPage {
             effort: cleanup.effort.clone(),
         };
         let page = cx.entity().downgrade();
-        let choose = move |chosen: TitleGeneration, cx: &mut gpui::App| {
+        let choose = Rc::new(move |chosen: TitleGeneration, cx: &mut gpui::App| {
             page.update(cx, |page, cx| {
                 page.update_cleanup(cx, |cleanup| {
                     cleanup.provider = chosen.provider;
@@ -207,159 +213,28 @@ impl SettingsPage {
                 })
             })
             .ok();
-        };
-        let mut rows = Vec::new();
-        let info = providers
-            .iter()
-            .find(|info| info.provider == generation.provider);
-        let description: SharedString = match info {
-            None if providers.is_empty() => "Looking for the CLIs installed…".into(),
-            Some(info) if !info.installed => format!(
-                "{} isn't installed on this machine, so dictations go in as heard.",
-                generation.provider.program().unwrap_or("Its CLI"),
-            )
-            .into(),
-            _ => "The CLI that cleans up.".into(),
-        };
-        let menu = ContextMenu::build(window, cx, {
-            let generation = generation.clone();
-            let providers = providers.to_vec();
-            let choose = choose.clone();
-            move |mut menu, _, _| {
-                for provider in TitleProvider::ALL {
-                    let installed = providers
-                        .iter()
-                        .any(|info| info.provider == provider && info.installed);
-                    let label = if installed || providers.is_empty() {
-                        provider.label().to_string()
-                    } else {
-                        format!("{} (not installed)", provider.label())
-                    };
-                    let chosen = TitleGeneration {
-                        enabled: true,
-                        provider: provider.clone(),
-                        model: None,
-                        effort: None,
-                    };
-                    let choose = choose.clone();
-                    menu = menu.item(
-                        ContextMenuEntry::new(label)
-                            .toggleable(IconPosition::End, generation.provider == provider)
-                            .handler(move |_, cx| choose(chosen.clone(), cx)),
-                    );
-                }
-                menu
-            }
         });
-        rows.push(render_row(
-            "Provider",
-            description,
-            div()
-                .debug_selector(|| "dictation-cleanup-provider".into())
-                .child(
-                    DropdownMenu::new(
-                        "dictation-cleanup-provider",
-                        generation.provider.label(),
-                        menu,
-                    )
-                    .settings_select(),
-                )
-                .into_any_element(),
+        render_cli_rows(
+            &generation,
+            providers,
+            choose,
+            CliRows {
+                ids: [
+                    "dictation-cleanup-provider",
+                    "dictation-cleanup-model",
+                    "dictation-cleanup-effort",
+                ],
+                descriptions: [
+                    "The CLI that cleans up.",
+                    "The model the CLI cleans up with.",
+                    "How much the model thinks before it answers.",
+                ],
+                missing: "this machine, so dictations go in as heard",
+                notes: [None, None, None],
+            },
+            window,
             cx,
-        ));
-
-        let models = info.map(|info| info.models.clone()).unwrap_or_default();
-        let model = models.iter().find(|model| model.id == generation.model());
-        let model_label: SharedString = model
-            .map(|model| model.name.clone())
-            .unwrap_or_else(|| generation.model().to_string())
-            .into();
-        let menu = ContextMenu::build(window, cx, {
-            let generation = generation.clone();
-            let models = models.clone();
-            let choose = choose.clone();
-            move |mut menu, _, _| {
-                for model in &models {
-                    let effort = generation
-                        .effort()
-                        .filter(|effort| model.efforts.iter().any(|offered| offered == effort))
-                        .filter(|effort| Some(*effort) != generation.provider.default_effort())
-                        .map(str::to_string);
-                    let chosen = TitleGeneration {
-                        model: (model.id != generation.provider.default_model())
-                            .then(|| model.id.clone()),
-                        effort,
-                        ..generation.clone()
-                    };
-                    let choose = choose.clone();
-                    menu = menu.toggleable_entry(
-                        model.name.clone(),
-                        model.id == generation.model(),
-                        IconPosition::End,
-                        None,
-                        move |_, cx| choose(chosen.clone(), cx),
-                    );
-                }
-                menu
-            }
-        });
-        rows.push(render_row(
-            "Model",
-            "The model the CLI cleans up with.",
-            div()
-                .debug_selector(|| "dictation-cleanup-model".into())
-                .child(
-                    DropdownMenu::new("dictation-cleanup-model", model_label, menu)
-                        .settings_select()
-                        .disabled(models.is_empty()),
-                )
-                .into_any_element(),
-            cx,
-        ));
-
-        let efforts = model.map(|model| model.efforts.clone()).unwrap_or_default();
-        if !efforts.is_empty() {
-            let current = generation
-                .effort()
-                .filter(|effort| efforts.iter().any(|offered| offered == effort))
-                .unwrap_or(&efforts[0])
-                .to_string();
-            let menu = ContextMenu::build(window, cx, {
-                let generation = generation.clone();
-                let current = current.clone();
-                move |mut menu, _, _| {
-                    for effort in &efforts {
-                        let chosen = TitleGeneration {
-                            effort: (Some(effort.as_str()) != generation.provider.default_effort())
-                                .then(|| effort.clone()),
-                            ..generation.clone()
-                        };
-                        let choose = choose.clone();
-                        menu = menu.toggleable_entry(
-                            effort_label(effort),
-                            *effort == current,
-                            IconPosition::End,
-                            None,
-                            move |_, cx| choose(chosen.clone(), cx),
-                        );
-                    }
-                    menu
-                }
-            });
-            rows.push(render_row(
-                "Reasoning effort",
-                "How much the model thinks before it answers.",
-                div()
-                    .debug_selector(|| "dictation-cleanup-effort".into())
-                    .child(
-                        DropdownMenu::new("dictation-cleanup-effort", effort_label(&current), menu)
-                            .settings_select(),
-                    )
-                    .into_any_element(),
-                cx,
-            ));
-        }
-        rows
+        )
     }
 
     fn render_instructions_row(
@@ -438,7 +313,8 @@ impl SettingsPage {
         let is_focused = input.read(cx).focus_handle(cx).is_focused(window);
         div()
             .debug_selector(|| "dictation-cleanup-editor".into())
-            .p_3()
+            .px_4()
+            .py_3()
             .child(
                 field_frame(is_focused, false, cx)
                     .id("dictation-cleanup-editor")
@@ -450,6 +326,7 @@ impl SettingsPage {
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.cleanup_instructions_input.focus_handle(cx), cx);
                     }))
+                    .key_context(MULTILINE_BODY_KEY_CONTEXT)
                     .child(div().flex_1().min_w_0().child(input)),
             )
             .into_any_element()
@@ -479,25 +356,28 @@ impl SettingsPage {
         .label_size(LabelSize::Small)
         .disabled(trying)
         .on_click(cx.listener(move |this, _, _, cx| this.try_cleanup(cleanup.clone(), cx)));
-        div()
-            .debug_selector(|| "dictation-cleanup-try".into())
-            .child(render_row(
-                "Try It",
-                "",
-                div()
-                    .debug_selector(|| "dictation-cleanup-try-button".into())
-                    .child(button)
-                    .into_any_element(),
-                cx,
-            ))
-            .child(
-                div()
-                    .px_3()
-                    .pb_3()
-                    .debug_selector(|| "dictation-cleanup-try-result".into())
-                    .child(Label::new(description).size(LabelSize::Small).color(color)),
-            )
-            .into_any_element()
+        let row = render_row(
+            "Try It",
+            "",
+            div()
+                .debug_selector(|| "dictation-cleanup-try-button".into())
+                .child(button)
+                .into_any_element(),
+            cx,
+        );
+        wrap_row(row, |row| {
+            div()
+                .debug_selector(|| "dictation-cleanup-try".into())
+                .child(row)
+                .child(
+                    div()
+                        .px_4()
+                        .pb_3()
+                        .debug_selector(|| "dictation-cleanup-try-result".into())
+                        .child(Label::new(description).size(LabelSize::Small).color(color)),
+                )
+                .into_any_element()
+        })
     }
 
     fn try_cleanup(&mut self, settings: DictationCleanup, cx: &mut Context<Self>) {

@@ -15,6 +15,7 @@ use super::super::{
     render_section_with_actions,
 };
 use super::{McpServerForm, McpServersPage};
+use crate::command_args;
 use crate::controls::{ActionButton, ActionStyle, text_field};
 use crate::server_client::ServerClient;
 use crate::shared_settings::SharedSection;
@@ -35,8 +36,10 @@ impl Pairs {
 }
 
 impl McpServerForm {
-    /// Its fields in the order they show, which Tab goes through.
-    pub(in super::super) fn fields(&self) -> Vec<&Entity<TextInput>> {
+    /// Its fields in the order they show, which Tab goes through. `asks_for_client` is
+    /// [`SettingsPage::mcp_form_asks_for_client`]: a field that isn't drawn would take the
+    /// keyboard with it.
+    pub(in super::super) fn fields(&self, asks_for_client: bool) -> Vec<&Entity<TextInput>> {
         let mut fields = vec![&self.name];
         let rows = if self.remote {
             fields.push(&self.url);
@@ -46,7 +49,7 @@ impl McpServerForm {
             &self.env
         };
         fields.extend(rows.iter().flat_map(|row| [&row.key, &row.value]));
-        if self.remote {
+        if asks_for_client {
             fields.extend([&self.client_id, &self.client_secret]);
         }
         fields
@@ -54,7 +57,8 @@ impl McpServerForm {
 
     /// What the form says, as the server keeps it. Rows without a name are left out, as Zed's
     /// form leaves them out.
-    pub(super) fn server(&self, cx: &App) -> McpServer {
+    /// Fails when its arguments don't read as such.
+    pub(super) fn server(&self, cx: &App) -> Result<McpServer, String> {
         let text = |input: &Entity<TextInput>| input.read(cx).text().trim().to_string();
         let pairs = |rows: &[EnvRow]| {
             rows.iter()
@@ -63,37 +67,29 @@ impl McpServerForm {
                 .collect()
         };
         let transport = if self.remote {
-            // The client ID field's, falling back to the configured client's — a client
-            // the user registered is kept with the server (its secret never is).
+            // The field starts with the configured client's: one the user registered is kept
+            // with the server (its secret never is), and emptied it goes.
             let client_id = text(&self.client_id);
             McpTransport::Remote {
                 url: text(&self.url),
                 headers: pairs(&self.headers),
-                oauth: (!client_id.is_empty())
-                    .then(|| OAuthClient { client_id })
-                    .or_else(|| self.oauth.clone()),
+                oauth: (!client_id.is_empty()).then_some(OAuthClient { client_id }),
             }
         } else {
             McpTransport::Local {
                 command: text(&self.command),
-                args: self
-                    .args
-                    .read(cx)
-                    .text()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect(),
+                args: command_args::split(self.args.read(cx).text())?,
                 env: pairs(&self.env),
             }
         };
-        McpServer {
+        Ok(McpServer {
             name: text(&self.name),
             enabled: self.enabled,
             transport,
             kept_off: self.kept_off.clone(),
             sign_in: None,
             missing_environment: Vec::new(),
-        }
+        })
     }
 }
 
@@ -109,7 +105,7 @@ impl SettingsPage {
         {
             Some(McpTransport::Local { command, args, env }) => (
                 command.clone(),
-                args.join(" "),
+                command_args::join(args),
                 env.clone(),
                 String::new(),
                 Vec::new(),
@@ -168,7 +164,6 @@ impl SettingsPage {
             env: rows(Pairs::Env, env, cx),
             url: new_text_input("https://example.com/mcp", &url, cx),
             headers: rows(Pairs::Headers, headers, cx),
-            oauth,
             client_id,
             client_secret,
             static_auth_confirmed: false,
@@ -187,16 +182,21 @@ impl SettingsPage {
     pub(super) fn save_mcp_server_form(&mut self, cx: &mut Context<Self>) {
         let client: Entity<ServerClient> = self.agents_client(cx);
         let (shared, server) = match &mut self.mcp_servers_page {
-            McpServersPage::Form(form) if form.saving.is_none() => {
-                (form.scope == MachineScope::Shared, form.server(cx))
-            }
+            McpServersPage::Form(form) if form.saving.is_none() => match form.server(cx) {
+                Ok(server) => (form.scope == MachineScope::Shared, server),
+                Err(error) => {
+                    form.error = Some(error.into());
+                    cx.notify();
+                    return;
+                }
+            },
             _ => return,
         };
         if self.confirm_mcp_static_auth(&server, cx) {
             return;
         }
         if shared {
-            self.save_shared_mcp_server(cx);
+            self.save_shared_mcp_server(server, cx);
             return;
         }
         let McpServersPage::Form(form) = &mut self.mcp_servers_page else {
@@ -237,11 +237,10 @@ impl SettingsPage {
     }
 
     /// Keeps the form's server in Shared, in place of the one configured.
-    fn save_shared_mcp_server(&mut self, cx: &mut Context<Self>) {
+    fn save_shared_mcp_server(&mut self, server: McpServer, cx: &mut Context<Self>) {
         let McpServersPage::Form(form) = &mut self.mcp_servers_page else {
             return;
         };
-        let server = form.server(cx);
         let replacing = form.replacing.clone();
         let others = self
             .app_settings
@@ -265,6 +264,7 @@ impl SettingsPage {
                     Some(index) => servers[index] = server,
                     None => servers.push(server),
                 }
+                shared.forget_mcp_answers();
             },
             cx,
         );
@@ -272,7 +272,7 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Zed's form in its words: Server Name, then Command, Arguments and Environment Variables,
+    /// Zed's form: Name, then Command, Arguments and Environment Variables,
     /// or URL and Headers; then Cancel and Save. Zed's timeout and OAuth client ID are left
     /// out: ACP gives agents neither.
     pub(super) fn render_mcp_server_form(
@@ -284,6 +284,7 @@ impl SettingsPage {
         let field = |input: &Entity<TextInput>, monospace: bool, cx: &App| {
             div()
                 .w(px(320.))
+                .max_w_full()
                 .child(
                     text_field(input, false, window, cx).when(monospace, |field| {
                         field.font_buffer(cx).text_size(rems_from_px(12_f32))
@@ -292,7 +293,7 @@ impl SettingsPage {
                 .into_any_element()
         };
         let mut rows = vec![render_row(
-            "Server Name",
+            "Name",
             "Required. A unique name used to identify this MCP server.",
             field(&form.name, false, cx),
             cx,
@@ -313,7 +314,7 @@ impl SettingsPage {
             ));
             rows.push(render_row(
                 "Arguments",
-                "Space-separated arguments passed to the command.",
+                "Space-separated arguments passed to the command. Quote one that has spaces.",
                 field(&form.args, true, cx),
                 cx,
             ));
@@ -387,10 +388,18 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (rows, add_id, remove_id) = match kind {
-            Pairs::Env => (&form.env, "mcp-server-add-env", "mcp-server-remove-env"),
+        let (rows, none, add_label, add_id, remove_id) = match kind {
+            Pairs::Env => (
+                &form.env,
+                "No variables.",
+                "Add Variable",
+                "mcp-server-add-env",
+                "mcp-server-remove-env",
+            ),
             Pairs::Headers => (
                 &form.headers,
+                "No headers.",
+                "Add Header",
                 "mcp-server-add-header",
                 "mcp-server-remove-header",
             ),
@@ -433,14 +442,14 @@ impl SettingsPage {
                 div()
                     .px_4()
                     .py_3()
-                    .child(Label::new("None.").color(Color::Muted))
+                    .child(Label::new(none).color(Color::Muted))
                     .into_any_element(),
             );
         }
         let add = div()
             .debug_selector(move || add_id.into())
             .child(
-                Button::new(add_id, "Add")
+                Button::new(add_id, add_label)
                     .style(ButtonStyle::Subtle)
                     .label_size(LabelSize::Small)
                     .color(Color::Muted)

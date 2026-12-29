@@ -2,14 +2,12 @@
 //! `clean`): Cleaning up's Clean build output for every pasture, and the broom on a pasture's
 //! row for that one. The server skips a pasture whose thread is working.
 
-use std::path::PathBuf;
-
 use gpui::{AnyElement, Context, Entity};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::super::{SettingsPage, render_row};
-use super::{ROW_GROUP, format_size};
+use super::{CheckoutKey, CheckoutWork, ROW_GROUP, format_size};
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 
@@ -86,13 +84,14 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The broom a pasture's row shows on hover, beside the trash.
+    /// The broom a pasture's row shows on hover (always on a touch screen), beside the trash.
     pub(super) fn render_clean_pasture_button(
         &self,
         client: &Entity<ServerClient>,
-        path: PathBuf,
+        pasture: CheckoutKey,
         name: SharedString,
         build_bytes: u64,
+        is_touch: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let selector = format!("storage-clean-checkout-{name}");
@@ -102,7 +101,7 @@ impl SettingsPage {
                 let selector = selector.clone();
                 move || selector
             })
-            .visible_on_hover(ROW_GROUP)
+            .when(!is_touch, |button| button.visible_on_hover(ROW_GROUP))
             .child(
                 IconButton::new(SharedString::from(selector), IconName::Broom)
                     .icon_size(IconSize::Small)
@@ -111,7 +110,7 @@ impl SettingsPage {
                         format_size(build_bytes)
                     )))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.clean_pasture(&client, path.clone(), name.clone(), cx)
+                        this.clean_pasture(&client, pasture.clone(), name.clone(), cx)
                     })),
             )
             .into_any_element()
@@ -120,23 +119,19 @@ impl SettingsPage {
     fn clean_pasture(
         &mut self,
         client: &Entity<ServerClient>,
-        path: PathBuf,
+        pasture: CheckoutKey,
         name: SharedString,
         cx: &mut Context<Self>,
     ) {
-        self.storage_page.error = None;
-        let cleaned = client.read(cx).clean_build_output(Some(path), cx);
-        cx.spawn(async move |this, cx| {
-            let Err(error) = cleaned.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                this.storage_page.error =
-                    Some(format!("Couldn't clean the build output of {name}: {error:#}").into());
-                cx.notify();
-            })
-            .log_err();
-        })
-        .detach();
+        let cleaned = client
+            .read(cx)
+            .clean_build_output(Some(pasture.1.clone()), cx);
+        let failure = async move {
+            let error = cleaned.await.err()?;
+            Some(SharedString::from(format!(
+                "Couldn't clean the build output of {name}: {error:#}"
+            )))
+        };
+        self.track_checkout_work(pasture, CheckoutWork::Cleaning, failure, cx);
     }
 }

@@ -18,8 +18,6 @@ util::fs_embed! {
         "images/**/*",
         "themes/**/*",
         "sounds/**/*",
-        "prompts/**/*",
-        "*.md",
     ],
     exclude = ["themes/src/*", "*.DS_Store"],
 }
@@ -40,8 +38,6 @@ util::fs_embed! {
         "images/**/*",
         "themes/curated/*",
         "themes/one/*",
-        "prompts/**/*",
-        "*.md",
     ],
     exclude = [
         "fonts/ibm-plex-sans/IBMPlexSans-Italic.ttf",
@@ -100,13 +96,5 @@ impl Assets {
         }
 
         cx.text_system().add_fonts(embedded_fonts)
-    }
-
-    pub fn load_test_fonts(&self, cx: &App) {
-        cx.text_system()
-            .add_fonts(vec![
-                self.load("fonts/lilex/Lilex-Regular.ttf").unwrap().unwrap(),
-            ])
-            .unwrap()
     }
 }

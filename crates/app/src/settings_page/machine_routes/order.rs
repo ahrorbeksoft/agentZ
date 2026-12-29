@@ -9,7 +9,7 @@ use ui::prelude::*;
 use super::list::{DraggedRouteKind, DraggedRouteKindView, moved_before};
 use crate::server_client::route_icon;
 use crate::settings_page::SettingsPage;
-use crate::settings_page::rows::{render_row, render_section};
+use crate::settings_page::rows::{render_section, render_stacked_row};
 
 impl SettingsPage {
     /// "For every machine": the Route order row.
@@ -21,6 +21,7 @@ impl SettingsPage {
         let count = order.len();
         let chips = h_flex()
             .debug_selector(|| "route-order".into())
+            .flex_wrap()
             .gap_1()
             .children(order.iter().enumerate().map(|(index, kind)| {
                 let kind = *kind;
@@ -37,10 +38,11 @@ impl SettingsPage {
             }));
         render_section(
             "For every machine",
-            vec![render_row(
+            vec![render_stacked_row(
                 "Route order",
                 "Tried left first. A machine's own order wins.",
                 chips.into_any_element(),
+                None,
                 cx,
             )],
             cx,

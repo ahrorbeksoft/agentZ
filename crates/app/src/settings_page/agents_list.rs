@@ -15,11 +15,16 @@ use util::ResultExt as _;
 use super::header::PageHeader;
 use super::rows::{ContentRow, render_loading_row, render_section};
 use super::search::searchable;
+use super::sharing::MachineScope;
 use super::{AgentsPage, CONTENT_WIDTH, RegistryFilter, SettingsPage};
 use crate::agent_icons::agent_logo_or;
 use crate::machines::MachineId;
 use crate::settings_page::rows::SettingsSelect as _;
 use search_folding::{SearchText as _, fold_search_text};
+
+/// What an agent's tabs hold, for the settings search.
+const AGENT_PAGE_WORDS: &str =
+    "accounts login usage limits network exit proxy defaults models environment variables threads";
 
 impl SettingsPage {
     /// Settings › Agents: the installed agents, the ACP Registry, or one agent's page.
@@ -78,7 +83,7 @@ impl SettingsPage {
                 ),
             },
         };
-        let machine = if !self.machines.read(cx).has_remotes() {
+        let machine = if !self.has_multiple_machines(cx) {
             None
         } else if let AgentsPage::Agent(_) | AgentsPage::CustomAgent(_) = self.agents_page {
             // An agent's page, or its form, belongs to the machine it was opened on.
@@ -139,7 +144,8 @@ impl SettingsPage {
             .enumerate()
             .map(|(index, agent)| {
                 let row = self.render_installed_agent(agent, index == 0, index + 1 == count, cx);
-                searchable(agent.name(), "", row, cx)
+                // What's on the agent's own page, so a search for it shows the way there.
+                searchable(agent.name(), AGENT_PAGE_WORDS, row, cx)
             })
             .collect();
         if rows.is_empty() {
@@ -628,8 +634,10 @@ impl SettingsPage {
                     IconPosition::End,
                     None,
                     move |_, cx| {
-                        this.update(cx, |this, cx| this.set_agents_machine(machine, cx))
-                            .ok();
+                        this.update(cx, |this, cx| {
+                            this.show_scope(MachineScope::Machine(machine), cx)
+                        })
+                        .ok();
                     },
                 );
             }

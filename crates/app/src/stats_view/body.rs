@@ -23,8 +23,9 @@ use super::figures::{render_share, render_tiles, type_segments};
 use super::filters::{StatsFilters, StatsMetric, StatsRange};
 use super::format::Names;
 use crate::machines::MachineId;
+use crate::names::join_names;
 use crate::settings_page::render_row_description;
-use crate::sheet_header::{join_names, machine_filter};
+use crate::sheet_header::machine_filter;
 use crate::usage_stats::{MachineState, MergedStats, StatsFilter, UsageStatsStore};
 
 pub(crate) struct StatsBody {

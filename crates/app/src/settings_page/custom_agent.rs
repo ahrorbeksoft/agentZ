@@ -12,6 +12,7 @@ use util::ResultExt as _;
 use super::agent_env::{EnvRow, new_text_input, new_variable_row};
 use super::rows::{render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
+use crate::command_args;
 use crate::controls::{ActionButton, ActionStyle, text_field};
 use crate::status_marks::render_failed_icon;
 
@@ -45,7 +46,7 @@ impl SettingsPage {
             agent_id: agent.map(|agent| agent.id().clone()),
             name: name.clone(),
             command: new_text_input("/path/to/agent", &path, cx),
-            args: new_text_input("--flag value", &command.args.join(" "), cx),
+            args: new_text_input("--flag value", &command_args::join(&command.args), cx),
             env: env
                 .iter()
                 .map(|(key, value)| new_variable_row(key, value, cx))
@@ -97,23 +98,25 @@ impl SettingsPage {
                 .insert(key.clone(), row.value.read(cx).text().to_string())
                 .is_some()
             {
-                form.error = Some(format!("Duplicate environment variable \"{key}\".").into());
+                form.error = Some(format!("Duplicate environment variable “{key}”.").into());
                 cx.notify();
                 return;
             }
         }
+        let args = match command_args::split(form.args.read(cx).text()) {
+            Ok(args) => args,
+            Err(error) => {
+                form.error = Some(error.into());
+                cx.notify();
+                return;
+            }
+        };
         let change = CustomAgentChange {
             agent_id: form.agent_id.clone(),
             name: form.name.read(cx).text().trim().to_string(),
             command: AgentCommand {
                 path: path.into(),
-                args: form
-                    .args
-                    .read(cx)
-                    .text()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect(),
+                args,
                 env,
                 env_remove: Vec::new(),
             },
@@ -128,7 +131,8 @@ impl SettingsPage {
                 };
                 form.saving = None;
                 match saved {
-                    Ok(_) => this.show_agents_page(AgentsPage::Installed, window, cx),
+                    // Back where it was opened from, to see whether it works now.
+                    Ok(_) => this.close_custom_agent_form(window, cx),
                     Err(error) => {
                         form.error = Some(format!("{error:#}").into());
                         cx.notify();
@@ -163,6 +167,7 @@ impl SettingsPage {
                     "Optional. Left blank, it's the name the agent gives itself.",
                     div()
                         .w(px(320.))
+                        .max_w_full()
                         .child(text_field(&form.name, false, window, cx))
                         .into_any_element(),
                     cx,
@@ -172,15 +177,17 @@ impl SettingsPage {
                     "Required. Path to the executable that launches the agent.",
                     div()
                         .w(px(320.))
+                        .max_w_full()
                         .child(field(&form.command, cx))
                         .into_any_element(),
                     cx,
                 ),
                 render_row(
                     "Arguments",
-                    "Space-separated arguments passed to the command.",
+                    "Space-separated arguments passed to the command. Quote one that has spaces.",
                     div()
                         .w(px(320.))
+                        .max_w_full()
                         .child(field(&form.args, cx))
                         .into_any_element(),
                     cx,

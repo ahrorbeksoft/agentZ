@@ -50,13 +50,16 @@ impl SettingsPage {
         if show_design_rows {
             rows.extend(self.render_design_default_rows(DesignTarget::Scope(scope), cx));
         }
-        vec![render_section_with_note(
-            "Artifacts",
-            rows,
-            "Given to agents as defaults for their designs; they may change them for a \
-             project.",
-            cx,
-        )]
+        let mut note = "Given to agents as defaults for their designs; they may change them for \
+                        a project."
+            .to_string();
+        if scope == MachineScope::Shared
+            && let Some(own) = self.own_note(SharedSection::DesignDefaults, cx)
+        {
+            note.push(' ');
+            note.push_str(&own);
+        }
+        vec![render_section_with_note("Artifacts", rows, note, cx)]
     }
 
     /// When a publish opens its page by itself (`design/artifacts`, topic 3, with every

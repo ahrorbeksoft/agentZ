@@ -44,6 +44,8 @@ fn instructions_client(cx: &mut TestAppContext) -> Entity<ServerClient> {
                 )
             });
         client.update(cx, |client, cx| {
+            client.set_online_for_test(cx);
+            client.set_session_loaded_for_test(cx);
             client.set_accounts_for_test(
                 [(
                     AgentId::new("mock"),
@@ -67,6 +69,25 @@ fn instructions_client(cx: &mut TestAppContext) -> Entity<ServerClient> {
         crate::machines::init_for_test(vec![client.clone()], cx);
         client
     })
+}
+
+/// The machine sets its own, so the app doesn't give it Shared's over what arrives.
+fn keeps_its_own(cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.shared.set_own(
+                        MachineId::Local,
+                        crate::shared_settings::SharedSection::Instructions,
+                        true,
+                    )
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
 }
 
 /// Typing saves a moment later on the machine — and Shared's copy too, there being no
@@ -140,6 +161,7 @@ fn instructions_save_and_switch_on_the_machine(cx: &mut TestAppContext) {
         ]
     );
 
+    keeps_its_own(cx);
     // The machine's own text arriving from the server is shown, and loading it is no save.
     client.update(cx, |client, cx| {
         client.set_instructions_for_test(
@@ -213,4 +235,60 @@ fn toggling_while_the_save_waits_writes_both(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(700));
     cx.run_until_parked();
     assert_eq!(sent(cx).len(), 1);
+}
+
+/// Enter starts a new line in the editor.
+#[gpui::test]
+fn enter_starts_a_new_line(cx: &mut TestAppContext) {
+    let _client = instructions_client(cx);
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Instructions, window, cx);
+        window.focus(&page.instructions_input.focus_handle(cx), cx);
+    });
+    cx.simulate_input("Run the tests.");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("Be brief.");
+    let text = page.read_with(cx, |page, cx| {
+        page.instructions_input.read(cx).text().to_string()
+    });
+    assert_eq!(text, "Run the tests.\nBe brief.");
+}
+
+/// Instructions that arrive while the page is open replace the editor's old text, which the
+/// switch would else save over them; the user's own unsaved words stay.
+#[gpui::test]
+fn the_editor_follows_instructions_changed_elsewhere(cx: &mut TestAppContext) {
+    let client = instructions_client(cx);
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Instructions, window, cx)
+    });
+    let arrive = |text: &str, cx: &mut gpui::VisualTestContext| {
+        client.update(cx, |client, cx| {
+            client.set_instructions_for_test(
+                Instructions {
+                    text: text.into(),
+                    also_agents_own: false,
+                },
+                Vec::new(),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, cx| {
+            page.instructions_input.read(cx).text().to_string()
+        })
+    };
+    keeps_its_own(cx);
+    assert_eq!(arrive("Theirs.", cx), "Theirs.");
+
+    page.update_in(cx, |page, window, cx| {
+        window.focus(&page.instructions_input.focus_handle(cx), cx)
+    });
+    cx.simulate_input("Mine. ");
+    let typed = page.read_with(cx, |page, cx| {
+        page.instructions_input.read(cx).text().to_string()
+    });
+    assert_eq!(arrive("Theirs again.", cx), typed);
 }

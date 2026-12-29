@@ -12,7 +12,7 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_panel::SessionList;
-use super::rows::{render_loading_row, render_rows, render_status_row};
+use super::rows::{render_loading_row, render_rows, render_section_title, render_status_row};
 use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsPageEvent};
 use crate::controls::{ActionButton, ActionStyle};
 use crate::machines::ThreadKey;
@@ -278,7 +278,7 @@ impl SettingsPage {
             .child(
                 v_flex()
                     .gap_0p5()
-                    .child(Label::new(format!(
+                    .child(render_section_title(format!(
                         "Threads {agent_name} keeps on {machine}"
                     )))
                     .child(
@@ -358,7 +358,11 @@ impl SettingsPage {
             .is_some_and(|panel| !panel.importing.is_empty());
         h_flex()
             .gap_3()
-            .child(DropdownMenu::new("sessions-project", project.name(), menu).settings_select())
+            .child(
+                DropdownMenu::new("sessions-project", project.name(), menu)
+                    .settings_select()
+                    .attach(gpui::Anchor::BottomLeft),
+            )
             .child(
                 Label::new(summary)
                     .size(LabelSize::Small)

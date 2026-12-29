@@ -66,7 +66,7 @@ impl SettingsPage {
         let app_settings = self.app_settings.clone();
         render_row(
             "Download updates automatically",
-            "Checks GitHub hourly and downloads a new release, ready for Restart to Update.",
+            "Checks GitHub hourly and downloads a new release, so Update only has to restart.",
             div()
                 .debug_selector(|| "download-updates".to_string())
                 .child(Switch::new("download-updates", enabled.into()).on_click(

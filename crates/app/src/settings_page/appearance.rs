@@ -3,13 +3,14 @@
 
 use gpui::{AnyElement, Context, FontWeight, Window};
 use theme::Appearance;
-use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
+use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 
 use super::SettingsPage;
-use super::defaults::reset_app_setting;
+use super::defaults::{app_setting_switch, reset_app_setting};
 use super::rows::{
     StepperButton, render_row_with_reset, render_section, render_stacked_row, render_stepper,
 };
+use super::search::also_found_by;
 use crate::app_settings::ThemeMode;
 use crate::settings_page::rows::SettingsSelect as _;
 use crate::text_size;
@@ -18,15 +19,29 @@ use crate::theme_colors::{
     SurfaceSwatch, parse_hex,
 };
 
+/// From this wide a window, a page has room for four surfaces' cards beside each other.
+const FOUR_CARDS_FROM: Pixels = px(900.);
+
+/// A key with the platform's main modifier, in a sentence: "⌘Z", or "Ctrl+Z" elsewhere. The
+/// host, not the build, decides `is_mac` (`cx.platform_info()`): one web build serves both.
+pub(crate) fn shortcut_text(key: &str, is_mac: bool) -> String {
+    if is_mac {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
 /// Text size's description, with its shortcuts written as the app's key bindings show them:
 /// ⌘ and the key on a Mac (`ui::KeyBinding`'s label style), Ctrl and the key elsewhere. The
 /// host, not the build, decides: one web build serves Macs and PCs.
 pub(super) fn text_size_description(is_mac: bool) -> String {
     let [larger, smaller, reset] = if is_mac {
-        ["⌘+", "⌘−", "⌘0"]
+        ["+", "−", "0"]
     } else {
-        ["Ctrl+Plus", "Ctrl+Minus", "Ctrl+0"]
-    };
+        ["Plus", "Minus", "0"]
+    }
+    .map(|key| shortcut_text(key, is_mac));
     format!(
         "The size of every text in agentZ, code and terminals in step. {larger} and {smaller} \
          change it too, and {reset} resets it."
@@ -104,8 +119,7 @@ impl SettingsPage {
             v_flex()
                 .id(id.clone())
                 .debug_selector(move || id.to_string())
-                .flex_1()
-                .min_w(px(140.))
+                .min_w_0()
                 .p_3()
                 .gap_2()
                 .rounded_lg()
@@ -125,7 +139,9 @@ impl SettingsPage {
                     });
                 })
                 .child(
+                    // As high with the check as without it.
                     h_flex()
+                        .h(rems_from_px(14_f32))
                         .gap_1p5()
                         .child(
                             div()
@@ -155,7 +171,7 @@ impl SettingsPage {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(rems_from_px(13_f32))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(text)
                         .child(name),
@@ -170,35 +186,21 @@ impl SettingsPage {
             .iter()
             .filter(|surface| surface.appearance == Appearance::Light)
             .collect();
-        // A bare placeholder freezes at its minimum width in the flex row; the card's
-        // horizontal frame makes every column flex from the same basis.
-        let placeholder = || {
-            std::iter::repeat_with(|| {
-                div()
-                    .flex_1()
-                    .min_w(px(140.))
-                    .px_3()
-                    .border_2()
-                    .border_color(gpui::transparent_black())
-                    .into_any_element()
-            })
+        // Both rows have the same columns, so their cards are as wide.
+        let columns = if window.viewport_size().width < FOUR_CARDS_FROM {
+            2
+        } else {
+            4
         };
-        let dark_cards = h_flex().gap_2p5().flex_wrap().children(
-            dark_surfaces
-                .iter()
-                .map(|swatch| render_surface_card(swatch, swatch.name == active_dark))
-                .chain(
-                    placeholder().take(light_surfaces.len().saturating_sub(dark_surfaces.len())),
-                ),
-        );
-        let light_cards = h_flex().gap_2p5().flex_wrap().children(
-            light_surfaces
-                .iter()
-                .map(|swatch| render_surface_card(swatch, swatch.name == active_light))
-                .chain(
-                    placeholder().take(dark_surfaces.len().saturating_sub(light_surfaces.len())),
-                ),
-        );
+        let cards = |surfaces: &[&SurfaceSwatch], active: &str| {
+            div().grid().grid_cols(columns).gap_2p5().children(
+                surfaces
+                    .iter()
+                    .map(|swatch| render_surface_card(swatch, swatch.name == active)),
+            )
+        };
+        let dark_cards = cards(&dark_surfaces, active_dark);
+        let light_cards = cards(&light_surfaces, active_light);
         let accent_pills = h_flex()
             .gap_2()
             .flex_wrap()
@@ -243,6 +245,12 @@ impl SettingsPage {
                             }),
                     )
             }));
+        let [dark_names, light_names] = [&dark_surfaces, &light_surfaces].map(|surfaces| {
+            surfaces
+                .iter()
+                .map(|surface| surface.name)
+                .collect::<Vec<_>>()
+        });
         let theme_section = render_section(
             "Theme",
             vec![
@@ -259,28 +267,28 @@ impl SettingsPage {
                     reset_app_setting!(self, cx, theme_mode),
                     cx,
                 ),
-                v_flex()
-                    .px(px(14.))
-                    .py_3()
-                    .gap_2()
-                    .child(
-                        Label::new("Dark surface")
-                            .size(LabelSize::Small)
-                            .weight(FontWeight::MEDIUM),
-                    )
-                    .child(dark_cards)
-                    .into_any_element(),
-                v_flex()
-                    .px(px(14.))
-                    .py_3()
-                    .gap_2()
-                    .child(
-                        Label::new("Light surface")
-                            .size(LabelSize::Small)
-                            .weight(FontWeight::MEDIUM),
-                    )
-                    .child(light_cards)
-                    .into_any_element(),
+                also_found_by(
+                    render_stacked_row(
+                        "Dark surface",
+                        "The look agentZ has while it's dark.",
+                        dark_cards.into_any_element(),
+                        reset_app_setting!(self, cx, dark_theme),
+                        cx,
+                    ),
+                    &dark_names,
+                    cx,
+                ),
+                also_found_by(
+                    render_stacked_row(
+                        "Light surface",
+                        "The look agentZ has while it's light.",
+                        light_cards.into_any_element(),
+                        reset_app_setting!(self, cx, light_theme),
+                        cx,
+                    ),
+                    &light_names,
+                    cx,
+                ),
                 render_stacked_row(
                     "Accent color",
                     "Personalize active indicators and buttons without changing surface contrast.",
@@ -326,31 +334,26 @@ impl SettingsPage {
             ),
             cx,
         );
-        render_row_with_reset(
-            "Text size",
-            text_size_description(cx.platform_info().is_mac()),
-            stepper,
-            reset_app_setting!(self, cx, text_size),
+        also_found_by(
+            render_row_with_reset(
+                "Text size",
+                text_size_description(cx.platform_info().is_mac()),
+                stepper,
+                reset_app_setting!(self, cx, text_size),
+                cx,
+            ),
+            &["Font zoom"],
             cx,
         )
     }
 
     /// Zed's "Reduce Motion", in its words, as a switch.
     fn render_reduce_motion_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let enabled = self.app_settings.read(cx).settings().reduce_motion;
-        let app_settings = self.app_settings.clone();
         render_row_with_reset(
             "Reduce motion",
             "Whether to reduce non-essential motion, such as loading spinners, by rendering \
              them in a static state.",
-            Switch::new("reduce-motion", enabled.into())
-                .on_click(move |state, _, cx| {
-                    let enabled = *state == ToggleState::Selected;
-                    app_settings.update(cx, |store, cx| {
-                        store.update(|settings| settings.reduce_motion = enabled, cx)
-                    })
-                })
-                .into_any_element(),
+            app_setting_switch!(self, cx, "reduce-motion", reduce_motion),
             reset_app_setting!(self, cx, reduce_motion),
             cx,
         )

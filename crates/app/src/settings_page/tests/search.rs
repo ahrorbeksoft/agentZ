@@ -1,6 +1,8 @@
 //! Tests of Settings' search, which narrows the sections list and the page to what matches,
 //! and of Reset to Default.
 
+use std::rc::Rc;
+
 use super::*;
 
 fn open_page(cx: &mut TestAppContext) -> (Entity<SettingsPage>, &mut gpui::VisualTestContext) {
@@ -148,4 +150,60 @@ fn reset_to_default_puts_a_changed_setting_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let sent = client.read_with(cx, |client, _| client.sent_for_test());
     assert!(sent.contains(&Request::SetThreadOrder(projects::ThreadOrder::default())));
+}
+
+/// On a phone the search is on the root list, which stays while it's typed in: a match opens
+/// with a tap, not over the field.
+#[gpui::test]
+fn a_phones_search_keeps_its_list_while_typing(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    cx.simulate_resize(gpui::size(px(390.), px(844.)));
+    cx.run_until_parked();
+    search(&page, "notif", cx);
+    let text = page.read_with(cx, |page, cx| page.search_input.read(cx).text().to_string());
+    assert_eq!(text, "notif");
+    assert!(is_drawn("settings-nav-notifications", cx));
+    assert!(!is_drawn("settings-nav-general", cx));
+    assert!(!is_drawn("sound-volume", cx));
+
+    cx.simulate_input("zzz");
+    cx.run_until_parked();
+    assert!(is_drawn("settings-no-results", cx));
+}
+
+/// Escape clears the search before it closes Settings.
+#[gpui::test]
+fn escape_clears_the_search_first(cx: &mut TestAppContext) {
+    cx.update(|cx| super::super::init(cx));
+    let (page, cx) = open_page(cx);
+    let closed = Rc::new(std::cell::Cell::new(false));
+    let _subscription = cx.update(|_, cx| {
+        let closed = closed.clone();
+        cx.subscribe(&page, move |_, event: &SettingsPageEvent, _| {
+            closed.set(matches!(event, SettingsPageEvent::Close))
+        })
+    });
+    search(&page, "notif", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!closed.get());
+    assert!(is_drawn("settings-nav-general", cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(closed.get());
+}
+
+/// The search finds what shows other than in a row's words: the themes on their cards, and
+/// Sharing's settings before the machine has said how it's reached.
+#[gpui::test]
+fn search_finds_themes_and_a_page_not_opened_yet(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    search(&page, "midnight", cx);
+    assert_eq!(shown_section(&page, cx), Section::Appearance);
+    assert!(is_drawn("surface-midnight-slate", cx));
+    assert!(!is_drawn("surface-warm-paper", cx));
+
+    search(&page, "cloud relay", cx);
+    assert_eq!(shown_section(&page, cx), Section::Sharing);
+    assert!(is_drawn("sharing-unavailable", cx));
 }

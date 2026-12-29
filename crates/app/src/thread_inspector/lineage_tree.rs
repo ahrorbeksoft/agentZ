@@ -28,7 +28,7 @@ use crate::subthread_state::{
 };
 use crate::thread_entity::AgentThread;
 
-const TREE_ROW_HEIGHT: Pixels = px(28.);
+const TREE_ROW_HEIGHT: Rems = rems(1.75);
 /// How far each level indents.
 const TREE_INDENT: Pixels = px(30.);
 /// The deepest level that indents further (t3code's `Math.min(depth, 3)`).
@@ -530,7 +530,8 @@ impl ThreadInspector {
                     div()
                         .absolute()
                         .top(px(-2.))
-                        .h(TREE_ROW_HEIGHT / 2. + px(3.))
+                        .h(rems(TREE_ROW_HEIGHT.0 / 2.))
+                        .mb(px(-3.))
                         .left(indent - TREE_INDENT + MARK_MIDDLE)
                         .w(px(13.))
                         .border_l_1()

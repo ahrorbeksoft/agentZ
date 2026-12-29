@@ -158,9 +158,11 @@ pub struct MachineSharing {
     /// What was chosen for a skill of its own named as one of Shared's
     /// (design/skills-sharing topic 12 B), until Shared's is given or taken out.
     pub skill_conflicts: BTreeMap<String, SkillConflictChoice>,
+    /// The same for an MCP server of its own named as one of Shared's.
+    pub mcp_conflicts: BTreeMap<String, SkillConflictChoice>,
 }
 
-/// The answer to "Devbox 1 has its own review" on Shared's page.
+/// The answer to "Devbox 1 has its own review" on Shared's page, of skills and MCP servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SkillConflictChoice {
     /// Keep Devbox 1's: it stays the machine's own, and Shared's isn't given there.
@@ -193,9 +195,11 @@ impl MachineSharing {
             }
             ListStep::SaveMcpServer { server, .. } => {
                 self.mcp_servers_given.insert(server.name.clone());
+                self.mcp_conflicts.remove(&server.name);
             }
             ListStep::KeepMcpServer(name) => {
                 self.mcp_servers_given.insert(name.clone());
+                self.mcp_conflicts.remove(name);
             }
             ListStep::DeleteMcpServer(name) | ListStep::ForgetMcpServer(name) => {
                 self.mcp_servers_given.remove(name);
@@ -245,6 +249,17 @@ impl SharedMachineSettings {
         }
     }
 
+    /// After a change to Shared's MCP servers: what machines chose about their own of a name
+    /// Shared no longer has goes, so one of the name added later asks again.
+    pub fn forget_mcp_answers(&mut self) {
+        let servers = &self.mcp_servers;
+        for sharing in self.machines.values_mut() {
+            sharing
+                .mcp_conflicts
+                .retain(|name, _| servers.iter().any(|server| server.name == *name));
+        }
+    }
+
     /// Its "Use shared settings" switch. For a list, either way what it was given is
     /// forgotten: its copies stay as its own, and following again gives it Shared's afresh.
     pub fn set_own(&mut self, machine: MachineId, section: SharedSection, own: bool) {
@@ -255,7 +270,10 @@ impl SharedMachineSettings {
                 sharing.skills_given.clear();
                 sharing.skill_conflicts.clear();
             }
-            SharedSection::McpServers => sharing.mcp_servers_given.clear(),
+            SharedSection::McpServers => {
+                sharing.mcp_servers_given.clear();
+                sharing.mcp_conflicts.clear();
+            }
             SharedSection::ThreadTitles
             | SharedSection::CleanupRules
             | SharedSection::Instructions
@@ -287,7 +305,8 @@ pub enum ListStep {
 
 /// The steps that give a machine following Shared its skills and MCP servers: what was taken
 /// out of Shared goes, and what's new or changed replaces what Shared gave it before. A skill
-/// of the machine's own that Shared has too waits for [`skill_conflicts`]' answer.
+/// or server of the machine's own that Shared has too waits for the answer to
+/// [`skill_conflicts`] or [`mcp_conflicts`].
 pub fn list_steps(
     shared: &SharedMachineSettings,
     machine: MachineId,
@@ -344,6 +363,11 @@ pub fn list_steps(
                         steps.push(ListStep::KeepMcpServer(server.name.clone()));
                     }
                 }
+                // The machine's own, which only it has: its command, variables and headers.
+                Some(_)
+                    if !sharing.mcp_servers_given.contains(&server.name)
+                        && sharing.mcp_conflicts.get(&server.name)
+                            != Some(&SkillConflictChoice::UseShared) => {}
                 listed => steps.push(ListStep::SaveMcpServer {
                     replacing: listed.map(|listed| listed.name.clone()),
                     // Which of the machine's accounts don't get it stays the machine's.
@@ -382,6 +406,33 @@ pub fn skill_conflicts(
                 && skills.iter().any(|own| own.name == skill.name)
         })
         .map(|skill| skill.name.clone())
+        .collect()
+}
+
+/// [`skill_conflicts`] for MCP servers: Shared's that a machine following it has another of by
+/// the name, set up there. One that's the same is Shared's already.
+pub fn mcp_conflicts(
+    shared: &SharedMachineSettings,
+    machine: MachineId,
+    mcp_servers: &[McpServer],
+) -> Vec<String> {
+    if shared.sets_own(machine, SharedSection::McpServers) {
+        return Vec::new();
+    }
+    let default = MachineSharing::default();
+    let sharing = shared.sharing(machine).unwrap_or(&default);
+    shared
+        .mcp_servers
+        .iter()
+        .filter(|server| {
+            !sharing.mcp_servers_given.contains(&server.name)
+                && !sharing.mcp_conflicts.contains_key(&server.name)
+                && mcp_servers.iter().any(|own| {
+                    own.name == server.name
+                        && (own.transport != server.transport || own.enabled != server.enabled)
+                })
+        })
+        .map(|server| server.name.clone())
         .collect()
 }
 
@@ -444,7 +495,7 @@ pub fn create_skill(root: &Path, name: &str, description: &str, body: &str) -> R
 fn write_skill(root: &Path, name: &str, files: &[SkillFile]) -> Result<()> {
     let target = skill_folder(root, name);
     if target.exists() {
-        bail!("A shared skill named \"{name}\" already exists. Pick a different name.");
+        bail!("A shared skill named “{name}” already exists. Pick a different name.");
     }
     let staging = root.join(format!(".adding-{name}-{}", now_millis()));
     let written = (|| {
@@ -628,7 +679,7 @@ mod tests {
         };
         let sharing = shared.sharing_mut(devbox);
         sharing.skills_given = [("review".to_string(), 1), ("old".to_string(), 1)].into();
-        sharing.mcp_servers_given = ["linear".to_string()].into();
+        sharing.mcp_servers_given = ["linear".to_string(), "github".to_string()].into();
         let skills = [
             listed_skill("review"),
             listed_skill("old"),
@@ -692,6 +743,44 @@ mod tests {
         shared.mcp_servers.clear();
         assert_eq!(list_steps(&shared, devbox, &skills, &servers), []);
         assert!(shared.sets_own(devbox, SharedSection::Skills));
+    }
+
+    /// A machine's own MCP server of a name Shared has isn't replaced, nor deleted later with
+    /// Shared's, until the user says so.
+    #[test]
+    fn a_machines_own_mcp_server_of_a_shared_name_waits_for_an_answer() {
+        let devbox = MachineId::Remote(1);
+        let mut shared = SharedMachineSettings {
+            mcp_servers: vec![server("github", "npx"), server("linear", "npx")],
+            ..SharedMachineSettings::default()
+        };
+        let servers = [server("github", "node"), server("linear", "npx")];
+        assert_eq!(
+            list_steps(&shared, devbox, &[], &servers),
+            [ListStep::KeepMcpServer("linear".into())]
+        );
+        assert_eq!(mcp_conflicts(&shared, devbox, &servers), ["github"]);
+
+        let mut answer = |choice| {
+            shared
+                .sharing_mut(devbox)
+                .mcp_conflicts
+                .insert("github".into(), choice);
+            (
+                list_steps(&shared, devbox, &[], &servers[..1]).len(),
+                mcp_conflicts(&shared, devbox, &servers),
+            )
+        };
+        // The other step gives it linear.
+        assert_eq!(answer(SkillConflictChoice::KeepOwn), (1, Vec::new()));
+        assert_eq!(answer(SkillConflictChoice::UseShared), (2, Vec::new()));
+
+        // Taken out of Shared, the machine's own stays, and a later one asks again.
+        shared.mcp_servers.clear();
+        shared.forget_mcp_answers();
+        assert_eq!(list_steps(&shared, devbox, &[], &servers), []);
+        shared.mcp_servers = vec![server("github", "npx")];
+        assert_eq!(mcp_conflicts(&shared, devbox, &servers), ["github"]);
     }
 
     /// A machine's own skill of a name Shared has is asked about once (topic 12 B): nothing

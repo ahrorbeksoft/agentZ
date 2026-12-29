@@ -15,9 +15,10 @@ use crate::controls::field_frame;
 use crate::shared_settings::SharedSection;
 
 use super::account_entries::account_entry;
+use super::agents_list::counts_as_installed;
 use super::header::PageHeader;
 use super::rows::{render_row, render_section, render_section_with_note};
-use super::{SettingsPage, sharing};
+use super::{MULTILINE_BODY_KEY_CONTEXT, SettingsPage, sharing};
 
 /// Typing saves a moment after the last change, as an editor's autosave does.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
@@ -31,6 +32,13 @@ pub(super) struct PendingInstructions {
     settings: Instructions,
     /// Which change scheduled it; only the newest for a scope saves.
     rev: usize,
+}
+
+/// The texts the shown scope is known to have had: the one the editor was filled with, and
+/// those saved from it since.
+pub(super) struct KnownInstructions {
+    scope: sharing::MachineScope,
+    texts: Vec<String>,
 }
 
 impl SettingsPage {
@@ -48,7 +56,7 @@ impl SettingsPage {
                         "instructions-machine",
                         self.lists_view(SharedSection::Instructions, cx),
                         |this, scope, cx| {
-                            this.show_lists(scope, cx);
+                            this.show_scope(scope, cx);
                             this.sync_instructions_input(cx);
                         },
                         window,
@@ -94,10 +102,14 @@ impl SettingsPage {
     }
 
     /// The editor shows the scope's text again after a scope pick or the page's open — the
-    /// latest a pending save still holds for it where there is one — its own change
-    /// suppressed so loading text never schedules a save.
+    /// latest a pending save still holds for it where there is one.
     pub(super) fn sync_instructions_input(&mut self, cx: &mut Context<Self>) {
         let scope = self.lists_view(SharedSection::Instructions, cx);
+        let known = self.viewed_instructions(scope, cx).text;
+        self.instructions_known = Some(KnownInstructions {
+            scope,
+            texts: vec![known],
+        });
         let text = self
             .instructions_pending
             .iter()
@@ -105,10 +117,31 @@ impl SettingsPage {
             .find(|pending| pending.scope == scope)
             .map(|pending| pending.settings.text.clone())
             .unwrap_or_else(|| self.viewed_instructions(scope, cx).text);
-        self.instructions_setting = true;
         self.instructions_input
             .update(cx, |input, cx| input.set_text(text, cx));
-        self.instructions_setting = false;
+    }
+
+    /// Shows the scope's text when it changed from elsewhere while the page is open (the
+    /// machine connected, another device or a hand edited it): the editor's old text would be
+    /// saved over it by the next letter. Not over what's typed here and unsaved, nor for the
+    /// server's echo of an older save.
+    pub(super) fn follow_instructions(&mut self, cx: &mut Context<Self>) {
+        if self.section != super::Section::Instructions {
+            return;
+        }
+        let scope = self.lists_view(SharedSection::Instructions, cx);
+        let is_pending = self
+            .instructions_pending
+            .iter()
+            .any(|pending| pending.scope == scope);
+        let text = self.viewed_instructions(scope, cx).text;
+        let is_known = self
+            .instructions_known
+            .as_ref()
+            .is_some_and(|known| known.scope == scope && known.texts.contains(&text));
+        if !is_pending && !is_known {
+            self.sync_instructions_input(cx);
+        }
     }
 
     /// Every save still waiting out its debounce, written now: on the page's close, so the
@@ -121,11 +154,20 @@ impl SettingsPage {
 
     /// A keystroke's change: save what it was for after a pause, whoever shows then.
     pub(super) fn instructions_changed(&mut self, cx: &mut Context<Self>) {
-        if self.instructions_setting {
-            return;
-        }
         let text = self.instructions_input.read(cx).text().to_string();
         let scope = self.lists_view(SharedSection::Instructions, cx);
+        // Filling the editor reports a change too, once it's done.
+        let is_as_filled = self
+            .instructions_known
+            .as_ref()
+            .is_some_and(|known| known.scope == scope && known.texts.last() == Some(&text));
+        let is_pending = self
+            .instructions_pending
+            .iter()
+            .any(|pending| pending.scope == scope);
+        if is_as_filled && !is_pending {
+            return;
+        }
         // The other fields the saved text joins, as the scope has them now.
         let settings = Instructions {
             text,
@@ -157,7 +199,47 @@ impl SettingsPage {
             return;
         };
         let pending = self.instructions_pending.remove(pos);
+        self.know_instructions(pending.scope, &pending.settings.text);
         self.write_instructions(pending.scope, pending.settings, cx);
+    }
+
+    /// Notes a text this page saves, so it isn't taken for a change from elsewhere.
+    fn know_instructions(&mut self, scope: sharing::MachineScope, text: &str) {
+        if let Some(known) = &mut self.instructions_known
+            && known.scope == scope
+        {
+            // The newest last, as what the editor holds.
+            known.texts.retain(|known| known != text);
+            known.texts.push(text.to_string());
+        }
+    }
+
+    /// In place of the editor while the machine hasn't said what its instructions are, since
+    /// an empty editor would be saved over them.
+    fn unloaded_instructions_machine(
+        &self,
+        scope: sharing::MachineScope,
+        settings: &Instructions,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let sharing::MachineScope::Machine(machine) = scope else {
+            return None;
+        };
+        let machines = self.machines.read(cx);
+        let client = machines.client(machine, cx)?;
+        // A copy kept from before shows meanwhile.
+        if client.read(cx).is_session_loaded() || *settings != Instructions::default() {
+            return None;
+        }
+        let label = machines.label(machine, cx);
+        Some(
+            div()
+                .debug_selector(|| "instructions-not-connected".into())
+                .px_4()
+                .py_3()
+                .child(Label::new(format!("{label} isn't connected.")).color(Color::Muted))
+                .into_any_element(),
+        )
     }
 
     /// Saves `settings` on the scope: Shared itself, or the machine's server — and Shared
@@ -178,7 +260,9 @@ impl SettingsPage {
                         client.choose_instructions(settings.clone(), cx)
                     });
                 }
-                if !self.machines.read(cx).has_remotes() {
+                if !self.has_multiple_machines(cx)
+                    && !self.sets_own(machine, SharedSection::Instructions, cx)
+                {
                     self.update_shared(|shared| shared.instructions = Some(settings), cx);
                 }
             }
@@ -194,7 +278,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let scope = self.lists_view(SharedSection::Instructions, cx);
-        let has_remotes = self.machines.read(cx).has_remotes();
+        let has_multiple = self.has_multiple_machines(cx);
         let follows = match scope {
             sharing::MachineScope::Shared => false,
             sharing::MachineScope::Machine(machine) => {
@@ -204,7 +288,7 @@ impl SettingsPage {
         let settings = self.viewed_instructions(scope, cx);
         let mut rows = Vec::new();
         if let sharing::MachineScope::Machine(machine) = scope {
-            if has_remotes {
+            if has_multiple {
                 rows.push(
                     self.render_use_shared_row(
                         machine,
@@ -223,9 +307,14 @@ impl SettingsPage {
         }
         // On this Mac alone there's nothing to follow: the editor is always there, as the
         // titles' page keeps its own when no shared settings are offered.
-        if !has_remotes || !follows {
-            rows.push(self.render_instructions_editor(window, cx));
-            rows.push(self.render_own_instructions_row(scope, &settings, cx));
+        if !has_multiple || !follows {
+            match self.unloaded_instructions_machine(scope, &settings, cx) {
+                Some(line) => rows.push(line),
+                None => {
+                    rows.push(self.render_instructions_editor(window, cx));
+                    rows.push(self.render_own_instructions_row(scope, &settings, cx));
+                }
+            }
         }
         let note = match scope {
             sharing::MachineScope::Shared => {
@@ -238,7 +327,7 @@ impl SettingsPage {
                 }
                 note
             }
-            sharing::MachineScope::Machine(_) if follows => {
+            sharing::MachineScope::Machine(_) if follows && has_multiple => {
                 "The machine loads Shared's instructions; set its own to change them here."
                     .to_string()
             }
@@ -266,7 +355,8 @@ impl SettingsPage {
         let is_focused = input.read(cx).focus_handle(cx).is_focused(window);
         div()
             .debug_selector(|| "instructions-editor".into())
-            .p_3()
+            .px_4()
+            .py_3()
             .child(
                 field_frame(is_focused, false, cx)
                     .id("instructions-editor")
@@ -278,6 +368,7 @@ impl SettingsPage {
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.instructions_input.focus_handle(cx), cx);
                     }))
+                    .key_context(MULTILINE_BODY_KEY_CONTEXT)
                     .child(div().flex_1().min_w_0().child(input)),
             )
             .into_any_element()
@@ -310,6 +401,7 @@ impl SettingsPage {
                                 text: this.instructions_input.read(cx).text().to_string(),
                                 also_agents_own: *state == ToggleState::Selected,
                             };
+                            this.know_instructions(scope, &scope_settings.text);
                             this.write_instructions(scope, scope_settings, cx);
                         }),
                     ),
@@ -336,6 +428,9 @@ impl SettingsPage {
                 let Some(file) = support.instructions_file.as_ref() else {
                     continue;
                 };
+                if !counts_as_installed(&agent.install_state) {
+                    continue;
+                }
                 if agents_seen.contains(agent.id()) {
                     continue;
                 }
@@ -421,8 +516,11 @@ fn render_instructions_file_row(
         .px_4()
         .py_2p5()
         .child(
+            // In a narrow window the last part goes to a line of its own.
             h_flex()
-                .gap_2p5()
+                .flex_wrap()
+                .gap_x_2p5()
+                .gap_y_0p5()
                 .items_center()
                 .child(icon.size(IconSize::Medium))
                 .child(
@@ -431,12 +529,20 @@ fn render_instructions_file_row(
                         .flex_none()
                         .child(Label::new(agent_name).size(LabelSize::Small).truncate()),
                 )
-                .child(Label::new(file).size(LabelSize::Small).color(Color::Muted))
-                .child(div().flex_1())
                 .child(
-                    Label::new("→ instructions.md")
-                        .size(LabelSize::Small)
-                        .color(Color::Accent),
+                    div().min_w_0().child(
+                        Label::new(file)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+                )
+                .child(
+                    div().ml_auto().flex_none().child(
+                        Label::new("→ instructions.md")
+                            .size(LabelSize::Small)
+                            .color(Color::Accent),
+                    ),
                 ),
         )
         .into_any_element()

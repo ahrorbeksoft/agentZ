@@ -230,7 +230,7 @@ fn shared_lists_the_machines_signed_in(cx: &mut TestAppContext) {
     let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
     page.update_in(cx, |page, window, cx| {
         page.select(Section::McpServers, window, cx);
-        page.show_lists(MachineScope::Shared, cx);
+        page.show_scope(MachineScope::Shared, cx);
     });
     cx.run_until_parked();
     let summary = |cx: &mut VisualTestContext| {
@@ -272,4 +272,82 @@ fn shared_lists_the_machines_signed_in(cx: &mut TestAppContext) {
         summary(cx).map(|summary| summary.line),
         Some("Signed in on This Mac".to_string())
     );
+}
+
+/// A shared server that needs a client of the user's own is signed in from its Configure on
+/// the app's machine: the client is saved there first, then kept with Shared's, so nothing
+/// is sent over the sign-in once it runs. The header's question is asked each time.
+#[gpui::test]
+fn a_shared_server_signs_in_with_a_client_of_the_users(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(vec![linear_with(McpSignInState::ClientNeeded)], cx);
+    setup.client.update(cx, |client, cx| {
+        client.set_online_for_test(cx);
+        client.set_session_loaded_for_test(cx);
+    });
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.shared.mcp_servers = vec![linear()], cx)
+        })
+    });
+    setup
+        .page
+        .update(cx, |page, cx| page.show_scope(MachineScope::Shared, cx));
+    cx.run_until_parked();
+    click("mcp-server-configure-0", cx);
+    assert!(cx.debug_bounds("mcp-client-id").is_some());
+    setup.page.update(cx, |page, cx| {
+        if let McpServersPage::Form(form) = &page.mcp_servers_page {
+            form.client_id
+                .update(cx, |input, cx| input.set_text("agentz-client", cx));
+        }
+    });
+    setup.requests.borrow_mut().clear();
+    click("mcp-sign-in-authenticate", cx);
+    let sent: Vec<&str> = setup
+        .requests
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            Request::SaveMcpServer { .. } => Some("save"),
+            Request::McpSignIn(McpSignInRequest::Start { .. }) => Some("start"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, ["save", "start"]);
+    let shared = super::super::super::sharing::tests::shared(cx);
+    assert!(matches!(
+        &shared.mcp_servers[0].transport,
+        McpTransport::Remote { oauth: Some(client), .. } if client.client_id == "agentz-client"
+    ));
+}
+
+/// Cancel on "Log out of linear?" leaves the question to be asked again, and Tab only goes
+/// through the fields that show.
+#[gpui::test]
+fn a_cancelled_question_is_asked_again(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(vec![linear_with(McpSignInState::SignedIn)], cx);
+    click("mcp-server-configure-0", cx);
+    assert!(cx.debug_bounds("mcp-client-id").is_none());
+    let focused = |cx: &mut VisualTestContext| {
+        setup.page.update_in(cx, |page, window, cx| {
+            let McpServersPage::Form(form) = &page.mcp_servers_page else {
+                panic!("the form is open");
+            };
+            [&form.name, &form.url]
+                .iter()
+                .position(|input| input.focus_handle(cx).is_focused(window))
+        })
+    };
+    assert_eq!(focused(cx), Some(0));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), Some(1));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), Some(0));
+
+    click("mcp-server-add-header", cx);
+    cx.simulate_input("Authorization");
+    setup.events.borrow_mut().clear();
+    click("mcp-server-save", cx);
+    click("mcp-server-save", cx);
+    assert_eq!(*setup.events.borrow(), ["confirm", "confirm"]);
 }

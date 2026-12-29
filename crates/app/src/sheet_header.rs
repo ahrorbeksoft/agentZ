@@ -397,18 +397,3 @@ pub(crate) fn machine_state(machine: MachineId, cx: &App) -> Option<(SharedStrin
         Reach::Online => None,
     }
 }
-
-/// "proton", "This Mac and proton", "This Mac, devbox1 and proton".
-pub(crate) fn join_names(names: &[SharedString]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.to_string(),
-        [rest @ .., last] => format!(
-            "{} and {last}",
-            rest.iter()
-                .map(SharedString::as_ref)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}

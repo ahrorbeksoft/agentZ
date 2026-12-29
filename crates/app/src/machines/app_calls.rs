@@ -413,6 +413,7 @@ impl Machines {
                             .mcp_servers
                             .retain(|known| known.name != replacing && known.name != server.name);
                         shared.mcp_servers.push(server);
+                        shared.forget_mcp_answers();
                     },
                     cx,
                 );
@@ -421,7 +422,10 @@ impl Machines {
             SharedCall::DeleteMcpServer { name } => {
                 let deleted = name.clone();
                 update_shared(
-                    move |shared| shared.mcp_servers.retain(|server| server.name != name),
+                    move |shared| {
+                        shared.mcp_servers.retain(|server| server.name != name);
+                        shared.forget_mcp_answers();
+                    },
                     cx,
                 );
                 Ok(json!({"deleted": deleted}))

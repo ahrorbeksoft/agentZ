@@ -1,35 +1,76 @@
 //! Settings › Activity: what agents changed through agentZ's tools on every machine, newest
 //! first (`design/agent-control-everything` topic 14, without undo): each change with its
 //! thread, agent, machine and time, whether the user allowed it in a card, and a link to the
-//! setting it changed. It reads each server's log as it opens and again when one changes.
+//! setting it changed. It reads each server's log as it opens or connects, and what's new in
+//! one when it changes.
 //! Under it, the changes that ask first, each with Always Allow: on, agents make it without
 //! asking, on every machine (a card's Always Allow turns it on for its machine).
 
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::setup::{ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
 use agentz_protocol::{Request, Response};
-use gpui::{AnyElement, App, Context, Subscription, Task, Window};
+use gpui::{AnyElement, App, Context, Entity, EntityId, Subscription, Task, WeakEntity, Window};
 use ui::{Switch, prelude::*};
 
-use super::rows::{render_row, render_section, render_section_with_note};
+use super::rows::{
+    ContentRow, on_page, render_row, render_section_title, render_section_with_note,
+};
+use super::search::{searched_section, section_rows};
+use super::sharing::MachineScope;
 use super::{Section, SettingsPage};
 use crate::machines::{MachineId, Machines};
+use crate::names::join_names;
 use crate::quick_loading::loading_line;
-use crate::server_client::ServerClientEvent;
+use crate::server_client::{ServerClient, ServerClientEvent};
 use crate::times::format_ago;
 
+const CHANGES_TITLE: &str = "What agents changed";
+/// The space between a section's title and its card, as `render_section`'s.
+const TITLE_SPACING: Rems = rems(0.625);
+
+/// What the page holds while it's open.
 #[derive(Default)]
 pub(super) struct ActivityPage {
-    /// Each machine's log as last read, with the machine's name.
-    entries: Vec<(MachineId, SharedString, Activity)>,
-    /// A machine whose log couldn't be read, and why.
-    errors: Vec<(SharedString, SharedString)>,
-    loading: bool,
+    /// Every machine's changes as read, newest first.
+    changes: Vec<Rc<MachineChange>>,
+    pub(super) logs: HashMap<MachineId, MachineLog>,
+}
+
+/// A change in a machine's log.
+struct MachineChange {
+    machine: MachineId,
+    activity: Activity,
+}
+
+/// How far a machine's log is read.
+pub(super) struct MachineLog {
+    /// The client it's read from: a machine removed and added again has another.
+    client: EntityId,
+    /// The connection it was last asked over; `None` until the machine connects.
+    pub(super) connection: Option<u64>,
+    /// The newest change read over that connection.
+    last_id: Option<u64>,
+    is_reading: bool,
+    /// Why the last read failed.
+    error: Option<SharedString>,
     _read: Option<Task<()>>,
-    /// Every machine's server, while the page is open, for its log's changes.
-    _subscriptions: Vec<Subscription>,
+    _changes: Subscription,
+}
+
+impl MachineLog {
+    /// What to ask over `connection`: what's new, or the whole log when it was last read over
+    /// another, whose server may have been a different one that numbered its changes itself.
+    fn since(&mut self, connection: u64) -> Option<u64> {
+        if self.connection != Some(connection) {
+            self.connection = Some(connection);
+            self.last_id = None;
+        }
+        self.last_id
+    }
 }
 
 /// The agent's name as the log machine's registry knows it, or the id the log has.
@@ -99,92 +140,104 @@ pub(super) fn activity_details(
 }
 
 impl SettingsPage {
-    /// Reads every machine's log, and follows their changes while the page is open.
-    pub(super) fn open_activity(&mut self, cx: &mut Context<Self>) {
+    /// While the page is open, follows every machine's log and reads that of each machine that
+    /// connected since. The machines change often, so one read over its connection isn't again.
+    pub(super) fn follow_activity(&mut self, cx: &mut Context<Self>) {
+        if self.section != Section::Activity {
+            return;
+        }
         let clients = self.machines.read(cx).clients().to_vec();
-        self.activity._subscriptions = clients
-            .iter()
-            .map(|client| {
-                cx.subscribe(client, |this, _, event, cx| {
-                    if matches!(event, ServerClientEvent::ActivityChanged)
-                        && this.section == Section::Activity
-                    {
-                        this.read_activity(cx);
-                    }
-                })
-            })
-            .collect();
-        self.read_activity(cx);
+        let ActivityPage { changes, logs } = &mut self.activity;
+        let followed = logs.len();
+        logs.retain(|_, log| {
+            clients
+                .iter()
+                .any(|client| client.entity_id() == log.client)
+        });
+        if logs.len() < followed {
+            changes.retain(|change| logs.contains_key(&change.machine));
+        }
+        for client in clients {
+            let state = client.read(cx);
+            let (machine, connection) = (state.machine(), state.connection_number());
+            let is_online = state.is_online();
+            let log = self
+                .activity
+                .logs
+                .entry(machine)
+                .or_insert_with(|| MachineLog {
+                    client: client.entity_id(),
+                    connection: None,
+                    last_id: None,
+                    is_reading: false,
+                    error: None,
+                    _read: None,
+                    _changes: cx.subscribe(&client, |this, client, event, cx| {
+                        if matches!(event, ServerClientEvent::ActivityChanged) {
+                            this.read_activity(&client, cx);
+                        }
+                    }),
+                });
+            if is_online && log.connection != Some(connection) {
+                self.read_activity(&client, cx);
+            }
+        }
     }
 
     pub(super) fn close_activity(&mut self) {
-        self.activity._subscriptions.clear();
-        self.activity._read = None;
+        self.activity = ActivityPage::default();
     }
 
-    fn read_activity(&mut self, cx: &mut Context<Self>) {
-        let reads: Vec<_> = self
-            .machines
-            .read(cx)
-            .clients()
-            .iter()
-            .filter(|client| client.read(cx).is_online())
-            .map(|client| {
-                let client = client.read(cx);
-                (
-                    client.machine(),
-                    client.label().clone(),
-                    client.request(Request::Activity { since: None }),
-                )
-            })
-            .collect();
-        self.activity.loading = true;
-        self.activity._read = Some(cx.spawn(async move |this, cx| {
-            let mut entries = Vec::new();
-            let mut errors = Vec::new();
-            for (machine, label, read) in reads {
-                match read.await {
-                    Ok(Response::Activity(activities)) => entries.extend(
-                        activities
-                            .into_iter()
-                            .map(|activity| (machine, label.clone(), activity)),
-                    ),
-                    Ok(_) => errors.push((label, "The server answered something else.".into())),
-                    Err(error) => errors.push((label, format!("{error:#}").into())),
-                }
-            }
-            entries.sort_by_key(|(_, _, activity)| std::cmp::Reverse(activity.at));
+    /// Asks a machine for what its log has that wasn't read yet.
+    fn read_activity(&mut self, client: &Entity<ServerClient>, cx: &mut Context<Self>) {
+        let state = client.read(cx);
+        let machine = state.machine();
+        let Some(log) = self.activity.logs.get_mut(&machine) else {
+            return;
+        };
+        let since = log.since(state.connection_number());
+        let read = state.request(Request::Activity { since });
+        log.is_reading = true;
+        // A read still on its way is dropped: this one asks for what it did, too.
+        log._read = Some(cx.spawn(async move |this, cx| {
+            let read = match read.await {
+                Ok(Response::Activity(activities)) => Ok(activities),
+                Ok(_) => Err("The server answered something else.".into()),
+                Err(error) => Err(format!("{error:#}").into()),
+            };
             this.update(cx, |this, cx| {
-                this.activity.entries = entries;
-                this.activity.errors = errors;
-                this.activity.loading = false;
+                this.activity.take_read(machine, since, read);
                 cx.notify();
             })
             .ok();
         }));
+        cx.notify();
     }
 
-    pub(super) fn render_activity(
-        &self,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    pub(super) fn render_activity(&self, cx: &mut Context<Self>) -> Vec<ContentRow> {
         let now = crate::clock::now();
+        let page = cx.weak_entity();
         let mut rows: Vec<AnyElement> = self
             .activity
-            .entries
+            .changes
             .iter()
-            .map(|(machine, label, activity)| {
-                self.render_activity_row(*machine, label, activity, now, cx)
+            .map(|change| {
+                ActivityRow {
+                    change: change.clone(),
+                    now,
+                    page: page.clone(),
+                }
+                .into_any_element()
             })
             .collect();
         if rows.is_empty() {
+            let is_reading = self.activity.logs.values().any(|log| log.is_reading);
             rows.push(
                 div()
                     .debug_selector(|| "activity-empty".to_string())
                     .px_4()
                     .py_3()
-                    .child(if self.activity.loading {
+                    .child(if is_reading {
                         crate::quick_loading::shown_once_slow(
                             "activity-loading",
                             "activity-loading",
@@ -201,21 +254,71 @@ impl SettingsPage {
                     .into_any_element(),
             );
         }
-        rows.extend(self.activity.errors.iter().map(|(machine, error)| {
-            div()
-                .px_4()
-                .py_2()
-                .child(
-                    Label::new(format!("Couldn't read {machine}'s: {error}"))
-                        .size(LabelSize::Small)
-                        .color(Color::Error),
-                )
-                .into_any_element()
-        }));
-        vec![
-            render_section("What agents changed", rows, cx),
-            self.render_always_allowed(cx),
-        ]
+        rows.extend(self.render_unread_logs(cx));
+        let count = rows.len();
+        let mut content = Vec::new();
+        if let Some(rows) = section_rows(CHANGES_TITLE, rows, cx) {
+            let title = h_flex()
+                .min_h(rems(1.25))
+                .child(render_section_title(CHANGES_TITLE))
+                .into_any_element();
+            content.push(ContentRow::section(searched_section(Some(title), cx)));
+            // The log can have thousands of changes, so each is a row of the page's list,
+            // drawn as part of one card.
+            content.extend(rows.into_iter().enumerate().map(|(index, row)| {
+                let row = render_card_row(row, index == 0, index + 1 == count, cx);
+                let space_above = if index == 0 { TITLE_SPACING } else { rems(0.) };
+                ContentRow::new(searched_section(Some(row), cx), space_above)
+            }));
+        }
+        content.push(ContentRow::section(self.render_always_allowed(cx)));
+        content
+    }
+
+    /// The machines whose changes are missing above: those whose log couldn't be read, and why,
+    /// and those not connected.
+    fn render_unread_logs(&self, cx: &App) -> Vec<AnyElement> {
+        let mut lines = Vec::new();
+        let mut away = Vec::new();
+        for client in self.machines.read(cx).clients() {
+            let client = client.read(cx);
+            if client.shows_offline() {
+                away.push(client.label().clone());
+                continue;
+            }
+            let log = self.activity.logs.get(&client.machine());
+            // One moving to another route fails its reads too, and is asked again once it's back.
+            let error = log
+                .filter(|_| client.is_online())
+                .and_then(|log| log.error.as_ref());
+            if let Some(error) = error {
+                lines.push(
+                    div().px_4().py_2().child(
+                        Label::new(format!("Couldn't read {}'s: {error}", client.label()))
+                            .size(LabelSize::Small)
+                            .color(Color::Error),
+                    ),
+                );
+            }
+        }
+        if !away.is_empty() {
+            let verb = if away.len() == 1 { "isn't" } else { "aren't" };
+            lines.push(
+                div()
+                    .debug_selector(|| "activity-not-connected".to_string())
+                    .px_4()
+                    .py_2()
+                    .child(
+                        Label::new(format!("{} {verb} connected.", join_names(&away)))
+                            .size(LabelSize::Small)
+                            .color(Color::Muted),
+                    ),
+            );
+        }
+        lines
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect()
     }
 
     /// The changes agents ask before making, each with Always Allow: on when a machine lets
@@ -274,58 +377,6 @@ impl SettingsPage {
         )
     }
 
-    fn render_activity_row(
-        &self,
-        machine: MachineId,
-        label: &SharedString,
-        activity: &Activity,
-        now: SystemTime,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = activity.id;
-        let slug = machine.slug();
-        let machines = self.machines.read(cx);
-        let details = activity_details(machines, machine, activity, label, now, cx);
-        h_flex()
-            .debug_selector(move || format!("activity-{slug}-{id}"))
-            .px_4()
-            .py_2p5()
-            .gap_3()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(Label::new(activity.summary.clone()).truncate())
-                    .child(
-                        Label::new(details)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate(),
-                    ),
-            )
-            .children(activity.place.clone().map(|place| {
-                let slug = machine.slug();
-                div()
-                    .flex_none()
-                    .debug_selector(move || format!("activity-open-{slug}-{id}"))
-                    .child(
-                        Button::new(("activity-open", id as usize), place.label())
-                            .label_size(LabelSize::Small)
-                            .color(Color::Accent)
-                            .end_icon(
-                                Icon::new(IconName::ArrowUpRight)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Accent),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.show_place(machine, &place, window, cx)
-                            })),
-                    )
-            }))
-            .into_any_element()
-    }
-
     /// The page a change shows on: an agent's own page for its accounts and settings, and a
     /// machine's own lists (not Shared's) for what it changed there.
     pub fn show_place(
@@ -354,11 +405,122 @@ impl SettingsPage {
             SettingsPlace::Sharing => Section::Sharing,
             SettingsPlace::Storage => Section::Storage,
         };
-        self.select(section, window, cx);
-        self.set_agents_machine(machine, cx);
-        self.lists_shared = false;
-        self.storage_shared = false;
+        self.show_section(section, window, cx);
+        self.show_scope(MachineScope::Machine(machine), cx);
         self.sync_storage_watch(cx);
         cx.notify();
+    }
+}
+
+impl ActivityPage {
+    /// Puts what a machine answered in by time: its whole log, asked with no `since`, in place
+    /// of what it had.
+    fn take_read(
+        &mut self,
+        machine: MachineId,
+        since: Option<u64>,
+        read: Result<Vec<Activity>, SharedString>,
+    ) {
+        let Some(log) = self.logs.get_mut(&machine) else {
+            return;
+        };
+        log.is_reading = false;
+        let activities = match read {
+            Ok(activities) => activities,
+            Err(error) => {
+                log.error = Some(error);
+                return;
+            }
+        };
+        log.error = None;
+        log.last_id = activities.last().map(|activity| activity.id).or(since);
+        if since.is_none() {
+            self.changes.retain(|change| change.machine != machine);
+        }
+        self.changes.extend(
+            activities
+                .into_iter()
+                .map(|activity| Rc::new(MachineChange { machine, activity })),
+        );
+        self.changes
+            .sort_by_key(|change| std::cmp::Reverse(change.activity.at));
+    }
+}
+
+/// A row of a card whose rows are each laid out on their own, framed as `render_rows` frames
+/// them together.
+fn render_card_row(row: AnyElement, is_first: bool, is_last: bool, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors();
+    div()
+        .border_x_1()
+        .border_b_1()
+        .border_color(colors.border)
+        .bg(colors.panel_background)
+        .when(is_first, |row| row.border_t_1().rounded_t_lg())
+        .when(is_last, |row| row.rounded_b_lg())
+        .child(row)
+        .into_any_element()
+}
+
+/// A change's row. It's built as it's laid out, so the many out of view cost next to nothing.
+#[derive(IntoElement)]
+struct ActivityRow {
+    change: Rc<MachineChange>,
+    now: SystemTime,
+    page: WeakEntity<SettingsPage>,
+}
+
+impl RenderOnce for ActivityRow {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let MachineChange { machine, activity } = &*self.change;
+        let machine = *machine;
+        let key = format!("{}-{}", machine.slug(), activity.id);
+        let machines = Machines::global(cx);
+        let machines = machines.read(cx);
+        let label = machines.label(machine, cx);
+        let details = activity_details(machines, machine, activity, &label, self.now, cx);
+        let open = activity.place.clone().map(|place| {
+            let selector = format!("activity-open-{key}");
+            let label = place.label();
+            let show = on_page(&self.page, move |page, window, cx| {
+                page.show_place(machine, &place, window, cx)
+            });
+            div()
+                .flex_none()
+                .debug_selector({
+                    let selector = selector.clone();
+                    move || selector
+                })
+                .child(
+                    Button::new(SharedString::from(selector), label)
+                        .label_size(LabelSize::Small)
+                        .color(Color::Accent)
+                        .end_icon(
+                            Icon::new(IconName::ArrowUpRight)
+                                .size(IconSize::XSmall)
+                                .color(Color::Accent),
+                        )
+                        .on_click(move |_, window, cx| show(window, cx)),
+                )
+        });
+        h_flex()
+            .debug_selector(move || format!("activity-{key}"))
+            .px_4()
+            .py_2p5()
+            .gap_3()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(Label::new(activity.summary.clone()).truncate())
+                    .child(
+                        Label::new(details)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    ),
+            )
+            .children(open)
     }
 }

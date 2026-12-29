@@ -1364,7 +1364,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
-  Escape (`CloseSettings` in the page's key context, the search box included) and a press on
+  Escape (`CloseSettings` in the page's key context, once nothing is searched) and a press on
   the dimmed app close it; a press on the title bar doesn't, so its tabs and status still
   work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
   closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
@@ -1455,13 +1455,17 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `render_section` keeps the rows its title and the page's complete, or leaves the section
   out, and the page keeps only the sections that matched, unless its title matches every
   word (a section inside another element is kept with it through `wrap_section`). Rows built
-  otherwise (account cards, servers, storage lists) show only when their section's or page's
-  name matches. Each new query renders every page once to find those that match
+  otherwise (account cards, machines, storage lists) show only when their section's or page's
+  name matches. A row can also be found by words it shows elsewhere (`also_found_by`: the
+  themes' names on their cards), an installed agent by what its tabs hold, and Sharing before
+  its machine has said how it's reached (`is_only_matching`). Each new query renders every page once to find those that match
   (`SettingsPage::update_search`), again whenever the app's settings or machines change,
   narrows the sections list to them (a heading only with pages under it), returns sub-pages
   (an agent's, the registry, a form) to their top, and opens the page whose title matches the
-  most words, else the first, as Zed's `open_best_matching_nav_page`. With none, the page
-  says "No Results" and "No settings match "proxy"".
+  most words, else the first, as Zed's `open_best_matching_nav_page` (on a phone its root list
+  stays, with the pages that match). With none, the page says "No Results" and "No settings
+  match “proxy”". Escape clears the search first, then closes Settings
+  (`SettingsPage::escape`).
 - **Reset to Default** (`render_row_with_reset`, `settings_page/defaults.rs`; topic 2 B, Zed's
   `render_settings_item_layout`): a muted ↶ after the title of a setting that differs from its
   default, tooltip "Reset to Default", which puts the default back. agentZ knows the default of
@@ -1515,14 +1519,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `design/settings-2` topic 2, t3code's scope menu): the machine picker of General (server &
   experimental switches), Threads (auto-archive), Subthreads (native subagents & limit),
   Artifacts (design defaults), Thread titles, Instructions, Skills, MCP Servers and Storage starts
-  with Shared (the layers icon) over a line, then each machine. Shared is what every machine that
+  with Shared (the layers icon) over a line, then each machine. What's picked shows on every
+  page (`show_scope`); Agents and Sharing have only machines, and show the one last picked, as
+  Storage does unless Shared is picked there. Shared is what every machine that
   doesn't set its own takes, kept in the app's settings (`AppSettings::shared`), its skills' files
   in `shared-skills/` in the app's data directory (`shared_settings/skill_files.rs`; in a browser,
   in `shared-skills/` in the first paired machine's data directory, through `Request::BrowserFiles`,
   and a skill's folder is picked with the browser's folder picker). A fresh client never pushes
   defaults on connect: the first machine whose session arrives seeds Shared, and any other machine
-  with a different value keeps it as its own. Thread titles open on Shared, the others on a
-  machine; with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
+  with a different value keeps it as its own. Storage opens on a machine, the others on Shared;
+  with only this Mac, the picker goes, and Skills and MCP Servers offer Shared only while
   it has some. On a machine,
   each section starts with "Use shared settings" (`render_use_shared_row`): off, the machine
   keeps what it has as its own to change; back on, Shared's replace it. On Shared, a row some
@@ -1547,7 +1553,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   topic 12 B): "Devbox 1 has its own review." with Keep Devbox 1's (it stays the machine's,
   and Shared's isn't given there) and Use Shared's (Shared's replaces it), the answer kept in
   `MachineSharing::skill_conflicts` until Shared's is given or taken out
-  (`SharedMachineSettings::remove_skill`). A machine's own skill moves to Shared from its ⋯
+  (`SharedMachineSettings::remove_skill`). An MCP server of the machine's own is asked about the
+  same way (`mcp_conflicts`), unless it's the same as Shared's; turning "Use shared settings"
+  off and on again asks about those changed meanwhile. A machine's own skill moves to Shared from its ⋯
   menu (Move to Shared, `move_skill_to_shared`, topic 11 A): its files are read there
   (`Request::ReadSkill`, answered with `Response::SkillFiles`), kept as Shared's, and the
   machine's copy noted as given, so every other machine that uses shared settings gets it.
@@ -1951,8 +1959,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   uses this worktree", or the changes that keep it), Agents (each installed agent's size,
   uninstalled on the Agents page, and the registry's cache) and Node.js and logs (downloaded
   Node.js and the server's log). A thread's size counts its subthreads' conversations, images,
-  uploaded files and handoffs, and a chat's folder. Hovering a row shows a trash button that
-  asks first (`ConfirmRequest::delete_storage`, with the size and what goes) and deletes as the
+  uploaded files and handoffs, and a chat's folder. Hovering a row (or always, on a touch
+  screen, which has no hover) shows a trash button that asks first (`ConfirmRequest::delete_storage`, with the size and what goes) and deletes as the
   sidebar does (`Request::DeleteThread`, `Request::RemoveWorkspace` without
   `force`). A working thread or chat, a checkout whose thread works, and one with uncommitted
   files, a paused git operation or commits only it has (`CheckoutStorage::own_work`, in the words
@@ -1960,10 +1968,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   trash.
   A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
   top, measured in the same walk as its size: `CheckoutStorage::build_bytes`) also shows a
-  broom on hover, beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
+  broom beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
   it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
   <pasture>`; `settings_page/storage/build_output.rs`, `server/build_output.rs`,
   `workspaces::clean_build_output`, which deletes real folders only, never a link's target).
+  Meanwhile a checkout's row says "Deleting…" or "Cleaning…" in place of its buttons, and
+  under it why it couldn't be (`StoragePage::checkout_work`).
   Node.js has Delete (off while a running agent uses it) and the cache and log have Clear
   (`Request::ClearStorage`). Only the cleanup rules (below) delete anything on their own. With
   more than one machine, a machine picker with Shared (above) sits in the header. The server
@@ -2325,7 +2335,8 @@ the room (`DraggedPanelEdge`).
 Reset Layout (View › Reset Layout, `agentz::ResetLayout`, and Settings › Appearance ›
 Panels) puts every width back to its default, for every thread (`PanelLayouts::reset_sizes`).
 `panel_layouts.rs` keeps the widths on this device in `panel-widths.json` (the page's storage
-on the web), written once a drag rests or as the app quits: the sidebar's one, and the
+on the web, where a tab writes only what changed in it), written once a drag rests or as the
+app quits: the sidebar's one, and the
 thread panel's and the side panel's per thread or, with Settings › Appearance › Panel
 widths' "The same for every thread", one each for all; both kinds are kept, so switching
 loses neither. Each thread's tabs and the side panel's state are saved there too. A tab of a kind
@@ -4016,7 +4027,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`design/forked-thread/`, 1 C), not the copied conversation: the carried conversation is a
   chip in the composer card like a merge's, "<source title> · 6 messages", which previews
   exactly what goes to the agent, and × sends the first message without it (the thread's
-  entries keep the copied messages, and its header pill still names the source). Its strip is
+  entries keep the copied messages, and its header pill still names the source). When its agent
+  forked the session, nothing waits to go and the chip has no ×: it previews the conversation
+  the agent knows, from the thread's entries (`AgentView::forked_session`, told by the session
+  the thread keeps before any prompt; its count is `ForkPoint::messages`). Its strip is
   a sent thread's: the agent picker changes the agent of a thread that exists, and the machine
   is only a label beside the branch, as its checkout and machine are its source's. Once it has a message of its own the
   copied conversation shows in full, as in any thread.
@@ -4303,7 +4317,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Custom agents** (`server/custom_agents.rs`, `Request::SaveCustomAgent`, the custom agent
   form in `settings_page/custom_agent.rs`; Zed's Add Custom Agent form): agents run from a command, such as
   one installed outside the registry, kept per machine in `agents/custom.json` and live at
-  once. The form has an optional name, the command, space-separated arguments (as in Zed) and
+  once. The form has an optional name, the command, space-separated arguments (quoted where one has spaces, `command_args.rs`) and
   variables, which become the agent's Environment tab. Saving starts the agent once, only to
   initialize it: one that doesn't start isn't kept, and the form shows why with its stderr. A
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
@@ -5411,7 +5425,8 @@ for `t3_`.
   what changed and links to the setting). `Request::Activity` lists the log and
   `Event::ActivityChanged` refreshes an open page: Settings › Activity
   (`settings_page/activity.rs`) lists every machine's, newest first, with its thread,
-  agent, machine, time and whether the user allowed it, each linking to its place
+  agent, machine, time and whether the user allowed it, and names the machines not
+  connected (one that connects is read then), each change linking to its place
   (`SettingsPage::show_place`, an agent's page for `Agent`, a machine's own lists rather
   than Shared's). A catalog call's tool row says what it did in the tool's own words
   (`CATALOG_WORDINGS`, through `agentz_tool_call` too) and, once done, has Open
@@ -6920,7 +6935,13 @@ leaves out): what works, how each was tried, and what's left out and why.
 - **Storage** (`storage.rs`, `web_storage.rs`): what the app keeps in files (settings,
   saved machines, layout, theme, viewed threads) goes to `localStorage` under
   `agentZ:<path>`, and each paired machine's device token under `agentZ:device-tokens`, by
-  address. agent.1lc.uz keeps nothing.
+  address. agent.1lc.uz keeps nothing. Tabs share it (`storage::IS_SHARED`), so each saves
+  its change to what's stored now, not to the copy it opened with: a settings change
+  (`app_settings/other_tabs.rs`), a thread seen or marked unread (`project_store/viewed.rs`),
+  and the panels' widths and threads that changed (`PanelLayouts::write_shared`). A settings
+  change also shows in the other tabs at once, through the `storage` event `user_account`
+  listens for (`store/browser.rs`), which never writes; the picked project and machines and
+  the hidden sidebar stay each tab's own.
 - **Connecting** (`agentz_client/src/web.rs`, `web_address.rs`, `server_client/web.rs`): the
   connection loop is the native one (`server_client/connection.rs`) with a browser's
   `Connector`: the first network route of the machine's plan that this browser holds a token

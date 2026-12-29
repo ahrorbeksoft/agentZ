@@ -10,10 +10,10 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Window};
 use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 
+use super::SettingsPage;
 use super::account_entries::account_entry;
 use super::agent_panel::{AccountView, offers_shared};
 use super::rows::{render_loading_row, render_row, render_section, render_section_with_note};
-use super::{SettingsPage, skills};
 use crate::server_client::ServerClient;
 use crate::settings_page::rows::SettingsSelect as _;
 
@@ -398,11 +398,7 @@ pub(super) fn accounts_own_note(
         .filter(|&account| accounts.sets_own(account, section))
         .map(|account| account_entry(accounts, account).name.to_string())
         .collect();
-    match names.len() {
-        0 => None,
-        1 => Some(format!("{} sets its own.", skills::join_with_and(names))),
-        _ => Some(format!("{} set their own.", skills::join_with_and(names))),
-    }
+    crate::names::sets_its_own(&names)
 }
 
 /// The values a config option's menu offers, `None` for a kind the Defaults tab doesn't show.

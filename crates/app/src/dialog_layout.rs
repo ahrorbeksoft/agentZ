@@ -9,8 +9,8 @@
 //! The pickers (Go To, New Thread, the command palette) keep Zed's frame.
 
 use gpui::{
-    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, FontWeight, Pixels,
-    SharedString, Window, div, px,
+    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, Entity, Focusable as _,
+    FontWeight, Pixels, SharedString, Window, div, px,
 };
 use text_input::TextInput;
 use ui::prelude::*;
@@ -443,6 +443,9 @@ pub(crate) fn dialog_input(
 ) -> gpui::Div {
     if in_sheet(window) {
         sheet_input_frame(cx)
+            .when(input.focus_handle(cx).is_focused(window), |frame| {
+                frame.border_color(cx.theme().colors().border_focused)
+            })
             .when(is_invalid, |frame| {
                 frame.border_color(cx.theme().status().error)
             })

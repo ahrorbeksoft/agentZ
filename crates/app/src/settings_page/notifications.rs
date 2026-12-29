@@ -28,6 +28,8 @@ impl SettingsPage {
             settings.notify_only_when_needed,
         );
         let app_settings = self.app_settings.clone();
+        #[cfg(target_family = "wasm")]
+        let page = cx.weak_entity();
         // A browser shows them only once the user allows it, as t3code's web app asks: the
         // switch is on only then, and turning it on asks.
         #[cfg(target_family = "wasm")]
@@ -95,14 +97,22 @@ impl SettingsPage {
                                 if enabled && !gpui_web::notifications::permission_granted() {
                                     let asked = gpui_web::notifications::request_permission();
                                     let app_settings = app_settings.clone();
+                                    let page = page.clone();
                                     cx.spawn(async move |cx| {
-                                        let granted = asked.await;
-                                        app_settings.update(cx, |store, cx| {
-                                            store.update(
-                                                |settings| settings.notify_when_unfocused = granted,
-                                                cx,
-                                            )
-                                        });
+                                        // A refusal is this browser's alone: the setting is
+                                        // synced, and would turn off the user's other devices'.
+                                        if asked.await {
+                                            app_settings.update(cx, |store, cx| {
+                                                store.update(
+                                                    |settings| {
+                                                        settings.notify_when_unfocused = true
+                                                    },
+                                                    cx,
+                                                )
+                                            });
+                                        }
+                                        // The row tells a refused permission from one not asked.
+                                        page.update(cx, |_, cx| cx.notify()).ok();
                                     })
                                     .detach();
                                     return;

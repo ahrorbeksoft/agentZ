@@ -17,7 +17,7 @@ use crate::status_marks::render_failed_icon;
 
 /// What a field's text, and a button's label, are set in.
 pub(crate) const CONTROL_TEXT_SIZE: f32 = 13.;
-pub(crate) const FIELD_HEIGHT: Pixels = px(28.);
+pub(crate) const FIELD_HEIGHT: Rems = rems(1.75);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActionStyle {
@@ -139,9 +139,9 @@ impl RenderOnce for ActionButton {
             Color::Muted
         };
         let (height, padding, radius, label_size) = match self.size {
-            ActionSize::Default => (px(28.), px(11.), px(6.), CONTROL_TEXT_SIZE),
-            ActionSize::Touch => (px(40.), px(14.), px(10.), 15.),
-            ActionSize::Sheet => (px(44.), px(14.), px(10.), 15.),
+            ActionSize::Default => (FIELD_HEIGHT, px(11.), px(6.), CONTROL_TEXT_SIZE),
+            ActionSize::Touch => (rems(2.5), px(14.), px(10.), 15.),
+            ActionSize::Sheet => (rems(2.75), px(14.), px(10.), 15.),
         };
         h_flex()
             .id(self.id)
