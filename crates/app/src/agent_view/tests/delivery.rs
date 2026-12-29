@@ -542,10 +542,17 @@ fn a_kept_message_the_server_has_is_dropped(cx: &mut TestAppContext) {
 }
 
 /// Edit gives the composer back a message that didn't get through, before what was typed
-/// since, and it leaves the conversation: it doesn't wait there for good.
+/// since, and it leaves the conversation: it doesn't wait there for good. An archived thread
+/// has the message box to take it, as any other.
 #[gpui::test]
 fn a_message_not_sent_goes_back_in_the_composer(cx: &mut TestAppContext) {
-    let (view, cx) = open(2, false, cx);
+    for is_archived in [false, true] {
+        takes_back_a_message_not_sent(is_archived, cx);
+    }
+}
+
+fn takes_back_a_message_not_sent(is_archived: bool, cx: &mut TestAppContext) {
+    let (view, cx) = open(2, is_archived, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(before(), cx);

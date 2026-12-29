@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState};
 use collections::HashMap;
-use projects::{Saver, ThreadId, read_state};
-use util::ResultExt as _;
+use projects::{Saver, ThreadId, load_state};
 
 use super::SetupRun;
 use crate::server::Server;
@@ -104,12 +103,11 @@ impl Server {
 
     /// Takes in what the server before left waiting, as failed setups.
     pub(in crate::server) fn load_workspace_setups(&mut self) {
-        let Some(saved) = read_state::<Vec<(ThreadId, SetupRun)>>(&path(&self.data_dir)).log_err()
-        else {
-            return;
-        };
+        let saved: Vec<(ThreadId, SetupRun)> = load_state(&path(&self.data_dir)).state;
+        // Read after the start gathered the other files that couldn't be.
+        self.unreadable_files
+            .extend(projects::take_unreadable(&self.data_dir));
         self.workspace_setups = saved
-            .unwrap_or_default()
             .into_iter()
             .filter(|(thread_id, _)| self.projects.thread(*thread_id).is_some())
             .map(|(thread_id, mut run)| {

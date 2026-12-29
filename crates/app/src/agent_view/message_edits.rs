@@ -56,11 +56,12 @@ pub(super) struct ReplacedMessages {
 impl AgentView {
     /// Whether the message at `index` offers Edit from Here: one of the user's own, or one of
     /// theirs an agent rewrote, between turns, where Fork is offered (not in a subthread or
-    /// subchat), or one that didn't get through.
+    /// subchat), or one that didn't get through, in an archived thread too: its message box is
+    /// there to take it.
     pub(super) fn can_edit_message(&self, index: usize, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         if thread.pending_at(index).is_some() {
-            return !self.is_archived && thread.delivery(index) == Some(Delivery::NotSent);
+            return self.takes_messages(cx) && thread.delivery(index) == Some(Delivery::NotSent);
         }
         self.can_fork(cx)
             && !self.is_archived
