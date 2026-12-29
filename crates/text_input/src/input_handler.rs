@@ -60,6 +60,9 @@ impl EntityInputHandler for TextInput {
     }
 
     fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
         if self.handles_paste {
             cx.emit(TextInputEvent::Paste { item, plain: false });
         } else if let Some(text) = item.text() {
@@ -74,6 +77,9 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.locked {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -95,6 +101,9 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.locked {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))

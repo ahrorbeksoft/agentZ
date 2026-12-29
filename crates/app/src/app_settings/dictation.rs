@@ -144,6 +144,8 @@ pub struct DictationSettings {
     pub sounds: bool,
     /// The input device's CoreAudio UID, or `None` for the automatic choice.
     pub microphone: Option<String>,
+    /// Its name, to say which it is while it isn't connected. Nothing without `microphone`.
+    pub microphone_name: Option<String>,
     pub cleanup: DictationCleanup,
     /// Settings › Dictation › Vocabulary's terms, in order.
     pub vocabulary: Vec<DictationTerm>,
@@ -162,6 +164,7 @@ impl Default for DictationSettings {
             finish: DictationFinish::Keep,
             sounds: true,
             microphone: None,
+            microphone_name: None,
             cleanup: DictationCleanup::default(),
             vocabulary: Vec::new(),
         }
@@ -186,15 +189,38 @@ impl DictationSettings {
         packs.iter().map(|pack| pack.id.to_string()).collect()
     }
 
-    /// The languages a dictation is in with Auto-Detect off.
+    /// The languages a dictation is in with Auto-Detect off: none when the user has none.
     pub fn fixed_languages(&self) -> Option<Vec<String>> {
+        let ticked = self.ticked_languages();
+        (!self.auto_detect && !ticked.is_empty()).then_some(ticked)
+    }
+
+    /// The user's languages that are ticked, which is all of them while none is: with
+    /// Auto-Detect off a dictation is in one of them, and nothing ticked would mean any.
+    pub fn ticked_languages(&self) -> Vec<String> {
         let ticked: Vec<String> = self
             .ticked
             .iter()
             .filter(|language| self.languages.contains(language))
             .cloned()
             .collect();
-        (!self.auto_detect && !ticked.is_empty()).then_some(ticked)
+        if ticked.is_empty() {
+            self.languages.clone()
+        } else {
+            ticked
+        }
+    }
+
+    /// Ticks one of the user's languages, or unticks it unless it's the last one ticked.
+    pub fn tick(&mut self, language: &str, on: bool) {
+        let mut ticked = self.ticked_languages();
+        ticked.retain(|ticked| ticked != language);
+        if on {
+            ticked.push(language.to_string());
+        }
+        if !ticked.is_empty() {
+            self.ticked = ticked;
+        }
     }
 
     /// The writing system each of `packs`' languages is recognized in.

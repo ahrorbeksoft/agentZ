@@ -2,7 +2,7 @@
 //! with its Origin check, pairing by code, revoking and the 30 days a device may go unused.
 //! The listener binds 127.0.0.1 here, never the machine's addresses.
 
-use agentz_client::network::{NetworkConnection, connect};
+use agentz_client::network::{Credential, NetworkConnection, connect, connect_route};
 use agentz_protocol::network::{
     DEVICE_UNUSED_LIMIT_MS, Device, DeviceGrant, DeviceKind, DeviceRoute, NetworkHello,
     NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus, NetworkWelcome, PairingOffer,
@@ -362,17 +362,16 @@ async fn apps_over_ssh_get_a_token_for_their_network_route() {
     assert!(connection.request(Request::ServerStatus).await.is_ok());
 }
 
+type Socket = async_tungstenite::WebSocketStream<
+    async_tungstenite::tokio::TokioAdapter<tokio::net::TcpStream>,
+>;
+
 async fn websocket(
     port: u16,
     origin: Option<&str>,
     path: &str,
-    tailscale_user: bool,
-) -> Result<
-    async_tungstenite::WebSocketStream<
-        async_tungstenite::tokio::TokioAdapter<tokio::net::TcpStream>,
-    >,
-    async_tungstenite::tungstenite::Error,
-> {
+    headers: &[(&'static str, &str)],
+) -> Result<Socket, async_tungstenite::tungstenite::Error> {
     let mut request = format!("ws://127.0.0.1:{port}{path}")
         .into_client_request()
         .expect("a request");
@@ -381,11 +380,10 @@ async fn websocket(
             .headers_mut()
             .insert("Origin", origin.parse().expect("a header"));
     }
-    if tailscale_user {
-        request.headers_mut().insert(
-            "Tailscale-User-Login",
-            "dana@example.com".parse().expect("a header"),
-        );
+    for (name, value) in headers {
+        request
+            .headers_mut()
+            .insert(*name, value.parse().expect("a header"));
     }
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
@@ -393,6 +391,58 @@ async fn websocket(
     async_tungstenite::tokio::client_async(request, stream)
         .await
         .map(|(socket, _)| socket)
+}
+
+/// The ordinary handshake after being let in.
+async fn handshake(socket: &mut Socket) {
+    send_json(
+        socket,
+        &ClientHello {
+            protocol_version: PROTOCOL_VERSION,
+            client_version: "0.0.0-test".into(),
+            client_kind: ClientKind::App,
+            bare: false,
+            machine: None,
+            compress: false,
+            over_ssh: false,
+        },
+    )
+    .await;
+    let welcome: ServerWelcome = receive_json(socket).await;
+    assert_eq!(welcome.error, None);
+}
+
+/// A device token for a new device, issued over the server's socket.
+async fn issue_token(client: &mut TestClient) -> String {
+    let request = NetworkRequest::IssueDeviceToken {
+        name: "MacBook Pro".into(),
+        current: None,
+    };
+    match network(client, request).await {
+        NetworkResponse::Granted(grant) => grant.token.expect("a token"),
+        response => panic!("unexpected response: {response:?}"),
+    }
+}
+
+/// Connects as the app does to the server a route found, sending `first_requests` along.
+async fn connect_by_route(
+    address: &str,
+    machine_id: &str,
+    fingerprint: &str,
+    credential: Credential,
+    first_requests: Vec<Request>,
+) -> anyhow::Result<NetworkConnection> {
+    connect_route(
+        &tokio::runtime::Handle::current(),
+        address,
+        machine_id,
+        fingerprint,
+        credential,
+        ClientKind::App,
+        "0.0.0-test".into(),
+        first_requests,
+    )
+    .await
 }
 
 fn refused_with(
@@ -442,24 +492,29 @@ async fn browsers_connect_over_a_websocket_from_agent_1lc_uz_only() {
     let origin = Some("https://agent.1lc.uz");
 
     assert!(refused_with(
-        websocket(port, None, "/connect", false).await,
+        websocket(port, None, "/connect", &[]).await,
         403
     ));
     assert!(refused_with(
-        websocket(port, Some("https://example.com"), "/connect", false).await,
+        websocket(port, Some("https://example.com"), "/connect", &[]).await,
         403
     ));
     // Any other path is a page's, which takes the pages' token.
     assert!(refused_with(
-        websocket(port, origin, "/other", false).await,
+        websocket(port, origin, "/other", &[]).await,
         403
     ));
 
     let offer = create_pairing(&mut client).await;
     assert!(offer.address.starts_with("127.0.0.1:"));
-    let mut socket = websocket(port, origin, "/connect", true)
-        .await
-        .expect("let in");
+    let mut socket = websocket(
+        port,
+        origin,
+        "/connect",
+        &[("Tailscale-User-Login", "dana@example.com")],
+    )
+    .await
+    .expect("let in");
     // The link's secret works as the code does.
     send_json(
         &mut socket,
@@ -478,21 +533,7 @@ async fn browsers_connect_over_a_websocket_from_agent_1lc_uz_only() {
         welcome => panic!("unexpected welcome: {welcome:?}"),
     };
     // Then the same messages as the socket's, one in each WebSocket message.
-    send_json(
-        &mut socket,
-        &ClientHello {
-            protocol_version: PROTOCOL_VERSION,
-            client_version: "0.0.0-test".into(),
-            client_kind: ClientKind::App,
-            bare: false,
-            machine: None,
-            compress: false,
-            over_ssh: false,
-        },
-    )
-    .await;
-    let welcome: ServerWelcome = receive_json(&mut socket).await;
-    assert_eq!(welcome.error, None);
+    handshake(&mut socket).await;
     send_json(
         &mut socket,
         &ClientMessage::Request {
@@ -527,7 +568,7 @@ async fn browsers_connect_over_a_websocket_from_agent_1lc_uz_only() {
     // With Browsers off, a page can't connect even with its token.
     let port_after = listen(&server, &mut client, THIS_NETWORK).await;
     assert!(refused_with(
-        websocket(port_after, origin, "/connect", false).await,
+        websocket(port_after, origin, "/connect", &[]).await,
         403
     ));
 }
@@ -572,3 +613,46 @@ mod pages;
 mod relay;
 mod routes;
 mod tailscale;
+
+/// A server that stopped keeps its clients, on its socket and over the network, connected until
+/// whoever listens for them lets go: one cut off sooner connects again to the server that's
+/// going. What was asked last is answered all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_servers_clients_stay_until_let_go() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let port = listen(&server, &mut client, THIS_NETWORK).await;
+    let offer = create_pairing(&mut client).await;
+    let paired = connect_app(port, None, pair(&offer.code))
+        .await
+        .expect("the code lets it in");
+    let (device, mut events) = take_events(paired);
+
+    let held = server.handle.hold_clients().expect("held");
+    let stopped = device.request(Request::Shutdown).await;
+    assert_eq!(stopped.expect("answered"), Response::Ok);
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!events.is_finished());
+    let mut rest = Vec::new();
+    let local = tokio::io::AsyncReadExt::read_to_end(&mut client.reader, &mut rest);
+    let mut local = std::pin::pin!(local);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut local)
+            .await
+            .is_err(),
+        "the socket's client was cut off"
+    );
+
+    drop(held);
+    tokio::time::timeout(TIMEOUT, async {
+        local.await.expect("reads to the end");
+        (&mut events).await.expect("the device's events end");
+    })
+    .await
+    .expect("both are let go");
+}

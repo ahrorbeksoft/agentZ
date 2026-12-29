@@ -1,39 +1,42 @@
 //! The prompt `window.prompt` shows, as Zed's `ui_prompt` crate ports it: where GPUI's own
 //! fallback is a white card that fits nothing and answers no key, this one is themed, wraps
 //! its text, answers Escape and Enter, and is drawn as the confirms are (`confirm_dialog.rs`),
-//! in the same bottom sheet on a phone (`design/mobile-view`, topic 13 A). Linux, Windows and
-//! the web build use it; macOS keeps the system alert, so the module is built there only for
-//! its tests.
+//! in the same bottom sheet on a phone (`design/mobile-view`, topic 13 A). It's in place of
+//! the system's alert on macOS too, so every question looks the same.
 
 use gpui::{
     AnyElement, App, Context, Decorations, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    PromptButton, PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, SharedString,
-    Window, div, px,
+    MouseButton, PromptButton, PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle,
+    SharedString, Window, div, px,
 };
 use ui::prelude::*;
 
-use crate::confirm_dialog::CONFIRM_WIDTH;
+use crate::confirm_dialog::{CONFIRM_WIDTH, bind_answer_keys};
 use crate::controls::card_frame_style;
 use crate::dialog_layout::{
     DIALOG_DIM, FooterRole, PHONE_SHEET_DIM, SHEET_TOP_GAP, dialog_body, dialog_footer,
-    dialog_line, dialog_title, dialog_width, footer_button, in_sheet, sheet_frame, sheet_grabber,
+    dialog_width, footer_button, in_sheet, question_heading, question_line, sheet_frame,
+    sheet_grabber,
 };
+use crate::form_fields::{focus_next_answer, keyboard_scope};
 use crate::responsive::SafeAreaInsets;
 use crate::window_decorations::{self, RoundedTopCorners as _};
 
+const KEY_CONTEXT: &str = "Prompt";
+
 pub fn init(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("enter", menu::Confirm, Some("Prompt")),
-        KeyBinding::new("escape", menu::Cancel, Some("Prompt")),
-        KeyBinding::new("up", menu::SelectPrevious, Some("Prompt")),
-        // The answers go from right to left, the first at the right end.
-        KeyBinding::new("left", menu::SelectNext, Some("Prompt")),
-        KeyBinding::new("shift-tab", menu::SelectPrevious, Some("Prompt")),
-        KeyBinding::new("down", menu::SelectNext, Some("Prompt")),
-        KeyBinding::new("right", menu::SelectPrevious, Some("Prompt")),
-        KeyBinding::new("tab", menu::SelectNext, Some("Prompt")),
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
+    bind_answer_keys(KEY_CONTEXT, cx);
     cx.set_prompt_builder(prompt_renderer);
+}
+
+/// The prompt with its keys, which tests otherwise leave out for GPUI's own.
+#[cfg(test)]
+pub(crate) fn init_for_test(cx: &mut App) {
+    init(cx);
 }
 
 fn prompt_renderer(
@@ -53,7 +56,6 @@ fn prompt_renderer(
             .map(|text| SharedString::from(text.to_string())),
         actions: actions.to_vec(),
         focus: cx.focus_handle(),
-        active_action_id: 0,
     });
     handle.with_view(renderer, window, cx)
 }
@@ -64,48 +66,25 @@ struct PromptRenderer {
     detail: Option<SharedString>,
     actions: Vec<PromptButton>,
     focus: FocusHandle,
-    active_action_id: usize,
 }
 
 impl PromptRenderer {
+    /// Enter, unless it's on one of the answers.
     fn confirm(&mut self, _: &menu::Confirm, _window: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(PromptResponse(self.active_action_id));
+        cx.emit(PromptResponse(0));
     }
 
-    fn cancel(&mut self, _: &menu::Cancel, _window: &mut Window, cx: &mut Context<Self>) {
+    /// Escape, or a press beside it. A message with one answer has nothing to choose, so it's
+    /// that one; a question of several without a Cancel stays.
+    fn cancel(&mut self, cx: &mut Context<Self>) {
         let cancel = self
             .actions
             .iter()
-            .position(|action| action.is_cancel())
-            .or_else(|| {
-                self.actions
-                    .iter()
-                    .position(|action| action.label().as_ref() == "Cancel")
-            });
+            .position(|action| action.is_cancel() || action.label().as_ref() == "Cancel")
+            .or_else(|| (self.actions.len() == 1).then_some(0));
         if let Some(index) = cancel {
             cx.emit(PromptResponse(index));
         }
-    }
-
-    fn select_next(&mut self, _: &menu::SelectNext, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.actions.is_empty() {
-            self.active_action_id = (self.active_action_id + 1) % self.actions.len();
-            cx.notify();
-        }
-    }
-
-    fn select_previous(
-        &mut self,
-        _: &menu::SelectPrevious,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.active_action_id > 0 {
-            self.active_action_id -= 1;
-        } else {
-            self.active_action_id = self.actions.len().saturating_sub(1);
-        }
-        cx.notify();
     }
 }
 
@@ -121,12 +100,10 @@ impl Render for PromptRenderer {
             .enumerate()
             .rev()
             .map(|(ix, action)| {
-                let role = if ix != self.active_action_id {
-                    FooterRole::Cancel
-                } else if ix == 0 && self.level == PromptLevel::Warning {
-                    FooterRole::Danger
-                } else {
-                    FooterRole::Primary
+                let role = match self.level {
+                    _ if ix != 0 => FooterRole::Cancel,
+                    PromptLevel::Warning => FooterRole::Danger,
+                    PromptLevel::Info | PromptLevel::Critical => FooterRole::Primary,
                 };
                 footer_button(
                     format!("prompt-action-{ix}"),
@@ -138,19 +115,34 @@ impl Render for PromptRenderer {
                 )
             })
             .collect();
+        let (icon, color) = match self.level {
+            PromptLevel::Info => (IconName::Info, Color::Accent),
+            PromptLevel::Warning => (IconName::Trash, Color::Error),
+            PromptLevel::Critical => (IconName::StatusFailed, Color::Error),
+        };
         let content = v_flex()
-            .key_context("Prompt")
+            .key_context(KEY_CONTEXT)
             .cursor_default()
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.cancel(cx)))
+            .on_action(cx.listener(|this, _: &menu::SelectNext, window, cx| {
+                focus_next_answer(&this.focus, true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &menu::SelectPrevious, window, cx| {
+                focus_next_answer(&this.focus, false, window, cx)
+            }))
             .debug_selector(|| "prompt".into())
             .child(
                 dialog_body(window)
-                    .child(dialog_title(self.message.clone(), window, cx))
-                    .children(self.detail.clone().map(dialog_line)),
+                    .child(question_heading(
+                        icon,
+                        color,
+                        self.message.clone(),
+                        window,
+                        cx,
+                    ))
+                    .children(self.detail.clone().map(question_line)),
             )
             .child(dialog_footer(None, buttons, window, cx));
 
@@ -177,6 +169,10 @@ impl Render for PromptRenderer {
                 .absolute()
                 .inset_0()
                 .bg(gpui::black().opacity(dim))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.cancel(cx)),
+                )
                 .map(|this| match decorations {
                     Decorations::Server => this,
                     Decorations::Client { tiling } => this
@@ -195,7 +191,13 @@ impl Render for PromptRenderer {
                         this.items_center().justify_center()
                     }
                 })
-                .child(dialog),
+                .child(keyboard_scope(
+                    div()
+                        .when(sheet, |this| this.w_full())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(dialog),
+                    cx,
+                )),
         )
     }
 }
@@ -219,8 +221,6 @@ mod tests {
         cx.update(|cx| {
             crate::init_for_test(cx);
             super::init(cx);
-            // Tests run the custom builder on every platform, macOS included.
-            cx.set_prompt_builder(prompt_renderer);
         });
     }
 
@@ -322,8 +322,74 @@ mod tests {
         assert!(left_edge("prompt-action-1") < left_edge("prompt-action-0"));
         assert!(left_edge("prompt-action-2") < left_edge("prompt-action-1"));
 
-        cx.simulate_keystrokes("left enter");
-        cx.run_until_parked();
+        cx.simulate_keystrokes("left");
+        crate::form_fields::press_focused(cx);
         assert_eq!(answer.now_or_never().expect("answered"), Ok(1));
+    }
+
+    /// Tab goes through the answers, and Enter gives the one it's on, not the main one.
+    #[gpui::test]
+    fn enter_presses_the_answer_tab_reached(cx: &mut TestAppContext) {
+        init(cx);
+        let (_view, cx) = cx.add_window_view(|_, _| EmptyView);
+        cx.simulate_window_resize(cx.window_handle(), size(px(1200.), px(800.)));
+        let answer = open_prompt(cx);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab");
+        crate::form_fields::press_focused(cx);
+        assert_eq!(answer.now_or_never().expect("answered"), Ok(1));
+    }
+
+    /// A message with only OK closes on Escape and on a press beside it; a question of two
+    /// answers without a Cancel stays.
+    #[gpui::test]
+    fn a_message_closes_on_escape(cx: &mut TestAppContext) {
+        init(cx);
+        let (_view, cx) = cx.add_window_view(|_, _| EmptyView);
+        cx.simulate_window_resize(cx.window_handle(), size(px(1200.), px(800.)));
+        let ask = |answers: &[&str], cx: &mut gpui::VisualTestContext| {
+            let answer = cx.update(|window, cx| {
+                window.prompt(PromptLevel::Critical, "Couldn't revert", None, answers, cx)
+            });
+            cx.run_until_parked();
+            answer
+        };
+        let answer = ask(&["OK"], cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(answer.now_or_never().expect("answered"), Ok(0));
+
+        let answer = ask(&["OK"], cx);
+        cx.simulate_click(gpui::point(px(20.), px(20.)), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(answer.now_or_never().expect("answered"), Ok(0));
+
+        let mut answer = ask(&["Save", "Don't Save"], cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(answer.try_recv(), Ok(None));
+    }
+
+    /// On a phone a long question wraps instead of being cut at the window's edge.
+    #[gpui::test]
+    fn a_long_question_wraps_on_a_phone(cx: &mut TestAppContext) {
+        init(cx);
+        let (_view, cx) = cx.add_window_view(|_, _| EmptyView);
+        cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+        let mut height = |title: &str| {
+            let answer = cx.update(|window, cx| {
+                window.prompt(PromptLevel::Warning, title, None, &["Delete", "Cancel"], cx)
+            });
+            cx.run_until_parked();
+            let height = cx.debug_bounds("prompt").expect("the prompt").size.height;
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            drop(answer);
+            height
+        };
+        let short = height("Delete it?");
+        let long =
+            height("Delete “Fix the Pay button that does nothing in Safari on the checkout page”?");
+        assert!(long > short, "{long} against {short}");
     }
 }

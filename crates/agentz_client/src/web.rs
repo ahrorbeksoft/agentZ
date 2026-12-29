@@ -68,7 +68,7 @@ pub async fn connect(
         let opened = with_timeout(OPEN_TIMEOUT, socket.opened()).await;
         opened
             .ok_or_else(|| anyhow!("{address} didn't answer"))?
-            .with_context(|| format!("reaching {address}"))?;
+            .with_context(|| not_reached(address))?;
         let identity = with_timeout(REMOTE_WELCOME_TIMEOUT, socket.receive::<NetworkWelcome>())
             .await
             .ok_or_else(|| anyhow!("{address} didn't say who it is in time"))??;
@@ -171,7 +171,7 @@ async fn open_as_device(
     let opened = with_timeout(OPEN_TIMEOUT, socket.opened()).await;
     opened
         .ok_or_else(|| anyhow!("{address} didn't answer"))?
-        .with_context(|| format!("reaching {address}"))?;
+        .with_context(|| not_reached(address))?;
     let welcome = async {
         socket.send(&hello)?;
         socket.receive::<NetworkWelcome>().await
@@ -216,7 +216,10 @@ async fn pump(
                     activity.touch();
                     match reader.decode::<ServerMessage>(&body) {
                         Ok(Some(message)) => {
-                            if incoming.unbounded_send(message.into()).is_err() {
+                            let Some(message) = crate::Incoming::from_server(message) else {
+                                continue;
+                            };
+                            if incoming.unbounded_send(message).is_err() {
                                 break;
                             }
                         }
@@ -351,6 +354,19 @@ impl Drop for Socket {
         if let Err(error) = self.socket.close() {
             log::warn!("{:#}", js_error("closing", error));
         }
+    }
+}
+
+/// What to make of a socket that closed before it opened, whose reason browsers keep to
+/// themselves.
+fn not_reached(address: &str) -> String {
+    let host = address.split('/').next().unwrap_or(address);
+    if host.ends_with(".1lc.uz") {
+        "Cloud Relay didn't put it through. The machine may be asleep or offline, or Cloudflare \
+         turned this network away"
+            .into()
+    } else {
+        format!("reaching {address}")
     }
 }
 

@@ -1,13 +1,18 @@
 //! agentZ's own controls, where `ui`'s styles fall short: buttons with a solid accent or red
 //! fill, the switch between a few choices, fields with a focus ring, an error's line, an account
 //! avatar, an agent's icon on its account's color, an icon tile, a one-time code in boxes, a
-//! dialog's frame, and the Usage and Stats sheets' large figures. And what the whole app draws
+//! dialog's frame, the Usage and Stats sheets' large figures, and a page with nothing to show
+//! yet (`controls/empty_page.rs`). And what the whole app draws
 //! one way: the arrow of what opens in place, Stop, and a list with nothing in it.
 
+mod empty_page;
+
+pub(crate) use empty_page::{EmptyPageButton, empty_page, focus_next_button};
+
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _, Font, FontWeight,
-    Hsla, SharedString, TextAlign, TextRun, Window, canvas, div, linear_color_stop,
-    linear_gradient, point,
+    AbsoluteLength, AnyElement, AnyView, App, BoxShadow, ClickEvent, ElementId, Entity,
+    Focusable as _, Font, FontWeight, Hsla, SharedString, TextAlign, TextRun, Window, canvas, div,
+    linear_color_stop, linear_gradient, point,
 };
 use text_input::TextInput;
 use ui::{
@@ -21,7 +26,7 @@ use crate::theme_colors::{ActionColors, danger_fill, dark_words, main_fill, word
 
 /// What a field's text, and a button's label, are set in.
 pub(crate) const CONTROL_TEXT_SIZE: f32 = 13.;
-pub(crate) const FIELD_HEIGHT: Pixels = px(28.);
+pub(crate) const FIELD_HEIGHT: Rems = rems(1.75);
 /// How round a button a thumb presses is.
 pub(crate) const TOUCH_RADIUS: Pixels = px(10.);
 
@@ -43,11 +48,14 @@ pub(crate) enum ActionSize {
     Default,
     /// 40 px tall, 15 px text: a sheet header's action.
     Touch,
+    /// 36 px tall, 14 px text, filling its row: the one thing a login's card asks for.
+    Wide,
     /// 44 px tall, 16 px text, filling its row: a sheet's footer buttons.
     Sheet,
 }
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+type TooltipBuilder = Box<dyn Fn(&mut Window, &mut App) -> AnyView + 'static>;
 
 /// A text button in one of [`ActionStyle`]'s styles.
 #[derive(IntoElement)]
@@ -56,10 +64,13 @@ pub(crate) struct ActionButton {
     label: SharedString,
     style: ActionStyle,
     size: ActionSize,
+    start_icon: Option<Icon>,
     end_icon: Option<Icon>,
     key_binding: Option<ui::KeyBinding>,
-    label_color: Option<Hsla>,
     disabled: bool,
+    label_color: Option<Color>,
+    tooltip: Option<TooltipBuilder>,
+    is_touch_on_phone: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -70,10 +81,13 @@ impl ActionButton {
             label: label.into(),
             style: ActionStyle::Outline,
             size: ActionSize::Default,
+            start_icon: None,
             end_icon: None,
             key_binding: None,
-            label_color: None,
             disabled: false,
+            label_color: None,
+            tooltip: None,
+            is_touch_on_phone: false,
             on_click: None,
         }
     }
@@ -88,6 +102,11 @@ impl ActionButton {
         self
     }
 
+    pub(crate) fn start_icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.start_icon = Some(icon.into());
+        self
+    }
+
     pub(crate) fn end_icon(mut self, icon: impl Into<Icon>) -> Self {
         self.end_icon = Some(icon.into());
         self
@@ -99,15 +118,29 @@ impl ActionButton {
         self
     }
 
-    /// The label's color in place of the style's: red where a click takes something away that
-    /// doesn't come back by itself.
-    pub(crate) fn label_color(mut self, color: Hsla) -> Self {
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Red words on a gray button: what it takes away doesn't come back, though it asks first.
+    pub(crate) fn label_color(mut self, color: Color) -> Self {
         self.label_color = Some(color);
         self
     }
 
-    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    /// Shown while it's disabled too, when it can say why.
+    pub(crate) fn tooltip(
+        mut self,
+        tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        self.tooltip = Some(Box::new(tooltip));
+        self
+    }
+
+    /// [`ActionSize::Touch`] under the phone breakpoint, for one outside a sheet.
+    pub(crate) fn touch_on_phone(mut self) -> Self {
+        self.is_touch_on_phone = true;
         self
     }
 
@@ -171,17 +204,20 @@ impl ActionStyle {
 }
 
 impl RenderOnce for ActionButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.is_touch_on_phone && crate::responsive::is_phone(window) {
+            self.size = ActionSize::Touch;
+        }
         let colors = cx.theme().colors();
         let mut look = self.style.look(cx);
-        if let Some(color) = self.label_color {
-            look.text = color;
-        }
         let mut accessory = if self.style.is_filled() {
             Color::Custom(look.text)
         } else {
             Color::Muted
         };
+        if let Some(color) = self.label_color {
+            look.text = color.color(cx);
+        }
         if self.size == ActionSize::Sheet && self.style == ActionStyle::Outline {
             look.border = colors.border;
         }
@@ -194,14 +230,21 @@ impl RenderOnce for ActionButton {
             accessory = Color::Disabled;
         }
         let (height, padding, radius, label_size) = match self.size {
-            ActionSize::Default => (px(28.), px(11.), px(6.), CONTROL_TEXT_SIZE),
-            ActionSize::Touch => (px(40.), px(14.), TOUCH_RADIUS, 15.),
-            ActionSize::Sheet => (px(44.), px(14.), TOUCH_RADIUS, 16.),
+            ActionSize::Default => (
+                AbsoluteLength::from(FIELD_HEIGHT),
+                px(11.),
+                px(6.),
+                CONTROL_TEXT_SIZE,
+            ),
+            // As big as a thumb needs, whatever the text size.
+            ActionSize::Touch => (px(40.).into(), px(14.), TOUCH_RADIUS, 15.),
+            ActionSize::Wide => (px(36.).into(), px(14.), px(8.), 14.),
+            ActionSize::Sheet => (px(44.).into(), px(14.), TOUCH_RADIUS, 16.),
         };
         h_flex()
             .id(self.id)
             .map(|this| match self.size {
-                ActionSize::Sheet => this.w_full(),
+                ActionSize::Wide | ActionSize::Sheet => this.w_full(),
                 _ => this.flex_none(),
             })
             .h(height)
@@ -227,9 +270,15 @@ impl RenderOnce for ActionButton {
                     .cursor_pointer()
                     .hover(move |style| style.bg(look.hover))
                     .active(move |style| style.bg(look.pressed))
-                    .on_click(on_click),
+                    .on_click(move |event, window, cx| {
+                        // The row it stands in may do something on a click too.
+                        cx.stop_propagation();
+                        on_click(event, window, cx)
+                    }),
                 _ => this,
             })
+            .when_some(self.tooltip, |this, tooltip| this.tooltip(tooltip))
+            .children(self.start_icon.map(|icon| icon.color(accessory)))
             .child(self.label)
             .children(self.end_icon.map(|icon| icon.color(accessory)))
             .children(
@@ -256,16 +305,18 @@ pub(crate) fn wide_choice_switch<const COUNT: usize>(
     picked: usize,
     in_sheet: bool,
 ) -> ToggleButtonGroup<ToggleButtonSimple, COUNT> {
-    let (height, label_size) = if in_sheet {
-        (px(44.), LabelSize::Custom(rems_from_px(15_f32)))
+    // `FIELD_HEIGHT`, or a touch target's, less the group's 1 px frame around its buttons.
+    let (button_height, label_size) = if in_sheet {
+        (
+            AbsoluteLength::from(px(42.)),
+            LabelSize::Custom(rems_from_px(15_f32)),
+        )
     } else {
-        (FIELD_HEIGHT, LabelSize::Small)
+        (rems_from_px(26_f32).into(), LabelSize::Small)
     };
-    // The group's 1 px frame goes around its buttons.
-    let button_height = height - px(2.);
     ToggleButtonGroup::single_row(id, choices)
         .style(ToggleButtonGroupStyle::Outlined)
-        .size(ToggleButtonGroupSize::Custom(button_height.into()))
+        .size(ToggleButtonGroupSize::Custom(button_height))
         .label_size(label_size)
         .selected_index(picked)
 }
@@ -851,15 +902,21 @@ mod tests {
         let (controls, cx) = cx.add_window_view(|_, cx| Controls {
             field: cx.new(|cx| TextInput::new("", cx)),
         });
-        for rem_size in [16., 24.] {
-            cx.update(|window, _| window.set_rem_size(px(rem_size)));
+        // The switch's 1 px frame doesn't grow with the text.
+        let is_one = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        for rem_size in [px(16.), px(24.)] {
+            cx.update(|window, _| window.set_rem_size(rem_size));
             controls.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
             let mut height = |name| cx.debug_bounds(name).expect("the control").size.height;
             for name in ["switch", "button", "field"] {
-                assert_eq!(height(name), FIELD_HEIGHT, "{name}");
+                let height = height(name);
+                assert!(
+                    is_one(height, FIELD_HEIGHT.to_pixels(rem_size)),
+                    "{name}: {height:?}"
+                );
             }
-            assert_eq!(height("touch-switch"), height("touch-button"));
+            assert!(is_one(height("touch-switch"), height("touch-button")));
         }
     }
 }

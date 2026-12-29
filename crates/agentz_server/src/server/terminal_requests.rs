@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::terminal::TerminalKey;
-use agentz_protocol::{ConnectionId, Event, Request, Response, ServerMessage};
+use agentz_protocol::{ConnectionId, ErrorResponse, Event, Request, Response, ServerMessage};
 use alacritty_terminal::event::Event as AlacEvent;
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::mpsc;
@@ -144,13 +144,6 @@ impl Server {
             Request::StartTerminal(thread_id) => self
                 .start_drawer_terminal(thread_id)
                 .map(Response::TerminalStarted),
-            Request::SubscribeTerminal(key) => {
-                self.client(client)?;
-                self.ensure_terminal(&key)?;
-                let frame = self.terminal(&key)?.frame();
-                self.client(client)?.terminals.insert(key, frame.clone());
-                Ok(Response::TerminalFrame(frame))
-            }
             Request::UnsubscribeTerminal(key) => {
                 self.client(client)?.terminals.remove(&key);
                 Ok(Response::Ok)
@@ -201,6 +194,28 @@ impl Server {
             }
             request => Err(anyhow!("not a terminal request: {request:?}")),
         }
+    }
+
+    /// Answers with the terminal's screen, starting it if it isn't running. Its changes since
+    /// go to the client after the answer: one that came before would be lost, as the client has
+    /// no screen yet to put it on. The program writes meanwhile, on its own thread.
+    pub(super) fn subscribe_terminal(&mut self, client: ClientId, id: u64, key: TerminalKey) {
+        let started = self
+            .client(client)
+            .map(|_| ())
+            .and_then(|()| self.ensure_terminal(&key));
+        // What starting it changed goes first, as before any answer.
+        self.send_changes();
+        let frame = started
+            .and_then(|()| Ok(self.terminal(&key)?.frame()))
+            .and_then(|frame| {
+                self.client(client)?.terminals.insert(key, frame.clone());
+                Ok(Response::TerminalFrame(frame))
+            });
+        let result = frame.map_err(|error| ErrorResponse {
+            message: format!("{error:#}"),
+        });
+        self.send(client, ServerMessage::Response { id, result });
     }
 
     fn terminal(&self, key: &TerminalKey) -> Result<&Terminal> {

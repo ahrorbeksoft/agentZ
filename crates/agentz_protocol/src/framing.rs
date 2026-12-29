@@ -4,10 +4,13 @@
 //! is one frame's body, without the length.
 
 pub mod compression;
+mod unknown;
 
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+pub use unknown::UnknownMessage;
+
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// Larger frames are refused, so a bad length can't make the reader allocate without bound.
@@ -136,16 +139,20 @@ impl MessageReader {
         }
     }
 
-    /// Takes one frame's body: the message, once its last frame came.
-    pub fn decode<T: DeserializeOwned>(&mut self, body: &[u8]) -> Result<Option<T>> {
+    /// Takes one frame's body: the message, once its last frame came, or what can be told of
+    /// one this side doesn't know.
+    pub fn decode<T: DeserializeOwned>(
+        &mut self,
+        body: &[u8],
+    ) -> Result<Option<Result<T, UnknownMessage>>> {
         let json = match self {
-            Self::Plain => return serde_json::from_slice(body).context("decoding a message"),
+            Self::Plain => return decode_json(body).map(Some),
             Self::Compressed(decompressor) => match decompressor.decode(body)? {
                 Some(json) => json,
                 None => return Ok(None),
             },
         };
-        serde_json::from_slice(&json).context("decoding a message")
+        decode_json(&json).map(Some)
     }
 
     /// Reads the next message, or `None` if the stream ended cleanly before it. `on_frame`
@@ -154,7 +161,7 @@ impl MessageReader {
         &mut self,
         reader: &mut (impl AsyncRead + Unpin),
         on_frame: &mut (dyn FnMut() + Send),
-    ) -> Result<Option<T>> {
+    ) -> Result<Option<Result<T, UnknownMessage>>> {
         loop {
             let Some(body) = read_frame(reader).await? else {
                 return Ok(None);
@@ -164,6 +171,16 @@ impl MessageReader {
                 return Ok(Some(message));
             }
         }
+    }
+}
+
+fn decode_json<T: DeserializeOwned>(json: &[u8]) -> Result<Result<T, UnknownMessage>> {
+    match serde_json::from_slice(json) {
+        Ok(message) => Ok(Ok(message)),
+        Err(error) => match UnknownMessage::read(json) {
+            Some(unknown) => Ok(Err(unknown)),
+            None => Err(error).context("decoding a message"),
+        },
     }
 }
 

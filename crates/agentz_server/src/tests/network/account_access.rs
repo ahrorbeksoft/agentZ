@@ -5,14 +5,10 @@
 //! marks what `cloudflared` hands over, as it does in front of the real one.
 
 use agentz_protocol::network::ACCESS_RENEW_INTERVAL_SECS;
-use async_tungstenite::WebSocketStream;
-use async_tungstenite::tokio::TokioAdapter;
 
 use super::relay::fake::{ACCOUNT_ID, FakeRelay};
 use super::relay::{enable, linked, relay_server};
 use super::*;
-
-pub(super) type Socket = WebSocketStream<TokioAdapter<tokio::net::TcpStream>>;
 
 const ORIGIN: &str = "https://agent.1lc.uz";
 
@@ -23,23 +19,15 @@ pub(super) async fn socket(
     through_relay: bool,
     tailscale_login: Option<&str>,
 ) -> Socket {
-    let mut request = format!("ws://127.0.0.1:{port}/connect")
-        .into_client_request()
-        .expect("a request");
-    let headers = request.headers_mut();
-    headers.insert("Origin", ORIGIN.parse().expect("a header"));
+    let mut headers = Vec::new();
     if through_relay {
-        headers.insert("cf-ray", "8f0c1a2b3c4d5e6f-WAW".parse().expect("a header"));
+        headers.push(("cf-ray", "8f0c1a2b3c4d5e6f-WAW"));
     }
     if let Some(login) = tailscale_login {
-        headers.insert("Tailscale-User-Login", login.parse().expect("a header"));
+        headers.push(("Tailscale-User-Login", login));
     }
-    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+    websocket(port, Some(ORIGIN), "/connect", &headers)
         .await
-        .expect("connects");
-    async_tungstenite::tokio::client_async(request, stream)
-        .await
-        .map(|(socket, _)| socket)
         .expect("upgraded")
 }
 
@@ -54,25 +42,6 @@ pub(super) fn refusal(welcome: NetworkWelcome) -> String {
         NetworkWelcome::Refused(reason) => reason,
         welcome => panic!("let in: {welcome:?}"),
     }
-}
-
-/// The ordinary handshake after being let in.
-async fn handshake(socket: &mut Socket) {
-    send_json(
-        socket,
-        &ClientHello {
-            protocol_version: PROTOCOL_VERSION,
-            client_version: "0.0.0-test".into(),
-            client_kind: ClientKind::App,
-            bare: false,
-            machine: None,
-            compress: false,
-            over_ssh: false,
-        },
-    )
-    .await;
-    let welcome: ServerWelcome = receive_json(socket).await;
-    assert_eq!(welcome.error, None);
 }
 
 /// Sends `request` and waits for its answer, skipping events.

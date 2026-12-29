@@ -94,6 +94,8 @@ async fn forks_the_agents_session_from_the_last_reply() {
         Some(projects::ForkPoint {
             thread: thread_id,
             entries: entries.len(),
+            // What the app's chip counts: the agent knows the conversation, so no handoff says.
+            messages: 4,
         })
     );
     let saved = server
@@ -241,6 +243,7 @@ async fn forks_a_thread_from_a_reply_and_merges_it_back() {
         Some(projects::ForkPoint {
             thread: thread_id,
             entries: end,
+            messages: 2,
         })
     );
     assert!(!fork_record.is_draft);

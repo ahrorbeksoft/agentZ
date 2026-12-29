@@ -28,8 +28,7 @@ fn finish_thread(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
 }
 
 /// Opens the expanded composer, where the model chip is.
-fn expand(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
-    let _ = view;
+fn expand(cx: &mut VisualTestContext) {
     click_on("phone-composer-pill", cx);
     assert!(cx.debug_bounds("phone-composer-card").is_some());
 }
@@ -41,7 +40,7 @@ fn thread_settings_lists_and_sets_model_and_mode(cx: &mut TestAppContext) {
     install_picker_agents(&view, cx);
     offer_models(&view, mock_models("opus", true), cx);
     phone_size(cx);
-    expand(&view, cx);
+    expand(cx);
 
     click_on("phone-model-chip", cx);
     assert!(cx.debug_bounds("phone-sheet").is_some());
@@ -68,6 +67,95 @@ fn thread_settings_lists_and_sets_model_and_mode(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("phone-sheet").is_none());
 }
 
+/// Speed is named by what it can be, Standard or Fast.
+#[gpui::test]
+fn speed_is_standard_or_fast(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    finish_thread(&view, cx);
+    let client = install_picker_agents(&view, cx);
+    offer_models(&view, mock_models("opus", true), cx);
+    phone_size(cx);
+    expand(cx);
+    click_on("phone-model-chip", cx);
+    view.update(cx, |view, cx| {
+        view.phone_sheet_scroll.scroll_to_bottom();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-sheet-speed-0").is_some());
+    click_on("phone-sheet-speed-1", cx);
+    assert!(sent(&client, cx).iter().any(|request| matches!(
+        request,
+        Request::SetConfigOption {
+            config_id,
+            value: acp::SessionConfigOptionValue::Boolean { value: true },
+            ..
+        } if &*config_id.0 == "fast"
+    )));
+}
+
+fn open_thread_menu(view: &Entity<AgentView>, cx: &mut VisualTestContext) {
+    view.update_in(cx, |view, window, cx| {
+        view.open_phone_sheet(crate::agent_view::PhoneSheet::ThreadMenu, window, cx)
+    });
+    cx.run_until_parked();
+    settle_motion(cx);
+}
+
+/// The thread's sheet reloads the agent and merges a fork back, as the desktop's header does;
+/// a thread that's no fork has nothing to merge.
+#[gpui::test]
+fn the_thread_menu_reloads_and_merges_back(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    let mut fork = thread(6, Some("fork"));
+    fork.forked_from = Some(projects::ForkPoint {
+        thread: ThreadId(2),
+        entries: 2,
+        messages: 2,
+    });
+    snapshot.threads.push(fork);
+    let (view, cx) = open_in(snapshot, 6, false, cx);
+    finish_thread(&view, cx);
+    phone_size(cx);
+    let requests = record_requests(&view, cx);
+
+    open_thread_menu(&view, cx);
+    click_on("thread-menu-merge-back", cx);
+    assert!(cx.debug_bounds("phone-sheet").is_none());
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::MergeBack(ThreadId(6))))
+    );
+
+    open_thread_menu(&view, cx);
+    click_on("thread-menu-reload-agent", cx);
+    assert!(
+        requests
+            .borrow()
+            .iter()
+            .any(|request| matches!(request, Request::Reload(_)))
+    );
+}
+
+/// A chat has no folder, so its sheet offers no changes to review and starts with its own rows.
+#[gpui::test]
+fn a_chats_thread_menu_has_no_changes(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot(Some("Fix the login"));
+    let mut chat = thread(6, Some("chat-session"));
+    chat.project_id = ProjectId::CHATS;
+    chat.workspace = Some("/tmp/chats/chat-session".into());
+    snapshot.threads.push(chat);
+    let (view, cx) = open_in(snapshot, 6, false, cx);
+    finish_thread(&view, cx);
+    phone_size(cx);
+    open_thread_menu(&view, cx);
+    assert!(cx.debug_bounds("thread-menu-rename").is_some());
+    assert!(cx.debug_bounds("thread-menu-review-changes").is_none());
+    assert!(cx.debug_bounds("thread-menu-merge-back").is_none());
+}
+
 #[gpui::test]
 fn the_scrim_closes_and_escape_too(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
@@ -75,7 +163,7 @@ fn the_scrim_closes_and_escape_too(cx: &mut TestAppContext) {
     install_picker_agents(&view, cx);
     offer_models(&view, mock_models("opus", true), cx);
     phone_size(cx);
-    expand(&view, cx);
+    expand(cx);
 
     click_on("phone-model-chip", cx);
     assert!(cx.debug_bounds("phone-sheet").is_some());

@@ -7,7 +7,8 @@ use std::time::SystemTime;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::{
-    ConnectionStatus, Entry, FileDiff, ImageSize, PlanItem, ToolCall, ToolLink,
+    ConnectionStatus, Entry, FileDiff, ImageSize, PlanItem, ToolAnswer, ToolCall, ToolLink,
+    TurnOutcome,
 };
 
 use crate::message_parts::{mention_link, path_name};
@@ -47,6 +48,42 @@ impl AgentThread {
             if let Entry::ToolCall(tool_call) = &mut self.view.entries[index] {
                 tool_call.stopped = true;
                 note_end(tool_call);
+            }
+        }
+    }
+
+    /// Ends the turn's own tool calls the agent never said it started, as one it shows only to
+    /// ask for permission and says nothing more of: its row would count on for ever under the
+    /// finished turn. One it did start may go on past the turn, and what it says of any of them
+    /// later still holds.
+    pub(crate) fn end_pending_tool_calls(&mut self, outcome: TurnOutcome) {
+        let start = self.view.state.turn_started_entries;
+        let pending: Vec<usize> = self
+            .view
+            .entries
+            .iter()
+            .enumerate()
+            .skip(start)
+            .filter(|(_, entry)| {
+                matches!(entry, Entry::ToolCall(tool_call)
+                    if tool_call.status == acp::ToolCallStatus::Pending
+                        && !tool_call.stopped
+                        && tool_call.subthread.is_none()
+                        && !self.runs_in_background(&tool_call.id))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in pending {
+            self.entry_changed(index);
+            if let Entry::ToolCall(tool_call) = &mut self.view.entries[index] {
+                // With no duration: how long it took isn't known.
+                if tool_call.answer.as_ref().is_some_and(ToolAnswer::is_denied) {
+                    tool_call.status = acp::ToolCallStatus::Failed;
+                } else if matches!(outcome, TurnOutcome::Stopped | TurnOutcome::Failed) {
+                    tool_call.stopped = true;
+                } else {
+                    tool_call.status = acp::ToolCallStatus::Completed;
+                }
             }
         }
     }

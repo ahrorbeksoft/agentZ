@@ -43,6 +43,12 @@ pub(crate) struct PanelUsage {
     hovered: Option<usize>,
 }
 
+impl PanelUsage {
+    pub(super) fn clear_hover(&mut self) {
+        self.hovered = None;
+    }
+}
+
 /// What the section shows.
 enum UsageState {
     /// No windows, and why.

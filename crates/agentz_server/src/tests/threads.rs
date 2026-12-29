@@ -374,6 +374,35 @@ async fn removes_drafts_left_empty() {
     assert!(thread(&client, thread_id).is_some());
 }
 
+/// An empty draft whose client's connection drops waits for it: the user may be typing in it
+/// meanwhile, which only the app has.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_draft_waits_for_its_dropped_client() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    client
+        .subscribe_thread(ConnectionId::Thread(thread_id))
+        .await;
+    drop(client);
+    // Past the 3 seconds one the user left stays.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    assert!(
+        session
+            .projects
+            .threads
+            .iter()
+            .any(|thread| thread.id == thread_id && thread.is_draft)
+    );
+}
+
 /// The point of the server: a turn keeps going without a client, and the next client sees
 /// where it got to.
 #[tokio::test(flavor = "multi_thread")]

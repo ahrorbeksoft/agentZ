@@ -401,6 +401,7 @@ fn turn_ends_and_updates_follow_their_turns() {
             head(1, 1..7, false, false),
             Row::Entry(7),
             Row::TurnEnd(0),
+            Row::ReplyFooter(7),
             Row::AgentUpdate(0),
             Row::Entry(8),
             Row::TurnEnd(1),

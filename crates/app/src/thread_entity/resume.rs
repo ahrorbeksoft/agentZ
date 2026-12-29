@@ -98,6 +98,7 @@ impl AgentThread {
             self.apply_server_update(update);
         }
         self.place_local();
+        self.resend_cut_off(cx);
         self.save_unsent(cx);
         self.copy_changed(cx);
         cx.notify();

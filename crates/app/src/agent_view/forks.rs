@@ -7,12 +7,10 @@ use projects::ThreadId;
 use ui::{ButtonLike, ContextMenu, ContextMenuEntry, PopoverMenu, Tooltip, prelude::*};
 use util::ResultExt as _;
 
+use super::divider_line::{divider_label, divider_line, divider_words};
 use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
-    /// Claude Code's ⧉ pill, before the branch (`design/artifacts-2`, topic 3A): the artifact,
-    /// opening it, or with several their count, opening a list of only this thread's, each
-    /// with a design's state.
     /// A fork's source in its header, as t3code lists it: a pill with the source's title that
     /// opens Open Source Thread and Merge Back.
     pub(super) fn render_fork_source_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -221,51 +219,33 @@ impl AgentView {
             .map_or_else(|| title.to_string(), |fork| fork.title.clone())
             .into();
         let fork_exists = fork_exists.is_some();
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
-        h_flex()
-            .debug_selector(move || format!("merged-divider-{index}"))
-            .w_full()
-            .px_5()
-            .pt_3()
-            .gap_3()
-            .child(line())
+        // In a narrow column the title gives way, not the words before it.
+        let words = h_flex()
+            .flex_initial()
+            .min_w_0()
+            .max_w(px(420.))
+            .gap_1p5()
+            .child(divider_words(IconName::GitMerge, "Merged back from"))
             .child(
-                h_flex()
-                    .flex_none()
-                    .max_w(px(420.))
-                    .gap_1p5()
+                div()
+                    .id(("merged-from", index))
+                    .min_w_0()
+                    .when(fork_exists, |link| {
+                        link.cursor_pointer().on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(AgentViewEvent::OpenThread(fork))
+                            }),
+                        )
+                    })
                     .child(
-                        Icon::new(IconName::GitMerge)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .child(
-                        Label::new("Merged back from")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .single_line(),
-                    )
-                    .child(
-                        div()
-                            .id(("merged-from", index))
-                            .min_w_0()
-                            .when(fork_exists, |link| {
-                                link.cursor_pointer()
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        cx.emit(AgentViewEvent::OpenThread(fork))
-                                    }))
-                            })
-                            .child(
-                                Label::new(title)
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted)
-                                    .when(fork_exists, |label| label.underline())
-                                    .truncate(),
-                            ),
+                        divider_label(title)
+                            .when(fork_exists, |label| label.underline())
+                            .truncate(),
                     ),
-            )
-            .child(line())
+            );
+        divider_line(words, cx)
+            .debug_selector(move || format!("merged-divider-{index}"))
+            .pt_3()
             .into_any_element()
     }
 
@@ -281,41 +261,26 @@ impl AgentView {
         let colors = cx.theme().colors();
         let border = colors.border;
         let hover = colors.ghost_element_hover;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
         pills
             .into_iter()
             .map(|(label, tooltip, thread_id, selector)| {
-                h_flex()
+                let pill = divider_words(IconName::GitFork, label)
+                    .id(("fork-divider", thread_id.0))
+                    .gap_1()
+                    .px_2()
+                    .py_0p5()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .tooltip(Tooltip::text(tooltip))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(AgentViewEvent::OpenThread(thread_id))
+                    }));
+                divider_line(pill, cx)
                     .debug_selector(move || selector)
-                    .w_full()
-                    .px_5()
                     .pt_3()
-                    .gap_3()
-                    .child(line())
-                    .child(
-                        h_flex()
-                            .id(("fork-divider", thread_id.0))
-                            .flex_none()
-                            .gap_1()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(border)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                            .child(
-                                Icon::new(IconName::GitFork)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                            .child(Label::new(label).size(LabelSize::Small).color(Color::Muted))
-                            .tooltip(Tooltip::text(tooltip))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(AgentViewEvent::OpenThread(thread_id))
-                            })),
-                    )
-                    .child(line())
                     .into_any_element()
             })
             .collect()
@@ -338,7 +303,7 @@ impl AgentView {
         {
             pills.push((
                 "Forked from conversation",
-                "Open Source Conversation",
+                "Open Source Thread",
                 fork_point.thread,
                 "forked-from".to_string(),
             ));
@@ -383,11 +348,16 @@ impl AgentView {
         if rows == self.synced_fork_rows {
             return;
         }
-        // A divider follows the entry before the fork point; one before every entry follows
-        // the head.
+        // A divider follows the entry before the fork point, or its turn's footer; one before
+        // every entry follows the head.
         for &entries in rows.iter().chain(&self.synced_fork_rows) {
             match entries.checked_sub(1) {
-                Some(entry) => self.remeasure_entry(entry),
+                Some(entry) => {
+                    self.remeasure_entry(entry);
+                    if let Some(footer) = self.footer_under(self.entry_row(entry)) {
+                        self.list_state.remeasure_items(footer..footer + 1);
+                    }
+                }
                 None => self.list_state.remeasure_items(0..1),
             }
         }

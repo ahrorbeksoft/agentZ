@@ -141,7 +141,7 @@ impl Ssh {
             Ok(()) => Ok(()),
             // The master couldn't listen on it here.
             Err(error) if format!("{error}").contains("Port forwarding failed") => {
-                bail!("port {} is in use on this Mac", forward.port)
+                bail!("port {} is in use on this computer", forward.port)
             }
             Err(error) => Err(error)
                 .with_context(|| format!("forwarding port {} from {}", forward.port, self.target)),

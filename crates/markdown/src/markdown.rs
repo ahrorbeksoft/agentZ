@@ -1,4 +1,5 @@
 mod context_menu;
+mod formulas;
 pub mod html;
 mod language;
 mod mermaid;
@@ -571,6 +572,9 @@ pub struct MarkdownOptions {
     /// Shows quotes, dashes and dots as typed rather than curly quotes, dashes and an
     /// ellipsis: for text a person typed, where a command or JSON must read as written.
     pub plain_punctuation: bool,
+    /// Shows a formula (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`) as code, exactly as it's written,
+    /// without the signs around it: for text an agent wrote.
+    pub formulas: bool,
     pub parse_links_only: bool,
     pub parse_html: bool,
     pub render_mermaid_diagrams: bool,
@@ -1404,6 +1408,7 @@ impl Markdown {
         let should_parse_heading_slugs = self.options.parse_heading_slugs;
         let should_parse_metadata_blocks = self.options.render_metadata_blocks;
         let smart_punctuation = !self.options.plain_punctuation;
+        let should_parse_formulas = self.options.formulas;
         let language_registry = self.language_registry.clone();
         let fallback = self.fallback_code_block_language.clone();
 
@@ -1435,6 +1440,7 @@ impl Markdown {
                 should_parse_heading_slugs,
                 should_parse_metadata_blocks,
                 smart_punctuation,
+                should_parse_formulas,
             );
             let events = parsed.events;
             let language_names = parsed.language_names;
@@ -1850,6 +1856,7 @@ pub fn parse_non_rendered_source_ranges(
             options.parse_heading_slugs,
             options.render_metadata_blocks,
             !options.plain_punctuation,
+            options.formulas,
         );
         ParsedMarkdown {
             events: Arc::from(parsed.events),
@@ -2182,6 +2189,7 @@ impl MarkdownElement {
         self
     }
 
+    /// What scrolls the markdown by itself: a source index is scrolled to there first.
     pub fn scroll_handle(mut self, scroll_handle: ScrollHandle) -> Self {
         self.autoscroll = AutoscrollBehavior::Controlled(scroll_handle);
         self
@@ -2886,10 +2894,21 @@ impl MarkdownElement {
                     current_offset.y
                 };
 
-                scroll_handle.set_offset(point(
-                    current_offset.x,
-                    new_offset_y.clamp(-scroll_handle.max_offset().y, Pixels::ZERO),
-                ));
+                let new_offset_y = new_offset_y.clamp(-scroll_handle.max_offset().y, Pixels::ZERO);
+                scroll_handle.set_offset(point(current_offset.x, new_offset_y));
+                let scrolled_by = new_offset_y - current_offset.y;
+                if scrolled_by != Pixels::ZERO {
+                    // The text is laid out where it was in this frame already.
+                    window.request_animation_frame();
+                }
+                // A list around what scrolls puts the position where it was asked to be.
+                if let Some((top, view_height)) = placement {
+                    let position = point(position.x, position.y + scrolled_by);
+                    window.request_autoscroll(Bounds::from_corners(
+                        point(position.x, position.y - top),
+                        point(position.x, position.y - top + view_height),
+                    ));
+                }
             }
             // A list scrolls the least that brings the bounds into view, so bounds as tall as
             // its view, starting `top` above the position, leave the position there.
@@ -4171,12 +4190,10 @@ impl TableState {
         self.col_index += 1;
     }
 
+    /// A head is aligned as its column, where Zed centers it over cells that start at the left.
     fn current_cell_alignment(&self) -> Option<Alignment> {
         if self.alignments.is_empty() {
             return None;
-        }
-        if self.in_head {
-            return Some(Alignment::Center);
         }
         self.alignments.get(self.col_index).copied()
     }

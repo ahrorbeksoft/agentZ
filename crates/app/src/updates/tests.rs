@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::plan::{AppPlan, How, Skipped, UpdatePlan};
-use super::run::{HANDOFF_TIMEOUT, RowState};
+use super::run::RowState;
 use super::*;
 use crate::app_settings::MachineProfile;
 use crate::machines::MachineId;
@@ -268,7 +268,7 @@ fn a_server_not_back_fails_with_retry(cx: &mut TestAppContext) {
     click(cx, "update-dialog-update");
     assert_eq!(machines.devbox_hand_offs.borrow().len(), 1);
     cx.executor()
-        .advance_clock(HANDOFF_TIMEOUT + Duration::from_secs(1));
+        .advance_clock(crate::settings_page::BACK_TIMEOUT + Duration::from_secs(1));
     cx.run_until_parked();
 
     let updates = updates(cx);
@@ -439,3 +439,38 @@ fn a_server_that_cant_hand_off_restarts_as_the_dialog_said(cx: &mut TestAppConte
 
 mod catch_up;
 mod unified;
+
+/// With nothing to update, the red button after the app's own update failed opens no dialog
+/// ("Update 0 machines?"): a press keeps its list open, with the reason and Retry, until the
+/// next press elsewhere.
+#[gpui::test]
+fn a_failed_app_update_keeps_its_reason_open(cx: &mut TestAppContext) {
+    let (machines, cx) = open_shell(cx, Response::Ok);
+    cx.update(|_, cx| {
+        for client in [&machines.local, &machines.devbox] {
+            client.update(cx, |client, cx| client.set_current_for_test(cx));
+        }
+        Updates::global(cx).update(cx, |updates, cx| {
+            updates.app = AppUpdate::Failed {
+                error: "No connection".into(),
+            };
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    click(cx, "update-button");
+    assert!(cx.debug_bounds("update-dialog").is_none());
+    assert!(cx.debug_bounds("update-list").is_some());
+    // The mouse leaving doesn't close it.
+    cx.simulate_mouse_move(
+        gpui::point(px(300.), px(500.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-retry").is_some());
+    cx.simulate_click(gpui::point(px(300.), px(500.)), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("update-list").is_none());
+}

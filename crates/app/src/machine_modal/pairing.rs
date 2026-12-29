@@ -38,6 +38,7 @@ impl MachineModal {
     pub(super) fn fill_from_paste(
         &mut self,
         source: &gpui::Entity<text_input::TextInput>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.editing.is_some() {
@@ -47,7 +48,11 @@ impl MachineModal {
         let Some(found) = pairing::parse(&text) else {
             return;
         };
-        self.mode = AddMode::Pair;
+        if self.mode != AddMode::Pair {
+            self.mode = AddMode::Pair;
+            // The field pasted into goes with SSH's, and the keys would go with it.
+            window.focus(&self.code_input.focus_handle(cx), cx);
+        }
         self.pairing.found = None;
         self.address_input
             .update(cx, |input, cx| input.set_text(found.address, cx));
@@ -74,6 +79,7 @@ impl MachineModal {
             .map(|route| route.address.clone())
             .unwrap_or_default();
         self.pairing.found = Some(found);
+        self.filled_address = address.clone();
         self.address_input
             .update(cx, |input, cx| input.set_text(address, cx));
         self.error = None;
@@ -205,6 +211,7 @@ impl MachineModal {
         }
         let border = cx.theme().colors().border;
         let surface = cx.theme().colors().surface_background;
+        let address = self.address_input.read(cx).text().trim().to_string();
         Some(
             v_flex()
                 .gap_1()
@@ -227,7 +234,12 @@ impl MachineModal {
                                 .first()
                                 .map(|route| format!("{} · {}", route.kind.label(), route.shown))
                                 .unwrap_or_default();
+                            let is_picked = server
+                                .routes
+                                .first()
+                                .is_some_and(|route| route.address == address);
                             ListItem::new(SharedString::from(format!("desktop-found-{ix}")))
+                                .toggle_state(is_picked)
                                 .spacing(ListItemSpacing::Dense)
                                 .start_slot(
                                     Icon::new(IconName::Server)

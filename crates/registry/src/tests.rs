@@ -96,7 +96,6 @@ fn npm_package_spec_is_bounded() {
 #[cfg(unix)]
 #[tokio::test]
 async fn npm_installs_the_registry_version_and_the_range_only_when_refused() {
-    use std::os::unix::fs::PermissionsExt as _;
     use std::path::PathBuf;
 
     use crate::install::install_npm_package;
@@ -108,17 +107,15 @@ async fn npm_installs_the_registry_version_and_the_range_only_when_refused() {
     // With `refuse-exact` present it refuses exact versions, as npm does under a
     // min-release-age policy.
     let fake_npm = dir.path().join("npm");
-    std::fs::write(
+    write_program(
         &fake_npm,
-        format!(
+        &format!(
             "#!/bin/sh\necho \"$2\" >> '{calls}'\ncase \"$2\" in *' - '*) exit 0 ;; esac\n\
                  if [ -f '{refuse_exact}' ]; then echo 'No matching version' >&2; exit 1; fi\n",
             calls = calls.display(),
             refuse_exact = refuse_exact.display(),
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(&fake_npm, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    );
     let node = Node::System {
         node: PathBuf::from("/usr/bin/false"),
         npm: fake_npm,
@@ -386,13 +383,11 @@ fn binary_agent(archive: &str, version: &str) -> RegistryAgent {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agent_starts_as_installed_after_the_registry_moves_it() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = tempfile::tempdir().expect("temp dir");
     let registry_dir = dir.path().join("registry");
     // Installs as npm does: the package beside those there, and named in the manifest.
     let fake_npm = dir.path().join("npm");
-    std::fs::write(
+    write_program(
         &fake_npm,
         r#"#!/bin/sh
 name="${2%@*}"; version="${2##*@}"
@@ -402,9 +397,7 @@ echo "{\"version\": \"$version\", \"bin\": \"cli.js\"}" > "node_modules/$name/pa
 echo "\"$name\": \"$version\"" >> dependencies
 echo "{\"dependencies\": {$(paste -sd, dependencies)}}" > package.json
 "#,
-    )
-    .expect("write");
-    std::fs::set_permissions(&fake_npm, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    );
     let node_runtime = NodeRuntime::with_node_for_test(
         dir.path().join("node"),
         Node::System {
@@ -491,5 +484,35 @@ async fn a_download_without_its_command_isnt_installed() {
     assert_eq!(
         install(binary_agent("agent", "2.0.0")).await,
         (true, Some("2.0.0".into()))
+    );
+}
+
+/// Writes an executable stand-in through a short-lived `sh`, so this process never holds it
+/// open for writing. On Linux, a test on another thread forking meanwhile would inherit that
+/// handle, and running the program then fails with "Text file busy" until the fork execs.
+#[cfg(unix)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test writing its stand-in, waiting on a `sh` that only copies its input"
+)]
+fn write_program(path: &std::path::Path, contents: &str) {
+    use std::io::Write as _;
+
+    let mut child = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg("cat > \"$0\" && chmod 755 \"$0\"")
+        .arg(path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("starts sh");
+    child
+        .stdin
+        .take()
+        .expect("sh's input")
+        .write_all(contents.as_bytes())
+        .expect("writes the program");
+    assert!(
+        child.wait().expect("waits for sh").success(),
+        "sh wrote the program"
     );
 }

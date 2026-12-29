@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use agentz_protocol::agents::AgentId;
-use gpui::{Action, AnyElement, App, Entity, FontWeight, Hsla};
+use gpui::{Action, AnyElement, App, Entity, FontWeight, Hsla, MouseButton};
 use projects::{Thread, ThreadId};
 use ui::{ContextMenu, ContextMenuEntry, Tooltip, prelude::*};
 
@@ -44,6 +44,8 @@ pub fn render_sidebar_foot(cx: &App) -> AnyElement {
                 .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
                 .child(Label::new(title).color(Color::Muted).single_line())
                 .tooltip(move |_, cx| Tooltip::for_action(title, tooltip_action.as_ref(), cx))
+                // A press leaves the keys where they are, for when what it opens closes.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         };
     h_flex()
@@ -113,7 +115,7 @@ pub(crate) fn thread_agent_icon(
     let icon = match &thread.agent_id {
         Some(agent_id) => agent_logo_or(
             &AgentId::new(agent_id.clone()),
-            IconName::Terminal,
+            IconName::Sparkle,
             color,
             cx,
         ),

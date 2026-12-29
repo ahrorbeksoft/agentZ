@@ -10,6 +10,7 @@ use ui::{Tooltip, prelude::*};
 use crate::agent_icons::agent_logo_or;
 
 use super::AgentView;
+use super::divider_line::{divider_label, divider_line};
 
 impl AgentView {
     /// A line at the end of a turn the agent refused, with Zed's description on hover, or
@@ -79,35 +80,21 @@ impl AgentView {
         let Some(update) = self.thread.read(cx).state.agent_updates.get(mark).cloned() else {
             return div().into_any_element();
         };
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
-        h_flex()
-            .debug_selector(move || format!("agent-update-{mark}"))
-            .w_full()
-            .px_5()
-            .py_2()
-            .gap_2()
-            .child(line())
+        let agent_id = AgentId::new(update.agent_id.clone());
+        let words = h_flex()
+            .flex_none()
+            .gap_1p5()
             .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1p5()
-                    .child(
-                        agent_logo_or(
-                            &AgentId::new(update.agent_id.clone()),
-                            IconName::Sparkle,
-                            Color::Muted,
-                            cx,
-                        )
-                        .size(IconSize::XSmall),
-                    )
-                    .child(
-                        Label::new(format!("{} updated to {}", update.name, update.version))
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
+                agent_logo_or(&agent_id, IconName::Sparkle, Color::Muted, cx)
+                    .size(IconSize::XSmall),
             )
-            .child(line())
+            .child(divider_label(format!(
+                "{} updated to {}",
+                update.name, update.version
+            )));
+        divider_line(words, cx)
+            .debug_selector(move || format!("agent-update-{mark}"))
+            .py_2()
             .into_any_element()
     }
 }

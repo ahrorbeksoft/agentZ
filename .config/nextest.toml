@@ -11,7 +11,6 @@ fail-fast = false
 filter = """
 test(=tests::save_now_writes_without_waiting_for_debounce)
 | test(=terminals::tests::closing_a_terminal_that_is_still_written_to_neither_waits_nor_leaves_it_running)
-| test(=dictation::vocabulary::tests::builds_300_lines_quickly)
 | test(=tests::a_server_that_doesnt_answer_hello_is_given_up_on)
 """
 threads-required = "num-test-threads"

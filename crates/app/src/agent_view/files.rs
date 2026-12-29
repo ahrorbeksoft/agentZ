@@ -44,7 +44,7 @@ impl AgentView {
                 .on_click(cx.listener(|this, _, window, cx| this.show_files(window, cx)))
                 .child(rows::row_icon(IconName::Folder))
                 .child(div().flex_1().min_w_0().child(rows::row_label("Files", cx)))
-                .child(rows::row_chevron(IconName::ChevronRight))
+                .child(rows::fold_chevron(false))
                 .into_any_element(),
         )
     }
@@ -60,6 +60,10 @@ impl AgentView {
         if !self.has_files(cx) {
             return;
         }
+        if !self.shows_inspector() {
+            // What was searched for last is out of sight: this is a new search.
+            self.file_explorer.is_shown = false;
+        }
         if self.is_inspector_inline() {
             self.is_inspector_open = true;
         } else {
@@ -68,9 +72,12 @@ impl AgentView {
         self.show_files(window, cx);
     }
 
-    /// Gives the panel to the explorer, listing the folder again, with its field focused.
+    /// Gives the panel to the explorer, listing the folder again, with its field focused. A
+    /// search in sight stays, selected for the next to replace.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let keeps_search = self.file_explorer.is_shown;
         let explorer = self.fresh_file_explorer(window, cx);
+        explorer.update(cx, |explorer, cx| explorer.begin_search(keeps_search, cx));
         self.file_explorer.is_shown = true;
         self.tell_explorer_if_shown(cx);
         window.focus(&explorer.focus_handle(cx), cx);
@@ -100,10 +107,17 @@ impl AgentView {
             &explorer,
             window,
             |this, _, event: &FileExplorerEvent, window, cx| match event {
-                FileExplorerEvent::Open { path, line } => cx.emit(AgentViewEvent::OpenFile {
-                    path: path.clone(),
-                    line: *line,
-                }),
+                FileExplorerEvent::Open { path, line } => {
+                    // Over the conversation, the panel would cover it, or be there still once
+                    // the file is left.
+                    if this.is_inspector_floating && !this.is_inspector_inline() {
+                        this.close_floating_panel(cx);
+                    }
+                    cx.emit(AgentViewEvent::OpenFile {
+                        path: path.clone(),
+                        line: *line,
+                    })
+                }
                 // Beside a file in the thread's place, the way back is to the thread.
                 FileExplorerEvent::Back if this.file_explorer.is_beside_file => {
                     cx.emit(AgentViewEvent::BackToThread)
@@ -152,6 +166,22 @@ impl AgentView {
         self.tell_explorer_if_shown(cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Closes the panel over the conversation, which opens on the details next time.
+    pub(super) fn close_floating_panel(&mut self, cx: &mut Context<Self>) {
+        self.is_inspector_floating = false;
+        self.file_explorer.is_shown = false;
+        self.clear_panel_hover(cx);
+        cx.notify();
+    }
+
+    /// Whether Escape is the files' search's to clear: it has the keys and something typed.
+    pub(super) fn is_searching_files(&self, window: &Window, cx: &App) -> bool {
+        self.shown_file_explorer().is_some_and(|explorer| {
+            let explorer = explorer.read(cx);
+            explorer.has_search(cx) && explorer.focus_handle(cx).is_focused(window)
+        })
     }
 
     /// Gives the composer the focus of the explorer's field, gone with the panel as the side

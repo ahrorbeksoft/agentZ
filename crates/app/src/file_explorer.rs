@@ -255,6 +255,21 @@ impl FileExplorer {
         self.query.read(cx).plain_text()
     }
 
+    pub(crate) fn has_search(&self, cx: &App) -> bool {
+        !self.query_text(cx).is_empty()
+    }
+
+    /// Readies the field for a new search: what's typed there is selected, or gone.
+    pub(crate) fn begin_search(&mut self, keeps_search: bool, cx: &mut Context<Self>) {
+        self.query.update(cx, |query, cx| {
+            if keeps_search {
+                query.select_all_text(cx);
+            } else if !query.text().is_empty() {
+                query.set_text("", cx);
+            }
+        });
+    }
+
     /// The rows again: the search's results while something's typed, or else the tree.
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
         self.open_to_file();

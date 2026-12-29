@@ -577,13 +577,6 @@ impl Server {
         self.projects
             .rename_thread(fork, format!("{} fork", thread.title));
         self.projects.set_started_in(fork, thread.started_in);
-        self.projects.set_forked_from(
-            fork,
-            projects::ForkPoint {
-                thread: thread_id,
-                entries: end,
-            },
-        );
         let handoffs: Vec<PendingHandoff> = fork_handoff(
             &fork_view,
             fork,
@@ -594,6 +587,14 @@ impl Server {
         )
         .into_iter()
         .collect();
+        self.projects.set_forked_from(
+            fork,
+            projects::ForkPoint {
+                thread: thread_id,
+                entries: end,
+                messages: handoffs.first().map_or(0, |handoff| handoff.messages),
+            },
+        );
         let transcript = agent_thread::TranscriptRef {
             entries: &fork_view.entries,
             plan: &fork_view.state.plan,

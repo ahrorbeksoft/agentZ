@@ -105,6 +105,12 @@ async fn agents_drive_terminals_through_tools() {
             .as_str()
             .is_some_and(|text| text.contains("sum-42"))
     );
+    assert_eq!(
+        read["lines"].as_u64(),
+        read["text"]
+            .as_str()
+            .map(|text| text.trim_end().lines().count() as u64)
+    );
 
     assert_eq!(
         client
@@ -347,4 +353,42 @@ async fn a_slow_client_gets_the_newest_screen() {
         .filter(|event| matches!(event, Event::TerminalFrame { .. }))
         .count();
     assert!(screens < 10, "{screens} screens for one that was read");
+}
+
+/// Subscribing answers with the whole screen, and every change since comes after it. One that
+/// came before was lost: the client had no screen to put it on, and the server doesn't send
+/// the same lines again, so a terminal opened as its shell started stayed blank.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screens_changes_come_after_the_screen() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let Response::ThreadCreated(thread_id) = client
+        .ok(Request::CreateTerminalThread {
+            project_id,
+            command: TerminalCommand {
+                command: Some("i=0; while :; do i=$((i+1)); echo $i; done".into()),
+            },
+            workspace: Default::default(),
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let key = TerminalKey::Thread(thread_id);
+    client.subscribe_terminal(key.clone()).await;
+    for _ in 0..500 {
+        client.ok(Request::UnsubscribeTerminal(key.clone())).await;
+        client.terminals.remove(&key);
+        client.events.clear();
+        client.subscribe_terminal(key.clone()).await;
+        let is_early = client.events.iter().any(
+            |event| matches!(event, Event::TerminalFrame { terminal, .. } if *terminal == key),
+        );
+        assert!(!is_early, "a change came before the screen");
+    }
+    client.ok(Request::CloseTerminal(key)).await;
 }

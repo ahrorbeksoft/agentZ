@@ -469,13 +469,26 @@ pub(crate) fn is_conversation_update(update: &acp::SessionUpdate) -> bool {
     )
 }
 
-/// An image's size, read from its header.
+/// An image's size as it shows, read from its header: a photo's EXIF tag can turn it.
 fn image_size(bytes: &[u8]) -> Option<ImageSize> {
-    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+    use image::ImageDecoder as _;
+    use image::metadata::Orientation;
+
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?
-        .into_dimensions()
+        .into_decoder()
         .ok()?;
+    let (mut width, mut height) = decoder.dimensions();
+    if matches!(
+        decoder.orientation(),
+        Ok(Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH)
+    ) {
+        std::mem::swap(&mut width, &mut height);
+    }
     Some(ImageSize {
         width,
         height,

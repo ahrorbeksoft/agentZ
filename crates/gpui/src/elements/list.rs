@@ -482,7 +482,9 @@ impl ListState {
             return None;
         }
         let scroll_top = state.scroll_top(&state.logical_scroll_top());
-        Some(scroll_top >= scroll_max)
+        // On a display that isn't a whole number of pixels to the point, the rows' heights add
+        // up a little differently each way.
+        Some(scroll_top + px(1.) > scroll_max)
     }
 
     /// Inform the list state that the items in `old_range` have been replaced
@@ -561,6 +563,11 @@ impl ListState {
     /// Get the current scroll offset, in terms of the list's items.
     pub fn logical_scroll_top(&self) -> ListOffset {
         self.0.borrow().logical_scroll_top()
+    }
+
+    /// Changes how much is drawn past the view, as [`Self::new`] takes it.
+    pub fn set_overdraw(&self, overdraw: Pixels) {
+        self.0.borrow_mut().overdraw = overdraw;
     }
 
     /// Scroll the list by the given offset
@@ -966,10 +973,25 @@ impl StateInner {
         let padding = self.last_padding.unwrap_or_default();
         let scroll_max =
             (self.items.summary().height + padding.top + padding.bottom - height).max(px(0.));
-        let new_scroll_top = (self.scroll_top(scroll_top) - delta).clamp(px(0.), scroll_max);
+        let old_scroll_top = self.scroll_top(scroll_top);
+        let new_scroll_top = (old_scroll_top - delta).clamp(px(0.), scroll_max);
+        let at_bottom = self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max;
+        // At its end the list stays as it is and isn't drawn again, so a fling that got there
+        // ends (`Window::schedule_touch_momentum_tick`). Items not measured yet may still make
+        // room past it.
+        if new_scroll_top == old_scroll_top
+            && !self.items.summary().has_unknown_height
+            && !(delta > px(0.) && self.follow_state.is_following())
+            && match &self.scroll_anchor {
+                Some(anchor) => !at_bottom && anchor.pending.is_none(),
+                None => at_bottom || self.alignment == ListAlignment::Top,
+            }
+        {
+            return;
+        }
         *scroll_top = self.list_offset_at_y(new_scroll_top);
 
-        if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
+        if at_bottom {
             self.set_scroll_anchor(None);
         } else {
             self.set_scroll_anchor(Some(*scroll_top));
@@ -2155,6 +2177,51 @@ mod test {
                     ..Default::default()
                 });
                 assert_eq!(-state.scroll_px_offset_for_scrollbar().y, px(expected_top));
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn scrolling_past_an_end_draws_nothing_again(cx: &mut TestAppContext) {
+        use std::{cell::Cell, rc::Rc};
+
+        struct TestView(ListState, Rc<Cell<usize>>);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.1.set(self.1.get() + 1);
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(20.)).w_full().into_any()
+                })
+                .size_full()
+            }
+        }
+
+        for alignment in [crate::ListAlignment::Top, crate::ListAlignment::Bottom] {
+            let state = ListState::new(10, alignment, px(2000.));
+            let renders = Rc::new(Cell::new(0));
+            let (_, cx) = cx.add_window_view({
+                let (state, renders) = (state.clone(), renders.clone());
+                |_, _| TestView(state, renders)
+            });
+            cx.simulate_resize(size(px(100.), px(100.)));
+            cx.run_until_parked();
+            let mut scroll = |delta: f32| {
+                cx.simulate_event(ScrollEvent {
+                    position: point(px(1.), px(1.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    ..Default::default()
+                });
+                cx.run_until_parked();
+                renders.replace(0)
+            };
+            for past in [-500., 500.] {
+                scroll(past);
+                assert_eq!(
+                    scroll(past),
+                    0,
+                    "{alignment:?}, scrolled {past} past the end"
+                );
+                assert_ne!(scroll(-past / 50.), 0, "{alignment:?}, back from {past}");
             }
         }
     }

@@ -1,7 +1,6 @@
 //! Tests of what a failed turn leaves its thread saying: what went wrong, until the user
 //! sends or retries.
 
-use super::usage::add_an_account_before_start;
 use super::*;
 
 fn failure(client: &TestClient, thread_id: ThreadId) -> Option<TurnFailure> {
@@ -81,7 +80,7 @@ async fn a_thread_at_its_limit_says_so() {
         reader: Some(mock_usage_reader(&command)),
         ..mock_accounts()
     };
-    let work = add_an_account_before_start(data_dir.path());
+    let work = AccountId(1);
     let home = account_home(data_dir.path(), work);
     // Only the read says so: the agent answers as if its connection was lost.
     std::fs::write(

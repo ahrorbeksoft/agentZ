@@ -53,6 +53,35 @@ fn finished_replies_have_t3codes_buttons(cx: &mut TestAppContext) {
     ));
 }
 
+/// A voice that fails says why over the composer, again once the first was closed, and leaving
+/// the thread stops one that reads.
+#[gpui::test]
+fn reading_aloud_says_why_it_failed_and_stops_as_its_thread_is_left(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let is_reading =
+        |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.reading_aloud.is_some());
+    for _ in 0..2 {
+        view.update(cx, |view, cx| {
+            let failed = async { Err(anyhow::anyhow!("spd-say isn't installed")) };
+            view.read_aloud_for_test(1, failed, cx)
+        });
+        assert!(is_reading(cx));
+        cx.run_until_parked();
+        assert!(!is_reading(cx));
+        assert!(cx.debug_bounds("composer-error").is_some());
+        click_on("dismiss-error", cx);
+        assert!(cx.debug_bounds("composer-error").is_none());
+    }
+
+    view.update(cx, |view, cx| {
+        view.read_aloud_for_test(1, futures::future::pending(), cx)
+    });
+    cx.run_until_parked();
+    assert!(is_reading(cx));
+    view.update(cx, |view, cx| view.set_kept(true, cx));
+    assert!(!is_reading(cx));
+}
+
 /// The demo snapshot with thread 6, a fork of thread 2 from its first reply.
 fn snapshot_with_fork() -> ProjectsSnapshot {
     let mut snapshot = snapshot(Some("Fix the login"));
@@ -64,6 +93,7 @@ fn snapshot_with_fork() -> ProjectsSnapshot {
     fork.forked_from = Some(projects::ForkPoint {
         thread: ThreadId(2),
         entries: 2,
+        messages: 2,
     });
     snapshot.threads.push(fork);
     snapshot
@@ -99,8 +129,6 @@ fn two_turns() -> (Vec<Entry>, Vec<TurnTime>) {
 #[gpui::test]
 fn a_reply_forks_into_a_thread_that_merges_back(cx: &mut TestAppContext) {
     use agentz_protocol::thread::{HandoffMark, PendingHandoff};
-    use std::cell::RefCell;
-
     let (view, cx) = open_in(snapshot_with_fork(), 2, false, cx);
     let opened = opened_threads(&view, cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -187,8 +215,6 @@ fn a_reply_forks_into_a_thread_that_merges_back(cx: &mut TestAppContext) {
 /// header, whose Merge Back sends what happened in the fork there and opens it.
 #[gpui::test]
 fn a_fork_names_its_source_and_merges_back(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let (view, cx) = open_in(snapshot_with_fork(), 6, false, cx);
     let opened = opened_threads(&view, cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
@@ -230,14 +256,46 @@ fn a_fork_names_its_source_and_merges_back(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), vec![ThreadId(2), ThreadId(2)]);
 }
 
+/// Where the turn it left from ended in work after its reply, the divider is under the reply's
+/// footer, which is the source's, not between them.
+#[gpui::test]
+fn a_forks_divider_is_under_its_replys_footer(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot_with_fork();
+    for thread in &mut snapshot.threads {
+        if let Some(fork_point) = &mut thread.forked_from {
+            fork_point.entries = 3;
+        }
+    }
+    let (view, cx) = open_in(snapshot, 6, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let (mut entries, mut turns) = two_turns();
+    entries.insert(2, work("read-readme", acp::ToolKind::Read, None));
+    turns[0].entries_end = 3;
+    // A turn starts after the message it answers.
+    turns[1].entries_start = 4;
+    turns[1].entries_end = 5;
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+    let footer = cx
+        .debug_bounds("reply-footer-1")
+        .expect("the reply's footer");
+    let divider = cx.debug_bounds("forked-from").expect("the divider");
+    let next = cx
+        .debug_bounds("conversation-row-5")
+        .expect("the fork's first message");
+    assert!(footer.bottom() <= divider.top(), "{footer:?} {divider:?}");
+    assert!(divider.bottom() <= next.top(), "{divider:?} {next:?}");
+}
+
 /// A fork with no message of its own opens on the new thread screen, the conversation it
 /// carries a chip in the composer that previews what goes to the agent and can be dropped;
 /// its first message brings the long conversation back.
 #[gpui::test]
 fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut TestAppContext) {
     use agentz_protocol::thread::PendingHandoff;
-    use std::cell::RefCell;
-
     let (view, cx) = open_in(snapshot_with_fork(), 6, false, cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -324,6 +382,90 @@ fn a_fresh_fork_opens_on_the_new_thread_screen_with_its_context_chip(cx: &mut Te
     cx.run_until_parked();
     assert!(cx.debug_bounds("new-thread").is_none());
     assert!(cx.debug_bounds("forked-from").is_some());
+}
+
+/// A fresh fork whose agent forked the session itself has nothing waiting to go, but its chip
+/// still says what the agent knows, with nothing to drop. A click shows the conversation,
+/// fetching what isn't held of it. Once the agent has lost the conversation, or the fork has
+/// a message of its own, there's no chip.
+#[gpui::test]
+fn a_fork_of_the_agents_session_says_what_it_carries(cx: &mut TestAppContext) {
+    use agentz_protocol::thread::EntryPage;
+
+    let mut snapshot = snapshot_with_fork();
+    for thread in &mut snapshot.threads {
+        if thread.id == ThreadId(6) {
+            thread.session_id = Some("session-1-fork".into());
+        }
+    }
+    let (view, cx) = open_in(snapshot, 6, false, cx);
+    let (mut entries, turns) = two_turns();
+    entries.truncate(2);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    client.update(cx, |client, _| {
+        let entries = entries.clone();
+        client.answer_for_test(move |request| match request {
+            Request::ThreadEntries {
+                before,
+                from: Some(from),
+                ..
+            } => Some(Response::ThreadEntries(EntryPage {
+                start: *from,
+                entries: entries[*from..*before].to_vec(),
+                elided: Vec::new(),
+                turns: Vec::new(),
+                revision: 0,
+            })),
+            _ => None,
+        })
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.hold_from_for_test(1, Vec::new(), Vec::new());
+        thread.update_state_for_test(|state| state.finished_turns = turns[..1].to_vec(), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("new-thread").is_some());
+    assert!(cx.debug_bounds("drop-handoff-0").is_none());
+    assert!(cx.debug_bounds("handoff-preview").is_none());
+
+    click_on("fork-chip-2", cx);
+    assert!(cx.debug_bounds("handoff-preview").is_some());
+    let conversation = thread.read_with(cx, |thread, _| {
+        super::super::handoffs::carried_conversation(thread)
+    });
+    assert!(
+        conversation.starts_with("You:\nThe login page redirects back to itself."),
+        "{conversation}"
+    );
+    assert!(conversation.ends_with(":\nFixed."), "{conversation}");
+    click_on("fork-chip-2", cx);
+    assert!(cx.debug_bounds("handoff-preview").is_none());
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state.lost_history = Some(LostHistory::Unexplained);
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("fork-chip-2").is_none());
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.lost_history = None, cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("fork-chip-2").is_some());
+
+    // Its first message makes it the long conversation, which needs no chip.
+    let (entries, turns) = two_turns();
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(entries, cx);
+        thread.update_state_for_test(|state| state.finished_turns = turns, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("fork-chip-2").is_none());
 }
 
 /// The commands `/fo` lists.

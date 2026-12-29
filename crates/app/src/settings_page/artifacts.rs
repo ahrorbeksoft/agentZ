@@ -48,13 +48,16 @@ impl SettingsPage {
         if show_design_rows {
             rows.extend(self.render_design_default_rows(DesignTarget::Scope(scope), cx));
         }
-        vec![render_section_with_note(
-            "Artifacts",
-            rows,
-            "Given to agents as defaults for their designs; they may change them for a \
-             project.",
-            cx,
-        )]
+        let mut note =
+            "What agents start from when they design something. A project can have its own."
+                .to_string();
+        if scope == MachineScope::Shared
+            && let Some(own) = self.own_note(SharedSection::DesignDefaults, cx)
+        {
+            note.push(' ');
+            note.push_str(&own);
+        }
+        vec![render_section_with_note("Artifacts", rows, note, cx)]
     }
 
     /// When a publish opens its page by itself (`design/artifacts`, topic 3, with every
@@ -85,7 +88,7 @@ impl SettingsPage {
         });
         render_row_with_reset(
             "Open in the browser",
-            "When a page an agent publishes opens by itself. Otherwise its card's Open does it.",
+            "When a page an agent made opens by itself. You can always open it from its card.",
             div()
                 .debug_selector(|| "artifact-auto-open".to_string())
                 .child(

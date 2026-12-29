@@ -25,6 +25,7 @@ use crate::image_markup::{
     Mark, MarkedImage, MarkupEvent, draw_marks, marked_image, remember_marked_image,
 };
 use crate::mention_menu::Mention;
+use crate::sizes::format_size;
 use crate::status_marks::render_failed_icon;
 use crate::tool_calls;
 
@@ -128,6 +129,7 @@ impl AgentView {
                     machine,
                     thread_id,
                     path: path.clone(),
+                    entry: header + image.step,
                 };
                 if thumbnail {
                     image.thumbnail()
@@ -260,7 +262,7 @@ impl AgentView {
             let mut parts: Vec<String> = file_name.iter().map(ToString::to_string).collect();
             if let Some(size) = size {
                 parts.push(format!("{} × {}", size.width, size.height));
-                parts.push(tool_calls::format_bytes(size.bytes));
+                parts.push(format_size(size.bytes));
             }
             (!parts.is_empty()).then(|| parts.join(" · "))
         };
@@ -628,6 +630,7 @@ impl AgentView {
             Ok(id) => {
                 remember_marked_image(self.attachment_image(id.clone(), cx), marked, cx);
                 self.set_mention(chip, Mention::Image(id), cx);
+                self.note_arrivals(cx);
                 if self.send_after_uploads && self.uploads.is_empty() {
                     self.send_after_uploads = false;
                     self.send_message(cx);
@@ -636,6 +639,7 @@ impl AgentView {
             Err(error) => {
                 self.send_after_uploads = false;
                 self.marked_chips.insert(chip, marked);
+                self.stop_remaking(cx);
                 self.attachment_failed(format!("Couldn't mark up the image: {error:#}"), cx);
             }
         }
@@ -690,6 +694,8 @@ pub(super) enum WorkImageSource {
 pub(super) struct WorkImage {
     pub(super) source: WorkImageSource,
     pub(super) name: SharedString,
+    /// The last of the entries that viewed it, counted from the first of them.
+    step: usize,
     /// Only tools still running opened it, so its file may not be there yet.
     pub(super) pending: bool,
 }
@@ -728,21 +734,28 @@ fn viewed_image_files(tool_call: &ToolCall) -> Vec<PathBuf> {
 /// failed or stopped tool viewed nothing.
 pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
     let mut images: Vec<WorkImage> = Vec::new();
-    let mut add = |source: WorkImageSource, name: SharedString, pending: bool| match images
-        .iter_mut()
-        .find(|image| image.source == source)
-    {
-        Some(image) => image.pending &= pending,
-        None => images.push(WorkImage {
-            source,
-            name,
-            pending,
-        }),
-    };
+    let mut add =
+        |source: WorkImageSource, name: SharedString, step: usize, pending: bool| match images
+            .iter_mut()
+            .find(|image| image.source == source)
+        {
+            Some(image) => {
+                if !pending {
+                    image.step = step;
+                }
+                image.pending &= pending;
+            }
+            None => images.push(WorkImage {
+                source,
+                name,
+                step,
+                pending,
+            }),
+        };
     let file_name = |path: &Path| -> Option<SharedString> {
         Some(path.file_name()?.to_string_lossy().into_owned().into())
     };
-    for entry in entries {
+    for (step, entry) in entries.iter().enumerate() {
         let Entry::ToolCall(tool_call) = entry else {
             continue;
         };
@@ -759,7 +772,12 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
                 .and_then(file_name)
                 .unwrap_or_else(|| "Image".into());
             for id in &tool_call.images {
-                add(WorkImageSource::Attachment(id.clone()), name.clone(), false);
+                add(
+                    WorkImageSource::Attachment(id.clone()),
+                    name.clone(),
+                    step,
+                    false,
+                );
             }
             continue;
         }
@@ -768,6 +786,7 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
             add(
                 WorkImageSource::File(path.to_string_lossy().into_owned()),
                 name,
+                step,
                 tool_call.is_running(),
             );
         }

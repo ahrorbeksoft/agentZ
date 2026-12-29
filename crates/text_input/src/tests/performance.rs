@@ -28,11 +28,9 @@ fn a_blink_shapes_the_text_once_and_paints_only_the_lines_in_view(cx: &mut TestA
     cx.run_until_parked();
     let frames = PREPAINTS.with(|prepaints| prepaints.get()) - prepaints;
     let shapes = shaped() - before;
-    println!("frames: {frames}");
     let painted = input.read_with(cx, |input, _| {
         input.layout.as_ref().map(|layout| layout.painted.clone())
     });
-    println!("shapes per blink: {shapes}; lines painted: {painted:?}");
     assert_eq!(shapes, frames, "shaped {shapes} times for a frame");
     let painted = painted.expect("a layout");
     assert!(painted.len() <= 5, "painted lines {painted:?}");
@@ -68,7 +66,7 @@ fn undo_keeps_the_latest_edits_within_a_size(cx: &mut TestAppContext) {
     });
 }
 
-/// The boundaries as they were found before: by reading the text from its start.
+/// The boundaries found by reading the text from its start, to check the input against.
 fn scanned_boundaries(text: &str, offset: usize) -> (usize, usize) {
     use unicode_segmentation::UnicodeSegmentation as _;
     let previous = text
@@ -97,29 +95,4 @@ fn boundaries_are_found_around_the_offset_as_from_the_start(cx: &mut TestAppCont
             );
         }
     });
-}
-
-/// Times finding a character's edges in the middle of a megabyte of text, from the start as
-/// before and around the offset now. Run with `--ignored --nocapture`.
-#[gpui::test]
-#[ignore]
-fn boundary_benchmark(cx: &mut TestAppContext) {
-    let (input, cx) = input(true, cx);
-    let text = "the quick brown fox jumps over the lazy dog\n".repeat(24_000);
-    let offset = text.len() / 2;
-    input.update(cx, |input, cx| input.set_text(text.clone(), cx));
-    let iterations = 20;
-    let started = std::time::Instant::now();
-    for _ in 0..iterations {
-        std::hint::black_box(scanned_boundaries(&text, offset));
-    }
-    let scanned = started.elapsed() / iterations;
-    let started = std::time::Instant::now();
-    input.read_with(cx, |input, _| {
-        for _ in 0..iterations {
-            std::hint::black_box((input.previous_boundary(offset), input.next_boundary(offset)));
-        }
-    });
-    let local = started.elapsed() / iterations;
-    println!("boundaries in 1 MB: from the start {scanned:?}, around the offset {local:?}");
 }

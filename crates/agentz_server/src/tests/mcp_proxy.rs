@@ -261,6 +261,47 @@ pub(super) async fn raw_get(url: &Url) -> Result<RawResponse> {
     raw_request("GET", url, &[], &[]).await
 }
 
+/// Opens an event stream through the relay with the session credential, and reads up to the end
+/// of its first event: the socket, and all that was read.
+async fn open_stream(
+    method: &str,
+    url: &Url,
+    bearer: &str,
+    body: &[u8],
+) -> (tokio::net::TcpStream, Vec<u8>) {
+    let mut stream = tokio::net::TcpStream::connect((
+        url.host_str().expect("host"),
+        url.port_or_known_default().expect("port"),
+    ))
+    .await
+    .expect("connected");
+    // As MCP's clients ask: a call takes its answer either way.
+    let accept = match method {
+        "POST" => "application/json, text/event-stream",
+        _ => "text/event-stream",
+    };
+    let head = format!(
+        "{method} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\n\
+         Accept: {accept}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        url.path(),
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).await.expect("written");
+    stream.write_all(body).await.expect("body written");
+    let mut seen = Vec::new();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !seen.windows(2).any(|window| window == b"\n\n") {
+            let mut chunk = [0u8; 1024];
+            let read = stream.read(&mut chunk).await.expect("stream reads");
+            assert!(read > 0, "the stream stayed open");
+            seen.extend_from_slice(&chunk[..read]);
+        }
+    })
+    .await
+    .expect("the first event arrived before the stream ended");
+    (stream, seen)
+}
+
 /// A POST through the relay with the session credential.
 pub(super) async fn relayed(url: &Url, bearer: &str, body: &[u8]) -> Result<RawResponse> {
     raw_request(
@@ -678,32 +719,7 @@ async fn signing_out_ends_the_open_stream() {
 
     // An SSE GET through the relay stays open with heartbeats — until Log Out ends the
     // credential's streams.
-    let mut stream = tokio::net::TcpStream::connect((
-        url.host_str().expect("host"),
-        url.port_or_known_default().expect("port"),
-    ))
-    .await
-    .expect("connected");
-    stream
-        .write_all(
-            format!(
-                "GET /mcp/up/fake HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n"
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("written");
-    let mut seen = Vec::new();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while !seen.windows(2).any(|window| window == b"\n\n") {
-            let mut chunk = [0u8; 1024];
-            let read = stream.read(&mut chunk).await.expect("stream reads");
-            assert!(read > 0, "the stream stayed open");
-            seen.extend_from_slice(&chunk[..read]);
-        }
-    })
-    .await
-    .expect("the stream answered events");
+    let (mut stream, seen) = open_stream("GET", &url, &bearer, &[]).await;
     assert!(String::from_utf8_lossy(&seen).contains("data:"));
 
     client
@@ -723,12 +739,6 @@ async fn signing_out_ends_the_open_stream() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn missing_environment_skips_the_server_and_says_so() {
-    // A variable the environment is sure not to name — and one it does, for the fill.
-    let missing = "AGENTZ_TEST_DEFINITELY_UNSET";
-    if std::env::var_os(missing).is_some() {
-        unsafe { std::env::remove_var(missing) };
-    }
-    unsafe { std::env::set_var("AGENTZ_TEST_MCP_FILL", "filled") };
     let server = start_server_with(true);
     let mut client = connect(&server).await;
     save(
@@ -745,7 +755,7 @@ async fn missing_environment_skips_the_server_and_says_so() {
         remote(
             "filled",
             "https://example.com/mcp",
-            &[("X-Key", "${AGENTZ_TEST_MCP_FILL}-tail")],
+            &[("X-Key", "${PATH}-tail")],
         ),
     )
     .await;
@@ -764,8 +774,7 @@ async fn missing_environment_skips_the_server_and_says_so() {
             }) == Some(true)
         })
         .await;
-    // The session gets `filled` (direct — no sign-in, nothing configured needing the
-    // relay for it? no: it IS routed) — and `needing` is skipped entirely.
+    // The session gets `filled`, through the relay, and `needing` is left out.
     let (filled_entry, _t) = session_server_entry(&mut client, &server, "filled").await;
     assert!(filled_entry["name"].as_str() == Some("filled"));
     let (missing_entry, _t) = session_server_entry(&mut client, &server, "needing").await;
@@ -907,32 +916,7 @@ async fn keeping_off_drops_the_route_and_its_streams() {
     let bearer = session_bearer(&entry);
     let url = relay_url(&server, "fake");
 
-    let mut stream = tokio::net::TcpStream::connect((
-        url.host_str().expect("host"),
-        url.port_or_known_default().expect("port"),
-    ))
-    .await
-    .expect("connected");
-    stream
-        .write_all(
-            format!(
-                "GET /mcp/up/fake HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\nAccept: text/event-stream\r\nConnection: close\r\n\r\n"
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("written");
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let mut seen = Vec::new();
-        while !seen.windows(2).any(|window| window == b"\n\n") {
-            let mut chunk = [0u8; 1024];
-            let read = stream.read(&mut chunk).await.expect("stream reads");
-            assert!(read > 0, "the stream stayed open");
-            seen.extend_from_slice(&chunk[..read]);
-        }
-    })
-    .await
-    .expect("the stream answered events");
+    let (mut stream, _) = open_stream("GET", &url, &bearer, &[]).await;
 
     client
         .ok(Request::SetMcpServerKeptOff {
@@ -996,36 +980,7 @@ async fn a_split_sse_answer_streams_through_verbatim() {
     let bearer = session_bearer(&entry);
     let url = relay_url(&server, "fake");
 
-    let mut stream = tokio::net::TcpStream::connect((
-        url.host_str().expect("host"),
-        url.port_or_known_default().expect("port"),
-    ))
-    .await
-    .expect("connected");
-    let body = rpc(1, "tools/call");
-    stream
-        .write_all(
-            format!(
-                "POST /mcp/up/fake HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bearer}\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("written");
-    stream.write_all(&body).await.expect("body written");
-
-    let mut seen = Vec::new();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while !seen.windows(2).any(|window| window == b"\n\n") {
-            let mut chunk = [0u8; 1024];
-            let read = stream.read(&mut chunk).await.expect("stream reads");
-            assert!(read > 0, "the held-open stream stayed open");
-            seen.extend_from_slice(&chunk[..read]);
-        }
-    })
-    .await
-    .expect("the first event arrived before the stream ended");
+    let (mut stream, seen) = open_stream("POST", &url, &bearer, &rpc(1, "tools/call")).await;
     let text = String::from_utf8_lossy(&seen).into_owned();
     assert!(text.contains("data:"), "an SSE event: {text}");
     assert!(text.contains("calléd ✓"), "the event's text intact: {text}");

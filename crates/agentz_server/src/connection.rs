@@ -3,8 +3,8 @@
 
 use agentz_protocol::server_status::ConnectedClient;
 use agentz_protocol::{
-    ClientHello, ClientMessage, Event, MessageReader, MessageWriter, PROTOCOL_VERSION,
-    ServerMessage, ServerWelcome, read_message, write_message,
+    ClientHello, ClientMessage, ErrorResponse, Event, MessageReader, MessageWriter,
+    PROTOCOL_VERSION, ServerMessage, ServerWelcome, UnknownMessage, read_message, write_message,
 };
 use std::io;
 use std::pin::Pin;
@@ -23,6 +23,10 @@ use crate::server::{ClientId, Input};
 
 /// How long a client that was refused may take to hang up: it does as it reads why.
 const REFUSED_CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Said as a client sends what isn't even the outline of a message.
+const UNREADABLE_MESSAGE: &str =
+    "The server couldn't read what this app sent. Update the older of the two.";
 
 /// How long a client may take nothing of what waits for it before its connection ends. A phone
 /// that slept or changed networks never says it's gone, and TCP takes a quarter of an hour to
@@ -133,6 +137,9 @@ pub(crate) async fn serve(
 
     let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ServerMessage>();
     let screens = Arc::new(WaitingScreens::default());
+    // What the connection answers by itself. Its own channel, as the server ends the
+    // connection by dropping its sender.
+    let (answers, mut own_answers) = mpsc::unbounded::<ServerMessage>();
     inputs
         .unbounded_send(Input::Connected {
             client,
@@ -148,8 +155,18 @@ pub(crate) async fn serve(
         .map_err(|_| anyhow!("the server has stopped"))?;
 
     let write = async {
-        while let Some(message) = outgoing_messages.next().await {
+        loop {
+            let message = futures::select_biased! {
+                message = own_answers.select_next_some() => message,
+                message = outgoing_messages.next() => match message {
+                    Some(message) => message,
+                    None => break,
+                },
+            };
             message_writer.write(&mut writer, &message).await?;
+            if matches!(message, ServerMessage::Closing { .. }) {
+                break;
+            }
             let is_screen = matches!(message, ServerMessage::Event(Event::TerminalFrame { .. }));
             if is_screen && screens.written() {
                 let draw = Input::Run(Box::new(move |server| server.draw_late_terminals(client)));
@@ -158,13 +175,41 @@ pub(crate) async fn serve(
         }
         anyhow::Ok(())
     };
+    let mut closes_with_reason = false;
     let read = async {
-        while let Some(message) = message_reader
-            .read::<ClientMessage>(&mut reader, &mut || {})
-            .await?
-        {
+        loop {
+            let message = match message_reader
+                .read::<ClientMessage>(&mut reader, &mut || {})
+                .await
+            {
+                Ok(Some(message)) => message,
+                Ok(None) => break,
+                Err(error) if error.is::<std::io::Error>() => return Err(error),
+                Err(error) => {
+                    closes_with_reason = true;
+                    let reason = UNREADABLE_MESSAGE.to_string();
+                    answers
+                        .unbounded_send(ServerMessage::Closing { reason })
+                        .ok();
+                    // The writing ends once that's sent, and the connection with it.
+                    tokio::time::sleep(REFUSED_CLIENT_TIMEOUT).await;
+                    return Err(error);
+                }
+            };
             match message {
-                ClientMessage::Request { id, request } => {
+                // The client is of another version, though of the same protocol: this alone
+                // fails, and the user reads why.
+                Err(UnknownMessage::Request { id, name }) => {
+                    log::warn!("client {client} sent a request this server doesn't know: {name}");
+                    let message = format!("this server doesn't know {name}; update it");
+                    let result = Err(ErrorResponse { message });
+                    answers
+                        .unbounded_send(ServerMessage::Response { id, result })
+                        .ok();
+                }
+                // A client sends nothing else.
+                Err(unknown) => log::warn!("client {client} sent {unknown:?}"),
+                Ok(ClientMessage::Request { id, request }) => {
                     if inputs
                         .unbounded_send(Input::Request {
                             client,
@@ -187,6 +232,9 @@ pub(crate) async fn serve(
     };
     inputs.unbounded_send(Input::Disconnected(client)).ok();
     log::info!("client {client} disconnected");
+    if closes_with_reason {
+        hang_up(&mut reader, &mut writer).await;
+    }
     result
 }
 

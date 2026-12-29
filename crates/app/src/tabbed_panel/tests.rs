@@ -37,6 +37,21 @@ fn opening_adds_after_the_selected_tab_or_selects_it() {
 }
 
 #[test]
+fn a_thread_made_again_takes_its_tabs_place() {
+    let mut panel = PanelTabs::default();
+    panel.open(PanelTab::Changes);
+    panel.open(thread(2));
+    panel.open(thread(3));
+    panel.select(1, 1);
+    panel.replace(&thread(2), thread(4));
+    assert_eq!(
+        tabs_of(&panel, 1),
+        [PanelTab::Changes, thread(4), thread(3)]
+    );
+    assert!(panel.shows(&thread(4)));
+}
+
+#[test]
 fn toggling_opens_selects_then_closes() {
     let mut panel = PanelTabs::default();
     panel.toggle(PanelTab::Changes);

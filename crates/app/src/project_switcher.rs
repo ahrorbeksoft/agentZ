@@ -16,12 +16,12 @@ use ui::{
     ListSubHeader, Tooltip, WithScrollbar as _, prelude::*,
 };
 
-use crate::AddProject;
 use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{list_row_icon, picker_search_row};
 use crate::project_info::render_project_icon;
 use crate::sidebar::render_chat_icon;
 use crate::status_marks::render_status_icon;
+use crate::{AddProject, responsive};
 use search_folding::{MatchRank, SearchQuery};
 
 mod machine_filter;
@@ -60,6 +60,10 @@ pub struct ProjectSwitcher {
     machines: Entity<Machines>,
     open_project_settings: Rc<dyn Fn(ProjectKey, &mut Window, &mut App)>,
     search: Entity<TextInput>,
+    /// The focus where the search doesn't take it at once: on a phone it would bring the
+    /// keyboard up over the projects, most often opened to press one.
+    focus_handle: FocusHandle,
+    opens_on_search: bool,
     entries: Vec<Entry>,
     /// The heading each project entry is listed under.
     sections: Vec<SharedString>,
@@ -76,7 +80,11 @@ impl EventEmitter<DismissEvent> for ProjectSwitcher {}
 
 impl Focusable for ProjectSwitcher {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.search.focus_handle(cx)
+        if self.opens_on_search {
+            self.search.focus_handle(cx)
+        } else {
+            self.focus_handle.clone()
+        }
     }
 }
 
@@ -96,13 +104,15 @@ impl ProjectSwitcher {
             }),
             cx.observe(&machines, |this, _, cx| this.update_entries(cx)),
         ];
-        window.focus(&search.focus_handle(cx), cx);
         let machines_expanded = machines.read(cx).hides_machines(cx);
 
         let mut this = Self {
             machines,
             open_project_settings: Rc::new(open_project_settings),
             search,
+            focus_handle: cx.focus_handle(),
+            opens_on_search: !(responsive::has_phone_chrome(window)
+                && responsive::is_touch_device()),
             entries: Vec::new(),
             sections: Vec::new(),
             match_positions: Vec::new(),
@@ -120,6 +130,7 @@ impl ProjectSwitcher {
         if let Some(index) = this.entries.iter().position(|entry| *entry == current) {
             this.selected_index = index;
         }
+        window.focus(&this.focus_handle(cx), cx);
         this
     }
 
@@ -404,6 +415,7 @@ impl Render for ProjectSwitcher {
 
         v_flex()
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
             // Like Zed's menus, a click anywhere outside closes it.
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             .w(rems(22.))

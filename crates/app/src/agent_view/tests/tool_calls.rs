@@ -57,6 +57,46 @@ fn an_artifact_cards_menu_has_a_tooltip(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert!(cx.debug_bounds("tooltip-Artifact Options").is_some());
+
+    // On a phone the whole card is on the screen, its menu at the end of it too.
+    let width = px(390.);
+    cx.simulate_resize(gpui::size(width, px(844.)));
+    cx.run_until_parked();
+    let card = cx
+        .debug_bounds("artifact-card-1")
+        .expect("the artifact's card");
+    assert!(card.left() >= px(0.) && card.right() <= width, "{card:?}");
+}
+
+/// An export that fails says so, where the save dialog closed as if the file were there; one
+/// the user cancels says nothing.
+#[gpui::test]
+fn an_artifacts_export_says_when_it_fails(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| {
+            matches!(request, Request::Artifact(_)).then_some(Response::Ok)
+        })
+    });
+    let export = |picked: Option<&str>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.export_artifact(
+                ArtifactId("art".into()),
+                1,
+                "Checkout benchmarks",
+                ArtifactKind::Document,
+                cx,
+            )
+        });
+        let picked = picked.map(std::path::PathBuf::from);
+        cx.simulate_new_path_selection(|_| picked);
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.attachment_error.clone())
+    };
+    assert_eq!(export(None, cx), None);
+    let error = export(Some("/tmp/demo/benchmarks.md"), cx).expect("the export's error");
+    assert!(error.starts_with("Couldn't export the artifact"), "{error}");
 }
 
 /// t3code's compact row: closed until clicked, then its output shows under it.
@@ -480,9 +520,21 @@ fn tool_output_shows_as_printed(cx: &mut TestAppContext) {
         tool_call.title = "git diff".into();
         tool_call.text = vec!["--- a/docs/backlog.md\n+++ b/docs/backlog.md\n- **old**".into()];
     }
+    let mut progress = tool_call(acp::ToolCallStatus::Completed);
+    if let Entry::ToolCall(tool_call) = &mut progress {
+        tool_call.id = acp::ToolCallId::new("progress");
+        tool_call.kind = acp::ToolKind::Execute;
+        tool_call.title = "npm ci".into();
+        tool_call.text = vec!["Fetching 1/2\rFetching 2/2\n\u{1b}[32mok\u{1b}[0m".into()];
+    }
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(
-            vec![Entry::UserMessage("Read it".into()), read, command],
+            vec![
+                Entry::UserMessage("Read it".into()),
+                read,
+                command,
+                progress,
+            ],
             cx,
         )
     });
@@ -501,6 +553,91 @@ fn tool_output_shows_as_printed(cx: &mut TestAppContext) {
     assert_eq!(
         source(2, cx).as_deref(),
         Some("```\n--- a/docs/backlog.md\n+++ b/docs/backlog.md\n- **old**\n```")
+    );
+    // As a terminal would show it: a progress line as last drawn, and no color codes.
+    assert_eq!(source(3, cx).as_deref(), Some("```\nFetching 2/2\nok\n```"));
+}
+
+/// A row says what came of its file, and its path is in the code font, also in a title the
+/// agent wrote; what else that title says stays as given.
+#[gpui::test]
+fn a_file_row_says_what_came_of_it(cx: &mut TestAppContext) {
+    use crate::tool_calls::LabelPart::{Code, Name, Words};
+    use acp::ToolKind::{Delete, Edit, Move, Read};
+    let (view, cx) = open(2, false, cx);
+    let folder = view
+        .read_with(cx, |view, cx| {
+            view.store.read(cx).thread_folder(view.thread_id)
+        })
+        .expect("the thread's folder");
+    let parts = |call: ToolCall, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let (kind, sentence) = view.tool_call_kind(&call, cx);
+            view.tool_call_line(&call, &kind, sentence.as_ref(), cx)
+                .parts
+        })
+    };
+    let words = |text: &str| Words(text.to_string());
+    let code = |text: &str| Code(text.to_string());
+    let at = |title: &str, kind: acp::ToolKind, paths: &[&str]| {
+        let mut call = completed_call("file", title, kind, None);
+        call.locations = paths.iter().map(|path| folder.join(path)).collect();
+        call
+    };
+
+    let edit = |old_text: Option<&str>| ToolCall {
+        diffs: vec![FileDiff {
+            path: folder.join("src/round.ts"),
+            old_text: old_text.map(str::to_string),
+            new_text: "a\n".into(),
+            start_line: None,
+        }],
+        ..at("Write", Edit, &[])
+    };
+    assert_eq!(
+        parts(edit(None), cx),
+        [words("Created"), code("src/round.ts")]
+    );
+    assert_eq!(
+        parts(edit(Some("b\n")), cx),
+        [words("Edited"), code("src/round.ts")]
+    );
+
+    let moved = format!("Move {}/src/cart.ts (a copy)", folder.display());
+    assert_eq!(
+        parts(at(&moved, Move, &["src/cart.ts"]), cx),
+        [words("Moved"), code("src/cart.ts"), words("(a copy)")]
+    );
+    assert_eq!(
+        parts(at("Delete src/old.ts", Delete, &["src/old.ts"]), cx),
+        [words("Deleted"), code("src/old.ts")]
+    );
+    assert_eq!(
+        parts(
+            at("Move src/a.ts to src/b.ts", Move, &["src/b.ts", "src/a.ts"]),
+            cx
+        ),
+        [
+            words("Moved"),
+            code("src/a.ts"),
+            words("to"),
+            code("src/b.ts")
+        ]
+    );
+    // One still running hasn't deleted it, a longer path isn't the call's, and without a path
+    // the title is the agent's.
+    let running = ToolCall {
+        status: acp::ToolCallStatus::InProgress,
+        ..at("Delete src/old.ts", Delete, &["src/old.ts"])
+    };
+    assert_eq!(parts(running, cx), [words("Delete"), code("src/old.ts")]);
+    assert_eq!(
+        parts(at("Read src/cart.tsx", Read, &["src/cart.ts"]), cx),
+        [Name("Read src/cart.tsx".into())]
+    );
+    assert_eq!(
+        parts(at("Clean up src/old.ts", Delete, &[]), cx),
+        [Name("Clean up src/old.ts".into())]
     );
 }
 

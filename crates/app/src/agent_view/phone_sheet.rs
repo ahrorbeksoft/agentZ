@@ -45,6 +45,22 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Whether an image is over the whole window.
+    pub(crate) fn has_overlay(&self) -> bool {
+        self.image_viewer.is_some()
+    }
+
+    /// Closes it, as Escape does: marks being drawn on an image go first.
+    pub(crate) fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((viewer, _)) = &self.image_viewer {
+            viewer.update(cx, |viewer, cx| viewer.close(&menu::Cancel, window, cx));
+        }
+    }
+
+    pub(crate) fn has_phone_sheet(&self) -> bool {
+        self.phone_sheet.is_some()
+    }
+
     pub(crate) fn close_phone_sheet(&mut self, cx: &mut Context<Self>) {
         self.phone_sheet = None;
         cx.notify();
@@ -85,13 +101,7 @@ impl AgentView {
             PhoneSheet::ThreadSettings { .. } => ("Thread settings", true),
             PhoneSheet::Add => ("Add", false),
             PhoneSheet::ThreadMenu => ("Thread", false),
-            PhoneSheet::MessageActions { entry } => {
-                if self.message_actions_title(entry, cx) == "Message" {
-                    ("Message", false)
-                } else {
-                    ("Response", false)
-                }
-            }
+            PhoneSheet::MessageActions { entry } => (self.message_actions_title(entry, cx), false),
         };
         let content = match sheet {
             PhoneSheet::ThreadSettings { picker } => self

@@ -55,8 +55,6 @@ pub(crate) struct PanelBlock {
     pub is_meter: bool,
     /// Its first row leads with an icon, which drags the block as its grip does.
     pub leads_with_icon: bool,
-    /// Shown until the user hides it.
-    pub shown_by_default: bool,
     pub render: RenderBlock,
 }
 
@@ -70,7 +68,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_machine_block,
     },
     PanelBlock {
@@ -81,7 +78,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_open_in_block,
     },
     PanelBlock {
@@ -92,7 +88,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_branch_block,
     },
     PanelBlock {
@@ -103,7 +98,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_commit_block,
     },
     PanelBlock {
@@ -114,7 +108,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_changes_block,
     },
     PanelBlock {
@@ -125,7 +118,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_servers_block,
     },
     PanelBlock {
@@ -136,7 +128,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_terminals_block,
     },
     PanelBlock {
@@ -147,7 +138,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_files_block,
     },
     PanelBlock {
@@ -158,7 +148,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: true,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_lineage_block,
     },
     PanelBlock {
@@ -169,7 +158,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: true,
         is_meter: false,
         leads_with_icon: true,
-        shown_by_default: true,
         render: AgentView::render_chats_block,
     },
     PanelBlock {
@@ -180,7 +168,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: true,
         leads_with_icon: false,
-        shown_by_default: true,
         render: AgentView::render_context_block,
     },
     PanelBlock {
@@ -191,7 +178,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: true,
         leads_with_icon: false,
-        shown_by_default: true,
         render: AgentView::render_usage_block,
     },
     PanelBlock {
@@ -202,7 +188,6 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         fills: false,
         is_meter: true,
         leads_with_icon: false,
-        shown_by_default: true,
         render: AgentView::render_machine_load_block,
     },
 ];
@@ -393,21 +378,17 @@ fn is_default_order(ids: &[&str]) -> bool {
         .eq(PANEL_BLOCKS.iter().map(|block| block.id))
 }
 
-/// Whether the block shows: the user's choice, or its default.
+/// Whether the block shows, which each does until the user hides it.
 pub(crate) fn is_shown(block: &PanelBlock, choices: &BTreeMap<String, bool>) -> bool {
-    choices
-        .get(block.id)
-        .copied()
-        .unwrap_or(block.shown_by_default)
+    choices.get(block.id).copied().unwrap_or(true)
 }
 
-/// Keeps only choices that differ from the default, so a later default reaches everyone else
-/// (t3code's `setThreadDetailsItem`).
+/// Keeps only the blocks the user hid (t3code's `setThreadDetailsItem`).
 pub(crate) fn set_shown(choices: &mut BTreeMap<String, bool>, block: &PanelBlock, shown: bool) {
-    if shown == block.shown_by_default {
+    if shown {
         choices.remove(block.id);
     } else {
-        choices.insert(block.id.to_string(), shown);
+        choices.insert(block.id.to_string(), false);
     }
 }
 
@@ -419,7 +400,7 @@ pub(crate) fn is_default(settings: &AppSettings) -> bool {
             .map(|block| block.id)
             .collect::<Vec<_>>(),
     ) && PANEL_BLOCKS.iter().all(|block| {
-        is_shown(block, &settings.thread_panel_items) == block.shown_by_default
+        is_shown(block, &settings.thread_panel_items)
             && part_of(block, &settings.thread_panel_parts) == part_of(block, &BTreeMap::new())
     })
 }

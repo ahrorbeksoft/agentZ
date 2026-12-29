@@ -51,6 +51,12 @@ mod windows_conpty;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a server waits for another that's starting: less than [`START_TIMEOUT`], so whoever
+/// started this one hears why it didn't.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the pipe of a server that restarted into this one may still answer.
+#[cfg(windows)]
+const PIPE_CLOSES_WITHIN: Duration = Duration::from_secs(2);
 /// How long a server started by a restart keeps trying to bind the pipe while the server
 /// before lets go of it ([`restart_command`]).
 #[cfg(windows)]
@@ -358,6 +364,14 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
     if handoff {
         bail!("Windows servers restart instead of taking over a live handoff");
     }
+    if restarted {
+        log::info!("starting in place of the server before, to update it");
+    }
+    // Held until this server listens. One that's handed the socket listens already.
+    let starting = match handoff {
+        true => None,
+        false => lock_start()?,
+    };
     #[cfg(unix)]
     let handoff = if handoff {
         let connection = std::io::stdin()
@@ -378,17 +392,19 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
     #[cfg(windows)]
     let handoff = {
         // The server before closes its pipe as it restarts into this one, so it may still
-        // answer for a moment.
-        if !restarted {
-            prepare_socket_path(&socket)?;
+        // answer for a moment. What answers after that started meanwhile.
+        let deadline = Instant::now() + PIPE_CLOSES_WITHIN;
+        while restarted && local_ipc::probe(&socket) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
         }
+        prepare_socket_path(&socket)?;
         None
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    let result = runtime.block_on(serve(&socket, handoff, custom_agents, restarted));
+    let result = runtime.block_on(serve(&socket, handoff, custom_agents, starting));
     // The agents still running stop with the runtime, and what they left running after them:
     // nothing would look for it once this process is gone. Those another server took over go
     // on.
@@ -402,7 +418,7 @@ async fn serve(
     socket: &Path,
     handoff: Option<Handoff>,
     custom_agents: BTreeMap<AgentId, CustomAgent>,
-    restarted: bool,
+    starting: Option<std::fs::File>,
 ) -> Result<()> {
     #[cfg(unix)]
     let (mut listener, handed_over, takeover) = match handoff {
@@ -428,6 +444,7 @@ async fn serve(
                 .inspect_err(|_| remove_own_pid_file())?;
             std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
                 .with_context(|| format!("restricting {}", socket.display()))?;
+            drop(starting);
             (LocalListener::Unix(listener), None, None)
         }
     };
@@ -438,13 +455,11 @@ async fn serve(
     #[cfg(windows)]
     let (mut listener, _takeover) = {
         write_pid_file()?;
-        let listener = if restarted {
-            local_ipc::LocalListener::bind_after_restart(socket).await
-        } else {
-            local_ipc::LocalListener::bind(socket)
-        }
-        .with_context(|| format!("listening on {}", socket.display()))
-        .inspect_err(|_| remove_own_pid_file())?;
+        let listener = local_ipc::LocalListener::bind_when_free(socket)
+            .await
+            .with_context(|| format!("listening on {}", socket.display()))
+            .inspect_err(|_| remove_own_pid_file())?;
+        drop(starting);
         (LocalListener::Windows(listener), None::<()>)
     };
 
@@ -536,9 +551,6 @@ async fn serve(
     };
     #[cfg(windows)]
     let mut terminate = futures::future::pending::<()>().boxed().fuse();
-    if restarted {
-        log::info!("started in place of the server before, to update it");
-    }
     let mut connections = local_connections::LocalConnections::new();
     loop {
         tokio::select! {
@@ -559,6 +571,8 @@ async fn serve(
     // A server that can't hand off restarts to update: with its socket let go of, its
     // binary starts the new one (round topic 8 A in `design/windows/`).
     if let Some(mut restart) = server.take_restart() {
+        // While it still listens, as a server that starts once it doesn't writes its own.
+        remove_own_pid_file();
         // Every instance of the pipe closed, those waiting for a client and those connected,
         // or Windows refuses to make it again for the new server.
         // The socket's file goes first: a server started in between would take it for one left
@@ -566,10 +580,11 @@ async fn serve(
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
         listener.close().await;
-        remove_own_pid_file();
         restart.answer_restarting();
         drop(clients_held);
-        connections.close_all().await;
+        connections
+            .close_all(local_connections::HANG_UP_GRACE)
+            .await;
         restart_command::carry_out(restart, socket).await;
         log::info!("stopped");
         return Ok(());
@@ -583,11 +598,15 @@ async fn serve(
         // The client that asked for the handoff hears that it worked.
         connections.finish().await;
     } else {
+        remove_own_pid_file();
         #[cfg(unix)]
         std::fs::remove_file(socket).log_err();
         listener.close().await;
-        remove_own_pid_file();
         drop(clients_held);
+        // The client that asked for the stop hears that it worked: exiting drops what the
+        // connections still had to write. Only briefly for the rest, as the agents stop with
+        // this process, and a new server may have started already.
+        connections.close_all(local_connections::LAST_ANSWERS).await;
     }
     log::info!("stopped");
     Ok(())
@@ -609,6 +628,50 @@ fn remove_own_pid_file() {
     let pid_file = paths::server_pid_file();
     if std::fs::read_to_string(&pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
         std::fs::remove_file(&pid_file).log_err();
+    }
+}
+
+/// Taken by a server from before it looks for another one until it listens: two that found the
+/// socket of one that died would each remove it and listen, the later one having removed the
+/// other's, and both would run on the same data. On Windows the pipe is made only once, but
+/// each would write its pid over the other's first.
+///
+/// A folder that takes no locks (some network ones) is no reason to run no server, so there it
+/// starts without.
+fn lock_start() -> Result<Option<std::fs::File>> {
+    let data_dir = paths::data_dir();
+    std::fs::create_dir_all(data_dir)
+        .with_context(|| format!("creating {}", data_dir.display()))?;
+    let path = data_dir.join("server.lock");
+    let deadline = Instant::now() + LOCK_TIMEOUT;
+    let locked = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .and_then(|file| {
+            loop {
+                match file.try_lock() {
+                    Ok(()) => return Ok(Some(file)),
+                    Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+                    Err(std::fs::TryLockError::Error(error)) => return Err(error),
+                }
+            }
+        });
+    match locked {
+        Ok(Some(file)) => Ok(Some(file)),
+        Ok(None) => bail!(
+            "another server has been starting on {} for {} seconds without listening",
+            data_dir.display(),
+            LOCK_TIMEOUT.as_secs()
+        ),
+        Err(error) => {
+            log::warn!("starting without locking {}: {error}", path.display());
+            Ok(None)
+        }
     }
 }
 
@@ -787,7 +850,13 @@ fn wait_for_socket(
         if server_listening(socket) {
             return Ok(());
         }
-        check()?;
+        if let Err(error) = check() {
+            // It found another that began to listen since this looked, and exited for that.
+            if server_listening(socket) {
+                return Ok(());
+            }
+            return Err(error);
+        }
         if Instant::now() >= deadline {
             bail!(
                 "the server didn't start listening within {} seconds; see {}",
@@ -967,4 +1036,28 @@ fn print_json(value: &serde_json::Value) -> Result<()> {
     let text = serde_json::to_string_pretty(value).context("encoding the result")?;
     println!("{text}");
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// The server `start` started can find that another began to listen just after `start`
+    /// looked, and exit: the one that listens is what was asked for.
+    #[test]
+    fn a_server_that_exits_for_another_is_no_failure() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let socket = folder.path().join("server.sock");
+        let mut other = None;
+        wait_for_socket(&socket, Duration::from_secs(5), || {
+            other = Some(std::os::unix::net::UnixListener::bind(&socket)?);
+            bail!("the server exited")
+        })
+        .expect("the other listens");
+        drop(other);
+        assert!(
+            wait_for_socket(&socket, Duration::from_secs(5), || bail!("it exited")).is_err(),
+            "nothing listens"
+        );
+    }
 }

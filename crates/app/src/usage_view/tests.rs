@@ -2,6 +2,8 @@
 //! accounts have left in the group's header and the timeline under them, a row's hover card, the status line, and
 //! the machine filter the app's settings keep.
 
+mod empty;
+
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -502,6 +504,45 @@ fn windows_line_up_in_columns_and_wrap(cx: &mut TestAppContext) {
     }
 }
 
+/// In a window as narrow as a phone a row's meters go under its account, one under another or
+/// side by side as they fit, none past the row's edge.
+#[gpui::test]
+fn meters_stay_in_a_narrow_window(cx: &mut TestAppContext) {
+    let sam = with_four_windows(account(
+        2,
+        Some("Side"),
+        "sam@example.com",
+        5.,
+        Duration::from_secs(600),
+    ));
+    let (_, cx) = usage_sheet_with(sam, cx);
+    let row = "usage-mock-local-2";
+    for width in [px(320.), px(390.), px(560.)] {
+        cx.simulate_resize(gpui::size(width, px(3000.)));
+        cx.run_until_parked();
+        let edges = bounds(cx, row);
+        assert!(edges.right() <= width, "{edges:?} at {width:?}");
+        for index in 0..4 {
+            let card = bounds(cx, format!("{row}-window-{index}").leak());
+            assert!(
+                card.left() >= edges.left() && card.right() <= edges.right(),
+                "{card:?} in {edges:?} at {width:?}"
+            );
+            assert!(card.size.width >= px(131.), "{card:?} at {width:?}");
+        }
+    }
+    // Under the account where only one would fit beside it, two across once there's room.
+    for (width, two_across) in [(px(320.), false), (px(460.), true)] {
+        cx.simulate_resize(gpui::size(width, px(3000.)));
+        cx.run_until_parked();
+        let avatar = bounds(cx, "usage-mock-local-2-avatar");
+        let first = bounds(cx, "usage-mock-local-2-window-0");
+        let second = bounds(cx, "usage-mock-local-2-window-1");
+        assert!(first.top() > avatar.bottom(), "{width:?}");
+        assert_eq!(first.top() == second.top(), two_across, "{width:?}");
+    }
+}
+
 /// Three windows side by side, the first running out: at the sheet's narrowest and widest its
 /// "Runs out in …" is whole, with the reset beside it or wrapped under it, never cut off.
 #[gpui::test]
@@ -585,6 +626,22 @@ fn the_pace_is_not_cut_off_three_across(cx: &mut TestAppContext) {
             "{note:?} clear of {pace:?}"
         );
     }
+}
+
+/// The card opens from anywhere on the row but the bars, its meters included, and stays while
+/// the pointer is on it over a meter.
+#[gpui::test]
+fn a_rows_hover_card_opens_over_its_meters(cx: &mut TestAppContext) {
+    let (_, cx) = usage_sheet(cx);
+    let meter = bounds(cx, "usage-mock-local-1-window-0");
+    cx.simulate_mouse_move(
+        gpui::point(meter.left() + px(20.), meter.top() + px(6.)),
+        None,
+        Modifiers::none(),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("usage-mock-local-1-card").is_some());
 }
 
 /// In a narrow window a card keeps room for its words and goes to the next line instead, and

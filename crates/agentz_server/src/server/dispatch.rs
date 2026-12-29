@@ -217,6 +217,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::ExistingFiles(paths),
+            } => self.existing_files(client, id, paths),
+            Input::Request {
+                client,
+                id,
                 request: Request::FileChanges { thread_id, path },
             } => self.file_changes(client, id, thread_id, path),
             Input::Request {
@@ -287,7 +292,8 @@ impl Server {
                     | Request::CopyAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
-                    | Request::UploadFile { .. }),
+                    | Request::UploadFile { .. }
+                    | Request::ReadUploadedFile { .. }),
             } => self.attachment_request(client, id, request),
             Input::Request {
                 client,
@@ -385,6 +391,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::SubscribeTerminal(key),
+            } => self.subscribe_terminal(client, id, key),
+            Input::Request {
+                client,
+                id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
             Input::Request {
@@ -423,6 +434,8 @@ impl Server {
                 self.send(client, ServerMessage::Response { id, result });
             }
             Input::Disconnected(client) => {
+                // Before its copies are kept, which takes them from what it had open.
+                self.keep_dropped_drafts(client);
                 self.keep_copies(client);
                 self.clients.remove(&client);
                 self.network.client_gone(client);
@@ -704,7 +717,10 @@ impl Server {
             | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
-            | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
+            | Request::UploadFile { .. }
+            | Request::ReadUploadedFile { .. } => {
+                Err(anyhow!("attachments are handled separately"))
+            }
             Request::RespondToPermission {
                 connection,
                 tool_call_id,
@@ -962,6 +978,7 @@ impl Server {
                 Err(anyhow!("using a limit reset is handled separately"))
             }
             Request::ListFiles(_) => Err(anyhow!("listing files is handled separately")),
+            Request::ExistingFiles(_) => Err(anyhow!("files are looked for separately")),
             Request::FileStatuses(_) => Err(anyhow!("files' statuses are read separately")),
             Request::MentionedThread(_) => Err(anyhow!("mentioned threads are read separately")),
             Request::ThreadMarkdown(_) => Err(anyhow!("threads' Markdown is read separately")),
@@ -1045,7 +1062,6 @@ impl Server {
             | Request::GitPush { .. }
             | Request::StopGitPush { .. } => Err(anyhow!("git requests are handled separately")),
             request @ (Request::StartTerminal(_)
-            | Request::SubscribeTerminal(_)
             | Request::UnsubscribeTerminal(_)
             | Request::TerminalInput { .. }
             | Request::TerminalSelectionText(_)
@@ -1151,6 +1167,7 @@ impl Server {
             | Request::AccountSync(_)
             | Request::CompleteSetupLogin { .. }
             | Request::CompleteLoginPage { .. }
+            | Request::SubscribeTerminal(_)
             | Request::RunApprovedTool { .. }
             | Request::McpSignIn(_) => Err(anyhow!("this request is handled before the others")),
         }

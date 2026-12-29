@@ -9,7 +9,7 @@
 //! (`design/mobile-view`, topic 8), without the tooltips a touch screen can't show.
 
 use agentz_protocol::workspace::WorkspaceSetup;
-use gpui::{AnyElement, Context, Pixels, Window};
+use gpui::{AnyElement, Context, Pixels};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
@@ -38,18 +38,13 @@ impl Default for SendButtonStyle {
 }
 
 impl AgentView {
-    pub(super) fn render_send_controls(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        self.render_send_controls_styled(SendButtonStyle::default(), window, cx)
+    pub(super) fn render_send_controls(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.render_send_controls_styled(SendButtonStyle::default(), cx)
     }
 
     pub(super) fn render_send_controls_styled(
         &self,
         style: SendButtonStyle,
-        _window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let thread = self.thread.read(cx);
@@ -99,11 +94,7 @@ impl AgentView {
                             .color(Color::Error),
                     ),
                 );
-            return vec![send_box(
-                "send-box",
-                style.size,
-                stop_button.into_any_element(),
-            )];
+            return vec![send_box(style.size, stop_button.into_any_element())];
         }
 
         // agentZ's one button (Stop, or Send once something's typed), the same ↑ while the
@@ -127,7 +118,6 @@ impl AgentView {
             "Send Message"
         };
         vec![send_box(
-            "send-box",
             style.size,
             send_circle(can_send, tooltip, style, cx),
         )]
@@ -135,9 +125,9 @@ impl AgentView {
 }
 
 /// The place Send or Stop sits in, so the footer keeps its height while Send grows on hover.
-fn send_box(selector: &'static str, size: Pixels, button: AnyElement) -> AnyElement {
+fn send_box(size: Pixels, button: AnyElement) -> AnyElement {
     div()
-        .debug_selector(move || selector.into())
+        .debug_selector(|| "send-box".into())
         .size(size)
         .flex_none()
         .flex()

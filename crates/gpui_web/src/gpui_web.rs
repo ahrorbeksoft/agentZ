@@ -24,6 +24,8 @@ mod events;
 #[cfg(any(target_family = "wasm", test))]
 mod glyph_cache;
 #[cfg(target_family = "wasm")]
+mod graphics_recovery;
+#[cfg(target_family = "wasm")]
 mod http_client;
 #[cfg(target_family = "wasm")]
 mod ime_mirror;
@@ -35,6 +37,8 @@ mod keyboard;
 mod keys;
 #[cfg(target_family = "wasm")]
 mod logging;
+#[cfg(target_family = "wasm")]
+mod main_queue;
 #[cfg(any(target_family = "wasm", test))]
 mod mirror_edit;
 #[cfg(target_family = "wasm")]
@@ -70,5 +74,7 @@ pub use keyboard::WebKeyboardLayout;
 pub use logging::init_logging;
 #[cfg(target_family = "wasm")]
 pub use platform::{WebPlatform, WebWindowError};
+#[cfg(target_family = "wasm")]
+pub use viewport::safe_area;
 #[cfg(target_family = "wasm")]
 pub use window::WebWindow;

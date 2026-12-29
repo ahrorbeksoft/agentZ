@@ -10,8 +10,6 @@ use super::*;
 /// ⌘-click in the main view (`design/panels`, topic 7 A).
 #[gpui::test]
 fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let mut snapshot = subthreads_snapshot(&[10]);
     if let Some(outcome) = snapshot
         .threads
@@ -423,6 +421,15 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let narrow = cx.debug_bounds("task-result-3-11").expect("the done one");
     assert_eq!(narrow.size.height, done.size.height);
+    // At the largest text its two lines stay apart.
+    cx.update(|window, _| {
+        window.set_rem_size(px(24. * 16. / 14.));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let first = cx.debug_bounds("task-result-3-11-ran").expect("its state");
+    let second = cx.debug_bounds("task-result-3-11-line").expect("its line");
+    assert!(first.bottom() <= second.top(), "{first:?} {second:?}");
 }
 
 /// A result's row says how its subthread had ended when the notice came, as the notice told
@@ -520,7 +527,7 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| !view.rows.contains(&Row::Thinking)));
 }
 
-/// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
+/// An open subthread, in the thread's place, as t3code's subagent: its breadcrumb in the header (the
 /// project, the parent, then the subthread, marked), with neither its state nor Stop, which
 /// the composer has, "Subthread of · parent" at the top of the conversation, which opens the parent,
 /// its task as the conversation's first message, folded, and a composer, as the user can
@@ -684,8 +691,6 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
 /// Without subthreads at work, Stop doesn't ask.
 #[gpui::test]
 fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let (view, cx) = open_parent(subthreads_snapshot(&[10, 11]), cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -771,8 +776,6 @@ fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
 /// composer, whose Cancel the button dispatches.
 #[gpui::test]
 fn a_click_on_stop_stops_the_turn(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let (view, cx) = open_parent(subthreads_snapshot(&[]), cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());

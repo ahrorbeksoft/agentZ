@@ -4,22 +4,24 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use agentz_protocol::Request;
 use agentz_protocol::accounts::{
     AccountId, AccountStatus, AgentAccounts, LimitWindow, used_up_window,
 };
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{Entry, without_handoff};
-use agentz_protocol::{PromptPart, Request};
+use agentz_protocol::thread::Entry;
 use gpui::{App, ClickEvent, Context};
 use ui::{Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::confirm_dialog::ConfirmRequest;
+use crate::panel_layouts::PanelLayouts;
 use crate::settings_page::account_entry;
 use crate::times::format_span;
 use crate::usage_limits::reset_phrase;
 
 use super::composer_notices::ComposerNotice;
+use super::message_edits::message_prompt;
 use super::{AgentView, AgentViewEvent};
 
 impl AgentView {
@@ -53,7 +55,23 @@ impl AgentView {
 
     /// Whether the limit notice stands over the composer: it says why the turn stopped then.
     pub(super) fn shows_limit_notice(&self, cx: &App) -> bool {
-        !self.limit_notice_dismissed && self.limit_reached(crate::clock::now(), cx).is_some()
+        self.limit_reached(crate::clock::now(), cx).is_some() && !self.is_limit_notice_closed(cx)
+    }
+
+    /// Whether the user closed the limit notice of the last turn, in this view or in one before
+    /// it: this device remembers that for the turn, across a restart of the app too.
+    fn is_limit_notice_closed(&self, cx: &App) -> bool {
+        self.limit_notice_dismissed
+            || self.last_turn_ended_at(cx).is_some_and(|ended_at| {
+                PanelLayouts::closed_limit_notice(self.thread_key(cx), cx) == Some(ended_at)
+            })
+    }
+
+    fn close_limit_notice(&mut self, cx: &mut Context<Self>) {
+        self.limit_notice_dismissed = true;
+        let ended_at = self.last_turn_ended_at(cx);
+        PanelLayouts::set_closed_limit_notice(self.thread_key(cx), ended_at, cx);
+        cx.notify();
     }
 
     /// Use Reset, which asks first: a reset can't be given back. At the limit, the thread's
@@ -120,18 +138,27 @@ impl AgentView {
         cx.notify();
     }
 
-    fn send_last_message_again(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn send_last_message_again(&mut self, cx: &mut Context<Self>) {
         let thread = self.thread.read(cx);
-        let Some(text) = thread.entries().iter().rev().find_map(|entry| match entry {
-            Entry::UserMessage(text) => Some(without_handoff(text).to_string()),
-            _ => None,
-        }) else {
-            return;
-        };
-        let prompt = PromptPart::text(text);
         let waits = thread.is_working()
             || !thread.state.queued_messages.is_empty()
             || !thread.state.steering_messages.is_empty();
+        // The server kept the message that failed whole, and Retry shows it once.
+        if !waits && thread.failed_message().is_some() && self.can_retry_message(cx) {
+            self.list_state.scroll_to_end();
+            self.thread
+                .update(cx, |thread, cx| thread.retry_message(cx));
+            return;
+        }
+        let Some(prompt) = thread.entries().iter().rev().find_map(|entry| match entry {
+            Entry::UserMessage(text) => Some(message_prompt(text)),
+            _ => None,
+        }) else {
+            // A long turn's message isn't among the entries loaded here, and the reset is
+            // spent: the user hears that nothing went.
+            self.continue_error = Some("Used the reset. Send your message again.".into());
+            return;
+        };
         self.list_state.scroll_to_end();
         self.thread.update(cx, |thread, cx| {
             if waits {
@@ -186,7 +213,7 @@ impl AgentView {
     /// Continue at the reset (or its cancel, once agentZ waits for it). To go on with another
     /// account, the user picks it in the composer.
     pub(super) fn render_limit_notice(&self, cx: &mut Context<Self>) -> Option<ComposerNotice> {
-        if self.limit_notice_dismissed {
+        if self.is_limit_notice_closed(cx) {
             return None;
         }
         let now = crate::clock::now();
@@ -275,10 +302,7 @@ impl AgentView {
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         }
-        let dismiss = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.limit_notice_dismissed = true;
-            cx.notify();
-        });
+        let dismiss = cx.listener(|this, _: &ClickEvent, _, cx| this.close_limit_notice(cx));
         Some(notice.dismiss(
             "limit-notice-dismiss",
             "limit-notice-dismiss",

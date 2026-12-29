@@ -180,8 +180,8 @@ fn a_subthread_says_what_it_waits_for(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
     cx.run_until_parked();
     for selector in [
-        "inspector-trailing-14-Pending Approval",
-        "inspector-trailing-16-Awaiting Input",
+        "inspector-trailing-14-Pending approval",
+        "inspector-trailing-16-Awaiting input",
         "subthread-count-2 need you",
         "subthread-count-4 working",
     ] {
@@ -213,7 +213,7 @@ fn a_chats_row_says_how_it_stands(cx: &mut TestAppContext) {
         "inspector-heading-Chats · 1 working",
         "inspector-trailing-21-Working",
         "inspector-trailing-22-Waiting",
-        "inspector-trailing-23-Pending Approval",
+        "inspector-trailing-23-Pending approval",
         "inspector-trailing-24-3h",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");
@@ -269,8 +269,8 @@ fn previous_agents_show_a_page_at_a_time(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("inspector-subthread-21").is_none());
 }
 
-/// The hover card says the latest line of an ended subthread that works again, as of one that
-/// never ended.
+/// An ended subthread that works again is back among the working ones, as one that never
+/// ended: its row, their count and its state.
 #[gpui::test]
 fn a_subthread_at_work_again_is_working(cx: &mut TestAppContext) {
     let mut snapshot = subthreads_snapshot(&[]);
@@ -307,7 +307,29 @@ fn a_subthreads_mark_says_what_it_needs(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("subthread-count-2 need you").is_some());
 }
 
-/// A subthread open full screen lists its parent, then only its own subthreads: not itself,
+/// In a narrow column a long parent's title gives way, so the pill that opens it stays inside.
+#[gpui::test]
+fn the_parents_pill_fits_a_narrow_column(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[10]);
+    if let Some(parent) = snapshot.threads.iter_mut().find(|thread| thread.id.0 == 2) {
+        parent.title = "Checkout page with a pay button and every way to pay".into();
+    }
+    let (view, cx) = open_in(snapshot, 10, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Look into it".into())], cx)
+    });
+    view.update(cx, |view, cx| view.show_in_panel_tab(cx));
+    let width = 292.;
+    cx.update(|window, cx| window.replace_root(cx, |_, _| Column { view, width }));
+    cx.run_until_parked();
+    let divider = cx.debug_bounds("parent-divider").expect("the divider");
+    let pill = cx.debug_bounds("parent-divider-pill").expect("the pill");
+    assert!(divider.right() <= px(width), "{divider:?}");
+    assert!(pill.right() <= divider.right() - px(20.), "{pill:?}");
+}
+
+/// A subthread open in the thread's place lists its parent, then only its own subthreads: not itself,
 /// its ancestors or siblings, or the top-level thread's other children.
 #[gpui::test]
 fn a_subthreads_lineage_shows_only_its_own_subthreads(cx: &mut TestAppContext) {
