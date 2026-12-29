@@ -465,7 +465,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_mcp_server_save",
             Tier::Runs,
-            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). Secrets in env or headers are refused; a Secrets card answers them in a later slice. Entries an edit leaves out of env and headers are kept.",
+            "Add or change an MCP server: a local one runs a command, a remote one a URL (no credentials in it). Secrets in env or headers are refused; a Secrets card answers them in a later slice. An edit changes only the env and header entries it names and keeps the rest; remove takes entries out by name. With another command or url, say what becomes of every entry it had.",
             json!({
                 "name": text(),
                 "replacing": text(),
@@ -475,6 +475,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
                 "env": string_map(),
                 "url": text(),
                 "headers": string_map(),
+                "remove": string_array(),
                 "scope": scope(),
             }),
             &["name"],

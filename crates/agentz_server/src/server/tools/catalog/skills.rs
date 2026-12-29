@@ -276,8 +276,8 @@ fn mcp_server_list(
 }
 
 /// The call's `McpServerEdit`: exactly one endpoint, and `args`/`env`/`headers` only when
-/// the call gives them — `merged` then keeps the stored ones (secrets included) where the
-/// endpoint is unchanged. Secret-looking values never reach here (`reject_secrets`).
+/// the call gives them — `merged` then keeps the stored ones it doesn't name (secrets
+/// included) where the endpoint is unchanged. Secret-looking values never reach here (`reject_secrets`).
 fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Failure> {
     let name = arg::text(arguments, "name");
     let command = arg::opt_text(arguments, "command");
@@ -306,6 +306,16 @@ fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Fail
                 .map_err(|error| invalid(format!("{key}: {error}"))),
         }
     };
+    let remove = strings("remove")?.unwrap_or_default();
+    if let Some(secret) = remove.iter().find(|name| super::is_secret_named(name)) {
+        return Err(failure(
+            "capability_denied",
+            format!(
+                "{secret} holds a secret you couldn't give back: ask the user to take it out in \
+                 Settings › MCP Servers."
+            ),
+        ));
+    }
     let transport = match (command, url) {
         (Some(command), None) => McpTransportEdit::Local {
             command,
@@ -322,6 +332,7 @@ fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Fail
         name,
         enabled: arguments.get("enabled").and_then(Value::as_bool),
         transport,
+        remove,
     })
 }
 
