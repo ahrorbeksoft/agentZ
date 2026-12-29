@@ -223,7 +223,11 @@ pub(crate) fn delete(machine: MachineId, cx: &App) -> Task<()> {
     {
         cx.spawn(async move |_| {
             forget_viewed(machine);
-            indexed_db::delete(&machine.slug()).await.log_err();
+            // Signed in without Remember me, the browser goes back to the machines it had
+            // before, whose copies it still keeps.
+            if keeps_on_disk(machine) {
+                indexed_db::delete(&machine.slug()).await.log_err();
+            }
         })
     }
 }

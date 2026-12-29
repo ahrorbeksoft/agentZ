@@ -1522,8 +1522,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   in `shared-skills/` in the app's data directory (`shared_settings/skill_files.rs`; in a browser,
   in `shared-skills/` in the first paired machine's data directory, through `Request::BrowserFiles`,
   and a skill's folder is picked with the browser's folder picker). The account syncs the list
-  without the files: a skill whose files aren't here is read from a connected machine that was
-  given that revision (`Machines::shared_skill_files`, `Request::ReadSkill`) and kept, and until
+  without the files: a skill whose files aren't here, or are of the skill it replaced on another
+  device (written before its revision), is read from a connected machine that was given that
+  revision (`Machines::shared_skill_files`, `Request::ReadSkill`) and kept, and until
   one can give it, a machine keeps the earlier copy it has. A fresh client never pushes
   defaults on connect: the first machine whose session arrives seeds Shared, and any other machine
   with a different value keeps it as its own. Thread titles open on Shared, the others on a

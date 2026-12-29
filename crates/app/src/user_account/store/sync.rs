@@ -312,9 +312,13 @@ impl UserAccountStore {
             &categories,
             live_machine_id.as_deref(),
         );
-        let base = self
-            .capture(&as_the_account, cx)
-            .or_sections_of(before.account.base.as_deref());
+        let base = VaultPayload {
+            // The machine's own, which the settings don't hold: as this sync sent them, so one
+            // changed since still goes up.
+            agent_defaults: sent.agent_defaults.clone(),
+            ..self.capture(&as_the_account, cx)
+        }
+        .or_sections_of(before.account.base.as_deref());
         if before.account.base.as_deref() != Some(&base) {
             next.account.base = Some(base.into());
         }

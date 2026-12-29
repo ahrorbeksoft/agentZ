@@ -181,8 +181,9 @@ fn machines_that_use_shared_settings_are_given_them(cx: &mut gpui::TestAppContex
     std::fs::remove_dir_all(folder).ok();
 }
 
-/// A shared skill that came with the account has no files on this device. A machine that was
-/// given it hands them over; with none that can, a machine keeps the earlier one it has.
+/// A shared skill that came with the account has no files on this device, or the ones it had
+/// before another device replaced it. A machine that was given it hands its own over; with none
+/// that can, a machine keeps the earlier one it has.
 #[gpui::test]
 fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
     cx: &mut gpui::TestAppContext,
@@ -192,7 +193,10 @@ fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
 
     use crate::app_settings::AppSettingsStore;
     use crate::server_client::{MachineStatus, ServerClient};
-    use crate::shared_settings::{MachineSharing, SharedSkill};
+    use crate::shared_settings::{MachineSharing, SharedSkill, create_skill};
+
+    /// When the other device replaced it, in milliseconds since the epoch.
+    const REPLACED: u64 = 1_000_000_000;
 
     let (has_it, needs_it) = (MachineId::Local, MachineId::Remote(1));
     let files = vec![SkillFile {
@@ -237,9 +241,9 @@ fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
                     settings.shared.put_skill(SharedSkill {
                         name: "review".into(),
                         description: String::new(),
-                        revision: 2,
+                        revision: REPLACED,
                     });
-                    for (machine, given) in [(has_it, 2), (needs_it, 1)] {
+                    for (machine, given) in [(has_it, REPLACED), (needs_it, 1)] {
                         *settings.shared.sharing_mut(machine) = MachineSharing {
                             skills_given: BTreeMap::from([("review".into(), given)]),
                             ..MachineSharing::following()
@@ -255,6 +259,18 @@ fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
         super::init_for_test(clients.clone(), cx);
         clients
     });
+    let folder = cx.update(|cx| {
+        AppSettingsStore::global(cx)
+            .read(cx)
+            .shared_skills_folder()
+            .clone()
+    });
+    create_skill(&folder, "review", "Before.", "What it was.").expect("its earlier files");
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join("review/SKILL.md"))
+        .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+        .expect("written long ago");
     let sent = |cx: &mut gpui::TestAppContext| -> Vec<Request> {
         clients[1].read_with(cx, |client, _| {
             client
@@ -278,13 +294,8 @@ fn a_shared_skill_from_the_account_is_taken_from_a_machine_that_has_it(
         ]
     );
     // Kept here too, for the next machine.
-    let folder = cx.update(|cx| {
-        AppSettingsStore::global(cx)
-            .read(cx)
-            .shared_skills_folder()
-            .clone()
-    });
-    assert!(folder.join("review/SKILL.md").exists());
+    let kept = std::fs::read_to_string(folder.join("review/SKILL.md")).expect("its files");
+    assert!(kept.contains("Reviews a change."), "{kept}");
     std::fs::remove_dir_all(folder).ok();
 }
 

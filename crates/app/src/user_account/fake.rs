@@ -143,6 +143,26 @@ impl Account {
                     }]
                 }),
             ),
+            ("POST", "/api/auth/password") => {
+                if text("current_auth_key") != self.auth_key {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        json!({ "error": "Current password is incorrect." }),
+                    );
+                }
+                let vault = &body["vault"];
+                if vault["expected_revision"].as_u64() != Some(self.revision) {
+                    return (StatusCode::CONFLICT, self.vault());
+                }
+                self.salt = text("new_client_salt");
+                self.kdf_iterations =
+                    body["new_kdf_iterations"].as_u64().unwrap_or_default() as u32;
+                self.auth_key = text("new_auth_key");
+                self.revision += 1;
+                self.nonce = vault["nonce"].as_str().map(Into::into);
+                self.ciphertext = vault["ciphertext"].as_str().map(Into::into);
+                (StatusCode::OK, json!({ "vault_revision": self.revision }))
+            }
             (_, "/api/sync/vault") if self.vault_fails.is_some() => {
                 let (status, page) = self.vault_fails.clone().expect("what it answers");
                 (status, Value::String(page))

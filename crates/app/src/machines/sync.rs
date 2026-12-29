@@ -5,7 +5,7 @@ use agentz_protocol::skills::SkillFile;
 use agentz_protocol::{PeerMachine, Peers, Request, Response};
 use anyhow::{Result, bail};
 use collections::HashMap;
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, AsyncApp, Context, Entity, Task};
 use ui::SharedString;
 use util::ResultExt as _;
 
@@ -17,6 +17,27 @@ use crate::shared_settings::{
 
 use super::project_groups::peer_checkouts;
 use super::{MachineId, Machines, transport_of};
+
+const IN_BROWSER: bool = cfg!(target_family = "wasm");
+
+/// A shared skill's files as `machine` was given them, kept on this device too.
+async fn files_given(
+    machine: &Entity<ServerClient>,
+    skill: &SharedSkill,
+    cx: &mut AsyncApp,
+) -> Result<Vec<SkillFile>> {
+    let read = machine.read_with(cx, |client, _| {
+        client.request(Request::ReadSkill(skill.name.clone()))
+    });
+    let files = match read.await? {
+        Response::SkillFiles(files) => files,
+        response => bail!("unexpected response: {response:?}"),
+    };
+    cx.update(|cx| skill_files::replace(skill, files.clone(), cx))
+        .await
+        .log_err();
+    Ok(files)
+}
 
 impl Machines {
     /// Follows the saved machines: connects to newly enabled ones, and drops removed or
@@ -460,8 +481,9 @@ impl Machines {
         self.shared_list_syncs.insert(machine, task);
     }
 
-    /// A shared skill's files. One that came with the account has none on this device, so
-    /// they're taken from a connected machine that was given it, and kept.
+    /// A shared skill's files. One that came with the account has none on this device, or those
+    /// of the skill it replaced, so they're taken from a connected machine that was given it,
+    /// and kept.
     fn shared_skill_files(
         &self,
         skill: &SharedSkill,
@@ -470,35 +492,36 @@ impl Machines {
         let shared = &AppSettingsStore::global(cx).read(cx).settings().shared;
         let given = self.machine_given(skill, shared, cx).cloned();
         let skill = skill.clone();
-        let kept = skill_files::read(skill.name.clone(), cx);
         cx.spawn(async move |this, cx| {
-            let missing = match kept.await {
+            // A browser can't tell whose files it has (`skill_files::read`), so there a machine
+            // that was given the skill goes first.
+            if IN_BROWSER
+                && let Some(given) = &given
+                && let Some(files) = files_given(given, &skill, cx).await.log_err()
+            {
+                return Ok(files);
+            }
+            let missing = match cx.update(|cx| skill_files::read(&skill, cx)).await {
                 Ok(files) => return Ok(files),
                 Err(error) => error,
             };
-            let Some(given) = given else {
-                this.update(cx, |this, _| {
-                    if !this.missing_skills.contains(&skill) {
-                        this.missing_skills.push(skill);
-                    }
-                })?;
-                return Err(missing);
-            };
-            let read = given.read_with(cx, |client, _| {
-                client.request(Request::ReadSkill(skill.name.clone()))
-            });
-            let files = match read.await? {
-                Response::SkillFiles(files) => files,
-                response => bail!("unexpected response: {response:?}"),
-            };
-            cx.update(|cx| skill_files::add(files.clone(), cx))
-                .await
-                .log_err();
-            Ok(files)
+            match &given {
+                Some(given) if !IN_BROWSER => files_given(given, &skill, cx).await,
+                Some(_) => Err(missing),
+                None => {
+                    this.update(cx, |this, _| {
+                        if !this.missing_skills.contains(&skill) {
+                            this.missing_skills.push(skill);
+                        }
+                    })?;
+                    Err(missing)
+                }
+            }
         })
     }
 
-    /// A connected machine that has the revision of the skill Shared has now.
+    /// A connected machine that was given the revision of the skill Shared has now, and still
+    /// has it.
     fn machine_given(
         &self,
         skill: &SharedSkill,
@@ -508,6 +531,7 @@ impl Machines {
         self.clients.iter().find(|client| {
             let client = client.read(cx);
             client.is_online()
+                && client.skills().iter().any(|has| has.name == skill.name)
                 && shared.sharing(client.machine()).is_some_and(|sharing| {
                     sharing.skills_given.get(&skill.name) == Some(&skill.revision)
                 })

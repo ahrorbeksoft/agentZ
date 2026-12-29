@@ -5,6 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::network::RelayLinkGrant;
 use gpui::{Entity, TestAppContext};
 
@@ -412,6 +414,83 @@ async fn a_shared_skill_changed_elsewhere_leaves_no_old_files(
     let left = names.map(|name| folder.join(name).exists());
     std::fs::remove_dir_all(&folder).ok();
     assert_eq!(left, [false, false, true]);
+}
+
+/// What isn't in the app's settings can change while a sync runs too: it goes up with the next.
+#[gpui::test]
+async fn a_model_hidden_while_a_sync_runs_goes_up_next(cx: &mut TestAppContext) {
+    let account = FakeAccount::default();
+    let store = account.device(cx);
+    let local = cx.update(|cx| {
+        let local = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        local.update(cx, |client, cx| {
+            client.set_machine_id(Some("id-mac".into()));
+            client.set_session_loaded_for_test(cx);
+        });
+        crate::machines::init_for_test(vec![local.clone()], cx);
+        local
+    });
+    sign_up(&store, cx).await;
+    a_minute_later(cx);
+    let writes = account.lock().vault_writes;
+
+    store.update(cx, |store, cx| store.sync_now(cx));
+    local.update(cx, |client, cx| {
+        client.set_model_preferences_for_test(
+            [(
+                AgentId("mock".into()),
+                ModelPreferences {
+                    hidden: ["big".to_string()].into(),
+                    ..ModelPreferences::default()
+                },
+            )]
+            .into(),
+            cx,
+        )
+    });
+    a_minute_later(cx);
+    assert_eq!(account.lock().vault_writes, writes + 1);
+}
+
+/// A new password takes what hasn't gone up yet along, and both this device and one that
+/// signs in with it go on syncing.
+#[gpui::test]
+async fn a_new_password_takes_along_what_hasnt_gone_up(
+    mac: &mut TestAppContext,
+    laptop: &mut TestAppContext,
+) {
+    let account = FakeAccount::default();
+    let mac_store = account.device(mac);
+    sign_up(&mac_store, mac).await;
+    a_minute_later(mac);
+
+    let change_password = async |current: &str, mac: &mut TestAppContext| {
+        mac_store
+            .update(mac, |store, cx| {
+                store.change_password(current.into(), "another secret".into(), cx)
+            })
+            .await
+    };
+    change(mac, |settings| settings.text_size = 18.);
+    assert!(change_password("wrong", mac).await.is_err());
+    change_password(PASSWORD, mac).await.expect("changed");
+
+    let laptop_store = account.device(laptop);
+    laptop_store
+        .update(laptop, |store, cx| {
+            store.login("alice".into(), "another secret".into(), true, cx)
+        })
+        .await
+        .expect("signing in");
+    laptop.run_until_parked();
+    assert_eq!(settings(laptop).text_size, 18.);
+    change(laptop, |settings| settings.theme_mode = ThemeMode::Light);
+    a_minute_later(laptop);
+    a_minute_later(mac);
+    assert_eq!(settings(mac).theme_mode, ThemeMode::Light);
+    mac_store.read_with(mac, |store, _| {
+        assert!(matches!(store.status(), SyncStatus::Synced { .. }))
+    });
 }
 
 /// What the sign-in dialog says is a sentence, whatever answered.
