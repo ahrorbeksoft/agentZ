@@ -128,3 +128,66 @@ async fn a_thread_at_its_limit_says_so() {
         })
         .await;
 }
+
+/// A thread whose message waits on a login says so until its account is logged in, wherever
+/// that was done: here in Settings. The message goes then, as after a login in the thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_elsewhere_ends_login_needed() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    // In the account's home, it's `login` there.
+    command.env.insert("MOCK_LOGIN_FILE".into(), "login".into());
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let Some(server) =
+        TestServer::start_with_agent(data_dir, tempfile::tempdir().expect("temp dir"), command)
+    else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    prompt(&mut client, connection, "hello").await;
+    client
+        .wait_until(|client| failure(client, thread_id) == Some(TurnFailure::LoginNeeded))
+        .await;
+
+    let Response::LoginSessionOpened(login) = client
+        .ok(Request::OpenLoginSession {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+        })
+        .await
+    else {
+        panic!("expected a login session");
+    };
+    let login = ConnectionId::LoginSession(login);
+    client.subscribe_thread(login).await;
+    client
+        .wait_until(|client| client.thread(login).logged_in() == Some(false))
+        .await;
+    assert_eq!(
+        failure(&client, thread_id),
+        Some(TurnFailure::LoginNeeded),
+        "still logged out"
+    );
+    client
+        .ok(Request::Authenticate {
+            connection: login,
+            method_id: acp::AuthMethodId::new("mock-login"),
+            meta: None,
+        })
+        .await;
+    client
+        .wait_until(|client| failure(client, thread_id).is_none())
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread).contains("Echo: hello")
+        })
+        .await;
+    assert_eq!(failure(&client, thread_id), None);
+}

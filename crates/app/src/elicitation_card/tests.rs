@@ -48,10 +48,16 @@ fn validation_collects_what_was_entered() {
             "quiet": {"type": "boolean"},
             "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}},
             "note": {"type": "string"},
+            // JavaScript's, with a lookahead, which Rust's regular expressions don't have.
+            "password": {"type": "string", "pattern": "^(?=.*\\d).{8,}$"},
         },
         "required": ["name"],
     }));
     let values = HashMap::from_iter([
+        (
+            "password".to_string(),
+            Value::Text("correct horse 9".into()),
+        ),
         ("name".to_string(), Value::Text("Ada".into())),
         ("tone".to_string(), Value::SingleSelect(Some("loud".into()))),
         ("times".to_string(), Value::Text(" 2 ".into())),
@@ -72,6 +78,7 @@ fn validation_collects_what_was_entered() {
             "times": 2,
             "loud": true,
             "tags": ["a", "b"],
+            "password": "correct horse 9",
         })
     );
 }
@@ -100,6 +107,20 @@ fn urls_wrap_without_losing_characters() {
             .collect::<String>(),
         url
     );
+}
+
+/// A lock only over a page that's encrypted.
+#[test]
+fn a_pages_mark_says_whether_its_encrypted() {
+    for (url, expected) in [
+        ("https://example.com/login", PageSecurity::Encrypted),
+        ("http://localhost:8085/start", PageSecurity::Local),
+        ("http://127.0.0.1:8085/start", PageSecurity::Local),
+        ("http://login.example.com/", PageSecurity::Open),
+        ("http://localhost.example.com/", PageSecurity::Open),
+    ] {
+        assert_eq!(PageSecurity::of(url), expected, "{url}");
+    }
 }
 
 #[test]

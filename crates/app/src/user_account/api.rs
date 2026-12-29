@@ -12,6 +12,8 @@ use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, Request, S
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 
+use super::crypto::KDF_ITERATIONS;
+
 pub(crate) const DEFAULT_ACCOUNT_BASE_URL: &str = "https://agent.1lc.uz";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -61,14 +63,24 @@ impl AccountApi {
         &self.base_url
     }
 
+    /// How to derive the password's keys. The server isn't trusted with it: with a handful of
+    /// rounds, what's sent next would let it try passwords, and one opens the vault. Too many
+    /// would keep the app busy for good.
     pub(crate) async fn prelogin(&self, username: &str) -> Result<PreloginResponse> {
-        self.json_request(
-            Method::POST,
-            "/api/auth/prelogin",
-            None,
-            Some(&PreloginRequest { username }),
-        )
-        .await
+        let response: PreloginResponse = self
+            .json_request(
+                Method::POST,
+                "/api/auth/prelogin",
+                None,
+                Some(&PreloginRequest { username }),
+            )
+            .await?;
+        anyhow::ensure!(
+            KDF_ITERATIONS.contains(&response.kdf_iterations),
+            "The account server asked for the password to be protected in a way agentZ doesn't \
+             accept."
+        );
+        Ok(response)
     }
 
     pub(crate) async fn register(&self, body: &RegisterRequest<'_>) -> Result<AuthResponse> {

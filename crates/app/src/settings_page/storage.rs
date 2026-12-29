@@ -20,7 +20,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{CardRow, ContentRow, divided_rows};
+use super::rows::{CardRow, ContentRow, divided_rows, not_connected_line};
 use super::sharing::MachineScope;
 use super::skills::render_error;
 use super::{Section, SettingsPage, render_section_title};
@@ -243,9 +243,7 @@ impl SettingsPage {
                     .label_size(LabelSize::Default)
                     .into_any_element()
             } else {
-                Label::new(format!("{label} isn't connected."))
-                    .color(Color::Muted)
-                    .into_any_element()
+                not_connected_line(client.read(cx), &label)
             };
             return vec![ContentRow::section(render_unmeasured(line, cx))];
         };

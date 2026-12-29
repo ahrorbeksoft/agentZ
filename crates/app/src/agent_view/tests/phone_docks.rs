@@ -352,11 +352,17 @@ fn a_phone_docks_the_question(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("elicitation-hint-1").is_none());
 
     // Picking the first question's option goes on to the last step, whose footer has the
-    // hint at 1024 — and not at 390.
+    // hint at 1024 while the card has the keys — and not at 390.
     click("elicitation-select-1-question_0-Jest", cx);
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(1024.), px(768.)));
     cx.run_until_parked();
     assert!(cx.debug_bounds("phone-dock").is_none());
+    assert!(cx.debug_bounds("elicitation-hint-1").is_none());
+    view.update_in(cx, |view, window, cx| {
+        let card = view.elicitation_cards[0].focus_handle(cx);
+        window.focus(&card, cx);
+    });
+    cx.run_until_parked();
     assert!(cx.debug_bounds("elicitation-hint-1").is_some());
     cx.simulate_window_resize(cx.window_handle(), gpui::size(px(390.), px(660.)));
     cx.run_until_parked();

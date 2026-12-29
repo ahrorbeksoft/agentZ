@@ -184,6 +184,20 @@ impl SecretValue {
     pub fn expose(&self) -> &str {
         &self.0
     }
+
+    /// `text` without the blanks around it that copying brings along. One of several lines
+    /// keeps the line break at its end: OpenSSH refuses a private key without it.
+    pub fn trimmed(text: &str) -> &str {
+        let value = text.trim();
+        if !value.contains('\n') {
+            return value;
+        }
+        let text = text.trim_start();
+        match text[value.len()..].starts_with('\n') {
+            true => &text[..value.len() + 1],
+            false => value,
+        }
+    }
 }
 
 impl std::fmt::Debug for SecretValue {

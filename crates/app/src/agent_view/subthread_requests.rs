@@ -56,6 +56,10 @@ impl AskingSubthread {
         })
     }
 
+    pub(super) fn questions(&self) -> &[Entity<ElicitationCard>] {
+        &self.questions
+    }
+
     pub(super) fn setup_cards(&self) -> &[Entity<SetupCardView>] {
         &self.setup_cards
     }

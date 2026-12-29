@@ -2,6 +2,7 @@
 //! signed in, how, and the devices signed in with it. Its automatic encrypted cloud sync is
 //! `store/sync.rs`, Cloud Relay's part `store/relay.rs` and the browser's `store/browser.rs`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,8 @@ use super::api::{
     LoginRequest, RegisterRequest, is_unauthorized,
 };
 use super::crypto::{
-    DEFAULT_KDF_ITERATIONS, derive_keys, encode_vault_key, encrypt_vault, random_salt_b64,
+    DEFAULT_KDF_ITERATIONS, WrongVaultKey, derive_keys_aside, encode_vault_key, encrypt_vault,
+    random_salt_b64,
 };
 use super::vault::{AccountSync, SyncCategories, VaultPayload, merge_vaults};
 
@@ -29,9 +31,10 @@ mod connected_apps;
 #[cfg(test)]
 pub(crate) use browser::sign_out_confirmation;
 pub(crate) use browser::sign_out_or_confirm;
+mod model_defaults;
 mod relay;
 mod sync;
-use sync::{HeldVault, SyncReason, Synced};
+use sync::{HeldVault, Local, SyncReason, Synced};
 
 use crate::app_settings::AppSettingsStore;
 use crate::storage;
@@ -99,6 +102,11 @@ struct StoredAccountSession {
     /// it may be anyone's, so it only reads the account: it never changes the vault.
     #[serde(default = "remembered_by_default")]
     remembered: bool,
+    /// The machines the app reached since signing in, by their server's id: each is given the
+    /// account's model preferences once, as it's first reached (`store/model_defaults.rs`).
+    /// One emptied later is the user's doing.
+    #[serde(default)]
+    given_models: BTreeSet<String>,
 }
 
 fn remembered_by_default() -> bool {
@@ -122,14 +130,22 @@ pub(crate) struct UserAccountStore {
     last_captured: Option<VaultPayload>,
     /// When a synced setting that hasn't gone up was changed here.
     edited_at: Option<i64>,
+    seen_models: Option<model_defaults::SeenModels>,
     sessions: Vec<DeviceSession>,
     loading_sessions: bool,
+    /// Another device is being signed out.
+    ending_session: bool,
+    /// What the list of devices last failed with, and at what.
+    devices_error: Option<(&'static str, String)>,
+    /// A new account or password is on its way, which the server may have taken already.
+    committing: bool,
     apps: connected_apps::AppsState,
     pending_push: Option<Task<()>>,
     _poll_task: Task<()>,
     #[cfg(target_family = "wasm")]
     _storage_task: Option<Task<()>>,
     _settings_subscription: Option<Subscription>,
+    _models_subscription: Option<Subscription>,
 }
 
 pub(crate) fn init(http: Arc<dyn HttpClient>, cx: &mut App) {
@@ -190,14 +206,19 @@ impl UserAccountStore {
             next_sync: None,
             last_captured: None,
             edited_at: None,
+            seen_models: None,
             sessions: Vec::new(),
             apps: Default::default(),
             loading_sessions: false,
+            ending_session: false,
+            devices_error: None,
+            committing: false,
             pending_push: None,
             _poll_task: poll_task,
             #[cfg(target_family = "wasm")]
             _storage_task: storage_task,
             _settings_subscription: settings_subscription,
+            _models_subscription: Self::watch_models(cx),
         };
         this.settle_unread_settings(cx);
         this
@@ -232,6 +253,32 @@ impl UserAccountStore {
 
     pub(crate) fn sessions(&self) -> &[DeviceSession] {
         &self.sessions
+    }
+
+    pub(crate) fn is_ending_session(&self) -> bool {
+        self.ending_session
+    }
+
+    /// Why the devices couldn't be loaded, or one signed out.
+    pub(crate) fn devices_error(&self) -> Option<&(&'static str, String)> {
+        self.devices_error.as_ref()
+    }
+
+    /// Whether the account is being made, or its password changed, so that the dialog that asked
+    /// stays: closed then, this device missed the key that opens the vault from then on.
+    pub(crate) fn is_committing(&self) -> bool {
+        self.committing
+    }
+
+    fn set_committing(&mut self, committing: bool, cx: &mut Context<Self>) {
+        self.committing = committing;
+        if committing {
+            // One that started while the keys were derived still has the old one, and would say
+            // that the password was changed elsewhere.
+            self.running_sync = None;
+            self.next_sync = None;
+        }
+        cx.notify();
     }
 
     pub(crate) fn is_loading_sessions(&self) -> bool {
@@ -274,6 +321,7 @@ impl UserAccountStore {
         self.session = None;
         self.reset_sync();
         self.sessions.clear();
+        self.devices_error = None;
         self.apps = Default::default();
         self.loading_sessions = false;
         self.status = status;
@@ -318,7 +366,9 @@ impl UserAccountStore {
         let device_name = current_device_name();
         cx.spawn(async move |this, cx| {
             let salt = random_salt_b64()?;
-            let derived = derive_keys(password, salt.clone(), DEFAULT_KDF_ITERATIONS).await?;
+            let derived =
+                derive_keys_aside(password, salt.clone(), DEFAULT_KDF_ITERATIONS, cx).await?;
+            this.update(cx, |this, cx| this.set_committing(true, cx))?;
             let auth = api
                 .register(&RegisterRequest {
                     username: username.trim(),
@@ -330,7 +380,9 @@ impl UserAccountStore {
                     device_kind: DEVICE_KIND,
                     remember,
                 })
-                .await?;
+                .await;
+            this.update(cx, |this, cx| this.set_committing(false, cx))?;
+            let auth = auth?;
             let vault = HeldVault::empty();
             Self::signed_in(&this, auth, &derived.vault_key, remember, vault, cx).await?;
             Ok(())
@@ -352,7 +404,8 @@ impl UserAccountStore {
             let trimmed = username.trim().to_string();
             let prelogin = api.prelogin(&trimmed).await?;
             let derived =
-                derive_keys(password, prelogin.client_salt, prelogin.kdf_iterations).await?;
+                derive_keys_aside(password, prelogin.client_salt, prelogin.kdf_iterations, cx)
+                    .await?;
             let auth = api
                 .login(&LoginRequest {
                     username: &trimmed,
@@ -387,6 +440,7 @@ impl UserAccountStore {
             categories: SyncCategories::default(),
             asks_first_sync: true,
             remembered: remember,
+            given_models: BTreeSet::new(),
         };
         let written = this.update(cx, |this, cx| {
             this.reset_sync();
@@ -501,6 +555,7 @@ impl UserAccountStore {
             None => {
                 self.reset_sync();
                 self.sessions.clear();
+                self.devices_error = None;
                 self.apps = Default::default();
                 self.status = status_of(Some(&next));
                 self.session = Some(next);
@@ -527,12 +582,18 @@ impl UserAccountStore {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn held_vault_for_test(&self) -> Option<&VaultPayload> {
+        self.held.as_ref().map(|held| &held.vault)
+    }
+
     /// The app quit: nothing of it runs any more.
     #[cfg(test)]
     pub(crate) fn close_for_test(&mut self, _: &mut Context<Self>) {
         self.reset_sync();
         self._poll_task = Task::ready(());
         self._settings_subscription = None;
+        self._models_subscription = None;
     }
 
     #[cfg(test)]
@@ -555,6 +616,7 @@ impl UserAccountStore {
                 match result {
                     Ok(sessions) => {
                         this.sessions = sessions;
+                        this.devices_error = None;
                         cx.notify();
                     }
                     Err(error) if is_unauthorized(&error) => {
@@ -562,6 +624,8 @@ impl UserAccountStore {
                     }
                     Err(error) => {
                         log::warn!("failed to load account sessions: {error:#}");
+                        this.devices_error =
+                            Some(("Couldn't load your devices", format!("{error:#}")));
                         cx.notify();
                     }
                 }
@@ -574,25 +638,33 @@ impl UserAccountStore {
         let Some(token) = self.session.as_ref().map(|s| s.session_token.clone()) else {
             return;
         };
+        if std::mem::replace(&mut self.ending_session, true) {
+            return;
+        }
+        cx.notify();
         let api = self.api.clone();
-        cx.spawn(
-            async move |this, cx| match api.revoke_session(&token, &session_id).await {
-                Ok(()) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.sessions.retain(|s| s.id != session_id);
-                        cx.notify();
-                    });
-                }
-                Err(error) if is_unauthorized(&error) => {
-                    let _ = this.update(cx, |this, cx| {
+        cx.spawn(async move |this, cx| {
+            let result = api.revoke_session(&token, &session_id).await;
+            this.update(cx, |this, cx| {
+                this.ending_session = false;
+                match result {
+                    Ok(()) => {
+                        this.sessions.retain(|session| session.id != session_id);
+                        this.devices_error = None;
+                    }
+                    Err(error) if is_unauthorized(&error) => {
                         this.handle_session_expired(&token, format!("{error:#}"), cx);
-                    });
+                    }
+                    Err(error) => {
+                        log::warn!("failed to revoke account session: {error:#}");
+                        this.devices_error =
+                            Some(("Couldn't sign out the device", format!("{error:#}")));
+                    }
                 }
-                Err(error) => {
-                    log::warn!("failed to revoke account session: {error:#}");
-                }
-            },
-        )
+                cx.notify();
+            })
+            .log_err();
+        })
         .detach();
     }
 
@@ -606,13 +678,11 @@ impl UserAccountStore {
             return Task::ready(Err(anyhow!("Not signed in.")));
         };
         let api = self.api.clone();
-        let (base, local) = match AppSettingsStore::try_global(cx) {
-            Some(store) => {
-                let settings = store.read(cx).settings();
-                (settings.account.base.clone(), self.capture(settings, cx))
-            }
-            None => (None, VaultPayload::default()),
-        };
+        let Local {
+            base,
+            side: local,
+            models_machine,
+        } = self.local_side(cx);
         let edited_at = self.edited_at;
         // It would send the vault under the key that's about to change.
         self.running_sync = None;
@@ -620,20 +690,26 @@ impl UserAccountStore {
         self.pending_push = None;
         cx.spawn(async move |this, cx| {
             let prelogin = api.prelogin(&session.username).await?;
-            let current_keys = derive_keys(
+            let current_keys = derive_keys_aside(
                 current_password,
                 prelogin.client_salt,
                 prelogin.kdf_iterations,
+                cx,
             )
             .await?;
             let new_salt = random_salt_b64()?;
             let new_keys =
-                derive_keys(new_password, new_salt.clone(), DEFAULT_KDF_ITERATIONS).await?;
+                derive_keys_aside(new_password, new_salt.clone(), DEFAULT_KDF_ITERATIONS, cx)
+                    .await?;
 
             // The latest whole, to re-encrypt the most up-to-date vault.
             let token = &session.session_token;
             let held = match sync::fetch(&api, token, &current_keys.vault_key, None).await {
                 Ok(held) => held,
+                // The account server's words, for the password it would refuse next.
+                Err(error) if error.is::<WrongVaultKey>() => {
+                    return Err(error.context("Current password is incorrect."));
+                }
                 Err(error) => {
                     if is_unauthorized(&error) {
                         let message = format!("{error:#}");
@@ -652,6 +728,7 @@ impl UserAccountStore {
             };
             let plaintext = serde_json::to_vec(&merged)?;
             let (nonce, ciphertext) = encrypt_vault(new_keys.vault_key, plaintext).await?;
+            this.update(cx, |this, cx| this.set_committing(true, cx))?;
             let response = api
                 .change_password(
                     &session.session_token,
@@ -667,7 +744,9 @@ impl UserAccountStore {
                         }),
                     },
                 )
-                .await?;
+                .await;
+            this.update(cx, |this, cx| this.set_committing(false, cx))?;
+            let response = response?;
             this.update(cx, |this, cx| {
                 let Some(active) = &mut this.session else {
                     return Ok(());
@@ -682,7 +761,7 @@ impl UserAccountStore {
                 if asks_first_sync {
                     this.held = Some(held);
                 } else {
-                    this.take_in(&local, Synced { held, merged }, cx)?;
+                    this.take_in(&local, models_machine, Synced { held, merged }, cx)?;
                     this.synced(true, cx);
                 }
                 this.refresh_sessions(cx);

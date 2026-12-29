@@ -3,6 +3,7 @@
 //! non-mode session settings, and the who-answers chip's model label.
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::{choice_name, select_offers};
 use gpui::{AnyElement, App, Context, FontWeight, Hsla, Window};
 use theme::Appearance;
 use ui::{ButtonLike, ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
@@ -50,11 +51,10 @@ impl AgentView {
                         }
                     })
                 })
-                .filter(|value| select_choice_name(&select.options, value).is_some())
+                .filter(|value| select_offers(select, value))
                 .unwrap_or(&select.current_value);
-            let name = select_choice_name(&select.options, current)
-                .unwrap_or_else(|| current.0.to_string().into());
-            return Some((current.0.to_string(), name));
+            let name = choice_name(&select.options, current).unwrap_or(&current.0);
+            return Some((current.0.to_string(), name.to_string().into()));
         }
         let modes = thread.modes()?;
         let offered = |id: &acp::SessionModeId| {
@@ -318,11 +318,9 @@ impl AgentView {
             let element_id = SharedString::from(format!("config-option-{}", option.id.0));
             let tooltip_title: SharedString = option.name.clone().into();
             let tooltip_description = option.description.clone().map(SharedString::from);
-            let acp::SessionConfigKind::Select(select) = &option.kind else {
+            let Some(current_name) = current_choice_name(option) else {
                 continue;
             };
-            let current_name = select_choice_name(&select.options, &select.current_value)
-                .unwrap_or_else(|| select.current_value.0.to_string().into());
             let thread = self.thread.clone();
             controls.push(
                 PopoverMenu::new(element_id.clone())
@@ -595,24 +593,4 @@ fn setting_tooltip(
             })
             .into_any_element()
     })
-}
-
-/// The name of the choice with the value, found without listing them all.
-pub(super) fn select_choice_name(
-    options: &acp::SessionConfigSelectOptions,
-    value: &acp::SessionConfigValueId,
-) -> Option<SharedString> {
-    let name = match options {
-        acp::SessionConfigSelectOptions::Ungrouped(options) => options
-            .iter()
-            .find(|choice| choice.value == *value)
-            .map(|choice| &choice.name),
-        acp::SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .find(|choice| choice.value == *value)
-            .map(|choice| &choice.name),
-        _ => None,
-    };
-    name.map(|name| name.clone().into())
 }

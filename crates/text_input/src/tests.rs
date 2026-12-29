@@ -224,6 +224,24 @@ fn pasting_into_one_line_joins_lines(cx: &mut TestAppContext) {
     assert_eq!(text(&input, cx), "a b");
 }
 
+/// A secret's one line keeps what's pasted whole, drawn on that line, dots or shown.
+#[gpui::test]
+fn a_secrets_line_keeps_its_line_breaks(cx: &mut TestAppContext) {
+    let (input, cx) = input(false, cx);
+    input.update(cx, |input, _| input.keeps_line_breaks = true);
+    cx.write_to_clipboard(ClipboardItem::new_string("BEGIN\r\nkey\nEND\n".into()));
+    cx.simulate_keystrokes("secondary-v");
+    assert_eq!(text(&input, cx), "BEGIN\nkey\nEND\n");
+    for masked in [false, true] {
+        input.update(cx, |input, cx| input.set_masked(masked, cx));
+        cx.run_until_parked();
+        input.read_with(cx, |input, _| {
+            let layout = input.layout.as_ref().expect("the input's layout");
+            assert_eq!(layout.rows.len(), 1, "masked: {masked}");
+        });
+    }
+}
+
 /// Where the cursor is drawn, and the input's bounds.
 fn cursor_and_bounds(
     input: &Entity<TextInput>,

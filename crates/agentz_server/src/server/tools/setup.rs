@@ -130,14 +130,7 @@ impl Server {
             }
             return Ok(());
         }
-        if let Some(refusal) = self.setup.refusals.get(&(thread_id, tool, target.clone()))
-            && self.refusal_still_stands(thread_id, refusal)
-        {
-            return Err(failure(
-                "user_declined",
-                "The user declined this; ask them first.",
-            ));
-        }
+        self.check_not_refused(thread_id, tool, &target)?;
         let id = self.setup.next_id;
         self.setup.next_id += 1;
         let thread = self.threads.get(&thread_id);
@@ -221,10 +214,6 @@ impl Server {
                     | SetupAnswer::Cancel
                     | SetupAnswer::Deny
                     | SetupAnswer::TryAgain
-            ),
-            SetupKind::McpSignIn { .. } => matches!(
-                answer,
-                SetupAnswer::SignIn | SetupAnswer::Cancel | SetupAnswer::TryAgain
             ),
             SetupKind::Pairing { .. } => matches!(
                 answer,
@@ -422,6 +411,26 @@ impl Server {
         }
     }
 
+    /// An ask the user said no to since their last real message is refused.
+    pub(super) fn check_not_refused(
+        &self,
+        thread_id: ThreadId,
+        tool: &'static str,
+        target: &str,
+    ) -> Result<(), Failure> {
+        let refusal = self
+            .setup
+            .refusals
+            .get(&(thread_id, tool, target.to_string()));
+        if refusal.is_some_and(|refusal| self.refusal_still_stands(thread_id, refusal)) {
+            return Err(failure(
+                "user_declined",
+                "The user declined this; ask them first.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Whether the decline still stands: no real user message arrived since (a new entry, or
     /// one queued).
     fn refusal_still_stands(&self, thread_id: ThreadId, refusal: &Refusal) -> bool {
@@ -432,11 +441,19 @@ impl Server {
     /// Marks `tool` on `target` declined until the user's next real message — the interactive
     /// flows' declines refuse the same way a Confirm's do.
     pub(in crate::server) fn refuse_again(&mut self, pending: &PendingSetup, thread_id: ThreadId) {
+        self.refuse_target(thread_id, pending.tool, pending.target.clone());
+    }
+
+    pub(in crate::server) fn refuse_target(
+        &mut self,
+        thread_id: ThreadId,
+        tool: &'static str,
+        target: String,
+    ) {
         let (at_entry, queued) = self.user_watermark(thread_id);
-        self.setup.refusals.insert(
-            (thread_id, pending.tool, pending.target.clone()),
-            Refusal { at_entry, queued },
-        );
+        self.setup
+            .refusals
+            .insert((thread_id, tool, target), Refusal { at_entry, queued });
     }
 
     /// The newest real user message's index and the queue's length.
@@ -451,7 +468,7 @@ impl Server {
 
     /// How long a call waits on a card before it answers `waiting_for_user`, a secret's
     /// (`secret_requests.rs`) as well.
-    pub(super) fn card_wait(&self) -> Duration {
+    pub(in crate::server) fn card_wait(&self) -> Duration {
         self.setup.wait
     }
 

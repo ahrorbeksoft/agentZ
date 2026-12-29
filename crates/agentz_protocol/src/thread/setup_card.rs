@@ -51,14 +51,6 @@ pub enum SetupKind {
         session: Option<u64>,
         error: Option<String>,
     },
-    /// An MCP server that needs the user to sign in in a browser (`design/mcp-auth`), with the
-    /// page's URL and why a failed step failed.
-    McpSignIn {
-        server: String,
-        url: String,
-        started: bool,
-        error: Option<String>,
-    },
     /// Pairing a device or a browser (`browsers`). The code and QR go only to the answering
     /// app — they never sit in the card itself, the transcript or the activity log.
     Pairing {
@@ -76,11 +68,11 @@ impl SetupKind {
     }
 
     /// Whether the card asks for a yes, as an agent's permission request does: a change to
-    /// allow, or a pairing. The sign-ins ask for something the user does.
+    /// allow, or a pairing. A sign-in asks for something the user does.
     pub fn asks_approval(&self) -> bool {
         match self {
             Self::Confirm { .. } | Self::Pairing { .. } => true,
-            Self::Login { .. } | Self::McpSignIn { .. } => false,
+            Self::Login { .. } => false,
         }
     }
 }

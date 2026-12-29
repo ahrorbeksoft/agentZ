@@ -1,7 +1,7 @@
 //! The cards that are their own yes: a login card that becomes the account's login session
 //! and folds once it logs in, a no that refuses the same ask until the user speaks, a
-//! pairing card whose code goes only to the app that allowed it, and the MCP sign-in, which
-//! this build doesn't have yet.
+//! pairing card whose code goes only to the app that allowed it, and an MCP server's sign-in,
+//! which waits on the thread's own card for it.
 
 use agentz_protocol::network::{NetworkRequest, NetworkResponse};
 use agentz_protocol::thread::{SetupAnswer, SetupKind};
@@ -275,36 +275,112 @@ async fn a_pairing_card_gives_its_code_only_to_the_app() {
     assert_eq!(devices.len(), 1);
 }
 
-/// The MCP sign-in needs `design/mcp-auth`'s flow, which this build doesn't have: the tool
-/// says so before raising a card, and only for a remote server.
+/// Asking the user to sign in to an MCP server holds the call on the thread's sign-in card,
+/// a second ask raising no other, and a server signed in answers at once with none. A call
+/// that waited as long as it can says so, and Not Now ends one. Only a remote server that
+/// takes a sign-in is asked for.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_mcp_sign_in_says_its_flow_is_missing() {
-    let Some(server) = catalog_server() else {
-        return;
-    };
-    let mut client = server.connect().await;
+async fn an_mcp_sign_in_waits_on_the_threads_card() {
+    use super::super::mcp_auth::fake::{FakeOAuth, Registration};
+    use super::super::mcp_cards::{cards, sign_in_now};
+    use super::super::mcp_proxy::{connect, remote, save, start_server_with, wait_for_sign_in};
+    use agentz_protocol::mcp_sign_in::{McpSignInRequest, McpSignInState};
+
+    const TOOL: &str = "agentz_mcp_server_sign_in";
+    let server = start_server_with(false);
+    let fake = FakeOAuth::start(Registration::Dcr)
+        .await
+        .expect("the fake OAuth server");
+    let mut client = connect(&server).await;
+    save(&mut client, remote("fake", &fake.mcp_url, &[])).await;
+    save(&mut client, remote("other", &fake.mcp_url, &[])).await;
+    save(
+        &mut client,
+        remote("keyed", &fake.mcp_url, &[("Authorization", "Bearer key")]),
+    )
+    .await;
+    wait_for_sign_in(&mut client, "fake", McpSignInState::NeedsSignIn).await;
+    wait_for_sign_in(&mut client, "other", McpSignInState::NeedsSignIn).await;
     let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
     let caller = tool_token(&server, thread_id).await;
-    let saved = client
-        .call_tool(
-            caller.clone(),
-            "agentz_mcp_server_save",
-            json!({"name": "linear", "url": "https://mcp.linear.app/mcp"}),
-        )
+    for name in ["nope", "keyed"] {
+        let failure = client
+            .call_tool(caller.clone(), TOOL, json!({"name": name}))
+            .await;
+        assert_eq!(failure.value["code"], json!("invalid_request"), "{name}");
+    }
+
+    // Not Now, while the card is up: the second ask waits on the same one.
+    let call = call_started(&mut client, caller.clone(), TOOL, json!({"name": "fake"})).await;
+    client
+        .wait_until(|client| cards(client, connection, "fake").len() == 1)
         .await;
-    assert!(!saved.is_error, "{}", saved.value);
-    let failure = client
-        .call_tool(
-            caller.clone(),
-            "agentz_mcp_server_sign_in",
-            json!({"name": "linear"}),
-        )
+    let again = client
+        .call_tool(caller.clone(), TOOL, json!({"name": "fake"}))
         .await;
-    assert_eq!(failure.value["code"], json!("not_available"));
-    let failure = client
-        .call_tool(caller, "agentz_mcp_server_sign_in", json!({"name": "nope"}))
+    assert_eq!(again.value["status"], json!("waiting_for_user"));
+    let card = cards(&client, connection, "fake").remove(0);
+    client
+        .ok(Request::McpSignIn(McpSignInRequest::NotNow {
+            thread_id,
+            server: "fake".into(),
+            tool_call_id: card.requested_by.expect("the call it waits for"),
+        }))
         .await;
-    assert_eq!(failure.value["code"], json!("invalid_request"));
+    let declined = call_answered(&mut client, call).await;
+    assert_eq!(declined.value["signedIn"], json!(false));
+    assert_eq!(declined.value["status"], Value::Null);
+    let refused = client
+        .call_tool(caller.clone(), TOOL, json!({"name": "fake"}))
+        .await;
+    assert_eq!(refused.value["code"], json!("user_declined"));
+
+    // As long as it can: the call says the user still may.
+    server
+        .handle
+        .on_server(|server| {
+            server.set_setup_times(Duration::from_millis(50), Duration::from_secs(60))
+        })
+        .await;
+    // Asked again then, the thread's one card for it moves down.
+    for _ in 0..2 {
+        let timed_out = client
+            .call_tool(caller.clone(), TOOL, json!({"name": "other"}))
+            .await;
+        assert_eq!(timed_out.value["status"], json!("waiting_for_user"));
+    }
+    assert_eq!(cards(&client, connection, "other").len(), 1);
+
+    // A call whose agent is gone, as when the user stops the turn, ends unheard: that nobody
+    // signed in starts no turn.
+    server
+        .handle
+        .on_server(|server| {
+            server.set_setup_times(Duration::from_millis(500), Duration::from_secs(60))
+        })
+        .await;
+    let mut stopped = connect(&server).await;
+    call_started(&mut stopped, caller.clone(), TOOL, json!({"name": "other"})).await;
+    client
+        .wait_until(|client| cards(client, connection, "other")[0].waiting)
+        .await;
+    drop(stopped);
+    client
+        .wait_until(|client| !cards(client, connection, "other")[0].waiting)
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    client.subscribe_thread(connection).await;
+    assert!(client.thread(connection).entries().is_empty());
+    assert!(!client.thread(connection).is_working());
+
+    // Signed in: at once.
+    sign_in_now(&mut client, "other").await;
+    let signed_in = client
+        .call_tool(caller, TOOL, json!({"name": "other"}))
+        .await;
+    assert_eq!(signed_in.value["signedIn"], json!(true));
 }
 
 /// Allowed, Log Out answers once the login is gone from the account's home, though the session

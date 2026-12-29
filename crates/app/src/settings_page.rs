@@ -131,6 +131,11 @@ const AVATAR_SIZE: Pixels = px(32.);
 /// A window's column in an agent's table of account lines, and the gap between columns.
 /// Narrower than the design's 128 and 18, so three windows leave room for an email.
 const USAGE_COLUMN_WIDTH: Pixels = px(112.);
+/// How narrow it gets in a narrow window, so an account's name keeps room to be read.
+const USAGE_COLUMN_MIN_WIDTH: Pixels = px(72.);
+/// What an account's avatar, name and tags keep while the windows' columns still have room to
+/// give.
+const ACCOUNT_COLUMN_WIDTH: Pixels = px(200.);
 const USAGE_COLUMN_GAP: Pixels = px(16.);
 /// An account's avatar in a menu and on its trigger.
 const MENU_AVATAR_SIZE: Pixels = px(16.);
@@ -171,6 +176,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("escape", CloseSettings, Some(KEY_CONTEXT)),
         KeyBinding::new("enter", menu::Confirm, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_RENAME_KEY_CONTEXT)),
+        KeyBinding::new("enter", menu::Confirm, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(ACCOUNT_DIALOG_KEY_CONTEXT)),
         KeyBinding::new("enter", menu::Confirm, Some(SKILLS_DIALOG_KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(SKILLS_DIALOG_KEY_CONTEXT)),
@@ -187,6 +193,7 @@ pub fn init(cx: &mut App) {
             Some("MultilineBody > TextInput"),
         ),
     ]);
+    crate::form_fields::bind_arrows(ACCOUNT_DIALOG_KEY_CONTEXT, cx);
 }
 
 pub enum SettingsPageEvent {

@@ -288,3 +288,75 @@ async fn a_proxy_that_fails_to_start_says_why_at_once() {
         started.elapsed()
     );
 }
+
+/// A machine reached over the network or the relay has no shared connection left for a
+/// login's port: one is started for it, as `-O forward` never starts one itself. One that
+/// has stopped answering is replaced, not trusted with the port, and a machine that can't
+/// be logged in to says why.
+#[cfg(unix)]
+#[tokio::test]
+async fn forwarding_a_port_starts_the_shared_connection_it_needs() {
+    let scratch = tempfile::tempdir().expect("temp dir");
+    let forward = LocalForward {
+        host: "localhost".into(),
+        port: 1455,
+    };
+    // `-O forward` works once a command has started a master, which leaves its mark.
+    let forward_with = async |name: &str, master: &str, login: &str, has_master: bool| {
+        let socket = control_directory()
+            .expect("control directory")
+            .join(format!("test-{}-forward-{name}", std::process::id()));
+        let listener = has_master
+            .then(|| std::os::unix::net::UnixListener::bind(&socket).expect("binds the socket"));
+        let log = scratch.path().join(format!("{name}.log"));
+        let started = scratch.path().join(format!("{name}.started"));
+        let program = scratch.path().join(format!("ssh-{name}"));
+        let script = format!(
+            r#"#!/bin/sh
+case " $* " in
+  *" -G "*) echo 'controlpath {socket}' ;;
+  *ProxyCommand=false*) {master} ;;
+  *ControlPath=none*) {login} ;;
+  *" -O stop "*) echo stop >> '{log}' ;;
+  *" -O forward "*)
+    echo forward >> '{log}'
+    [ -e '{started}' ] || {{ echo 'Control socket connect: No such file' >&2; exit 255; }} ;;
+  *" exit "*) echo exit >> '{log}'; touch '{started}'; {login} ;;
+esac
+"#,
+            log = log.display(),
+            socket = socket.display(),
+            started = started.display(),
+        );
+        crate::test_programs::write_program(&program, &script);
+        let ssh = Ssh::with_program(program, "devbox").expect("valid target");
+        let result = ssh.forward(&forward).await;
+        drop(listener);
+        if has_master {
+            std::fs::remove_file(&socket).expect("removes the socket");
+        }
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        (result, calls)
+    };
+
+    let (result, calls) = forward_with("none", ANSWERS, ANSWERS, false).await;
+    result.expect("forwards");
+    assert_eq!(calls, "exit\nforward\n");
+
+    let (result, calls) = forward_with("stale", BROKEN_MASTER, ANSWERS, true).await;
+    result.expect("forwards");
+    assert_eq!(calls, "stop\nexit\nforward\n");
+
+    // The master answered, but was gone by the time it was asked.
+    let (result, calls) = forward_with("gone", ANSWERS, ANSWERS, true).await;
+    result.expect("forwards");
+    assert_eq!(calls, "forward\nexit\nforward\n");
+
+    let (result, calls) = forward_with("locked", ANSWERS, LOCKED, false).await;
+    let error = result.expect_err("can't log in");
+    assert!(
+        format!("{error:#}").contains("Permission denied"),
+        "{error:#}"
+    );
+    assert_eq!(calls, "exit\n");
+}

@@ -312,8 +312,6 @@ impl SettingsPage {
         }
         if show_server_rows {
             rows.push(self.render_native_subagents_row(scope, subthreads.native_subagents, cx));
-        }
-        if show_server_rows {
             rows.push(self.render_subthread_limit_row(scope, subthreads.subthread_limit, cx));
         }
         vec![self.render_shareable_section(

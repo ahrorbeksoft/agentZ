@@ -262,6 +262,8 @@ impl Server {
         } else if let Some((_, retry)) = self.usage_backoffs.remove(&(agent_id.clone(), account)) {
             retry.abort();
         }
+        let is_back = read.logged_in == Some(true)
+            && self.accounts.get(agent_id).logged_in(account) != Some(true);
         self.accounts.update(agent_id, |accounts| {
             accounts.set_read_error(account, None);
             if let Some(logged_in) = read.logged_in {
@@ -285,6 +287,9 @@ impl Server {
                 );
             }
         });
+        if is_back {
+            self.account_logged_in(agent_id, account, None);
+        }
         self.read_at_next_reset(agent_id, account);
     }
 

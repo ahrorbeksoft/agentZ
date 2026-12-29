@@ -659,7 +659,7 @@ fn the_model_picker_picks_the_new_threads_agent_and_account(cx: &mut TestAppCont
         agent_id,
         workspace,
         account,
-        config_options: vec![("model".to_string(), model.to_string())],
+        config_options: vec![("model".to_string(), model.into())],
     };
 
     // In the order they were added, Personal first and Work second.

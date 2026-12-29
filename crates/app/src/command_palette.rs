@@ -18,9 +18,9 @@ use crate::shortcut_sheet::command_titles;
 
 const KEY_CONTEXT: &str = "CommandPalette";
 
-/// A list's and a text field's own keys (select next, backspace), which do nothing useful on
-/// their own.
-const HIDDEN_NAMESPACES: &[&str] = &["menu", "text_input"];
+/// A list's, a form's and a text field's own keys (select next, next field, backspace), which do
+/// nothing useful on their own.
+const HIDDEN_NAMESPACES: &[&str] = &["form", "menu", "text_input"];
 
 /// t3code's search terms: words that find a command besides its name, as "messages" finds
 /// t3code's "Find in current thread".

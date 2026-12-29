@@ -36,6 +36,10 @@ pub(crate) struct Account {
     pub(crate) sessions_ended: bool,
     /// The vault is answered with this instead.
     pub(crate) vault_fails: Option<(StatusCode, String)>,
+    /// Holds the answer to a new password, which it has taken, until the sender is dropped.
+    pub(crate) holds_password: Option<futures::channel::oneshot::Receiver<()>>,
+    /// Holds the next write of the vault on its way here, until the sender is dropped.
+    pub(crate) holds_write: Option<futures::channel::oneshot::Receiver<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -60,7 +64,19 @@ impl FakeAccount {
                 let mut body = Vec::new();
                 request.into_body().read_to_end(&mut body).await?;
                 let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+                let held = (method == "PUT")
+                    .then(|| account.lock().holds_write.take())
+                    .flatten();
+                if let Some(held) = held {
+                    held.await.ok();
+                }
                 let (status, answer) = account.lock().answer(&method, &path, &query, &body);
+                let held = (path == "/api/auth/password" && status == StatusCode::OK)
+                    .then(|| account.lock().holds_password.take())
+                    .flatten();
+                if let Some(held) = held {
+                    held.await.ok();
+                }
                 Ok(Response::builder()
                     .status(status)
                     .body(AsyncBody::from(match answer {

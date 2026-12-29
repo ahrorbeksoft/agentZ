@@ -8,6 +8,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 
 use super::super::SettingsPage;
+use super::super::agent_env::new_text_input;
 use super::super::rows::{render_row_description, render_section};
 use super::super::search::wrap_section;
 use crate::app_settings::DictationTerm;
@@ -44,18 +45,10 @@ impl TermRow {
     }
 }
 
-fn new_input(placeholder: &str, text: &str, cx: &mut App) -> Entity<TextInput> {
-    cx.new(|cx| {
-        let mut input = TextInput::new(placeholder.to_string(), cx);
-        input.set_text(text.to_string(), cx);
-        input
-    })
-}
-
 impl SettingsPage {
     fn new_term_row(&self, term: &DictationTerm, cx: &mut Context<Self>) -> TermRow {
-        let written = new_input("", &term.written, cx);
-        let heard = new_input("Optional", &term.heard.join(", "), cx);
+        let written = new_text_input("", &term.written, cx);
+        let heard = new_text_input("Optional", &term.heard.join(", "), cx);
         let save = |this: &mut Self, _, event: &TextInputEvent, cx: &mut Context<Self>| {
             if let TextInputEvent::Changed = event {
                 this.save_vocabulary(cx);

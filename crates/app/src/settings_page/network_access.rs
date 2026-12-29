@@ -19,7 +19,9 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_empty_row, render_row_with_details, render_row_with_status};
+use super::rows::{
+    not_connected_line, render_empty_row, render_row_with_details, render_row_with_status,
+};
 use super::search::{always_kept, is_only_matching, wrap_section};
 use super::skills::render_error;
 use super::{SettingsPage, SettingsPageEvent, account_tag, render_section};
@@ -185,9 +187,7 @@ impl SettingsPage {
                     .label_size(LabelSize::Default)
                     .into_any_element()
             } else {
-                Label::new(format!("{label} isn't connected."))
-                    .color(Color::Muted)
-                    .into_any_element()
+                not_connected_line(client.read(cx), &label)
             };
             return vec![always_kept(
                 div()

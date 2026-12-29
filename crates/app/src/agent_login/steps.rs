@@ -17,7 +17,7 @@ use super::{
 };
 use crate::controls::{
     ActionButton, ActionSize, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, error_line, field_label,
-    link_host, text_field,
+    link_host, reveal_button, text_field,
 };
 use crate::dialog_layout::{FooterRole, dialog_input, footer_button, in_sheet};
 use crate::quick_loading::loading_line;
@@ -157,7 +157,7 @@ impl AgentLogin {
                     .child(terminal),
             )
             .children(page)
-            .children(self.forward_error.clone().map(error_line))
+            .children(self.page_callback.read(cx).error().cloned().map(error_line))
             .child(login_line(format!(
                 "Finish in the terminal. {agent_name} starts again once it's done."
             )))
@@ -223,6 +223,45 @@ impl AgentLogin {
             .on_click(cx.listener(move |this, _, _, cx| this.open(&wait, cx)))
     }
 
+    /// The field under the page's buttons, where the address the browser ended on is pasted back
+    /// when nothing on this computer reaches the agent's `localhost` ([`PageCallback`]): the
+    /// page doesn't load there, and the server replays its address where the login waits.
+    fn render_paste_address(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let callback = self.page_callback.read(cx);
+        let page = self.thread.read(cx).login_page()?;
+        if !callback.needs_pasting(page, cx) {
+            return None;
+        }
+        let error = callback.address_error().cloned();
+        let field = self.login_field(callback.address(), error.is_some(), window, cx);
+        Some(
+            v_flex()
+                .key_context(KEY_CONTEXT)
+                .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| {
+                    this.page_callback
+                        .update(cx, |callback, cx| callback.submit_address(cx))
+                }))
+                .w_full()
+                .gap_1p5()
+                .text_left()
+                .child(
+                    Label::new(
+                        "If the page doesn't load after you log in, copy its address and paste \
+                         it here",
+                    )
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "login-paste-address".into())
+                        .child(field),
+                )
+                .children(error.map(error_line))
+                .into_any_element(),
+        )
+    }
+
     /// A step's text field: a dialog's own, a touch tall in its sheet, or a card's.
     pub(super) fn login_field(
         &self,
@@ -263,48 +302,27 @@ impl AgentLogin {
         let has_error = self.input_error.is_some();
         let error = self.input_error.clone().map(error_line);
         match login_input(method) {
-            LoginInput::ApiKey => {
-                let is_masked = self.api_key.read(cx).is_masked();
-                v_flex()
-                    .gap_1p5()
-                    .child(field_label("API key"))
-                    .child(
-                        self.credential_field(&self.api_key, has_error, window, cx)
-                            .pr_1()
-                            .child(
-                                IconButton::new(
-                                    "login-reveal-key",
-                                    if is_masked {
-                                        IconName::Eye
-                                    } else {
-                                        IconName::EyeOff
-                                    },
-                                )
-                                .icon_size(IconSize::XSmall)
-                                .tooltip(Tooltip::text(if is_masked {
-                                    "Show Key"
-                                } else {
-                                    "Hide Key"
-                                }))
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.api_key.update(cx, |input, cx| {
-                                            input.set_masked(!is_masked, cx)
-                                        })
-                                    },
-                                )),
-                            ),
-                    )
-                    .children(error)
-                    .child(
-                        Label::new(format!(
-                            "{agent_name} keeps the key. agentZ doesn't store it."
-                        ))
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                    )
-                    .into_any_element()
-            }
+            LoginInput::ApiKey => v_flex()
+                .gap_1p5()
+                .child(field_label("API key"))
+                .child(
+                    self.credential_field(&self.api_key, has_error, window, cx)
+                        .pr_1()
+                        .child(reveal_button(
+                            "login-reveal-key",
+                            std::slice::from_ref(&self.api_key),
+                            cx,
+                        )),
+                )
+                .children(error)
+                .child(
+                    Label::new(format!(
+                        "{agent_name} keeps the key. agentZ doesn't store it."
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+                .into_any_element(),
             LoginInput::Gateway => v_flex()
                 .gap_4()
                 .child(
@@ -391,7 +409,7 @@ impl AgentLogin {
         let must_open = match &elicitation {
             Some(elicitation) => !elicitation.opened,
             None => thread.login_page().is_some_and(|page| {
-                url.as_ref() == Some(page) && self.opened_page.as_ref() != Some(page)
+                url.as_ref() == Some(page) && !self.page_callback.read(cx).has_opened(page)
             }),
         };
         LoginWait {
@@ -515,7 +533,7 @@ impl AgentLogin {
                             .child(step_words(message).color(Color::Muted)),
                     ),
             )
-            .children(self.forward_error.clone().map(error_line))
+            .children(self.page_callback.read(cx).error().cloned().map(error_line))
             .children(page)
             .children(self.render_paste_address(window, cx))
             .child(waiting())

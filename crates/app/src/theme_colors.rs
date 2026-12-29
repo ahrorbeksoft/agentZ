@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use gpui::{App, BoxShadow, Global, Hsla, Pixels, point, px};
+use gpui::{App, BoxShadow, Global, Hsla, point, px};
 use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, Appearance, Theme};
 
@@ -354,22 +354,6 @@ pub fn composer_highlight(cx: &App) -> Option<Hsla> {
         Appearance::Dark => Some(gpui::white().opacity(0.03)),
         Appearance::Light => None,
     }
-}
-
-/// The width of the keyboard focus ring, as t3code's `focus-visible:ring-2`.
-const FOCUS_RING_WIDTH: Pixels = px(2.);
-
-/// Keyboard focus, as t3code draws it (`focus-visible:ring-2 ring-inset ring-ring`): a 2 px ring
-/// inside the element in the theme's focus color, so it takes no room and never looks like a
-/// second pick, which is marked with a fill or the accent. Set it from `focus_visible`.
-pub fn focus_ring(cx: &App) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: cx.theme().colors().border_focused,
-        offset: point(px(0.), px(0.)),
-        blur_radius: px(0.),
-        spread_radius: FOCUS_RING_WIDTH,
-        inset: true,
-    }]
 }
 
 /// The colors of a change, as t3code's (#25251): added green and deleted red, so they lead,

@@ -185,6 +185,8 @@ gpui::actions!(
         CycleFavoriteModels,
         /// Moves the thread to the agent's next mode, wrapping around.
         CycleModeSelector,
+        /// Puts the cursor back in the message editor, from a card that asks for something.
+        FocusMessageEditor,
         /// Pastes the clipboard's text into the message editor as it is, however long.
         PasteRaw,
         /// Sends the next queued message now, stopping the turn.
@@ -570,7 +572,6 @@ pub struct AgentView {
     /// The agent's login methods, shown in an empty thread while it needs a login.
     login: Entity<AgentLogin>,
     /// The login's card, where Tab goes from the message box.
-    login_focus: FocusHandle,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
     /// The server's open setup cards on this thread.
@@ -579,6 +580,8 @@ pub struct AgentView {
     folded_setup_cards: Vec<u64>,
     /// The secrets the agent waits for (`request_secret`, design/secrets).
     secret_cards: Vec<Entity<crate::secret_card::SecretCard>>,
+    /// The question's, form's or secret's card that had the keys when last drawn.
+    card_with_keys: Option<gpui::EntityId>,
     /// The subthreads at any depth that wait for the user, answered here as t3code answers
     /// their permissions, in their order.
     asking_subthreads: BTreeMap<ThreadId, subthread_requests::AskingSubthread>,
@@ -985,11 +988,11 @@ impl AgentView {
             shown_terminals: Vec::new(),
             tool_terminals: HashMap::default(),
             login,
-            login_focus: cx.focus_handle(),
             elicitation_cards: Vec::new(),
             setup_cards: Vec::new(),
             folded_setup_cards: Vec::new(),
             secret_cards: Vec::new(),
+            card_with_keys: None,
             asking_subthreads: BTreeMap::new(),
             title_menu: PopoverMenuHandle::default(),
             model_menu: PopoverMenuHandle::default(),

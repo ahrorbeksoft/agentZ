@@ -43,6 +43,8 @@ raw-window-handle.workspace = true
 smallvec.workspace = true
 wasm_thread = { workspace = true, optional = true }
 web-sys = { workspace = true, features = [
+    "AbortController",
+    "AbortSignal",
     "console",
     "Blob",
     "Clipboard",

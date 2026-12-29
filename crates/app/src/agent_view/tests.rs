@@ -100,7 +100,6 @@ use super::handoffs::{model_switch_label, turn_model_tooltip};
 use super::header::MIN_HEADER_TITLE_WIDTH;
 use super::images::{MESSAGE_IMAGE_SIZE, TOOL_IMAGE_SIZE, WorkImageSource, viewed_work_images};
 use super::limit_notice::limit_notice_text;
-use super::model_settings::select_choice_name;
 use super::permissions::chosen_words;
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::subthreads::{working_threads, working_tooltip};
