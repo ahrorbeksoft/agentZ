@@ -268,6 +268,7 @@ fn blur_email(
     let click_key = key.clone();
     let id = SharedString::from(format!("privacy-email-{key}"));
     let inner = div()
+        .debug_selector(|| id.to_string())
         .id(id)
         .relative()
         .min_w_0()

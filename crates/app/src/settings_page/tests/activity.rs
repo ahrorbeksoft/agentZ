@@ -43,7 +43,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
                         "Created the skill \"review\"",
                         Some(SettingsPlace::Skills),
                     ),
-                    activity(2, 200, "Renamed the thread", None),
+                    activity(2, 200, "Log Mock's account sam@example.com out", None),
                 ])),
                 _ => None,
             });
@@ -77,7 +77,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
     let older = cx
         .debug_bounds("activity-local-1")
         .expect("the skill's change");
-    let newer = cx.debug_bounds("activity-local-2").expect("the rename");
+    let newer = cx.debug_bounds("activity-local-2").expect("the logout");
     assert!(newer.top() < older.top(), "newest first");
     assert!(
         cx.debug_bounds("activity-open-local-2").is_none(),
@@ -97,6 +97,16 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         )
     });
     assert_eq!(details, "Set up the agents · Mock · This Mac · just now");
+
+    // An account goes by its email, which privacy mode blurs.
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.privacy_mode = true, cx)
+        })
+    });
+    cx.run_until_parked();
+    let email = "privacy-email-activity-local-2-0";
+    assert!(cx.debug_bounds(email).is_some());
 
     let open = cx
         .debug_bounds("activity-open-local-1")

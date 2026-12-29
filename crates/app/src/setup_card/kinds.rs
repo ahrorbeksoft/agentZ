@@ -10,15 +10,15 @@ use crate::agent_view::{AllowAlways, AllowOnce, RejectOnce};
 use crate::controls::{
     ActionButton, ActionStyle, CONTROL_TEXT_SIZE, code_boxes, fold_arrow, link_host, text_field,
 };
-use crate::privacy::mask_emails_in;
+use crate::privacy::blur_emails_in_text;
 use crate::quick_loading::loading_line;
 use crate::status_marks::render_failed_icon;
 
 use super::SetupCardView;
 
-/// The card's title. The server names an account by its email, which privacy mode hides.
-pub(super) fn heading(card: &SetupCard, cx: &App) -> String {
-    let heading = match &card.kind {
+/// The card's title.
+pub(super) fn heading(card: &SetupCard) -> String {
+    match &card.kind {
         SetupKind::Confirm { title, .. } => title.clone(),
         SetupKind::Login {
             name,
@@ -32,12 +32,13 @@ pub(super) fn heading(card: &SetupCard, cx: &App) -> String {
             if *browsers { "a browser" } else { "a device" },
             card.machine
         ),
-    };
-    mask_emails_in(&heading, cx)
+    }
 }
 
-fn line(text: &str, cx: &App) -> Label {
-    Label::new(mask_emails_in(text, cx)).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+/// The server names an account by its email, which privacy mode blurs.
+fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let label = |part| Label::new(part).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)));
+    blur_emails_in_text(&key, text, label, cx)
 }
 
 fn error_line(id: u64, error: SharedString) -> AnyElement {
@@ -58,68 +59,73 @@ impl SetupCardView {
     ) -> AnyElement {
         let id = self.card.id;
         let body = v_flex().px(px(14.)).pb(px(14.)).gap_2();
-        let body = match self.card.kind.clone() {
-            SetupKind::Confirm { lines, .. } => {
-                body.children(lines.iter().map(|text| line(text, cx).into_any_element()))
-            }
-            SetupKind::Login {
-                account_name,
-                session: None,
-                ..
-            } => {
-                let text = format!(
-                    "The account {account_name} logs in on {}; agents never see the login.",
-                    self.card.machine
-                );
-                body.child(line(&text, cx))
-            }
-            SetupKind::Login { error, .. } => body
-                .children(
-                    self.login
-                        .as_ref()
-                        .map(|login| login.login.clone().into_any_element()),
-                )
-                .children(self.render_paste_back(window, cx))
-                .children(error.map(|error| error_line(id, error.into()))),
-            SetupKind::McpSignIn { url, error, .. } => body
-                .child(self.render_page(&url, cx))
-                .children(error.map(|error| error_line(id, error.into()))),
-            SetupKind::Pairing { error, .. } => body
-                .child(line(
-                    "A device with its code can use this machine's agents, threads and \
+        let body =
+            match self.card.kind.clone() {
+                SetupKind::Confirm { lines, .. } => {
+                    let lines = lines.into_iter().enumerate();
+                    body.children(lines.map(|(index, text)| {
+                        line(format!("setup-card-line-{id}-{index}"), text, cx)
+                    }))
+                }
+                SetupKind::Login {
+                    account_name,
+                    session: None,
+                    ..
+                } => {
+                    let text = format!(
+                        "The account {account_name} logs in on {}; agents never see the login.",
+                        self.card.machine
+                    );
+                    body.child(line(format!("setup-card-line-{id}"), text, cx))
+                }
+                SetupKind::Login { error, .. } => body
+                    .children(
+                        self.login
+                            .as_ref()
+                            .map(|login| login.login.clone().into_any_element()),
+                    )
+                    .children(self.render_paste_back(window, cx))
+                    .children(error.map(|error| error_line(id, error.into()))),
+                SetupKind::McpSignIn { url, error, .. } => body
+                    .child(self.render_page(&url, cx))
+                    .children(error.map(|error| error_line(id, error.into()))),
+                SetupKind::Pairing { error, .. } => body
+                    .child(line(
+                        format!("setup-card-line-{id}"),
+                        "A device with its code can use this machine's agents, threads and \
                      terminals until you revoke it in Settings › Sharing.",
-                    cx,
-                ))
-                .children(self.offer.as_ref().map(|offer| {
-                    v_flex()
-                        .debug_selector(move || format!("setup-card-code-{id}"))
-                        .pt_1()
-                        .gap_2()
-                        .child(code_boxes(&offer.spaced_code(), cx))
-                        .child(
-                            h_flex()
-                                .gap_1()
-                                .child(
-                                    div().min_w_0().child(
-                                        Label::new(offer.link.clone())
-                                            .size(LabelSize::Small)
-                                            .color(Color::Muted)
-                                            .truncate(),
-                                    ),
-                                )
-                                .child(
-                                    CopyButton::new(
-                                        ("setup-card-copy-link", id),
-                                        offer.link.clone(),
+                        cx,
+                    ))
+                    .children(self.offer.as_ref().map(|offer| {
+                        v_flex()
+                            .debug_selector(move || format!("setup-card-code-{id}"))
+                            .pt_1()
+                            .gap_2()
+                            .child(code_boxes(&offer.spaced_code(), cx))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        div().min_w_0().child(
+                                            Label::new(offer.link.clone())
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted)
+                                                .truncate(),
+                                        ),
                                     )
-                                    .icon_size(IconSize::XSmall)
-                                    .tooltip_label("Copy Link"),
-                                ),
-                        )
-                        .into_any_element()
-                }))
-                .children(error.map(|error| error_line(id, error.into()))),
-        };
+                                    .child(
+                                        CopyButton::new(
+                                            ("setup-card-copy-link", id),
+                                            offer.link.clone(),
+                                        )
+                                        .icon_size(IconSize::XSmall)
+                                        .tooltip_label("Copy Link"),
+                                    ),
+                            )
+                            .into_any_element()
+                    }))
+                    .children(error.map(|error| error_line(id, error.into()))),
+            };
         // What the user said that led here, dim, so a request they didn't make stands out.
         body.when(!self.card.because.is_empty(), |body| {
             body.child(
