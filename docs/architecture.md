@@ -1059,7 +1059,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and one whose machine is offline keep a full title in the medium weight. Project, machine
   and time stay muted, a step below. Statuses take t3code's colors
   (`ThreadStatus::color`, everywhere a status is drawn): Working the theme's info
-  blue, Waiting muted, Pending Approval warning, Awaiting Input the theme's purple (fourth
+  blue, Waiting muted, Pending approval warning, Awaiting input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
   Each has a 14 px outline icon of its own, and none moves (How a thread stands, below).
   A turn that failed says what went wrong in the error color where Completed would be, until
@@ -1105,15 +1105,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   itself (the sidebar's cards and the shells that run something, the phone's list, thread header
   and attention banner, the project picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
   color (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
-  Input, Pending Approval, Completed and Failed, and a clock for Waiting. At the corner of an
+  input, Pending approval, Completed and Failed, and a clock for Waiting. At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
   a small mark (`CornerMark`): a dot while it works, a muted one while it waits on background
   work, and else the same sign, filled (`icons/marks/`). It's cut out of the color behind it,
   which each place names (the agent panel's is another while it floats,
   `ThreadInspector::background`). A terminal's icon has the dot too while something runs in it.
   What in the thread has a status starts with that status's icon: a question, form, page,
-  secret or sign-in with Awaiting Input's, a request to allow something (a subthread's, agentZ's
-  own card, a pairing, the phone's approval) with Pending Approval's, which the row of a tool
+  secret or sign-in with Awaiting input's, a request to allow something (a subthread's, agentZ's
+  own card, a pairing, the phone's approval) with Pending approval's, which the row of a tool
   call that waits for a choice ends in. The pill "Claude Agent is waiting for you" and the
   phone's banner have the icon and color of what waits. Anything that failed (a turn, a login, a
   message not sent, a download, an image that can't load) has Failed's (`render_failed_icon`);
@@ -1377,7 +1377,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   as tall as they are, newest first, with its project (not with one selected, as on the cards),
   a gray "Draft" badge at the end of that line
   (`render_draft_badge`, picked in `design/draft-cards/` over t3code's yellow pen and tint,
-  which read like Pending Approval), and the first line of the text, under it the machine and the
+  which read like Pending approval), and the first line of the text, under it the machine and the
   agent it will start with (`design/december-29`, topic 11.2 A), and × (Discard Draft) in
   the badge's place on hover. The open draft's row is the one it had when opened
   (`Sidebar::frozen_draft`), so it doesn't repaint as you type, and a draft never left has
@@ -1437,13 +1437,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   8 A, t3code's `SidebarUtilityItem` with labels): the sidebar ends in a
   44 px row with two 32 px buttons, each with its icon and name, Settings (`OpenSettings`) and
   Usage (the gauge, `OpenUsage`), with their keys in the tooltip. Stats has no button: it's the
-  Usage sheet's "Activity & Cost" (topic 9, "one sheet already").
+  Usage sheet's "Activity & cost" (topic 9, "one sheet already").
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
   open_stats, close_usage_sheet}`; `design/app-redesign` topic 6 B): both open in a focused
   centered modal sheet capped at `1020 × 820` (`SHEET_MIN = 860 × 580`, `SHEET_MAX = 1020 × 820`;
   the same `render_sheet`: dimmed window, a press outside, × or Escape closes it, focus given
-  back), with a shared `Limits | Activity & Cost` tab switch (`sheet_header::render_usage_stats_tabs`)
+  back), with a shared `Limits | Activity & cost` tab switch (`sheet_header::render_usage_stats_tabs`)
   in the header to jump between them in place. One sheet shows at a time (`replace_sheet`).
   The header is one, the same on both tabs (`sheet_header::render_sheet_header`;
   `design/usage-3` topic 5 A and the user's comment there): Settings' 48 px bar
@@ -1911,7 +1911,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Local or Remote tag, the command line or URL, a line naming the installed agents that don't
   get it, then Configure, Uninstall (at once, as in Zed) and a switch that turns it off
   (`Request::SetMcpServerEnabled`). Add Server is Add Local Server (Server Name, Command,
-  Arguments, Environment Variables) and Add Remote Server (Server Name, URL, Headers), Zed's
+  Arguments, Environment variables) and Add Remote Server (Server Name, URL, Headers), Zed's
   form as a sub-page with its checks and words; Zed's timeout is left out, ACP having none
   (`Request::SaveMcpServer`). A value may be `${NAME}`, filled from the machine's environment
   (MCP sign-in, below). agentZ's own `agentz` server is listed first
@@ -2857,7 +2857,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the user's next message. If the turn completes with nothing done past a block (no later call that
   worked but for tool lookups and task lists, and no message of the user's; a call sent along with
   the blocked one doesn't count), its notice becomes a Warning and the thread needs the user:
-  Awaiting Input, its sound and its notification in place of Completed's, until the thread is
+  Awaiting input, its sound and its notification in place of Completed's, until the thread is
   opened, over background work it left too. A delegated task isn't marked: its result to its
   parent ends with what was blocked. A call the user's hook refused, or a file tool's by a path
   rule, shows only as failed, as Claude Code doesn't report those.
@@ -4409,7 +4409,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   says "Select a thread, or start a new one".
 - **Welcome** (`welcome.rs`, `Shell::render_welcome`; Zed's Welcome page, picked in
   `design/empty-states/`): before the first project, the window shows "Welcome to agentZ"
-  and Get Started: Add Project…, Install an Agent… (Settings › Agents, until an agent is
+  and Get started: Add Project…, Install an Agent… (Settings › Agents, until an agent is
   installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
   "No projects yet". The first project opens a draft in it.
 - **Agent registry** (`registry`, `registry_store.rs`): install, update, uninstall from the ACP
@@ -5339,9 +5339,9 @@ Designed in `design/sounds/` and `design/notifications/`.
   decides "done" against the
   completions it has displayed (`viewed.json`, `project_store/viewed.rs`; tests keep theirs in
   memory), so viewing in one client doesn't clear another. Mark Unread takes one back.
-- Statuses by priority: Pending Approval (warning), Awaiting Input (purple, each theme's fourth
+- Statuses by priority: Pending approval (warning), Awaiting input (purple, each theme's fourth
   player color), Working, what
-  a failed turn says (error), Waiting, Completed (Awaiting Input for a turn that stopped at an
+  a failed turn says (error), Waiting, Completed (Awaiting input for a turn that stopped at an
   action Claude Code blocked, until it's seen). `ThreadStatus::label` names each, for every
   view that does. Agent control's tools report `waiting_for_approval` and `waiting_for_input`.
 - **Failed turns** (`projects::TurnFailure`, `Thread::failure`; `design/small-and-wide`, topic
@@ -5377,7 +5377,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   notification: their requests show on their top-level thread silently, and their parent
   plays its own once it's done.
 - **Notifications** (`Shell::notify_attention`): the project and the thread's status, by its
-  name ("storefront · Pending Approval"), only while agentZ isn't the active app (t3code's rule; Settings ›
+  name ("storefront · Pending approval"), only while agentZ isn't the active app (t3code's rule; Settings ›
   Notifications › System notifications turns them off, or Completed alone with Only when a
   thread needs you). macOS only shows them for an app bundle
   (`tooling/bundle-mac.sh`).
@@ -5519,7 +5519,7 @@ for `t3_`.
   and refuse it again until the user's next message. In the app (`setup_card.rs`,
   `setup_card/kinds.rs`, `agent_view/setup_cards.rs`) open cards sit at the
   conversation's end with the other requests and count for the waiting pill (a change to
-  allow and a pairing as Pending Approval, the sign-ins as Awaiting Input), a card
+  allow and a pairing as Pending approval, the sign-ins as Awaiting input), a card
   acting on another machine says "on <machine>", ⌘Y and ⌘⌥Z answer the first change to
   allow when no permission request waits (never always-allow), and an answered card
   folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
@@ -5647,7 +5647,7 @@ of an owner-only file holding it, to read inside the command that needs it
   `declined`, `cancelled` or `waiting_for_user` with a note for each (topic 14 A, `result_of`).
 - **The card stays until it's answered** (item 12 of December 26's list; the agent can't set how
   long): the call waits up to 50 seconds (How long a call may take, under Agent control), then
-  answers `waiting_for_user`, and the card goes on without it, its thread Awaiting Input while the
+  answers `waiting_for_user`, and the card goes on without it, its thread Awaiting input while the
   agent works on or its turn ends. An agent that gives up on the call sooner leaves the card too.
   Answered or declined with no call waiting, the agent gets the result the call would have given as
   a message of the server's (`tell_agent_of_secret`, a `FollowUp` with `mcp_notice`, as a finished
@@ -5686,7 +5686,7 @@ of an owner-only file holding it, to read inside the command that needs it
   (`Request::AnswerSecretRequest`), from the app anywhere or the web app. Nothing is
   remembered for next time (topic 11 A).
 - **The card** (`app/src/secret_card.rs`, topic 1 A): t3code's `SecretRequestCard` inside the
-  form card's frame: Awaiting Input's icon and the label in its header; the reason, "Open
+  form card's frame: Awaiting input's icon and the label in its header; the reason, "Open
   {host}" with the
   full address under it (`SecretRequest::page`: `url`, or the one http(s) link in the reason),
   and a field for each value (`TextInput::masked`, with the eye to show and hide it, plain for
@@ -5707,7 +5707,7 @@ of an owner-only file holding it, to read inside the command that needs it
   permissions and elicitations. A subthread's card shows in its parent too, headed
   "{subthread} asks", and answers over the subthread's own machine (topic 12 B; What
   subthreads need, under Subthreads).
-- **Waiting**: a pending card is Awaiting Input, with its notification and sound
+- **Waiting**: a pending card is Awaiting input, with its notification and sound
   (`ThreadView::is_awaiting_input`), and `waiting_for_input` to agent control. The server
   also reports such threads in `secret_threads` (`ProjectStore::set_thread_asking_for_secret`),
   so a subthread's line says it asks for a secret.
@@ -5899,8 +5899,8 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   (`SubthreadMark`): the agent's logo with a blue dot at
   its corner while the subthread works, and a small sign there when it needs the user or has
   ended (!, ?, ✓, × or a square), the marks threads have (How a thread stands, under Threads).
-  `SubthreadState::of` decides it: Pending Approval for a permission or a change to allow of
-  its own, Awaiting Input for a question or a secret. Its word and color are the thread's status
+  `SubthreadState::of` decides it: Pending approval for a permission or a change to allow of
+  its own, Awaiting input for a question or a secret. Its word and color are the thread's status
   (`SubthreadState::status`), and a failed one's word says what went wrong (Failed turns). A
   list's counts put an answer and a yes together: "1 needs you · 2 working · 1 completed"
   (`render_state_counts`).
@@ -5918,7 +5918,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   text or an edit's diffs, and the questions are the dock's. From 0.8.0 to 0.8.2 permissions and questions
   were answered in the subthread's line of its card, far above the end, which was easy to miss,
   and a question of one with no line there didn't show. The thread counts as waiting for the user meanwhile
-  (`ProjectStore::thread_status`: Pending Approval, or Awaiting Input), without a sound. It
+  (`ProjectStore::thread_status`: Pending approval, or Awaiting input), without a sound. It
   waits for its subthreads and completes once, after the last one's end reaches it.
 - **In the sidebar:** subthreads aren't listed, as t3code keeps delegated threads under
   their parent (`delegatedUnderParent`); they open from the inspector's Lineage. The parent's
@@ -7292,7 +7292,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   answer reads "Can't reach agent.1lc.uz", and a page that isn't the server's is only
   logged); Welcome screen Sign In row, title bar avatar menu
   with sync status and quick actions, and Settings › Account with profile, per-category sync
-  switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
+  switches, and Signed-in devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's

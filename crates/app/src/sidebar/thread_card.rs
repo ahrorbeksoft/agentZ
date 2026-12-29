@@ -736,7 +736,7 @@ pub(super) fn shown_title(store: &ProjectStore, thread: &Thread) -> SharedString
 }
 
 /// The gray "Draft" badge on unsent work, picked in `design/draft-cards/` over t3code's
-/// yellow pen, which read like Pending Approval.
+/// yellow pen, which read like Pending approval.
 fn render_draft_badge(cx: &App) -> Div {
     h_flex()
         .flex_none()

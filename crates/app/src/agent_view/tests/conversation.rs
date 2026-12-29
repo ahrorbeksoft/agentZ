@@ -656,7 +656,7 @@ fn a_request_out_of_view_has_a_pill_to_it(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("permission-buttons-1").is_none());
-    assert!(cx.debug_bounds("waiting-pill-Pending Approval").is_some());
+    assert!(cx.debug_bounds("waiting-pill-Pending approval").is_some());
     click("waiting-pill", cx);
     assert!(cx.debug_bounds("permission-buttons-1").is_some());
     assert!(cx.debug_bounds("waiting-pill").is_none());
@@ -701,7 +701,7 @@ fn a_question_out_of_view_has_its_own_pill(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     }
-    assert!(cx.debug_bounds("waiting-pill-Awaiting Input").is_some());
+    assert!(cx.debug_bounds("waiting-pill-Awaiting input").is_some());
 }
 
 /// Scrolled up, sending a message, or queueing one and steering it into the turn, goes back to the end and

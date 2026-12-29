@@ -234,7 +234,7 @@ impl SettingsPage {
         let is_body_focused = body.read(cx).focus_handle(cx).is_focused(window);
         let content = v_flex()
             .gap_2()
-            .child(Label::new("Skill Content"))
+            .child(Label::new("Skill content"))
             .child(
                 div()
                     .key_context(SKILL_BODY_KEY_CONTEXT)

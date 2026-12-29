@@ -165,10 +165,10 @@ impl Sidebar {
         cx.spawn_in(window, async move |_, cx| {
             let (level, title, detail) = match (task.await, action) {
                 (Ok(message), PastureAction::Sync) => {
-                    (PromptLevel::Info, "Sync from Project", message)
+                    (PromptLevel::Info, "Sync from the project", message)
                 }
                 (Ok(message), PastureAction::BringBack) => {
-                    (PromptLevel::Info, "Bring Branch to Project", message)
+                    (PromptLevel::Info, "Bring branch to the project", message)
                 }
                 (Err(error), PastureAction::Sync) => (
                     PromptLevel::Critical,

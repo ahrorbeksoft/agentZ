@@ -304,7 +304,7 @@ impl Render for PairModal {
         let is_pairing = self.pairing.is_some();
         let sheet = in_sheet(window);
         let can_submit = !address.is_empty() && !code.is_empty() && !is_pairing;
-        let title = "Add Machine";
+        let title = "Add machine";
         let subtitle = "Pair this browser with a machine running agentZ.";
         let submit_label = "Pair";
         let error = self.error.clone().map(|error| dialog_error(error, window));

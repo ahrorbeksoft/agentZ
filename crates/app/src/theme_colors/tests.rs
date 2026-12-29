@@ -86,7 +86,7 @@ fn read_words(reading: &mut Reading, theme: &Theme) {
         ("deleted", status.deleted),
         ("modified", status.modified),
         (
-            "Awaiting Input",
+            "Awaiting input",
             theme.players().color_for_participant(2).cursor,
         ),
     ] {

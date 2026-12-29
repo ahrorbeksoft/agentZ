@@ -104,7 +104,7 @@ impl SettingsPage {
             let cloud_store = store.clone();
             let local_store = store.clone();
             sections.push(render_section(
-                "Action Required",
+                "Action required",
                 vec![render_row(
                     "Combine local and cloud setup",
                     desc,
@@ -301,7 +301,7 @@ impl SettingsPage {
             ),
         ];
         sections.push(render_section_with_actions(
-            "Cloud Sync",
+            "Cloud sync",
             sync_rows,
             sync_action,
             cx,
@@ -363,7 +363,7 @@ impl SettingsPage {
                 .collect()
         };
         sections.push(render_section_with_actions(
-            "Signed-in Devices",
+            "Signed-in devices",
             device_rows,
             refresh_btn,
             cx,

@@ -352,7 +352,7 @@ impl SettingsPage {
             self.render_mcp_pairs(
                 form,
                 Pairs::Env,
-                "Environment Variables",
+                "Environment variables",
                 // The machine's own variables fill `${NAME}` in the pairs (topic 14).
                 "Environment variables provided to the server process. ${NAME} uses the \
                  machine's own environment variable.",

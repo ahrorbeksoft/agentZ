@@ -95,7 +95,7 @@ impl AgentView {
                 )
                 .child(
                     Label::new(if completed == plan.len() {
-                        "All Done".to_string()
+                        "All done".to_string()
                     } else {
                         format!("{completed}/{} Tasks", plan.len())
                     })
@@ -302,7 +302,7 @@ impl AgentView {
                             .tooltip(Tooltip::text(if is_next {
                                 "Next in Queue"
                             } else {
-                                "In Queue"
+                                "In queue"
                             })),
                     )
                     .child(

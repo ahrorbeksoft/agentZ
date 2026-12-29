@@ -428,7 +428,7 @@ impl SettingsPage {
             .items_center()
             .justify_center()
             .gap_1()
-            .child(Label::new("No Results"))
+            .child(Label::new("No results"))
             .child(
                 Label::new(format!("No settings match \"{}\"", self.search.query))
                     .size(LabelSize::Small)

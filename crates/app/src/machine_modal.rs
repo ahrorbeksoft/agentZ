@@ -408,9 +408,9 @@ impl Render for MachineModal {
             None
         };
         let title = if is_editing {
-            "Edit Machine"
+            "Edit machine"
         } else {
-            "Add Machine"
+            "Add machine"
         };
         let subtitle = if is_pair {
             "Pair directly over Tailscale or your local network with a link or code."

@@ -47,7 +47,7 @@ impl SettingsPage {
         let header = PageHeader::new("Skills");
         let header = match &self.skills_page {
             SkillsPage::Create(_) => header.sub_page(
-                "Create Skill",
+                "Create skill",
                 "settings-crumb-skills",
                 |this, window, cx| this.leave_form(window, cx),
             ),

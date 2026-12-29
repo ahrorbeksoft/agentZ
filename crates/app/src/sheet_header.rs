@@ -293,7 +293,7 @@ pub(crate) fn render_usage_stats_tabs(
             "usage-sheet-tabs",
             [
                 ToggleButtonSimple::new("Limits", on_limits),
-                ToggleButtonSimple::new("Activity & Cost", on_stats),
+                ToggleButtonSimple::new("Activity & cost", on_stats),
             ],
             usize::from(is_stats),
         ))

@@ -697,7 +697,7 @@ impl Shell {
         let has_machine = !self.machines.read(cx).clients().is_empty();
         let is_signed_in = crate::user_account::UserAccountStore::try_global(cx)
             .is_some_and(|account| account.read(cx).is_signed_in());
-        let get_started = Section::new("Get Started")
+        let get_started = Section::new("Get started")
             .when(has_machine, |section| {
                 section.button(SectionButton::for_action(
                     "Add Project…",

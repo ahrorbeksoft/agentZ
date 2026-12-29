@@ -87,9 +87,9 @@ impl SettingsPage {
         let header = match &self.mcp_servers_page {
             McpServersPage::Form(form) => header.sub_page(
                 match (&form.replacing, form.remote) {
-                    (Some(_), _) => "Configure MCP Server",
-                    (None, false) => "Add Local MCP Server",
-                    (None, true) => "Add Remote MCP Server",
+                    (Some(_), _) => "Configure MCP server",
+                    (None, false) => "Add local MCP server",
+                    (None, true) => "Add remote MCP server",
                 },
                 "settings-crumb-mcp-servers",
                 |this, window, cx| this.leave_form(window, cx),

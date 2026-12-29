@@ -119,11 +119,11 @@ impl AgentView {
         }
         let (title, description) = match thread.session_restore()? {
             SessionRestore::ResumedWithoutHistory => (
-                "Resumed Session",
+                "Resumed session",
                 "This agent does not support viewing previous messages. However, your session will still continue from where you last left off.",
             ),
             SessionRestore::Unavailable => (
-                "New Session",
+                "New session",
                 "This agent couldn't restore the previous conversation, so this is a new session.",
             ),
             SessionRestore::New | SessionRestore::Loaded | SessionRestore::Forked => return None,

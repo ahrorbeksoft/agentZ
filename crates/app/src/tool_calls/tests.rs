@@ -666,7 +666,7 @@ fn agentzs_tools_say_what_came_of_them() {
             OwnTool::ThreadWait,
             json!({}),
             json!({"status": "waiting_for_approval", "timedOut": false}),
-            words("Pending Approval"),
+            words("Pending approval"),
         ),
         (
             OwnTool::ThreadDiff,
@@ -696,7 +696,7 @@ fn agentzs_tools_say_what_came_of_them() {
             json!({}),
             json!({"status": "waiting", "workState": "working",
                    "threadStatus": "waiting_for_input"}),
-            words("Awaiting Input"),
+            words("Awaiting input"),
         ),
         (
             OwnTool::WorkspaceStatus,

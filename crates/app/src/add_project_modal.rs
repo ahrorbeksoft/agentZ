@@ -759,7 +759,7 @@ impl Render for AddProjectModal {
                 };
                 let is_search = matches!(self.step, Step::Machine);
                 root.child(sheet_header(
-                    "Add Project",
+                    "Add project",
                     cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                     action,
                     cx,
