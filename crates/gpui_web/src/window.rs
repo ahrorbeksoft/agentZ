@@ -77,11 +77,6 @@ pub(crate) struct WebWindowInner {
     /// synchronously from inside an input dispatch, and a `RefCell`
     /// double-borrow panic on wasm never unwinds, wedging the app.
     pub(crate) suppress_focus_status_events: Cell<bool>,
-    /// The visual viewport height when the current pointer gesture began.
-    /// A mid-gesture change means the software keyboard opened or closed and
-    /// reflowed the layout, so the release position no longer refers to what
-    /// the user aimed at.
-    pub(crate) gesture_start_visual_viewport_height: Cell<f64>,
     /// A touch that may still resolve into a tap: its pointer id and starting
     /// position, cleared once it travels beyond touch slop. Virtual keyboard
     /// and IME focus may only change when a touch release completes a tap;
@@ -243,7 +238,6 @@ impl WebWindow {
             canvas_size: Cell::new(Size::default()),
             is_composing: Cell::new(false),
             suppress_focus_status_events: Cell::new(false),
-            gesture_start_visual_viewport_height: Cell::new(0.0),
             touch_tap_candidate: Cell::new(None),
             reduce_motion,
             wgpu_context,
@@ -445,8 +439,10 @@ impl WebWindowInner {
 
     /// Ends the window above a software keyboard, as the systems' own apps do, so everything
     /// laid out in it (the message being typed, a dialog, a menu) stays in view. The canvas
-    /// keeps its height: making it shorter would clear it for a frame.
-    fn fit_window(&self) {
+    /// keeps its height: making it shorter would clear it for a frame. What a finger may be
+    /// tapping stays under it: the window waits for it to lift or move
+    /// (`touch_tap_candidate`).
+    pub(crate) fn fit_window(&self) {
         let size = self.window_size();
         let scale_factor = {
             let mut state = self.state.borrow_mut();
@@ -464,7 +460,9 @@ impl WebWindowInner {
 
     pub(crate) fn notify_viewport_changed(&self) {
         self.sample_viewport();
-        self.fit_window();
+        if self.touch_tap_candidate.get().is_none() {
+            self.fit_window();
+        }
         self.with_callback(
             |callbacks| &mut callbacks.visual_viewport_changed,
             |callback| callback(),

@@ -243,6 +243,20 @@ fn api_error(status: StatusCode, body: &[u8]) -> anyhow::Error {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             format!("server returned HTTP {}", status.as_u16())
+        } else if trimmed.starts_with('<') {
+            // A page in place of an answer is Cloudflare's, in front of the server: a check
+            // for bots, which only a page itself could pass, or an error of its own.
+            match status {
+                StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+                    "Cloudflare turned this connection away, as it does what it takes for a bot. \
+                     Try again in a moment, or from another network."
+                        .into()
+                }
+                _ => format!(
+                    "Cloudflare couldn't reach the server (HTTP {}). Try again in a moment.",
+                    status.as_u16()
+                ),
+            }
         } else {
             format!("HTTP {}: {trimmed}", status.as_u16())
         }

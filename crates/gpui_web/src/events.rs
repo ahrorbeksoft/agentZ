@@ -246,8 +246,6 @@ impl WebWindowInner {
 
             let pointer_type = event.pointer_type();
             let position = pointer_position_in_element(&event);
-            this.gesture_start_visual_viewport_height
-                .set(this.visual_viewport_height());
 
             // Capture the pointer so drags that leave the canvas keep
             // delivering pointermove/pointerup here; otherwise a release
@@ -353,22 +351,17 @@ impl WebWindowInner {
                     force: None,
                 }));
 
-                // A keyboard opening or closing mid-gesture reflows the
-                // layout, so the release position no longer refers to the
-                // content the user aimed at. Do not summon the keyboard
-                // from that stale position, or from pans and flings.
-                let viewport_stable = this.gesture_start_visual_viewport_height.get()
-                    == this.visual_viewport_height();
                 // A consumed tap may navigate to an editor under this same
                 // coordinate. Do not reinterpret that navigation as editing.
                 // Controls that intend typing can explicitly request a keyboard.
                 if completes_tap
-                    && viewport_stable
                     && dispatch_result.is_some_and(|result| !result.default_prevented)
                     && this.pointer_targets_text_input(position)
                 {
                     this.show_virtual_keyboard();
                 }
+                // What a keyboard changed while the finger was down waited for it.
+                this.fit_window();
                 this.schedule_ime_mirror_sync();
                 return;
             }
@@ -394,14 +387,6 @@ impl WebWindowInner {
 
             this.schedule_ime_mirror_sync();
         })
-    }
-
-    /// The visual viewport's current height in layout pixels, or zero when
-    /// the API is unavailable.
-    fn visual_viewport_height(&self) -> f64 {
-        self.browser_window
-            .visual_viewport()
-            .map_or(0.0, |viewport| viewport.height() * viewport.scale())
     }
 
     /// Infers that a keyboard the mirror asked for is no longer on screen.
@@ -507,6 +492,7 @@ impl WebWindowInner {
                     predicted_position: None,
                     force: None,
                 }));
+                this.fit_window();
             } else {
                 this.pressed_button.set(None);
             }
@@ -633,6 +619,7 @@ impl WebWindowInner {
                         > f64::from(GestureTuning::default().touch_slop)
                 {
                     this.touch_tap_candidate.set(None);
+                    this.fit_window();
                 }
                 this.dispatch_input(PlatformInput::Touch(TouchEvent {
                     id: touch_id,

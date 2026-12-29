@@ -694,10 +694,17 @@
         max-width: 360px;
       }
 
-      #status {
+      #error-title {
         margin: 0;
-        font-size: 15px;
+        font-size: 20px;
+        font-weight: 600;
         color: var(--fg);
+      }
+
+      #status {
+        margin: 0 0 8px;
+        font-size: 15px;
+        color: var(--muted);
       }
 
       #try-again {
@@ -1001,12 +1008,38 @@
     <div id="error-box" role="alert">
       <div id="error-card">
         <img src="/icon.svg" alt="" width="40" height="40" style="border-radius: 10px" />
-        <p id="status">agentZ couldn't start in this browser.</p>
+        <h1 id="error-title">agentZ couldn't start</h1>
+        <p id="status"></p>
         <button id="try-again" type="button">Try Again</button>
       </div>
     </div>
 
     <script>
+      // In place of the outline once the app can't start: it needs none of the app's JS, whose
+      // own download may be what failed.
+      window.agentzFailed = (isOffline) => {
+        document.querySelector("#loader")?.classList.add("error");
+        document.querySelector("#downloading")?.classList.remove("shown");
+        document.querySelector("#error-title").textContent = isOffline
+          ? "agentZ couldn't download"
+          : "agentZ couldn't start in this browser";
+        document.querySelector("#status").textContent = isOffline
+          ? "Check your connection, or try another network. It starts again by itself once you're online."
+          : "An up-to-date Safari, Chrome, Edge or Firefox runs it.";
+        if (isOffline) {
+          window.addEventListener("online", () => location.reload(), { once: true });
+        }
+      };
+      document.querySelector("#try-again").addEventListener("click", () => location.reload());
+      // A script that doesn't load says so only here, on its way down.
+      window.addEventListener(
+        "error",
+        (event) => {
+          if (event.target instanceof HTMLScriptElement) window.agentzFailed(true);
+        },
+        true,
+      );
+
       // Before the app's JS is there to tell how much has come (`showProgress`).
       if (!window.agentzModuleFromWorker) {
         setTimeout(() => {
@@ -1024,7 +1057,6 @@
 
       const loader = document.querySelector("#loader");
       const srStatus = document.querySelector("#sr-status");
-      const status = document.querySelector("#status");
       const BUILD_HASH = "__BUILD_HASH__";
       globalThis.__AGENTZ_BUILD_HASH__ = BUILD_HASH;
       // The build's cache, which its service worker keeps (`sw.js`).
@@ -1033,7 +1065,6 @@
       const MODULE_SIZE = Number("__AGENTZ_WASM_SIZE__");
       const progress = document.querySelector(".sk-progress");
       const downloading = document.querySelector("#downloading");
-      document.querySelector("#try-again").addEventListener("click", () => location.reload());
 
       if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
@@ -1175,16 +1206,8 @@
       start({ module_or_path: moduleResponse() }).catch((error) => {
         console.error(error);
         observer.disconnect();
-        loader.classList.add("error");
-        downloading.classList.remove("shown");
         // Cut off, or never begun; once it's all there, what fails is the browser's.
-        const isOffline = !isDownloaded || navigator.onLine === false;
-        status.textContent = isOffline
-          ? "agentZ couldn't be downloaded. Check your connection."
-          : "agentZ couldn't start in this browser.";
-        if (isOffline) {
-          window.addEventListener("online", () => location.reload(), { once: true });
-        }
+        window.agentzFailed(!isDownloaded || navigator.onLine === false);
       });
     </script>
   </body>
