@@ -223,6 +223,7 @@ impl Offers {
             link: pairing_link(address, &secret),
             secret,
             address: address.to_string(),
+            only_here: None,
             expires_at: now + PAIRING_LIFETIME_MS,
         };
         self.offers.push(offer.clone());

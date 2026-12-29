@@ -130,17 +130,8 @@ pub(crate) async fn pair(this_network: bool, tailscale: bool, browsers: bool) ->
         }
     }
     println!();
-    // Only a page over `tailscale serve`'s certificate reaches this machine from elsewhere.
-    if browsers && status.tailscale.serve_url.is_none() {
-        println!(
-            "  Only a browser on this computer can use this code: {}",
-            match status.tailscale.state {
-                TailscaleState::NotInstalled => "Tailscale isn't installed.",
-                TailscaleState::Stopped => "Tailscale isn't running.",
-                TailscaleState::SignedOut => "Tailscale is signed out.",
-                TailscaleState::Running => "Tailscale isn't serving it yet.",
-            }
-        );
+    if let Some(why) = &offer.only_here {
+        println!("  Only a browser on this computer can use this code: {why}");
         println!();
     }
     println!("  Works once, for 10 minutes. Waiting…");
