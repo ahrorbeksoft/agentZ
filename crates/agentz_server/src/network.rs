@@ -543,7 +543,7 @@ impl Network {
     }
 
     /// Where the device pairing goes: a browser to the tailnet name `tailscale serve` serves,
-    /// while it does (round topic 9 A); with `tailscale` (or Tailscale on without This
+    /// while it does (round topic 9 A), else to this machine's own; with `tailscale` (or Tailscale on without This
     /// network), this machine's tailnet MagicDNS name or IP with the listener's port; else
     /// this network's address, or this machine's own.
     fn pairing_address(&self, browsers: bool, tailscale: bool) -> Result<String> {
@@ -557,11 +557,13 @@ impl Network {
         let port = listening.address.port();
         let switches = state.settings.switches;
         let ts_status = state.tailscale.status(state.settings.served);
-        if browsers
-            && switches.browsers
-            && let Some(url) = ts_status.serve_url
-        {
-            return Ok(url.trim_start_matches("https://").to_string());
+        if browsers && switches.browsers {
+            // Without `tailscale serve` only this machine's own browser gets in: the listener's
+            // certificate on this network is one that browsers refuse.
+            return Ok(match ts_status.serve_url {
+                Some(url) => url.trim_start_matches("https://").to_string(),
+                None => format!("{}:{port}", Ipv4Addr::LOCALHOST),
+            });
         }
         let tailnet_host = (ts_status.state == agentz_protocol::network::TailscaleState::Running)
             .then(|| {

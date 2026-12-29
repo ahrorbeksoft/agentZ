@@ -6623,8 +6623,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   MagicDNS name, disabled HTTPS certs or non-operator user) and prints an offer whose address
   is the machine's tailnet DNS name/IP with the port (as does plain `agentz-server pair` when
   Tailscale is the only switch on); otherwise the address is this network's first address with
-  the port, or `127.0.0.1` with Browsers alone. `pair --browsers` with nothing served by
-  Tailscale says that only a browser on this computer can use the code. In the desktop app (`machine_modal.rs`,
+  the port. A code for browsers with nothing served by Tailscale names `127.0.0.1`, and `pair
+  --browsers` says that only a browser on this computer can use it. In the desktop app (`machine_modal.rs`,
   `machine_modal/pairing.rs`), Add Machine reuses `pairing.rs` and the decided Pair layout (9 A
   and 13 B): pasting the link or printed line into any field switches to Pair, fills Address and
   Code, pairs directly over TLS, keeps the device token and pinned certificate fingerprint, and
