@@ -89,7 +89,7 @@ fn a_sign_in_that_fails_is_tried_again_and_one_starting_is_cancelled(cx: &mut Te
     // The test's client isn't connected, so its request fails.
     assert!(cx.debug_bounds("mcp-sign-in-failed").is_some());
     assert!(cx.debug_bounds("mcp-sign-in-open").is_none());
-    assert_eq!(sent(cx), [start.clone()]);
+    assert_eq!(sent(cx), std::slice::from_ref(&start));
 
     client.update(cx, |client, _| client.hold_unanswered_for_test());
     let retry = cx.debug_bounds("mcp-sign-in-retry").expect("Retry");
