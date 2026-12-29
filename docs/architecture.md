@@ -2378,7 +2378,10 @@ another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictat
   (`dictation/insertion.rs`), each guess replacing the last in one undo step and leaving a cursor
   the user moved elsewhere where it is (`TextInput::replace_guess`); the session edits the
   composer directly, never through its view,
-  which is often mid-update when it calls. A failure keeps the audio for Retry.
+  which is often mid-update when it calls. A failure keeps the audio for Retry. A new thread
+  made again for another agent, project, machine or account takes the dictation with its draft
+  (`session/handover.rs`): the microphone stays on, and the words go on where the draft put
+  them. One replaced by a terminal thread, which has no composer, ends it.
 - **Model packs** (`dictation/models.rs`, with `models/native.rs` on disk and `models/web.rs`
   in the worker; `speech/src/packs.rs`, `speech/src/store.rs`): Settings › Dictation lists
   Auto-Detect, Your languages and All languages, one row per language (`languages.rs`, with
@@ -3846,7 +3849,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `CLAUDE_CODE_EXECUTABLE` names. So the server names itself (`claude_steering`,
   `steer_through_proxy` from `Server::agent_command`, for the registry's Claude Agent only):
   `agentz-server` started with `AGENTZ_CLAUDE_CLI` set runs the real CLI (the `claude` beside
-  the adapter, or the one the account's Environment names) and passes the lines between them.
+  the adapter, `claude.exe` on Windows, or the one the account's Environment names, npm's
+  `claude.cmd` as the `claude.exe` behind it, as the adapter reads it) and passes the lines between them.
   `claude_steering/turn.rs` follows the main conversation's turn: its tool calls that haven't
   returned, by the assistant message they came in (a batch), and the user messages (a steer, a
   task's result, an agent's message) Claude Code hasn't taken in. While one waits, the proxy

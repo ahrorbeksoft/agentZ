@@ -630,31 +630,42 @@ impl AgentView {
 
     /// Puts a message in the composer, its mentions as chips.
     pub(super) fn restore_prompt(&mut self, prompt: &[PromptPart], cx: &mut Context<Self>) {
+        self.restore_parts(prompt, cx);
+    }
+
+    /// [`Self::restore_prompt`], with where each part starts in the composer.
+    pub(super) fn restore_parts(
+        &mut self,
+        prompt: &[PromptPart],
+        cx: &mut Context<Self>,
+    ) -> Vec<usize> {
         self.composer
             .update(cx, |composer, cx| composer.set_text("", cx));
         self.mentions.clear();
         self.uploads.clear();
         self.marked_chips.clear();
         let mut after_chip = false;
+        let mut starts = Vec::with_capacity(prompt.len());
         for part in prompt {
+            let start = self.composer.read(cx).text().len();
             if let PromptPart::Text(text) = part {
                 // A chip brings the space after it, which the text after it starts with.
-                let text = if after_chip {
-                    text.strip_prefix(' ').unwrap_or(text)
-                } else {
-                    text
-                };
+                let brought = after_chip.then(|| text.strip_prefix(' ')).flatten();
+                starts.push(start - usize::from(brought.is_some()));
+                let text = brought.unwrap_or(text);
                 self.composer
                     .update(cx, |composer, cx| composer.insert(text, cx));
                 after_chip = false;
                 continue;
             }
+            starts.push(start);
             let Some((label, icon, preview, mention)) = self.mention_chip(part, cx) else {
                 continue;
             };
             self.insert_mention(None, &label, icon, preview, mention, cx);
             after_chip = true;
         }
+        starts
     }
 
     /// A prompt part's chip, its label, icon and preview, and what it mentions. Text isn't one.
