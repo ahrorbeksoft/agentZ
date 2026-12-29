@@ -332,7 +332,10 @@ async fn update_server(
                     Ok(Ok(BareResponse::AlreadyCurrent(_))) => Asked::Current,
                     Ok(Ok(BareResponse::TurnsRunning(threads))) => Asked::TurnsRunning(threads),
                     Ok(Ok(response)) => Asked::Failed(format!("unexpected response: {response:?}")),
-                    Ok(Err(failure)) if failure.stage == UpdateStage::HandOff => {
+                    // One on its way out needs no restart to stop it.
+                    Ok(Err(failure))
+                        if failure.stage == UpdateStage::HandOff && !failure.stopping =>
+                    {
                         Asked::HandOffFailed(failure.message)
                     }
                     Ok(Err(failure)) => Asked::Failed(failure.message),

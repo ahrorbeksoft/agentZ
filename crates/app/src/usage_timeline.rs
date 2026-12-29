@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 use agentz_protocol::accounts::{LimitResets, LimitWindow};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Weekday};
 use gpui::{AnyElement, App, FontWeight, Hsla, canvas, relative};
-use ui::{ToggleButtonSimple, Tooltip, prelude::*};
+use ui::{ToggleButtonSimple, Tooltip, prelude::*, utils::has_touch_sizes};
 
 use crate::controls::choice_switch;
 use crate::settings_page::{
@@ -53,6 +53,12 @@ pub(crate) enum TimelineZoom {
     /// Three days from today, a cell per 6 hours, and only windows five hours long, whatever
     /// their agent calls them.
     FiveHour,
+}
+
+/// Whether an account's name is over its bar rather than beside it, as on a phone, which is
+/// too narrow for both.
+fn is_stacked(cx: &App) -> bool {
+    has_touch_sizes(cx)
 }
 
 impl TimelineZoom {
@@ -165,6 +171,30 @@ struct AxisCell {
     weekend: bool,
     /// A part of a day, after its first, whose line is fainter.
     minor: bool,
+}
+
+impl AxisCell {
+    /// Its words where the axis is as narrow as a phone: "T" over "29", or the hour alone. The
+    /// months are in the card's title.
+    fn shortened(self) -> Self {
+        let label = match self.label.split_once(':') {
+            Some((hour, _)) => hour.to_string(),
+            None => self
+                .label
+                .rsplit(' ')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        };
+        Self {
+            weekday: self
+                .weekday
+                .and_then(|weekday| weekday.chars().next())
+                .map(String::from),
+            label,
+            ..self
+        }
+    }
 }
 
 /// The axis's cells. The view's first day and a month's first day name their month; with
@@ -368,7 +398,10 @@ impl UsageTimeline<'_> {
     pub(crate) fn render(self, cx: &App) -> AnyElement {
         let colors = cx.theme().colors().clone();
         let span = Span::new(self.zoom, self.now);
-        let cells = axis_cells(self.zoom, span.first_day, span.today);
+        let mut cells = axis_cells(self.zoom, span.first_day, span.today);
+        if is_stacked(cx) {
+            cells = cells.into_iter().map(AxisCell::shortened).collect();
+        }
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut any_lane = false;
         let mut any_tick = false;
@@ -418,7 +451,7 @@ impl UsageTimeline<'_> {
             .border_color(colors.border)
             .shadow(soft_card_shadow(cx))
             .overflow_hidden()
-            .child(self.render_head(&span))
+            .child(self.render_head(&span, cx))
             .child(self.render_axis(&cells, cx))
             .children(rows)
             .children(empty)
@@ -428,7 +461,7 @@ impl UsageTimeline<'_> {
             .into_any_element()
     }
 
-    fn render_head(&self, span: &Span) -> AnyElement {
+    fn render_head(&self, span: &Span, cx: &App) -> AnyElement {
         let range = format!(
             "{} – {} · {}",
             span.first_day.format("%b %-d"),
@@ -437,14 +470,22 @@ impl UsageTimeline<'_> {
         );
         let on_weekly = self.on_zoom.clone();
         let on_five_hour = self.on_zoom.clone();
-        h_flex()
+        let stacked = is_stacked(cx);
+        div()
+            .flex()
             .px(INSET)
             .py(px(10.))
             .gap_3()
-            .items_center()
+            .map(|head| {
+                if stacked {
+                    head.flex_col()
+                } else {
+                    head.items_center()
+                }
+            })
             .child(
                 v_flex()
-                    .flex_1()
+                    .when(!stacked, |title| title.flex_1())
                     .min_w_0()
                     .gap_0p5()
                     .child(render_section_title("Limit windows"))
@@ -480,13 +521,15 @@ impl UsageTimeline<'_> {
         h_flex()
             .border_t_1()
             .border_color(colors.border)
-            .child(
-                div().w(HEAD_WIDTH).flex_none().px(INSET).child(
-                    Label::new("Account")
-                        .size(small_text())
-                        .color(Color::Placeholder),
-                ),
-            )
+            .when(!is_stacked(cx), |axis| {
+                axis.child(
+                    div().w(HEAD_WIDTH).flex_none().px(INSET).child(
+                        Label::new("Account")
+                            .size(small_text())
+                            .color(Color::Placeholder),
+                    ),
+                )
+            })
             .child(
                 h_flex()
                     .relative()
@@ -573,7 +616,14 @@ impl UsageTimeline<'_> {
             .find(|bar| bar.current && label_beside)
             .map(|bar| track_width * span.fraction(bar.to).min(1.) + LABEL_GAP + room);
         let (bar_top, bar_height) = (BAR_TOP, BAR_HEIGHT);
-        let mut track = div().relative().flex_1().min_w_0().h(LANE_HEIGHT).child(
+        let stacked = is_stacked(cx);
+        let track = div().relative().min_w_0().h(LANE_HEIGHT);
+        let track = if stacked {
+            track.w_full()
+        } else {
+            track.flex_1()
+        };
+        let mut track = track.child(
             h_flex()
                 .absolute()
                 .top_0()
@@ -798,7 +848,8 @@ impl UsageTimeline<'_> {
         let account_key = lane.key.to_string();
         let on_open = self.on_open.clone();
         let selector = key.clone();
-        h_flex()
+        let lane_row = if stacked { v_flex() } else { h_flex() };
+        lane_row
             .id(SharedString::from(key))
             .debug_selector(move || selector)
             .group(group.clone())
@@ -808,7 +859,13 @@ impl UsageTimeline<'_> {
             .hover(|lane| lane.bg(colors.ghost_element_hover))
             .child(
                 v_flex()
-                    .w(HEAD_WIDTH)
+                    .map(|head| {
+                        if stacked {
+                            head.w_full().pt_2()
+                        } else {
+                            head.w(HEAD_WIDTH)
+                        }
+                    })
                     .flex_none()
                     .min_w_0()
                     .px(INSET)
@@ -981,6 +1038,28 @@ mod tests {
             resets_at: resets_in.map(|hours| crate::clock::now() + HOUR * hours),
             length: Some(HOUR * length),
         }
+    }
+
+    /// A phone's axis has room for a letter and a number a cell, months and minutes left out.
+    #[test]
+    fn a_narrow_axis_shortens_its_words() {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 29).expect("a day");
+        let words = |zoom| {
+            axis_cells(zoom, day, day)
+                .into_iter()
+                .take(5)
+                .map(AxisCell::shortened)
+                .map(|cell| format!("{}{}", cell.weekday.unwrap_or_default(), cell.label))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            words(TimelineZoom::Weekly),
+            ["T29", "W30", "T31", "F1", "S2"]
+        );
+        assert_eq!(
+            words(TimelineZoom::FiveHour),
+            ["T29", "06", "12", "18", "W30"]
+        );
     }
 
     /// A lane draws the longest window that fits two weeks, or the one five hours long,

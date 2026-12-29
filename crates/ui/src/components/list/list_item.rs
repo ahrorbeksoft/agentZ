@@ -4,7 +4,11 @@ use component::{Component, ComponentScope, example_group_with_title, single_exam
 use gpui::{AnyElement, AnyView, ClickEvent, MouseButton, MouseDownEvent, Pixels, Role, px};
 use smallvec::SmallVec;
 
-use crate::{Disclosure, prelude::*};
+use crate::{
+    Disclosure,
+    prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
+};
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default)]
 pub enum ListItemSpacing {
@@ -359,6 +363,10 @@ impl RenderOnce for ListItem {
                     })
                     .group("list_item")
                     .w_full()
+                    // One made for a finger, unless its list gives it a height of its own.
+                    .when(self.height.is_none() && has_touch_sizes(cx), |this| {
+                        this.min_h(TOUCH_HEIGHT)
+                    })
                     .relative()
                     .gap_1()
                     .px(DynamicSpacing::Base06.rems(cx))

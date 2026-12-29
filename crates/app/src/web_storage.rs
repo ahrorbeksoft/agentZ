@@ -109,7 +109,8 @@ pub fn is_remembered() -> bool {
 /// start. `announce` has the app's other tabs do the same. Cache Storage stays on purpose: it
 /// holds only the app's code (the service worker's content-hashed assets, the unpacked module)
 /// and dictation's downloaded models, nothing of the user's, and the app is downloaded once.
-/// Threads and drafts live on the machines, so nothing else in the browser holds the
+/// Threads and drafts live on the machines, and the messages that didn't reach them yet
+/// (`thread_entity/unsent.rs`) are among agentZ's keys, so nothing else in the browser holds the
 /// account's data.
 pub fn delete_local_data_and_reload(announce: bool) {
     DATA.with_borrow_mut(|data| data.delete_all(announce))

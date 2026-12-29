@@ -239,6 +239,71 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
     assert!(client.user_messages(failing)[0].starts_with("hello"));
 }
 
+/// One waiting message that can't be read takes no other with it: the file is kept as it was,
+/// and the user told, before the next server writes over it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_message_that_cannot_be_read_leaves_the_others() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let folder = server.project_dir.path().to_path_buf();
+    repository(&folder).await;
+    let mut client = connect_with_session(&server).await;
+    let project_id = client.add_project(&folder).await;
+    let broken = worktree_draft(&mut client, project_id, "origin/missing").await;
+    let whole = worktree_draft(&mut client, project_id, "origin/missing").await;
+    for thread_id in [broken, whole] {
+        send(&mut client, thread_id, PromptPart::text("hello")).await;
+    }
+    client
+        .wait_until(|client| has_failed(client, broken) && has_failed(client, whole))
+        .await;
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+
+    let file = server.data_dir.path().join("workspace-setups.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).expect("the setups")).expect("JSON");
+    let of_broken = saved
+        .as_array_mut()
+        .expect("a list")
+        .iter_mut()
+        .find(|setup| setup[0] == broken.0)
+        .expect("the setup");
+    of_broken[1] = "from the future".into();
+    let written = saved.to_string();
+    std::fs::write(&file, &written).expect("writes");
+
+    let server = TestServer::start_with(server.data_dir, server.project_dir).expect("starts again");
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let told: Vec<&Path> = session
+        .unreadable_files
+        .iter()
+        .map(|unreadable| unreadable.file.as_path())
+        .collect();
+    assert_eq!(told, [file.as_path()]);
+    client.projects = Some(session.projects);
+    client.subscribe_thread(ConnectionId::Thread(whole)).await;
+    client.wait_until(|client| has_failed(client, whole)).await;
+    assert_eq!(
+        setup(&client, whole).expect("the setup").message,
+        "hello",
+        "the other message is whole"
+    );
+
+    client.ok(Request::UseLocal(whole)).await;
+    wait_until_answered(&mut client, whole).await;
+    assert_eq!(
+        std::fs::read_to_string(projects::unreadable_path(&file)).expect("kept"),
+        written
+    );
+}
+
 /// The worktree is made, but the agent can't be sent the message: it waits as a failed setup,
 /// after a restart too, and trying again doesn't make a second worktree. Deleting the thread
 /// drops it.

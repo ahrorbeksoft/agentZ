@@ -254,6 +254,8 @@ pub enum AgentViewEvent {
     OpenThread(ThreadId),
     /// Show a thread on another machine: the parent of a task delegated from there.
     OpenThreadOn(ThreadKey),
+    /// Ask until when to snooze the thread.
+    CustomSnooze(ThreadKey),
     /// The details card's changes: show the diff panel against the base branch.
     OpenChangesAgainstBase,
     /// Ask before a destructive action, in the shell's modal layer.
@@ -339,11 +341,19 @@ pub struct AgentView {
     /// The phone composer's expanded card: the pill grows once tapped and only collapses
     /// back on a tap on the conversation while it's empty (`design/mobile-view`, topic 8 A).
     phone_composer_open: bool,
+    /// Whether something waited on a phone's dock when last drawn.
+    had_phone_dock: bool,
     /// The bottom sheet open over the window (topic 9): the phone's replacement for the
     /// desktop's popover menus.
     phone_sheet: Option<phone_sheet::PhoneSheet>,
+    /// The message shown for part of it to be selected, over its sheet.
+    #[cfg(target_family = "wasm")]
+    selectable_text: Option<crate::selectable_text::SelectableText>,
     /// Where the open sheet's content is scrolled.
     phone_sheet_scroll: ScrollHandle,
+    phone_sheet_drag: crate::sheet_drag::SheetDrag,
+    /// Counts the sheets opened, so each rises.
+    phone_sheets_opened: u64,
     /// Kept hidden by the shell, to show again at once (`keeping.rs`).
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
@@ -850,8 +860,13 @@ impl AgentView {
             thread_place: None,
             touch_layout: false,
             phone_composer_open: false,
+            had_phone_dock: false,
             phone_sheet: None,
+            #[cfg(target_family = "wasm")]
+            selectable_text: None,
             phone_sheet_scroll: ScrollHandle::new(),
+            phone_sheet_drag: Default::default(),
+            phone_sheets_opened: 0,
             is_kept: false,
             is_diff_open: false,
             is_diff_against_base: false,

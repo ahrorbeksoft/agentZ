@@ -134,6 +134,7 @@ web-sys = { workspace = true, features = [
     "Location",
     "MediaQueryList",
     "Navigator",
+    "Screen",
     "SpeechSynthesis",
     "SpeechSynthesisErrorCode",
     "SpeechSynthesisErrorEvent",

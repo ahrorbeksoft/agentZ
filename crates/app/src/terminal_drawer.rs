@@ -15,9 +15,11 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Window,
 };
 use projects::ThreadId;
+use ui::utils::has_touch_sizes;
 use ui::{Tooltip, prelude::*};
 
 use crate::followed_tab::{Follow, FollowedTab};
+use crate::responsive::TOUCH_TARGET_MIN;
 use crate::server_client::ServerClient;
 use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
@@ -349,7 +351,10 @@ impl TerminalDrawer {
             )
             .child(
                 div()
-                    .when(!is_active, |close| close.visible_on_hover(group))
+                    .when(!is_active, |close| {
+                        // Fingers don't hover: only the tab in front has its ×.
+                        close.visible_on_hover(group)
+                    })
                     .child(
                         IconButton::new(("drawer-close-tab", number as usize), IconName::Close)
                             .icon_size(IconSize::XSmall)
@@ -373,7 +378,11 @@ impl TerminalDrawer {
             .collect::<Vec<_>>();
         let colors = cx.theme().colors();
         h_flex()
-            .h(STRIP_HEIGHT)
+            .h(if has_touch_sizes(cx) {
+                TOUCH_TARGET_MIN
+            } else {
+                STRIP_HEIGHT
+            })
             .flex_none()
             .w_full()
             .bg(colors.panel_background)
@@ -402,27 +411,28 @@ impl TerminalDrawer {
                             .tooltip(Tooltip::text("New Terminal"))
                             .on_click(cx.listener(|this, _, _, cx| this.new_terminal(cx))),
                     )
-                    .child(
-                        IconButton::new(
-                            "drawer-full-screen",
-                            if self.is_full_screen {
-                                IconName::Minimize
+                    // A phone's fill its page already.
+                    .when(!has_touch_sizes(cx), |buttons| {
+                        buttons.child(
+                            IconButton::new(
+                                "drawer-full-screen",
+                                if self.is_full_screen {
+                                    IconName::Minimize
+                                } else {
+                                    IconName::Maximize
+                                },
+                            )
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text(if self.is_full_screen {
+                                "Exit Full Screen"
                             } else {
-                                IconName::Maximize
-                            },
-                        )
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text(if self.is_full_screen {
-                            "Exit Full Screen"
-                        } else {
-                            "Full Screen"
-                        }))
-                        .on_click(
-                            cx.listener(|_, _, _, cx| {
+                                "Full Screen"
+                            }))
+                            .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(TerminalDrawerEvent::ToggleFullScreen)
-                            }),
-                        ),
-                    ),
+                            })),
+                        )
+                    }),
             )
     }
 }

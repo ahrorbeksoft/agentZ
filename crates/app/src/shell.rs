@@ -62,9 +62,12 @@ mod keyboard_tests;
 mod mobile_gesture_tests;
 mod mobile_header;
 mod mobile_home;
+mod mobile_layers;
 mod mobile_pages;
 #[cfg(test)]
 mod mobile_route_tests;
+#[cfg(test)]
+mod mobile_sheet_tests;
 #[cfg(test)]
 mod mobile_tests;
 mod mobile_thread_header;
@@ -350,8 +353,12 @@ pub struct Shell {
     should_move_window: bool,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
+    /// A file over a phone's thread.
+    phone_file: Option<mobile_layers::PhoneFile>,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
     edge_swipe: EdgeSwipe,
+    /// A phone's dialog dragged down.
+    modal_drag: crate::sheet_drag::SheetDrag,
     /// Files that couldn't be read, still to tell the user of (`unreadable_files.rs`).
     unreadable_files: unreadable_files::UnreadableFiles,
     /// Whether the overlay sidebar drawer is open where it can't sit inline: a touch tablet
@@ -585,6 +592,13 @@ impl Shell {
             }),
             // Pages an artifact publishes take the app's theme, live (`design/artifacts`).
             cx.observe_global::<theme::GlobalTheme>(|this, cx| this.push_page_theme(cx)),
+            cx.observe_global::<crate::thread_markdown::CopiedThread>(|this, cx| {
+                if this.is_phone {
+                    this.sidebar
+                        .update(cx, |sidebar, cx| sidebar.show_note("Copied the thread", cx));
+                    cx.notify();
+                }
+            }),
             // A new picture with the same theme and opacity keeps the theme as it was, and
             // turning chats off or on changes what the pages list.
             cx.observe(&AppSettingsStore::global(cx), |this, _, cx| {
@@ -677,7 +691,9 @@ impl Shell {
             panel_focus: cx.focus_handle(),
             should_move_window: false,
             mobile_showing_thread: false,
+            phone_file: None,
             edge_swipe: EdgeSwipe::default(),
+            modal_drag: Default::default(),
             unreadable_files: Default::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
@@ -761,7 +777,10 @@ impl Shell {
                 section.button(SectionButton::new(
                     "Install an Agent…",
                     IconName::Sparkle,
-                    cx.listener(|this, _, window, cx| this.open_agent_registry(window, cx)),
+                    cx.listener(|this, _, window, cx| {
+                        let machine = Machines::local(cx).read(cx).machine();
+                        this.open_machine_registry(machine, window, cx)
+                    }),
                 ))
             })
             // After what gets a thread going; with no machine it's still the first.
@@ -817,6 +836,7 @@ impl Render for Shell {
             self.sync_badge(cx);
         }
         self.sync_window(window, cx);
+        ui::utils::set_touch_sizes(crate::responsive::has_phone_chrome(window), cx);
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;

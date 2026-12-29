@@ -12,7 +12,9 @@ use gpui::{
 };
 use projects::{ProjectsSnapshot, ThreadId};
 
-use super::view_tests::{bounds, new_sidebar, organizing_requests, show_snapshot, thread};
+use super::view_tests::{
+    archived, bounds, new_sidebar, organizing_requests, show, show_snapshot, thread,
+};
 
 fn phone(cx: &mut VisualTestContext) {
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
@@ -161,7 +163,7 @@ fn a_pull_starting_scrolled_down_measures_from_the_top(cx: &mut TestAppContext) 
 #[gpui::test]
 fn a_pull_from_the_lists_top_edge_lets_go(cx: &mut TestAppContext) {
     let (_sidebar, _store, cx) = one_thread(cx);
-    let top = bounds(cx, "phone-row-local-1").origin + point(px(40.), px(4.));
+    let top = bounds(cx, "phone-search").origin + point(px(40.), px(4.));
     scroll(cx, TouchPhase::Started, top, 0., 60.);
     for _ in 0..3 {
         scroll(cx, TouchPhase::Moved, top, 0., 60.);
@@ -226,4 +228,26 @@ fn desktop_chrome_at_phone_width_has_no_phone_gestures(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("phone-row-local-1").is_none());
     assert!(cx.debug_bounds("phone-pull-band").is_none());
     assert!(cx.debug_bounds("sidebar-search").is_some());
+}
+
+/// An archived thread's row swipes to the way back, all the way across too, never to archiving
+/// it again.
+#[gpui::test]
+fn an_archived_row_swiped_across_comes_back(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    show(&store, vec![archived(thread(1, false, None))], cx);
+    phone(cx);
+    let shelf = bounds(cx, "phone-shelf-archived");
+    cx.simulate_click(shelf.center(), Modifiers::none());
+    cx.run_until_parked();
+    let row = bounds(cx, "phone-row-local-1");
+    horizontal_pan(cx, row.center(), -300.);
+    let requests = organizing_requests(cx);
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [agentz_protocol::Request::UnarchiveThread(ThreadId(1))]
+        ),
+        "{requests:?}"
+    );
 }

@@ -74,21 +74,9 @@ pub fn snooze_menu(
 ) -> ContextMenu {
     let now = crate::clock::now();
     if let Some(resets_at) = limit_reset {
-        menu = add_preset(
-            menu,
-            threads.clone(),
-            SnoozePreset {
-                id: "limit-reset".into(),
-                label: "Until the limit resets".into(),
-                when: format_moment(resets_at, now),
-                until: resets_at,
-                after: None,
-            },
-        )
-        .separator();
+        menu = add_preset(menu, threads.clone(), limit_reset_preset(resets_at, now)).separator();
     }
-    let settings = AppSettingsStore::global(cx).read(cx).settings();
-    for preset in snooze_presets(&settings.snooze_options, now) {
+    for preset in offered_presets(now, cx) {
         menu = add_preset(menu, threads.clone(), preset);
     }
     menu.separator().custom_entry(
@@ -100,6 +88,29 @@ pub fn snooze_menu(
         },
         on_custom,
     )
+}
+
+/// The user's options with their times now, and Indefinitely.
+pub fn offered_presets(now: SystemTime, cx: &App) -> Vec<SnoozePreset> {
+    let settings = AppSettingsStore::global(cx).read(cx).settings();
+    snooze_presets(&settings.snooze_options, now)
+}
+
+/// The preset for when the thread's used-up limit resets, which goes first.
+pub fn limit_reset_preset(resets_at: SystemTime, now: SystemTime) -> SnoozePreset {
+    SnoozePreset {
+        id: "limit-reset".into(),
+        label: "Until the limit resets".into(),
+        when: format_moment(resets_at, now),
+        until: resets_at,
+        after: None,
+    }
+}
+
+/// When a preset picked now wakes the thread: one of a length counts from the pick, not from
+/// when its menu opened.
+pub fn snoozed_until(until: SystemTime, after: Option<Duration>) -> SystemTime {
+    after.map_or(until, |after| crate::clock::now() + after)
 }
 
 fn add_preset(menu: ContextMenu, threads: Rc<[ThreadKey]>, preset: SnoozePreset) -> ContextMenu {
@@ -122,7 +133,7 @@ fn add_preset(menu: ContextMenu, threads: Rc<[ThreadKey]>, preset: SnoozePreset)
                 .into_any_element()
         },
         move |_, cx| {
-            let until = after.map_or(until, |after| crate::clock::now() + after);
+            let until = snoozed_until(until, after);
             for thread in threads.iter() {
                 snooze_thread(*thread, until, cx).log_err();
             }

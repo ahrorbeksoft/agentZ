@@ -104,6 +104,17 @@ impl Sidebar {
         self.finish_renaming(cx);
     }
 
+    pub(crate) fn is_renaming(&self) -> bool {
+        self.renaming_thread.is_some()
+    }
+
+    /// Back on a phone, as Escape.
+    pub(crate) fn leave_phone_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_renaming(cx);
+        window.dismiss_virtual_keyboard();
+        cx.emit(SidebarEvent::FocusMain);
+    }
+
     pub(super) fn render_rename_input(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .debug_selector(|| "sidebar-rename".into())

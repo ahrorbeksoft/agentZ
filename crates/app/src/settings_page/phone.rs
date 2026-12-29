@@ -12,6 +12,7 @@ use super::{Section, SettingsPage, SettingsPageEvent};
 use crate::controls::avatar;
 use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
 use crate::project_info::render_project_icon;
+use crate::responsive::SafeAreaInsets;
 use crate::user_account::UserAccountStore;
 
 impl SettingsPage {
@@ -143,7 +144,7 @@ impl SettingsPage {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.nav_scroll)
-                            .pb_4()
+                            .pb(px(16.) + SafeAreaInsets::current().bottom)
                             .children(groups),
                     )
                     .vertical_scrollbar_for(&self.nav_scroll, window, cx)
@@ -343,6 +344,8 @@ impl SettingsPage {
             .unwrap_or_else(|| "Settings".into());
         let back = linked_back.map(|(_, back)| back);
         let title = last.unwrap_or_else(|| "Settings".into());
+        // Beside buttons there's no room for a title in the middle, nor for where Back goes.
+        let has_actions = !header.actions.is_empty();
         let page_header = h_flex()
             .h(px(52.))
             .flex_none()
@@ -351,44 +354,66 @@ impl SettingsPage {
             .border_color(colors.border)
             .bg(colors.panel_background)
             .child(
-                div().flex_1().flex_basis(px(0.)).min_w_0().child(
-                    h_flex()
-                        .id("mobile-settings-back")
-                        .debug_selector(|| "mobile-settings-back".into())
-                        .min_h(crate::responsive::TOUCH_TARGET_MIN)
-                        .pl_2()
-                        .pr_1()
-                        .gap_1()
-                        .items_center()
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(back) = &back {
-                                back(this, window, cx)
-                            } else {
-                                this.mobile_detail_open = false;
-                                cx.notify();
-                            }
-                        }))
-                        .child(
-                            Icon::new(IconName::ChevronLeft)
-                                .size(ui::IconSize::Custom(rems_from_px(20_f32)))
-                                .color(Color::Accent),
-                        )
-                        .child(Label::new(back_label).color(Color::Accent).truncate()),
-                ),
+                div()
+                    .map(|back| {
+                        if has_actions {
+                            back.flex_none()
+                        } else {
+                            back.flex_1().flex_basis(px(0.)).min_w_0()
+                        }
+                    })
+                    .child(
+                        h_flex()
+                            .id("mobile-settings-back")
+                            .debug_selector(|| "mobile-settings-back".into())
+                            .min_h(crate::responsive::TOUCH_TARGET_MIN)
+                            .pl_2()
+                            .pr_1()
+                            .gap_1()
+                            .items_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(back) = &back {
+                                    back(this, window, cx)
+                                } else {
+                                    this.mobile_detail_open = false;
+                                    cx.notify();
+                                }
+                            }))
+                            .child(
+                                Icon::new(IconName::ChevronLeft)
+                                    .size(ui::IconSize::Custom(rems_from_px(20_f32)))
+                                    .color(Color::Accent),
+                            )
+                            .when(has_actions, |back| {
+                                back.min_w(crate::responsive::TOUCH_TARGET_MIN)
+                            })
+                            .when(!has_actions, |back| {
+                                back.child(Label::new(back_label).color(Color::Accent).truncate())
+                            }),
+                    ),
             )
             .child(
                 div()
-                    .flex_none()
-                    .max_w(px(180.))
+                    .map(|title| {
+                        if has_actions {
+                            title.flex_1().min_w_0()
+                        } else {
+                            title.flex_none().max_w(px(180.))
+                        }
+                    })
                     .overflow_hidden()
                     .child(render_phone_page_title(title)),
             )
             .child(
                 div()
-                    .flex_1()
-                    .flex_basis(px(0.))
-                    .min_w_0()
+                    .map(|actions| {
+                        if has_actions {
+                            actions.flex_none()
+                        } else {
+                            actions.flex_1().flex_basis(px(0.)).min_w_0()
+                        }
+                    })
                     .flex()
                     .justify_end()
                     .pr_2()

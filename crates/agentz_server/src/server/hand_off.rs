@@ -242,6 +242,7 @@ impl Server {
         self.queues.flush_saves();
         self.saved_workspace_setups.flush();
         self.artifacts.flush_writes();
+        self.network.flush_exit_machines();
         let mut keys: Vec<TerminalKey> = Vec::new();
         let mut terminals = Vec::new();
         let mut ptys = Vec::new();

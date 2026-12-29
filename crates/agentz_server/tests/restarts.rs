@@ -20,6 +20,10 @@ use client::{connect_app, wait_for_thread};
 #[path = "support/processes.rs"]
 mod processes;
 
+#[path = "support/server_dir.rs"]
+mod server_dir;
+use server_dir::{ServerDir, server_command};
+
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// t3code's, which the server sends.
 const CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn was cut short, so a \
@@ -28,14 +32,7 @@ const CONTINUE_PROMPT: &str = "Continue where you left off. Your last turn was c
     you cannot tell, say so instead of repeating it.";
 
 fn start_server(data_dir: &Path) {
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
-        .arg("start")
-        .env("AGENTZ_DATA_DIR", data_dir)
-        // Never the server of the agent running the tests.
-        .env_remove("AGENTZ_SOCKET")
-        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
-        .status()
-        .expect("start");
+    let status = server_command(data_dir, "start").status().expect("start");
     assert!(status.success());
 }
 
@@ -56,12 +53,7 @@ async fn a_turn_a_crash_cut_short_is_continued() {
     };
     let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../agent_thread/test_support/mock_agent.py");
-    // `server.sock`'s path must fit in `SUN_LEN`.
-    let builder = tempfile::Builder::new().prefix("az").clone();
-    #[cfg(unix)]
-    let data_dir = builder.tempdir_in("/tmp").expect("temp dir");
-    #[cfg(windows)]
-    let data_dir = builder.tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let project_dir = tempfile::tempdir().expect("temp dir");
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents dir");
     // With a history, the mock loads its session in the server started again.
@@ -171,11 +163,4 @@ async fn a_turn_a_crash_cut_short_is_continued() {
         view.prompt_sender(continuation),
         Some(projects::ThreadCreator::Server)
     );
-
-    drop(connection.request(Request::Shutdown));
-    let deadline = Instant::now() + TIMEOUT;
-    while processes::listening(data_dir.path()) {
-        assert!(Instant::now() < deadline, "the server didn't stop");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
 }
