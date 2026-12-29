@@ -93,6 +93,12 @@ impl AgentThread {
                     self.authenticate(method_id, None);
                     return;
                 }
+                // No session is opened for it, which could find it still logged in.
+                if std::mem::take(&mut self.logout_once_connected) && self.supports_logout() {
+                    self.view.state.status = ConnectionStatus::AuthRequired;
+                    self.logout();
+                    return;
+                }
                 if std::mem::take(&mut self.waits_for_login) {
                     self.view.state.status = ConnectionStatus::AuthRequired;
                     self.fail_queued_prompts(FailedMessage::NeedsLogin);
@@ -104,6 +110,7 @@ impl AgentThread {
             }
             MessageKind::Connected(Err(error)) => {
                 log::error!("failed to start agent: {error:#}");
+                self.logout_once_connected = false;
                 self.cancel_pending_rewind("the agent failed to start");
                 self.fail(format!("{error:#}"));
             }
@@ -259,6 +266,7 @@ impl AgentThread {
                     self.view.state.logged_in = Some(false);
                     self.checked_logged_in = Some(false);
                     self.emit(AgentThreadEvent::LoggedOut);
+                    self.emit(AgentThreadEvent::LogoutDone);
                     if self.opens_session {
                         self.view.state.status = ConnectionStatus::AuthRequired;
                     } else {

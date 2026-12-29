@@ -47,7 +47,7 @@ fn agent_list() -> Result<CatalogAction, Failure> {
                     "agentId": agent.id().to_string(),
                     "name": agent.name().to_string(),
                     "description": agent.description().to_string(),
-                    "installed": matches!(server.registry.install_state(agent.id()), InstallState::Installed { .. }),
+                    "installed": server.registry.install_state(agent.id()).is_installed(),
                     "updateAvailable": matches!(
                         server.registry.install_state(agent.id()),
                         InstallState::Installed { update_available: true, .. }
@@ -92,10 +92,7 @@ fn agent_install(
         return Err(invalid(format!("{agent_id} is a custom agent already.")));
     }
     // An installed agent's install is an update.
-    if matches!(
-        server.registry.install_state(&agent_id),
-        InstallState::Installed { .. }
-    ) {
+    if server.registry.install_state(&agent_id).is_installed() {
         return Err(invalid(format!(
             "{agent_id} is installed already; update it with agentz_agent_update."
         )));
@@ -119,6 +116,9 @@ fn agent_install(
 fn agent_update(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     match server.registry.install_state(&agent_id) {
+        state if state.is_installing() => {
+            return Err(invalid(format!("{agent_id} is installing already.")));
+        }
         InstallState::Installed { .. } => {}
         InstallState::NotInstalled => {
             return Err(invalid(format!(
@@ -152,10 +152,14 @@ fn agent_uninstall(
             "{agent_id} is a custom agent; remove it with agentz_custom_agent_remove."
         )));
     }
-    if !matches!(
-        server.registry.install_state(&agent_id),
-        InstallState::Installed { .. }
-    ) {
+    let state = server.registry.install_state(&agent_id);
+    // The registry leaves an agent alone whose files are being replaced.
+    if state.is_installing() {
+        return Err(invalid(format!(
+            "{agent_id} can't be uninstalled while it's installing."
+        )));
+    }
+    if !state.is_installed() {
         return Err(invalid(format!("{agent_id} isn't installed.")));
     }
     let name = agent_id.to_string();

@@ -154,7 +154,11 @@ pub(crate) fn listen(
                         Ok((stream, _)) => {
                             tokio::spawn(answer(stream, callback.clone(), hits.clone(), success));
                         }
-                        Err(error) => log::warn!("the login's callback didn't accept: {error}"),
+                        Err(error) => {
+                            log::warn!("the login's callback didn't accept: {error}");
+                            // Out of descriptors, say: don't spin.
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
                     }
                 }
             };

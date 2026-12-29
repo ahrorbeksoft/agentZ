@@ -52,6 +52,7 @@ pub mod service;
 #[cfg(windows)]
 #[path = "service_windows.rs"]
 pub mod service;
+mod service_shared;
 mod skills;
 mod storage;
 mod system_open;

@@ -96,12 +96,17 @@ impl AgentView {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(self.render_message_editor(
-                                ComposerStyle::NewThread,
-                                self.render_no_images_notice(cx).into_iter().collect(),
-                                window,
-                                cx,
-                            ))
+                            .child(
+                                self.render_message_editor(
+                                    ComposerStyle::NewThread,
+                                    self.render_account_notice(cx)
+                                        .into_iter()
+                                        .chain(self.render_no_images_notice(cx))
+                                        .collect(),
+                                    window,
+                                    cx,
+                                ),
+                            )
                             // Where a thread has its panel, the strip's pickers are there
                             // (`design/thread-panel`, topic 4 A).
                             .when(!self.has_own_panel(), |this| {

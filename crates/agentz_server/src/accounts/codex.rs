@@ -490,12 +490,20 @@ fn credits(credits: &Credits) -> Option<ExtraUsage> {
             .parse::<f64>()
             .ok()
             .filter(|balance| credits.has_credits && *balance > 0.)?;
-        format!("{} left", format_number(balance, 2, false))
+        return Some(credits_left(balance));
     };
     Some(ExtraUsage {
         label: "Credits".into(),
         summary,
     })
+}
+
+/// The credits' line, the same whether agentZ's reader or the running agent reported them.
+pub(super) fn credits_left(balance: f64) -> ExtraUsage {
+    ExtraUsage {
+        label: "Credits".into(),
+        summary: format!("{} left", format_number(balance, 2, false)),
+    }
 }
 
 /// t3code's windows for Codex: the main limit's two, named by their length. `primary` and

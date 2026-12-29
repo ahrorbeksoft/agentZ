@@ -139,8 +139,9 @@ impl AgentView {
             .is_none_or(|support| support.reads_usage);
         let account = self.store.read(cx).thread(self.thread_id)?.account;
         let accounts = self.client.read(cx).accounts(&agent_id);
-        // A paused account's usage isn't read, so the composer's gauge leaves it out.
-        if accounts.is_paused(account) {
+        // A paused account's usage isn't read, so the composer's gauge leaves it out. An agent
+        // without an account has none.
+        if accounts.is_paused(account) || self.waits_for_account(cx).is_some() {
             return None;
         }
         let entry = account_entry(&accounts, account);

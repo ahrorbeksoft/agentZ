@@ -372,19 +372,47 @@ fn account_status(status: AuthStatus, usage: Usage) -> AccountStatus {
 /// Claude Code's "Usage credits" in `/usage`: a Pro or Max login's whether they're on or not,
 /// a team's only once they are.
 fn usage_credits(subscription: &str, credits: &UsageCredits) -> Option<ExtraUsage> {
-    let personal = matches!(subscription, "pro" | "max");
-    if !personal && !matches!(subscription, "team" | "enterprise") {
+    if !is_personal_plan(subscription) && !matches!(subscription, "team" | "enterprise") {
         return None;
     }
     let currency = credits.currency.as_deref().unwrap_or("USD");
-    let summary = match (
+    let amount = |minor: f64| {
+        if has_no_smaller_unit(currency) {
+            minor
+        } else {
+            minor / 100.
+        }
+    };
+    usage_credits_line(
+        is_personal_plan(subscription),
         credits.is_enabled,
-        credits.monthly_limit,
-        credits.used_credits,
-    ) {
-        (false, _, _) if personal => "Off".to_string(),
+        credits.monthly_limit.map(amount),
+        credits.used_credits.map(amount),
+        currency,
+    )
+}
+
+/// Whether the plan is a person's own, by its name ("max", "Ultra") rather than a team's.
+pub(super) fn is_personal_plan(plan: &str) -> bool {
+    let name = plan.split_whitespace().next().unwrap_or_default();
+    ["pro", "max", "ultra"]
+        .iter()
+        .any(|personal| name.eq_ignore_ascii_case(personal))
+}
+
+/// The usage credits' line, the same whether agentZ's reader or the running agent reported
+/// them. The amounts are in the currency's main unit.
+pub(super) fn usage_credits_line(
+    is_personal: bool,
+    is_enabled: bool,
+    monthly_limit: Option<f64>,
+    used: Option<f64>,
+    currency: &str,
+) -> Option<ExtraUsage> {
+    let summary = match (is_enabled, monthly_limit, used) {
+        (false, _, _) if is_personal => "Off".to_string(),
         (false, _, _) => return None,
-        (true, None, _) if personal => "Unlimited".to_string(),
+        (true, None, _) if is_personal => "Unlimited".to_string(),
         (true, None, Some(used)) => format!("{} spent", format_money(used, currency)),
         // Claude Code's `/usage` has the limit reset at the start of each month.
         (true, Some(limit), Some(used)) => format!(
@@ -400,8 +428,15 @@ fn usage_credits(subscription: &str, credits: &UsageCredits) -> Option<ExtraUsag
     })
 }
 
-/// Claude Code's way of writing an amount of cents: "$228.60", "€5.00", "CHF 5.00", "¥500".
-pub(super) fn format_money(cents: f64, currency: &str) -> String {
+/// Currencies whose smallest amount is a whole one: Claude Code's "cents" of them are too.
+fn has_no_smaller_unit(currency: &str) -> bool {
+    ["JPY", "KRW", "VND"]
+        .iter()
+        .any(|code| currency.eq_ignore_ascii_case(code))
+}
+
+/// Claude Code's way of writing an amount of money: "$228.60", "€5.00", "CHF 5.00", "¥500".
+pub(super) fn format_money(amount: f64, currency: &str) -> String {
     let currency = currency.to_uppercase();
     let symbol = match currency.as_str() {
         "USD" => "$".to_string(),
@@ -415,11 +450,10 @@ pub(super) fn format_money(cents: f64, currency: &str) -> String {
         "SGD" => "S$".to_string(),
         _ => format!("{currency} "),
     };
-    // These have no smaller unit, so the amount is whole ones.
-    if matches!(currency.as_str(), "JPY" | "KRW" | "VND") {
-        return format!("{symbol}{}", format_number(cents, 0, false));
+    if has_no_smaller_unit(&currency) {
+        return format!("{symbol}{}", format_number(amount, 0, false));
     }
-    format!("{symbol}{}", format_number(cents / 100., 2, true))
+    format!("{symbol}{}", format_number(amount, 2, true))
 }
 
 /// "pro" as "Pro", "max" as "Max".

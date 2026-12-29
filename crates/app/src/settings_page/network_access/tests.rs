@@ -147,12 +147,13 @@ fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
             .any(|request| matches!(request, NetworkRequest::CreatePairing { .. }))
     );
 
-    client.update(cx, |client, cx| {
-        client.set_network_for_test(status(true, Some(7400)), cx)
-    });
+    // Without Tailscale Serve, Pair a Device shows the local code and address, on Cloud Relay
+    // too, which takes no codes.
+    let mut with_relay = status(true, Some(7400));
+    with_relay.relay.hostname = Some("t-0123456789ab.1lc.uz".into());
+    client.update(cx, |client, cx| client.set_network_for_test(with_relay, cx));
     cx.run_until_parked();
 
-    // Without Tailscale Serve, Pair a Device shows the local code and address.
     click("sharing-pair", cx);
     assert!(requests.borrow().contains(&NetworkRequest::CreatePairing {
         browsers: false,
@@ -344,7 +345,7 @@ fn sharing_shows_optional_tailscale_status(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppContext) {
+fn the_https_exit_turns_on_and_lists_its_machines(cx: &mut TestAppContext) {
     let requests: Requests = Rc::default();
     let client = cx.update(|cx| {
         crate::init_for_test(cx);
@@ -357,22 +358,6 @@ fn the_https_exit_waits_for_a_route_then_lists_its_machines(cx: &mut TestAppCont
     page.update_in(cx, |page, window, cx| {
         page.select(Section::Sharing, window, cx)
     });
-    client.update(cx, |client, cx| {
-        client.set_network_for_test(status(false, None), cx)
-    });
-    cx.run_until_parked();
-
-    // With This network and Tailscale off it's greyed, saying why, and has no machines' list.
-    assert!(cx.debug_bounds("sharing-exit-line").is_some());
-    assert!(cx.debug_bounds("sharing-machine-0").is_none());
-    let sent = requests.borrow().len();
-    click("sharing-https-exit", cx);
-    assert_eq!(
-        requests.borrow().len(),
-        sent,
-        "a greyed switch sends nothing"
-    );
-
     client.update(cx, |client, cx| {
         client.set_network_for_test(status(true, Some(7400)), cx)
     });
@@ -449,4 +434,52 @@ fn a_machine_using_this_one_says_which_accounts_and_when_it_last_did() {
         ..UsingMachine::default()
     };
     assert_eq!(unused.line(now), "Not used yet");
+}
+
+/// Turning Cloud Relay off takes its address out of the account and the saved machine, also
+/// when Settings is closed before the machine has answered: every device tried the dead route
+/// for good otherwise.
+#[gpui::test]
+fn a_relay_turned_off_goes_with_settings_closed(cx: &mut TestAppContext) {
+    use crate::app_settings::{AppSettingsStore, MachineProfile};
+    use crate::user_account::fake::FakeAccount;
+
+    let account = FakeAccount::default().device(cx);
+    let client = cx.update(|cx| {
+        let client = sharing_client(MachineId::Remote(1), "Devbox 1", &Rc::default(), None, cx);
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.machines = vec![MachineProfile {
+                        id: 1,
+                        machine_id: Some("devbox".into()),
+                        addresses: vec!["t-0123456789ab.1lc.uz".into(), "10.0.0.4:7400".into()],
+                        ..MachineProfile::default()
+                    }]
+                },
+                cx,
+            )
+        });
+        client
+    });
+    account.update(cx, |account, cx| account.sign_in_for_test("alex", cx));
+    let page = cx.new(SettingsPage::new);
+    page.update(cx, |page, cx| {
+        page.toggle_cloud_relay(
+            client,
+            false,
+            Some("devbox".into()),
+            Some("t-0123456789ab.1lc.uz".into()),
+            cx,
+        )
+    });
+    let gone = page.downgrade();
+    drop(page);
+    cx.run_until_parked();
+    assert!(gone.upgrade().is_none(), "Settings is closed");
+    cx.update(|cx| {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        assert_eq!(settings.machines[0].addresses, ["10.0.0.4:7400"]);
+    });
 }

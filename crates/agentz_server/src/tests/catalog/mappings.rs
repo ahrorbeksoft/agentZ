@@ -3,6 +3,7 @@
 //! rule, innocuous environment entries, the app's setting write, an added account's id, a
 //! bad copy source and the safe MCP projection.
 
+use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
 use agentz_protocol::setup::{AppCall, SharedCall};
 
@@ -719,4 +720,67 @@ async fn remote_reads_need_no_token_and_relays_stop_at_app_work() {
         "{}",
         error.message
     );
+}
+
+/// Without an account, a tool changes every account of the agent, or what they share: never
+/// the agent's own settings of before, which nothing runs on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_without_an_account_reaches_the_agents_accounts() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let mock = AgentId::new("mock");
+    client.ok(Request::AddAccount(mock)).await;
+    let created = client
+        .call_tool(
+            caller.clone(),
+            "agentz_skill_create",
+            json!({"name": "review", "description": "Review a diff", "body": "Read it"}),
+        )
+        .await;
+    assert!(!created.is_error, "{}", created.value);
+
+    let kept_off = client
+        .call_tool(
+            caller.clone(),
+            "agentz_skill_keep_off",
+            json!({"name": "review", "agentId": "mock", "keptOff": true}),
+        )
+        .await;
+    assert!(!kept_off.is_error, "{}", kept_off.value);
+    let on = |id| AgentAccount {
+        agent_id: AgentId::new("mock"),
+        account: Some(AccountId(id)),
+    };
+    client
+        .wait_until(|client| {
+            let skills = client.events.iter().rev().find_map(|event| match event {
+                Event::Skills(skills) => Some(skills),
+                _ => None,
+            });
+            skills.is_some_and(|skills| skills[0].kept_off == [on(1), on(2)])
+        })
+        .await;
+
+    for add in [json!({"FIRST": "1"}), json!({"SECOND": "2"})] {
+        // One names an account that uses what they share, the other none.
+        let mut arguments = json!({"agentId": "mock", "add": add});
+        if arguments["add"].get("SECOND").is_some() {
+            arguments["account"] = json!(2);
+        }
+        let set = client
+            .call_tool(caller.clone(), "agentz_account_env", arguments)
+            .await;
+        assert!(!set.is_error, "{}", set.value);
+    }
+    client
+        .wait_until(|client| {
+            let shared = client.accounts("mock").shared.expect("what they share");
+            shared.env.keys().eq(["FIRST", "SECOND"])
+        })
+        .await;
 }

@@ -20,9 +20,38 @@ const MDNS_ADDRESS: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const MDNS_PORT: u16 = 5353;
 /// How often a stopping thread notices.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long after an error that may stay the socket is read again.
+const READ_FAILED_WAIT: Duration = Duration::from_secs(1);
 /// How often the browser asks again, and how long a server not heard from since stays found.
 const QUERY_INTERVAL: Duration = Duration::from_secs(10);
 const FORGET_AFTER: Duration = Duration::from_secs(35);
+
+/// Reading the socket that gave nothing. It goes on after any error, as nothing starts these
+/// threads again.
+#[derive(Default)]
+struct ReadFailures {
+    logged: bool,
+}
+
+impl ReadFailures {
+    fn wait_after(&mut self, error: &std::io::Error) {
+        use std::io::ErrorKind;
+        match error.kind() {
+            // Nothing came, a signal or the computer's sleep interrupted it, or, on Windows,
+            // what was sent before went to a port that had closed.
+            ErrorKind::WouldBlock
+            | ErrorKind::TimedOut
+            | ErrorKind::Interrupted
+            | ErrorKind::ConnectionReset => {}
+            _ => {
+                if !std::mem::replace(&mut self.logged, true) {
+                    log::warn!("reading mDNS messages: {error}");
+                }
+                std::thread::sleep(READ_FAILED_WAIT);
+            }
+        }
+    }
+}
 
 /// Answers for the server until dropped, then says goodbye.
 pub(super) struct Responder {
@@ -108,6 +137,7 @@ fn respond(socket: &UdpSocket, announcement: &Announcement, stop: &AtomicBool) {
     announce(None);
     let mut second_announcement = Some(Instant::now() + Duration::from_secs(1));
     let mut buffer = [0; 9000];
+    let mut failures = ReadFailures::default();
     while !stop.load(Ordering::Relaxed) {
         if second_announcement.is_some_and(|at| Instant::now() >= at) {
             second_announcement = None;
@@ -115,17 +145,9 @@ fn respond(socket: &UdpSocket, announcement: &Announcement, stop: &AtomicBool) {
         }
         let (length, sender) = match socket.recv_from(&mut buffer) {
             Ok(received) => received,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue;
-            }
             Err(error) => {
-                log::warn!("mDNS stopped answering: {error}");
-                break;
+                failures.wait_after(&error);
+                continue;
             }
         };
         let Ok(query) = Message::decode(&buffer[..length]) else {
@@ -202,6 +224,7 @@ fn browse(socket: &UdpSocket, on_change: &dyn Fn(Vec<FoundServer>), stop: &Atomi
     let mut shown: Vec<FoundServer> = Vec::new();
     let mut next_query = Instant::now();
     let mut buffer = [0; 9000];
+    let mut failures = ReadFailures::default();
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         if now >= next_query {
@@ -226,15 +249,7 @@ fn browse(socket: &UdpSocket, on_change: &dyn Fn(Vec<FoundServer>), stop: &Atomi
                     }
                 }
             }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(error) => {
-                log::warn!("mDNS browsing stopped: {error}");
-                break;
-            }
+            Err(error) => failures.wait_after(&error),
         }
         let mut servers: Vec<FoundServer> =
             found.values().map(|(server, _)| server.clone()).collect();

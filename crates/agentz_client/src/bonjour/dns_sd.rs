@@ -2,7 +2,7 @@
 //! `DNSServiceRegister` to announce, and `DNSServiceBrowse` with `DNSServiceResolve` on one
 //! shared connection to browse. Each resolve stops at its first answer, as Apple asks.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::net::ToSocketAddrs as _;
 use std::sync::Arc;
@@ -164,6 +164,30 @@ pub(super) struct Browser {
     thread: Option<JoinHandle<()>>,
 }
 
+/// The network interfaces each instance is on.
+#[derive(Default)]
+struct Interfaces(HashMap<String, BTreeSet<u32>>);
+
+impl Interfaces {
+    fn add(&mut self, instance: &str, interface: u32) {
+        self.0
+            .entry(instance.to_string())
+            .or_default()
+            .insert(interface);
+    }
+
+    /// The instance left `interface`: another it's still on, if any.
+    fn remove(&mut self, instance: &str, interface: u32) -> Option<u32> {
+        let on = self.0.get_mut(instance)?;
+        on.remove(&interface);
+        let left = on.first().copied();
+        if left.is_none() {
+            self.0.remove(instance);
+        }
+        left
+    }
+}
+
 /// What the callbacks share, on the browsing thread alone.
 struct BrowseState {
     connection: ServiceRef,
@@ -173,6 +197,8 @@ struct BrowseState {
     /// Resolves that answered, deallocated once the callback has returned.
     resolved: Vec<ServiceRef>,
     found: HashMap<String, FoundServer>,
+    /// The network interfaces each instance is on: it's told of once for each.
+    interfaces: Interfaces,
     changed: bool,
 }
 
@@ -231,6 +257,7 @@ fn browse(
         resolving: HashMap::new(),
         resolved: Vec::new(),
         found: HashMap::new(),
+        interfaces: Interfaces::default(),
         changed: false,
     }));
     let kind = c"_agentz._tcp";
@@ -332,18 +359,29 @@ extern "C" fn browsed(
     // SAFETY: the state given to DNSServiceBrowse, used on the browsing thread alone.
     let state = unsafe { &mut *context.cast::<BrowseState>() };
     let instance = text(name);
-    if flags & FLAG_ADD == 0 {
+    let interface = if flags & FLAG_ADD == 0 {
+        let left = state.interfaces.remove(&instance, interface);
+        // Resolved again on an interface it's left on: the resolve under way, or the address it
+        // found, may be the lost one's.
         if let Some(resolve) = state.resolving.remove(&instance) {
             state.resolved.push(resolve);
         }
-        if state.found.remove(&instance).is_some() {
-            state.changed = true;
+        match left {
+            Some(left) => left,
+            None => {
+                if state.found.remove(&instance).is_some() {
+                    state.changed = true;
+                }
+                return;
+            }
         }
-        return;
-    }
-    if state.resolving.contains_key(&instance) {
-        return;
-    }
+    } else {
+        state.interfaces.add(&instance, interface);
+        if state.resolving.contains_key(&instance) {
+            return;
+        }
+        interface
+    };
     let mut resolve = state.connection;
     // SAFETY: the strings live through the call, which copies them; the resolve shares the
     // connection and calls back with the same state.
@@ -413,5 +451,20 @@ extern "C" fn resolved(
     if let Some(found) = FoundServer::from_txt(txt, address, port) {
         state.found.insert(instance, found);
         state.changed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instance_stays_until_it_left_every_interface() {
+        let mut interfaces = Interfaces::default();
+        interfaces.add("devbox1", 4);
+        interfaces.add("devbox1", 7);
+        assert_eq!(interfaces.remove("devbox1", 4), Some(7));
+        assert_eq!(interfaces.remove("devbox1", 7), None);
+        assert_eq!(interfaces.remove("devbox1", 7), None);
     }
 }
