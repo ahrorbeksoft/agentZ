@@ -287,7 +287,7 @@ async fn arguments_are_checked_and_secrets_refused() {
             failure.value["message"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("key card"),
+                .contains("Settings"),
             "{}",
             failure.value["message"]
         );

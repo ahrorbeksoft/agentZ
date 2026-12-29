@@ -213,17 +213,134 @@ async fn github_skills_are_listed_by_repo_folder_url_and_ref() {
     .await;
     assert_eq!(scoped.skills.len(), 1);
     assert_eq!(scoped.skills[0].name, "pdf");
+
+    // An annotated tag names the commit it's on, not itself; a branch's name can hold a slash;
+    // and a commit is named by its hash, wherever the branches went since.
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.email=test@agentz",
+            "-c",
+            "user.name=Test",
+            "tag",
+            "-a",
+            "v2",
+            "-m",
+            "Two",
+        ],
+    )
+    .await;
+    git(&repo, &["branch", "feature/pdf"]).await;
+    commit(&repo, &[("README.md", "# Skills\nMore.\n")]).await;
+    let by_hash = format!("anthropics/skills@{sha}");
+    for (repository, ref_name) in [
+        ("anthropics/skills@v2", "v2"),
+        (
+            "https://github.com/anthropics/skills/tree/feature/pdf/skills/pdf",
+            "feature/pdf",
+        ),
+        (by_hash.as_str(), sha.as_str()),
+    ] {
+        let listed = list(&mut client, repository).await;
+        assert_eq!(listed.ref_name, ref_name);
+        assert_eq!(listed.commit, sha, "{repository}");
+        assert!(!listed.skills.is_empty(), "{repository}");
+    }
 }
 
-/// A SKILL.md over Zed's size limit is left out without failing the repository's other skills.
+/// The files a skill is read from come in one request, not one each: they're all here once
+/// that's made, and the repository can go.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_oversized_github_skill_does_not_fail_the_listing() {
+async fn a_github_skills_files_are_fetched_at_once() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let (repo, sha) = two_skill_repo(data_dir.path()).await;
+    // As GitHub does, leave the files' contents out of what the commit is fetched with.
+    git(&repo, &["config", "uploadpack.allowFilter", "true"]).await;
+    let run = git(&repo, &["rev-parse", "HEAD:skills/pdf/run.sh"]).await;
+    let skill = git(&repo, &["rev-parse", "HEAD:skills/pdf/SKILL.md"]).await;
+
+    let spec = crate::skills::github::parse_repository("anthropics/skills").expect("a repository");
+    let fetch = crate::skills::github::fetch(data_dir.path(), &spec, &sha)
+        .await
+        .expect("fetched");
+    fetch
+        .fetch_blobs(&[run.as_str(), skill.as_str()].into())
+        .await;
+    std::fs::remove_dir_all(&repo).expect("remove the repository");
+    let (_, files) = fetch
+        .read_files(&sha, "skills/pdf")
+        .await
+        .expect("read without the repository");
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["SKILL.md", "run.sh"]
+    );
+    assert!(
+        fetch.read_files(&sha, "skills/review").await.is_err(),
+        "only what was asked for was fetched"
+    );
+}
+
+/// Opening the Skills page checks each time, so a check fetches nothing while the sources are
+/// where the last one saw them, and what it found stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_check_fetches_only_what_moved() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let (repo, _sha) = two_skill_repo(data_dir.path()).await;
+    let Some(server) = TestServer::start_with(data_dir, tempfile::tempdir().expect("temp dir"))
+    else {
+        return;
+    };
+    let data_dir = server.data_dir.path();
+    let mut client = server.connect().await;
+    let listed = list(&mut client, "anthropics/skills").await;
+    add(&mut client, &listed, &["skills/pdf", "skills/review"]).await;
+
+    let added = crate::skills::github::fetches_in(data_dir);
+    assert!(added > 0, "the listing and the add fetched");
+    check(&mut client).await;
+    assert_eq!(crate::skills::github::fetches_in(data_dir), added);
+
+    // The branch moves, the skills' folders don't: looked at once, for both.
+    commit(&repo, &[("README.md", "# Skills\nMore.\n")]).await;
+    check(&mut client).await;
+    check(&mut client).await;
+    assert_eq!(crate::skills::github::fetches_in(data_dir), added + 1);
+    assert!(update_offer(data_dir, "pdf").is_none());
+
+    let moved = commit(
+        &repo,
+        &[("skills/pdf/SKILL.md", &skill_md("pdf", "Make more PDFs."))],
+    )
+    .await;
+    check(&mut client).await;
+    check(&mut client).await;
+    assert_eq!(crate::skills::github::fetches_in(data_dir), added + 2);
+    let update = update_offer(data_dir, "pdf").expect("the update stays on offer");
+    assert_eq!((update.commit, update.behind), (moved, 2));
+    assert!(update_offer(data_dir, "review").is_none());
+}
+
+/// A SKILL.md over Zed's size limit, or one that isn't UTF-8, is left out without failing the
+/// repository's other skills.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_github_skill_does_not_fail_the_listing() {
     let data_dir = tempfile::tempdir().expect("temp dir");
     let repo = make_repo(data_dir.path(), "anthropics/skills").await;
     let oversized = format!(
         "---\nname: huge\ndescription: Too big.\n---\n{}",
         "padding\n".repeat(20 * 1024)
     );
+    std::fs::create_dir_all(repo.join("skills/latin")).expect("make the skill's folder");
+    std::fs::write(
+        repo.join("skills/latin/SKILL.md"),
+        b"---\nname: latin\ndescription: Caf\xe9.\n---\n",
+    )
+    .expect("write the skill");
     commit(
         &repo,
         &[

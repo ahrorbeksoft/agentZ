@@ -399,11 +399,15 @@ async fn artifacts_are_published_served_and_sent_back() {
     std::fs::write(&report, "# Benchmarks\n\nFaster.").expect("report");
     let data = server.project_dir.path().join("runs.csv");
     std::fs::write(&data, "run,ms\n1,20\n").expect("data");
+    // Another package's results, under the same name.
+    let other_data = server.project_dir.path().join("other/runs.csv");
+    std::fs::create_dir(server.project_dir.path().join("other")).expect("folder");
+    std::fs::write(&other_data, "run,ms\n1,30\n").expect("data");
     let published = client
         .tool(
             thread,
             "agentz_document_publish",
-            json!({"title": "Benchmarks", "file": report, "files": [data]}),
+            json!({"title": "Benchmarks", "file": report, "files": [data, other_data, data]}),
         )
         .await;
     let id = ArtifactId(
@@ -413,6 +417,7 @@ async fn artifacts_are_published_served_and_sent_back() {
             .to_string(),
     );
     assert_eq!(published["version"], json!(1));
+    assert_eq!(published["files"], json!(["runs.csv", "runs-2.csv"]));
 
     // Published again, it's the same document's second version.
     std::fs::write(&report, "# Benchmarks\n\nFaster, again.").expect("report");
@@ -457,11 +462,12 @@ async fn artifacts_are_published_served_and_sent_back() {
     assert_eq!(rest["text"], json!("# Benchmarks\n"));
     assert_eq!(rest["nextOffset"], json!(2));
     assert_eq!(read["files"][0]["name"], json!("runs.csv"));
-    let path = read["files"][0]["path"].as_str().expect("the file's path");
-    assert_eq!(
-        std::fs::read_to_string(path).expect("the file"),
-        "run,ms\n1,20\n"
-    );
+    for (file, content) in [(0usize, "run,ms\n1,20\n"), (1, "run,ms\n1,30\n")] {
+        let path = read["files"][file]["path"]
+            .as_str()
+            .expect("the file's path");
+        assert_eq!(std::fs::read_to_string(path).expect("the file"), content);
+    }
     let file = client
         .tool(
             thread,

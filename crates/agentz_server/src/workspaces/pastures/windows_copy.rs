@@ -6,12 +6,13 @@
 
 use std::fs::File;
 use std::os::windows::io::AsRawHandle as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use windows_sys::Win32::Foundation::HANDLE;
 
 use super::is_build_output;
+use crate::folder_links::make_junction;
 
 /// Clones of at most this many bytes each; a call takes less than 4 GB.
 const CLONE_CHUNK: u64 = 1 << 30;
@@ -95,7 +96,7 @@ pub(super) fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
             }
             let (from, to) = (entry.path(), to.join(&name));
             if file_type.is_symlink() {
-                copy_link(&from, &to)?;
+                copy_link(&from, &to, source, destination)?;
             } else if file_type.is_dir() {
                 std::fs::create_dir(&to).with_context(|| format!("creating {}", to.display()))?;
                 folders.push((from, to, false));
@@ -120,15 +121,19 @@ pub(super) fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-/// A link (a symbolic link or a junction) made again where it can be: Windows allows
-/// symbolic links only with Developer Mode or as an administrator. Elsewhere a folder's
-/// becomes a junction, which needs neither, and a file's is left out, as git for Windows
-/// leaves it a plain file.
-fn copy_link(from: &Path, to: &Path) -> Result<()> {
+/// A link (a symbolic link or a junction) of the project at `source`, made again where it can
+/// be in its copy at `destination`: Windows allows symbolic links only with Developer Mode or
+/// as an administrator. Elsewhere a folder's becomes a junction, which needs neither, and a
+/// file's is left out, as git for Windows leaves it a plain file.
+fn copy_link(from: &Path, to: &Path, source: &Path, destination: &Path) -> Result<()> {
     let target = std::fs::read_link(from).with_context(|| format!("reading {}", from.display()))?;
+    let mut target = dunce::simplified(&target).to_path_buf();
     let resolved = from
         .parent()
         .map_or(target.clone(), |parent| parent.join(&target));
+    if target.is_absolute() {
+        target = in_copy(&target, source, destination);
+    }
     let made = if resolved.is_dir() {
         std::os::windows::fs::symlink_dir(&target, to)
     } else {
@@ -138,7 +143,9 @@ fn copy_link(from: &Path, to: &Path) -> Result<()> {
         return Ok(());
     }
     if resolved.is_dir() {
-        make_junction(&resolved, to)?;
+        let resolved = std::path::absolute(&resolved)
+            .with_context(|| format!("resolving {}", resolved.display()))?;
+        make_junction(&in_copy(&resolved, source, destination), to)?;
     } else {
         log::warn!(
             "left out {}, a link this user can't make here",
@@ -148,23 +155,20 @@ fn copy_link(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `mklink /J`, a folder's link any user can make.
-#[allow(clippy::disallowed_methods, reason = "runs on a blocking thread")]
-fn make_junction(target: &Path, link: &Path) -> Result<()> {
-    let status = std::process::Command::new("cmd")
-        .args(["/d", "/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .context("running mklink")?;
-    anyhow::ensure!(
-        status.success(),
-        "linking {} to {} failed",
-        link.display(),
-        target.display()
-    );
-    Ok(())
+/// Where a link to the whole path `target` leads in the copy of `source` at `destination`: to
+/// the copy's own, when that's in the project and copied with it.
+fn in_copy(target: &Path, source: &Path, destination: &Path) -> PathBuf {
+    let Ok(inside) = target.strip_prefix(source) else {
+        return target.to_path_buf();
+    };
+    let is_left_out = inside.components().next().is_some_and(|top| {
+        std::fs::symlink_metadata(source.join(top))
+            .is_ok_and(|metadata| is_build_output(top.as_os_str(), metadata.file_type()))
+    });
+    if is_left_out {
+        return target.to_path_buf();
+    }
+    destination.join(inside)
 }
 
 /// Block-clones `from` into a new file `to`: the same size, its blocks shared until either
@@ -316,6 +320,32 @@ mod tests {
             "hi"
         );
         assert!(!pasture.join("target").exists());
+    }
+
+    /// A junction in the project, whose path is whole, leads to the copy's own folder in the
+    /// copy, and one to a folder outside it or to build output, which isn't copied, stays.
+    #[test]
+    fn a_junction_in_the_copy_leads_into_the_copy() {
+        let root = tempfile::tempdir().expect("a folder");
+        let project = root.path().join("project");
+        let elsewhere = root.path().join("elsewhere");
+        for folder in [
+            &project.join("skills/deploy"),
+            &project.join("target"),
+            &elsewhere,
+        ] {
+            std::fs::create_dir_all(folder).expect("folders");
+        }
+        make_junction(&project.join("skills/deploy"), &project.join("inside")).expect("linked");
+        make_junction(&project.join("target"), &project.join("built")).expect("linked");
+        make_junction(&elsewhere, &project.join("outside")).expect("linked");
+        let pasture = root.path().join("pasture");
+        clone_folder(&project, &pasture).expect("copied");
+        let leads_to =
+            |link: &str, target: &Path| crate::folder_links::leads_to(&pasture.join(link), target);
+        assert!(leads_to("inside", &pasture.join("skills/deploy")));
+        assert!(leads_to("built", &project.join("target")));
+        assert!(leads_to("outside", &elsewhere));
     }
 
     /// With `AGENTZ_TEST_REFS` naming a folder on ReFS (a Dev Drive), files there are

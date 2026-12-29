@@ -1,12 +1,13 @@
 //! Add from GitHub… and the updates a skill's source offers it (design/skills-sharing topics
-//! 8 A, 9 A). Every request's repository work runs off the server loop, one after another
-//! through `repo_skills_tail` since a repository is fetched into a folder; what it staged —
+//! 8 A, 9 A). Every request's repository work runs off the server loop, in a folder of its own:
+//! adds and updates one after another through `repo_skills_tail`, so they land in request
+//! order, listings and checks at once. What it staged —
 //! files to add, check findings, an update's new files — is applied back on the loop, where
 //! the skill's source and offered update are re-checked, so a stale answer never writes over
 //! a skill that moved while git ran.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use agentz_protocol::Response;
@@ -32,10 +33,11 @@ enum Staged {
     /// `Add`: each skill's files, with the source it's kept under.
     Adds(Vec<StagedAdd>),
     /// `Check`: the source each skill had when the check was queued — its findings are
-    /// written only where the source still is exactly that — and what each moved to.
+    /// written only where the source still is exactly that — and what each moved to, where the
+    /// source is at another commit than the last check saw.
     Checked {
         sources: BTreeMap<String, SkillSource>,
-        updates: Vec<(String, Option<SkillUpdate>)>,
+        updates: Vec<CheckedSkill>,
     },
     /// `Update`: the skill's new files, and its source moved to them.
     Updated {
@@ -47,6 +49,14 @@ enum Staged {
         files: Vec<SkillFile>,
         source: SkillSource,
     },
+}
+
+#[derive(Clone)]
+struct CheckedSkill {
+    name: String,
+    /// The commit its source's ref is at now.
+    commit: String,
+    update: Option<SkillUpdate>,
 }
 
 #[derive(Clone)]
@@ -119,7 +129,7 @@ impl Server {
         Ok(())
     }
 
-    /// Queue `action`'s repository work behind every earlier one, in request order, then
+    /// Run `action`'s repository work, an add or update behind every earlier one, then
     /// `respond` with how it applied on the loop (`None` for the daily check).
     fn queue_repo_work(
         &mut self,
@@ -137,20 +147,36 @@ impl Server {
                 .collect(),
             _ => BTreeMap::new(),
         };
+        let looked_at = match &action {
+            RepoRequest::Check => self.sources_looked_at(&snapshot),
+            _ => BTreeMap::new(),
+        };
         let data_dir = self.data_dir.clone();
-        let previous = self.repo_skills_tail.take();
         // The tail passes on only that the job ran: a queued job's staged files — a skill's
         // whole folder, base64'd — mustn't sit in memory until the next request replaces it.
-        let (finished, done) = futures::channel::oneshot::channel::<()>();
-        self.repo_skills_tail = Some(done);
+        let turn =
+            matches!(action, RepoRequest::Add { .. } | RepoRequest::Update { .. }).then(|| {
+                let (finished, done) = futures::channel::oneshot::channel::<()>();
+                (self.repo_skills_tail.replace(done), finished)
+            });
         let job = async move {
-            if let Some(previous) = previous {
-                let _ = previous.await;
-            }
-            let staged = stage(&data_dir, action, snapshot)
+            let finished = match turn {
+                Some((previous, finished)) => {
+                    if let Some(previous) = previous {
+                        // An earlier one that was dropped is as finished.
+                        previous.await.ok();
+                    }
+                    Some(finished)
+                }
+                None => None,
+            };
+            let staged = stage(&data_dir, action, snapshot, looked_at)
                 .await
                 .map_err(|error| format!("{error:#}"));
-            let _ = finished.send(());
+            if let Some(finished) = finished {
+                // No one waits behind the last.
+                finished.send(()).ok();
+            }
             staged
         };
         self.spawn_then(job, move |server, staged| {
@@ -172,6 +198,27 @@ impl Server {
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(name, choices)| choices.source.map(|source| (name, source)))
+            .collect()
+    }
+
+    /// The commit each of `sources` was last found at, by the skill's name: what a check since
+    /// the server started saw, else that of the update on offer.
+    fn sources_looked_at(
+        &self,
+        sources: &BTreeMap<String, SkillSource>,
+    ) -> BTreeMap<String, String> {
+        let mut choices = skills::load_choices(&self.data_dir)
+            .log_err()
+            .unwrap_or_default();
+        sources
+            .iter()
+            .filter_map(|(name, source)| {
+                let commit = match self.repo_skills_looked_at.get(name) {
+                    Some((looked, commit)) if looked == source => commit.clone(),
+                    _ => choices.remove(name)?.update?.commit,
+                };
+                Some((name.clone(), commit))
+            })
             .collect()
     }
 
@@ -236,16 +283,27 @@ impl Server {
                 Ok(Response::Ok)
             }
             Staged::Checked { sources, updates } => {
-                for (name, update) in updates {
-                    let expected = sources.get(&name).cloned();
+                for CheckedSkill {
+                    name,
+                    commit,
+                    update,
+                } in updates
+                {
+                    let Some(source) = sources.get(&name) else {
+                        continue;
+                    };
                     let result = skills::change_choices(&self.data_dir, &name, |choices| {
                         // Stale guard: only where the source is still what was checked.
-                        if choices.source.is_some() && choices.source == expected {
-                            choices.update = update.clone();
+                        if choices.source.as_ref() == Some(source) {
+                            choices.update = update;
                         }
                     });
-                    if let Err(error) = result {
-                        log::error!("noting {name}'s update: {error:#}");
+                    match result {
+                        Ok(()) => {
+                            self.repo_skills_looked_at
+                                .insert(name, (source.clone(), commit));
+                        }
+                        Err(error) => log::error!("noting {name}'s update: {error:#}"),
                     }
                 }
                 self.list_skills();
@@ -290,18 +348,19 @@ impl Server {
     }
 }
 
-/// The work, off the loop: fetch the repository once per request — once per repository for a
-/// check — and stage what the loop applies.
+/// The work, off the loop: fetch the commit once per request — for a check, once for each of
+/// the skills' refs that moved since `looked_at` — and stage what the loop applies.
 async fn stage(
     data_dir: &PathBuf,
     action: RepoRequest,
     snapshot: BTreeMap<String, SkillSource>,
+    looked_at: BTreeMap<String, String>,
 ) -> Result<Staged> {
     match action {
         RepoRequest::List { repository } => {
             let spec = github::parse_repository(&repository)?;
-            let fetch = github::fetch(data_dir, &spec).await?;
-            let (ref_name, commit, path) = fetch.resolve(&spec).await?;
+            let (ref_name, commit, path) = github::resolve(data_dir, &spec).await?;
+            let fetch = github::fetch(data_dir, &spec, &commit).await?;
             let skills = fetch
                 .list_skills(&commit, &path)
                 .await?
@@ -325,12 +384,12 @@ async fn stage(
             paths,
         } => {
             let spec = github::parse_repository(&repository)?;
-            let fetch = github::fetch(data_dir, &spec).await?;
-            let (ref_name, resolved, path) = fetch.resolve(&spec).await?;
+            let (ref_name, resolved, path) = github::resolve(data_dir, &spec).await?;
             anyhow::ensure!(
                 resolved == commit,
                 "The repository moved since its skills were listed."
             );
+            let fetch = github::fetch(data_dir, &spec, &commit).await?;
             let listed = fetch.list_skills(&commit, &path).await?;
             // The names must all differ before a single file is staged — two picks landing
             // on one name can't be half-installed.
@@ -365,21 +424,18 @@ async fn stage(
         }
         RepoRequest::Check => {
             let mut updates = Vec::new();
-            // One fetch per repository, however many skills came from it.
-            let mut fetches: BTreeMap<String, github::Fetch> = BTreeMap::new();
+            // Asked once per ref, however many skills came from it.
+            let mut by_ref: BTreeMap<(&str, &str), Vec<(String, SkillSource)>> = BTreeMap::new();
             for (name, source) in &snapshot {
-                let result = async {
-                    let spec =
-                        github::RepoSpec::for_source(&source.repo, &source.ref_name, &source.path)?;
-                    if !fetches.contains_key(&source.repo) {
-                        fetches.insert(source.repo.clone(), github::fetch(data_dir, &spec).await?);
-                    }
-                    fetches[&source.repo].check(source).await
-                }
-                .await;
-                match result {
-                    Ok(update) => updates.push((name.clone(), update)),
-                    Err(error) => log::error!("checking {name} in {}: {error:#}", source.repo),
+                by_ref
+                    .entry((&source.repo, &source.ref_name))
+                    .or_default()
+                    .push((name.clone(), source.clone()));
+            }
+            for ((repo, ref_name), skills) in by_ref {
+                match check_ref(data_dir, repo, ref_name, skills, &looked_at).await {
+                    Ok(checked) => updates.extend(checked),
+                    Err(error) => log::error!("checking {repo} at {ref_name}: {error:#}"),
                 }
             }
             Ok(Staged::Checked {
@@ -393,10 +449,9 @@ async fn stage(
                 .cloned()
                 .with_context(|| format!("\"{name}\" didn't come from a repository."))?;
             let spec = github::RepoSpec::for_source(&source.repo, &source.ref_name, &source.path)?;
-            let fetch = github::fetch(data_dir, &spec).await?;
-            // `commit` is the exact sha the offer named — verified to be a commit the
-            // repository holds, never a revision resolved into one.
-            fetch.verify_commit(&commit).await?;
+            // `commit` is the exact sha the offer named — fetched as the commit it is, never a
+            // revision resolved into one.
+            let fetch = github::fetch(data_dir, &spec, &commit).await?;
             let (tree_sha, files) = fetch.read_files(&commit, &source.path).await?;
             Ok(Staged::Updated {
                 name,
@@ -411,4 +466,44 @@ async fn stage(
             })
         }
     }
+}
+
+/// What `skills`, all from `repo` at `ref_name`, moved to: nothing for one whose source is
+/// where the last check saw it, and no fetch unless the ref is at a commit none of them know.
+async fn check_ref(
+    data_dir: &Path,
+    repo: &str,
+    ref_name: &str,
+    skills: Vec<(String, SkillSource)>,
+    looked_at: &BTreeMap<String, String>,
+) -> Result<Vec<CheckedSkill>> {
+    let spec = github::RepoSpec::for_source(repo, ref_name, "")?;
+    let (_, commit, _) = github::resolve(data_dir, &spec).await?;
+    let (same, moved): (Vec<_>, Vec<_>) = skills
+        .into_iter()
+        .filter(|(name, _)| looked_at.get(name) != Some(&commit))
+        .partition(|(_, source)| source.commit == commit);
+    let mut checked: Vec<CheckedSkill> = same
+        .into_iter()
+        .map(|(name, _)| CheckedSkill {
+            name,
+            commit: commit.clone(),
+            update: None,
+        })
+        .collect();
+    if moved.is_empty() {
+        return Ok(checked);
+    }
+    let fetch = github::fetch(data_dir, &spec, &commit).await?;
+    for (name, update) in fetch.check(&commit, &moved).await {
+        match update {
+            Ok(update) => checked.push(CheckedSkill {
+                name,
+                commit: commit.clone(),
+                update,
+            }),
+            Err(error) => log::error!("checking {name} in {repo}: {error:#}"),
+        }
+    }
+    Ok(checked)
 }

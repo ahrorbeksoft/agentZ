@@ -61,6 +61,23 @@ impl Machines {
         .detach();
     }
 
+    /// Tells the machine a relayed command runs on that the call for it is gone.
+    pub(super) fn stop_relayed_command(
+        &mut self,
+        machine: &str,
+        command: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self
+            .machine_named(machine, cx)
+            .and_then(|machine| self.client(machine, cx))
+        {
+            target
+                .read(cx)
+                .send(Request::StopRelayedCommand { command }, cx);
+        }
+    }
+
     /// A pages server on one machine needs another's artifact answered: it asks here, and the
     /// answer goes back as `ArtifactRelayed`, as tool-call relays do (`design/artifacts`).
     pub(super) fn relay_artifact(

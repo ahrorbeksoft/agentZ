@@ -8,13 +8,15 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use agentz_protocol::thread::{Entry, SetupAnswer, SetupCard, SetupKind, ThreadView};
-use agentz_protocol::{ConnectionId, Response};
+use agentz_protocol::{ConnectionId, Response, ToolResult};
 use collections::HashMap;
 use projects::{ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::{ClientId, Failure, Server, failure, tool_result};
 
+#[cfg(unix)]
+mod handed_over;
 pub(in crate::server) mod interactive;
 
 /// What the action does with its result once it ran.
@@ -59,6 +61,10 @@ pub(in crate::server) struct SetupState {
     pub pending: HashMap<(ThreadId, u64), PendingSetup>,
     refusals: HashMap<(ThreadId, &'static str, String), Refusal>,
     next_id: u64,
+    /// The cards the server before had open, by their titles, whose agents hear once that
+    /// server has let go of them (`setup/handed_over.rs`).
+    #[cfg(unix)]
+    unanswered: Vec<(ThreadId, String)>,
     /// How long a call waits on its card, then how long the card lives; both shortened in
     /// tests.
     wait: Duration,
@@ -74,6 +80,8 @@ impl Default for SetupState {
             pending: HashMap::default(),
             refusals: HashMap::default(),
             next_id: 1,
+            #[cfg(unix)]
+            unanswered: Vec::new(),
             wait: SETUP_WAIT,
             expiry: SETUP_EXPIRY,
         }
@@ -98,15 +106,14 @@ impl Server {
     /// action — refused when the user already declined this tool on this target and hasn't
     /// had a real say since. An open card for the same ask isn't raised again: the caller
     /// waiting on the duplicate hears it's `waiting_for_user` on the card already up.
-    /// `start` is `None` for the interactive kinds, which their answers drive. Answers the
-    /// card's id.
+    /// `start` is `None` for the interactive kinds, which their answers drive.
     pub(in crate::server) fn raise_setup_card(
         &mut self,
         thread_id: ThreadId,
         prompt: SetupPrompt,
         start: Option<Start>,
-        waiting: Waiting,
-    ) -> Result<u64, Failure> {
+        waiting: (ClientId, u64),
+    ) -> Result<(), Failure> {
         let tool = prompt.tool;
         let title = prompt.title.clone();
         let target = prompt.target.clone();
@@ -115,19 +122,11 @@ impl Server {
             (key.0 == thread_id && pending.tool == tool && pending.target == target)
                 .then_some(key.1)
         });
-        if let (Some((client, call)), Some(card_id)) = (waiting, duplicate) {
+        if let Some(card_id) = duplicate {
             // The ask is already up; a second call waits on it rather than raising another.
-            self.send_tool_result(
-                client,
-                call,
-                tool_result(Ok(json!({
-                    "status": "waiting_for_user",
-                    "threadId": thread_id.0,
-                    "cardId": card_id,
-                    "tool": tool,
-                }))),
-            );
-            return Ok(card_id);
+            let (client, call) = waiting;
+            self.send_tool_result(client, call, waiting_for_user(thread_id, card_id, tool));
+            return Ok(());
         }
         if let Some(refusal) = self.setup.refusals.get(&(thread_id, tool, target.clone()))
             && self.refusal_still_stands(thread_id, refusal)
@@ -161,7 +160,7 @@ impl Server {
         self.setup.pending.insert(
             (thread_id, id),
             PendingSetup {
-                waiting,
+                waiting: Some(waiting),
                 title,
                 kind,
                 tool,
@@ -175,7 +174,7 @@ impl Server {
         );
         self.wake_at(now + self.setup.wait);
         self.wake_at(now + self.setup.expiry);
-        Ok(id)
+        Ok(())
     }
 
     /// The user's answer to a card — only an app client gives one, the others have no user
@@ -231,67 +230,44 @@ impl Server {
             ),
         };
         anyhow::ensure!(fits, "that answer doesn't fit this card");
+        let declined = match answer {
+            SetupAnswer::Deny => Some("You denied it"),
+            SetupAnswer::NotNow => Some("You chose Not Now"),
+            SetupAnswer::Cancel => Some("You cancelled it"),
+            _ => None,
+        };
+        if let Some(outcome) = declined {
+            return interactive::decline(self, key, outcome);
+        }
         // Interactive kinds keep their card while their step runs: their answers go through
         // the interactive flow, which may keep the card open for a retry.
         if !matches!(kind, SetupKind::Confirm { .. }) {
-            return interactive::answer_interactive(self, key, answer);
+            return interactive::answer_interactive(self, key, kind);
         }
         let Some(pending) = self.setup.pending.remove(&key) else {
             anyhow::bail!("card {card_id} was answered meanwhile");
         };
-        match answer {
-            SetupAnswer::Allow | SetupAnswer::AlwaysAllow => {
-                if answer == SetupAnswer::AlwaysAllow {
-                    // The card is already taken off: a list that can't be kept still lets
-                    // this change run, as Allow does, rather than leave the call waiting.
-                    match self.always_allow_tool(pending.tool) {
-                        Ok(()) => {
-                            self.fold_setup_card(thread_id, card_id, "You allowed it from now on")
-                        }
-                        Err(error) => {
-                            log::error!("keeping {} always allowed: {error:#}", pending.tool);
-                            self.fold_setup_card(thread_id, card_id, "You allowed it");
-                        }
-                    }
-                } else {
-                    self.fold_setup_card(thread_id, card_id, "You allowed it");
-                }
-                let title = pending.title;
-                let waiting = pending.waiting;
-                let Some(start) = pending.start else {
-                    anyhow::bail!("the card's action is gone");
-                };
-                start(
-                    self,
-                    Box::new(move |server, result| {
-                        server.finish_setup(thread_id, waiting, title, result);
-                    }),
-                );
-            }
-            answer => {
-                let outcome = match answer {
-                    SetupAnswer::Deny => "You denied it",
-                    SetupAnswer::NotNow => "You chose Not Now",
-                    SetupAnswer::Cancel => "You cancelled it",
-                    _ => anyhow::bail!("that answer doesn't fit this card"),
-                };
-                self.fold_setup_card(thread_id, card_id, outcome);
-                let (at_entry, queued) = self.user_watermark(thread_id);
-                self.setup.refusals.insert(
-                    (thread_id, pending.tool, pending.target),
-                    Refusal { at_entry, queued },
-                );
-                self.finish_setup(
-                    thread_id,
-                    pending.waiting,
-                    pending.title,
-                    Err(failure(
-                        "user_declined",
-                        "The user declined this; ask them first.",
-                    )),
-                );
+        let mut outcome = "You allowed it";
+        if answer == SetupAnswer::AlwaysAllow {
+            // The card is already taken off: a list that can't be kept still lets this change
+            // run, as Allow does, rather than leave the call waiting.
+            match self.always_allow_tool(pending.tool) {
+                Ok(()) => outcome = "You allowed it from now on",
+                Err(error) => log::error!("keeping {} always allowed: {error:#}", pending.tool),
             }
         }
+        self.fold_setup_card(thread_id, card_id, outcome);
+        let title = pending.title;
+        let waiting = pending.waiting;
+        let Some(start) = pending.start else {
+            anyhow::bail!("the card's action is gone");
+        };
+        start(
+            self,
+            Box::new(move |server, result| {
+                server.finish_setup(thread_id, waiting, title, result);
+            }),
+        );
         Ok(Response::Ok)
     }
 
@@ -314,16 +290,7 @@ impl Server {
         }
         interactive::check_login_sessions(self);
         for (client, id, thread_id, card_id, tool) in timed_out {
-            self.send_tool_result(
-                client,
-                id,
-                tool_result(Ok(json!({
-                    "status": "waiting_for_user",
-                    "threadId": thread_id.0,
-                    "cardId": card_id,
-                    "tool": tool,
-                }))),
-            );
+            self.send_tool_result(client, id, waiting_for_user(thread_id, card_id, tool));
         }
         for key in expired {
             let Some(pending) = self.setup.pending.remove(&key) else {
@@ -460,6 +427,16 @@ impl Server {
             .find(|(_, thread)| **thread == thread_id)
             .map(|(token, _)| token.clone())
     }
+}
+
+/// What a call that stops waiting on its card, or asks for one already up, answers.
+fn waiting_for_user(thread_id: ThreadId, card_id: u64, tool: &str) -> ToolResult {
+    tool_result(Ok(json!({
+        "status": "waiting_for_user",
+        "threadId": thread_id.0,
+        "cardId": card_id,
+        "tool": tool,
+    })))
 }
 
 /// The newest message that is truly the user's: not an agent's prompt and not a task notice.

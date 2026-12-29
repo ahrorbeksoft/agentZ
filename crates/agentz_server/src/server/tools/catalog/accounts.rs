@@ -13,8 +13,8 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::{ConnectionId, Request, Response};
 
 use super::{
-    CatalogAction, Failure, Finish, Server, Start, Tool, arg, bare, failure, invalid, request,
-    request_then,
+    CatalogAction, Failure, Finish, Server, Start, Tool, agent, answered, arg, bare, failure,
+    invalid, is_secret_named, request, request_then, secret_refused,
 };
 
 /// The accounts tools' [`CatalogAction`], or `None` for another area's.
@@ -40,16 +40,6 @@ pub(super) fn action(
         "agentz_account_env" => Some(account_env(server, arguments)),
         "agentz_account_use_shared" => Some(account_use_shared(server, arguments)),
         _ => None,
-    }
-}
-
-/// The agent `agentId` names.
-fn agent(server: &Server, arguments: &Map<String, Value>) -> Result<AgentId, Failure> {
-    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
-    if server.registry.agent(&agent_id).is_some() || server.custom_agents.contains_key(&agent_id) {
-        Ok(agent_id)
-    } else {
-        Err(invalid(format!("There's no agent {agent_id}.")))
     }
 }
 
@@ -138,21 +128,15 @@ fn account_add(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             "A new {name} account, logged out until it logs in, its settings copied from the account for new threads."
         )],
         format!("agentz_account_add:{name}"),
-        request_then(
+        answered(
             Request::AddAccount(agent_id.clone()),
-            move |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::AccountAdded(account)) => Ok(json!({
-                            "account": account.0,
-                            "agentId": agent_id.to_string(),
-                            "added": true,
-                        })),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
+            move |_, response| match response {
+                Response::AccountAdded(account) => Some(json!({
+                    "account": account.0,
+                    "agentId": agent_id.to_string(),
+                    "added": true,
+                })),
+                _ => None,
             },
         ),
     ))
@@ -171,7 +155,7 @@ fn account_rename(
         format!("agentz_account_rename:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id,
+                agent_id,
                 account: Some(account),
                 change: AccountChange::Rename(Some(name.clone())),
             },
@@ -195,7 +179,7 @@ fn account_make_default(
         format!("agentz_account_make_default:{agent_id}:{account:?}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id,
+                agent_id,
                 account,
                 change: AccountChange::MakeDefault,
             },
@@ -220,7 +204,7 @@ fn account_color(
         format!("agentz_account_color:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id,
+                agent_id,
                 account: Some(account),
                 change: AccountChange::SetColor(color.clone()),
             },
@@ -246,7 +230,7 @@ fn account_at_limit(
         format!("agentz_account_at_limit:{agent_id}:{account}"),
         request(
             Request::UpdateAccount {
-                agent_id: agent_id,
+                agent_id,
                 account: Some(account),
                 change: AccountChange::SetAtLimit(at_limit),
             },
@@ -293,7 +277,7 @@ fn account_copy_settings(
         format!("agentz_account_copy_settings:{agent_id}:{account}"),
         request(
             Request::CopyAccountSettings {
-                agent_id: agent_id,
+                agent_id,
                 account,
                 from,
             },
@@ -316,10 +300,7 @@ fn account_refresh_usage(
         Vec::new(),
         format!("agentz_account_refresh_usage:{agent_id}:{account:?}"),
         request(
-            Request::RefreshUsage {
-                agent_id: agent_id,
-                account,
-            },
+            Request::RefreshUsage { agent_id, account },
             json!({"refreshed": true}),
         ),
     ))
@@ -340,10 +321,7 @@ fn account_use_limit_reset(
         ],
         format!("agentz_account_use_limit_reset:{agent_id}:{account:?}"),
         request(
-            Request::UseLimitReset {
-                agent_id: agent_id,
-                account,
-            },
+            Request::UseLimitReset { agent_id, account },
             json!({"reset": true}),
         ),
     ))
@@ -475,7 +453,7 @@ fn account_remove(
         format!("agentz_account_remove:{agent_id}:{account}"),
         request(
             Request::RemoveAccount {
-                agent_id: agent_id,
+                agent_id,
                 account,
             },
             json!({"removed": account.0}),
@@ -589,38 +567,11 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
     if add.is_empty() && remove.is_empty() {
         return Err(invalid("Nothing changes: give add or remove."));
     }
-    // What looks like a secret's name is neither written nor taken away in place — the key
-    // card holds those.
+    // What looks like a secret's name is neither written nor taken away in place: the user
+    // sets those in Settings.
     for key in add.keys().chain(remove.iter()) {
-        if super::is_secret_named(key) {
-            return Err(failure(
-                "capability_denied",
-                "Ask for it with a key card; don't pass secrets.".to_string(),
-            ));
-        }
-    }
-    // The Environment the request takes is the whole map, so read the current one first.
-    let accounts = server.accounts.get(&agent_id);
-    let current: std::collections::BTreeMap<String, String> = match &target {
-        SettingsTarget::Account(account) => account
-            .and_then(|account| accounts.account(account))
-            .map(|account| account.settings.env.clone())
-            .unwrap_or_default(),
-        SettingsTarget::Shared => server
-            .accounts
-            .get(&agent_id)
-            .shared
-            .as_ref()
-            .map(|shared| shared.env.clone())
-            .unwrap_or_default(),
-    };
-    let mut env = current;
-    for key in &remove {
-        env.remove(key);
-    }
-    for (key, value) in &add {
-        if let Some(value) = value.as_str() {
-            env.insert(key.clone(), value.to_string());
+        if is_secret_named(key) {
+            return Err(secret_refused(key));
         }
     }
     let added: Vec<&String> = add.keys().collect();
@@ -629,14 +580,37 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
         .map(|key| format!("{key} set"))
         .chain(remove.iter().map(|key| format!("{key} removed")))
         .collect();
+    let summary = format!("Change {agent_id}'s environment");
+    let refusal_target = format!("agentz_account_env:{agent_id}");
+    // The request takes the whole Environment, so the change lands on the one the account runs
+    // with now, Shared's where it uses that: its own copy is stale then, and a card may have
+    // been answered late.
+    let start: Start = Box::new(move |server, finish| {
+        let mut env = match &target {
+            SettingsTarget::Account(account) => server.account_settings(&agent_id, *account).env,
+            SettingsTarget::Shared => server
+                .accounts
+                .get(&agent_id)
+                .shared
+                .map(|shared| shared.env)
+                .unwrap_or_default(),
+        };
+        for key in &remove {
+            env.remove(key);
+        }
+        for (key, value) in &add {
+            if let Some(value) = value.as_str() {
+                env.insert(key.clone(), value.to_string());
+            }
+        }
+        let change = settings_request(agent_id, target, AgentSettingsChange::SetEnv(env));
+        request(change, json!({"env": true}))(server, finish);
+    });
     Ok(bare(
-        format!("Change {agent_id}'s environment"),
+        summary,
         vec![changes.join(", ")],
-        format!("agentz_account_env:{agent_id}"),
-        request(
-            settings_request(agent_id, target, AgentSettingsChange::SetEnv(env)),
-            json!({"env": true}),
-        ),
+        refusal_target,
+        start,
     ))
 }
 
@@ -666,7 +640,7 @@ fn account_use_shared(
         format!("agentz_account_use_shared:{agent_id}:{account:?}"),
         request(
             Request::UseSharedAccountSettings {
-                agent_id: agent_id,
+                agent_id,
                 account,
                 section,
                 on,

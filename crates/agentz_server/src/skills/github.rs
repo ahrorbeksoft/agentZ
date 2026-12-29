@@ -1,6 +1,8 @@
-//! The git behind skills from GitHub (design/skills-sharing topics 8 A, 9 A): a repository is
-//! fetched once into a temporary bare clone, then its trees list and read skills without a
-//! checkout — no hooks, no submodules, no links followed. All of it runs off the server loop;
+//! The git behind skills from GitHub (design/skills-sharing topics 8 A, 9 A): the repository
+//! is asked which commit is meant ([`resolve`]), and that commit alone, without its history or
+//! its files' contents, is fetched into a temporary bare repository ([`fetch`]). Its trees then
+//! list and read skills without a checkout — no hooks, no submodules, no links followed — the
+//! contents they need fetched together. All of it runs off the server loop;
 //! `server/repo_skill_requests.rs` gives it the requests.
 //!
 //! Tests never reach the network: `remote` resolves `owner/repo` to the bare fixture in
@@ -12,12 +14,13 @@
 
 mod spec;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentz_protocol::skills::{
-    MAX_FOLDER_SIZE, SKILL_FILE_NAME, SkillFile, SkillSource, SkillUpdate, parse_frontmatter,
+    FOLDER_TOO_LARGE, MAX_FOLDER_SIZE, SKILL_FILE_NAME, SkillFile, SkillSource, SkillUpdate,
+    parse_frontmatter,
 };
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
@@ -25,8 +28,8 @@ use base64::Engine as _;
 pub(crate) use spec::RepoSpec;
 pub(crate) use spec::parse as parse_repository;
 
-/// Cloning a repository.
-const CLONE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Asking the repository for its refs, or fetching from it.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Any other command.
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The most one file read from the repository can be.
@@ -37,8 +40,26 @@ const MAX_REPLY: usize = 64 * 1024;
 const MAX_TREE_LIST: usize = 8 * 1024 * 1024;
 /// The most a `.claude-plugin/marketplace.json` can be.
 const MAX_MARKETPLACE: usize = 1024 * 1024;
+/// What the repository is called in the one it's fetched into: a name of its own, so what the
+/// user's git configuration says of an `origin` doesn't apply.
+const REMOTE: &str = "skills";
+/// How many files' contents one request asks for. A folder's sizes are checked between two, so
+/// one far over the limit isn't downloaded whole first.
+const BLOBS_AT_ONCE: usize = 200;
 
-/// The repository, fetched once for one request's work and dropped with it.
+/// How many repositories were fetched for each data directory, for tests that count them.
+#[cfg(test)]
+static FETCHES: std::sync::Mutex<BTreeMap<PathBuf, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+#[cfg(test)]
+pub(crate) fn fetches_in(data_dir: &Path) -> usize {
+    FETCHES
+        .lock()
+        .map(|fetches| fetches.get(data_dir).copied().unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// One commit of the repository, fetched for one request's work and dropped with it.
 pub(crate) struct Fetch {
     _dir: tempfile::TempDir,
     bare: PathBuf,
@@ -82,7 +103,12 @@ fn remote(data_dir: &Path, spec: &RepoSpec) -> Result<String> {
 fn git(folder: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("git");
     command.args(crate::git::NO_HOOKS);
+    // Only from version 2 is any commit given by its name, not just a branch's or tag's tip.
+    command.args(["-c", "protocol.version=2"]);
     command.current_dir(folder);
+    for variable in crate::git::INHERITED_GIT_VARIABLES {
+        command.env_remove(variable);
+    }
     command.env("GIT_TERMINAL_PROMPT", "0");
     #[cfg(test)]
     command
@@ -133,34 +159,155 @@ async fn run(
     Ok(output.stdout)
 }
 
-/// Clone the repository into a temporary bare clone: no checkout, blobs fetched as asked
-/// (`--filter=blob:none`), and `--no-local` so even a local fixture goes through the transport
-/// (never a hardlink into it).
-pub(crate) async fn fetch(data_dir: &Path, spec: &RepoSpec) -> Result<Fetch> {
+/// A commit's full hash, the only way one is named to the repository.
+fn is_hash(name: &str) -> bool {
+    name.len() == 40 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// What `spec` names in the repository now, asked of it without fetching anything: its ref (the
+/// default branch when it names none), the commit that is at, and the folder in the repository.
+pub(crate) async fn resolve(data_dir: &Path, spec: &RepoSpec) -> Result<(String, String, String)> {
+    let remote = remote(data_dir, spec)?;
+    let mut command = git(&std::env::temp_dir());
+    command
+        .args(["ls-remote", "--symref", "--"])
+        .arg(&remote)
+        .arg("HEAD");
+    for (ref_name, _) in &spec.choices {
+        command.args([
+            format!("refs/heads/{ref_name}"),
+            format!("refs/tags/{ref_name}"),
+            format!("refs/tags/{ref_name}^{{}}"),
+        ]);
+    }
+    let out = run(&mut command, MAX_REPLY, FETCH_TIMEOUT)
+        .await
+        .with_context(|| format!("Couldn't fetch {}", spec.name))?;
+    let out = String::from_utf8_lossy(&out);
+    let mut default_branch = None;
+    // By their whole names: git answers with every ref whose name ends in what was asked.
+    let mut refs = BTreeMap::new();
+    for line in out.lines() {
+        let Some((sha, name)) = line.split_once('\t') else {
+            continue;
+        };
+        match sha.strip_prefix("ref: ") {
+            Some(target) if name == "HEAD" => default_branch = target.strip_prefix("refs/heads/"),
+            Some(_) => {}
+            None => {
+                refs.insert(name, sha);
+            }
+        }
+    }
+    if spec.choices.is_empty() {
+        let branch = default_branch.context("the repository's default branch couldn't be read")?;
+        let commit = refs
+            .get("HEAD")
+            .context("the repository's default branch couldn't be read")?;
+        return Ok((branch.to_string(), commit.to_string(), spec.path.clone()));
+    }
+    for (ref_name, folder) in &spec.choices {
+        // An annotated tag's commit is on its `^{}` line; its own is the tag's.
+        let named = [
+            format!("refs/heads/{ref_name}"),
+            format!("refs/tags/{ref_name}^{{}}"),
+            format!("refs/tags/{ref_name}"),
+        ]
+        .iter()
+        .find_map(|name| refs.get(name.as_str()).map(|sha| sha.to_string()));
+        let commit = named.or_else(|| is_hash(ref_name).then(|| ref_name.to_ascii_lowercase()));
+        if let Some(commit) = commit {
+            return Ok((ref_name.clone(), commit, folder.clone()));
+        }
+    }
+    bail!("The repository has no such branch or tag.")
+}
+
+/// Fetch `commit` alone into a temporary bare repository: no history, no checkout, and the
+/// files' contents only as they're asked for (`--filter=blob:none`, which git keeps for the
+/// remote).
+pub(crate) async fn fetch(data_dir: &Path, spec: &RepoSpec, commit: &str) -> Result<Fetch> {
+    #[cfg(test)]
+    if let Ok(mut fetches) = FETCHES.lock() {
+        *fetches.entry(data_dir.to_path_buf()).or_default() += 1;
+    }
     let dir = tempfile::tempdir().context("making a folder to fetch into")?;
     let bare = dir.path().join("repo.git");
     let remote = remote(data_dir, spec)?;
     let mut command = git(dir.path());
     command
-        .args([
-            "clone",
-            "--bare",
-            "--filter=blob:none",
-            "--no-local",
-            "--quiet",
-            "--",
-        ])
-        .arg(&remote)
-        .arg(&bare);
-    run(&mut command, MAX_REPLY, CLONE_TIMEOUT)
+        .args(["init", "--bare", "--quiet"])
+        .arg(&bare)
+        // GitHub's repositories are, whatever the user's git makes new ones with.
+        .env("GIT_DEFAULT_HASH", "sha1");
+    run(&mut command, MAX_REPLY, GIT_TIMEOUT)
+        .await
+        .context("making a repository to fetch into")?;
+    let fetch = Fetch { _dir: dir, bare };
+    fetch
+        .run(&["remote", "add", REMOTE, &remote], MAX_REPLY)
+        .await?;
+    fetch
+        .fetch_objects(
+            &[],
+            &["--depth=1", "--filter=blob:none"],
+            &BTreeSet::from([commit]),
+        )
         .await
         .with_context(|| format!("Couldn't fetch {}", spec.name))?;
-    Ok(Fetch { _dir: dir, bare })
+    let kind = fetch.run(&["cat-file", "-t", commit], MAX_REPLY).await?;
+    anyhow::ensure!(
+        String::from_utf8_lossy(&kind).trim() == "commit",
+        "The repository has no such commit."
+    );
+    Ok(fetch)
 }
 
 impl Fetch {
     async fn run(&self, args: &[&str], limit: usize) -> Result<Vec<u8>> {
         run(git(&self.bare).args(args), limit, GIT_TIMEOUT).await
+    }
+
+    /// `git fetch` of the objects `wanted` names, by their full hashes only.
+    async fn fetch_objects(
+        &self,
+        config: &[&str],
+        options: &[&str],
+        wanted: &BTreeSet<&str>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            wanted.iter().all(|sha| is_hash(sha)),
+            "That isn't a commit the repository offered."
+        );
+        let mut command = git(&self.bare);
+        command
+            .args(config)
+            .args(["fetch", "--quiet", "--no-tags", "--recurse-submodules=no"])
+            .args(options)
+            .arg(REMOTE)
+            .args(wanted);
+        run(&mut command, MAX_REPLY, FETCH_TIMEOUT).await?;
+        Ok(())
+    }
+
+    /// Fetches the contents of `blobs` in one request: reading one that isn't here has git
+    /// connect to the repository again for it alone. When it fails, the reads still do that.
+    pub(crate) async fn fetch_blobs(&self, blobs: &BTreeSet<&str>) {
+        if blobs.is_empty() {
+            return;
+        }
+        // As git's own fetch of a missing object asks: with the commit offered as one it has,
+        // the server would take the blobs for sent already.
+        let fetched = self
+            .fetch_objects(
+                &["-c", "fetch.negotiationAlgorithm=noop"],
+                &["--no-write-fetch-head", "--filter=blob:none"],
+                blobs,
+            )
+            .await;
+        if let Err(error) = fetched {
+            log::warn!("fetching {} files at once: {error:#}", blobs.len());
+        }
     }
 
     /// The blob `sha`'s content — `cat-file blob` by object name, never a `commit:path`
@@ -180,65 +327,6 @@ impl Fetch {
         }
         let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
         Ok((!sha.is_empty()).then_some(sha))
-    }
-
-    /// The commit `ref_name` names, exactly: `refs/heads/<ref>` or `refs/tags/<ref>` — a
-    /// revision expression never reaches this — or `ref_name` itself when it's a full hash.
-    pub(crate) async fn ref_commit(&self, ref_name: &str) -> Result<String> {
-        let is_hash = ref_name.len() == 40 && ref_name.bytes().all(|b| b.is_ascii_hexdigit());
-        for candidate in [
-            format!("refs/heads/{ref_name}^{{commit}}"),
-            format!("refs/tags/{ref_name}^{{commit}}"),
-        ]
-        .into_iter()
-        .chain(is_hash.then(|| format!("{ref_name}^{{commit}}")))
-        {
-            if let Some(sha) = self.rev_parse(&candidate).await? {
-                return Ok(sha);
-            }
-        }
-        bail!("There's no branch or tag named \"{ref_name}\".")
-    }
-
-    /// `sha` confirmed to be a commit the repository holds — by object name only, so a
-    /// client-chosen revision expression can never resolve into something else.
-    pub(crate) async fn verify_commit(&self, sha: &str) -> Result<()> {
-        anyhow::ensure!(
-            sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "That isn't a commit the repository offered."
-        );
-        let kind = self.run(&["cat-file", "-t", sha], MAX_REPLY).await?;
-        anyhow::ensure!(
-            String::from_utf8_lossy(&kind).trim() == "commit",
-            "The repository has no such commit."
-        );
-        Ok(())
-    }
-
-    /// The name of the branch the repository checks out by default (the bare clone's HEAD).
-    async fn default_branch(&self) -> Result<String> {
-        let out = self.run(&["symbolic-ref", "HEAD"], MAX_REPLY).await?;
-        let target = String::from_utf8_lossy(&out).trim().to_string();
-        target
-            .strip_prefix("refs/heads/")
-            .map(str::to_string)
-            .context("the repository's default branch couldn't be read")
-    }
-
-    /// `spec` resolved: its ref (the default branch when it names none), the commit it is at,
-    /// and the folder inside the repository.
-    pub(crate) async fn resolve(&self, spec: &RepoSpec) -> Result<(String, String, String)> {
-        for (ref_name, folder) in &spec.choices {
-            if let Ok(commit) = self.ref_commit(ref_name).await {
-                return Ok((ref_name.clone(), commit, folder.clone()));
-            }
-        }
-        if spec.choices.is_empty() {
-            let branch = self.default_branch().await?;
-            let commit = self.ref_commit(&branch).await?;
-            return Ok((branch, commit, spec.path.clone()));
-        }
-        bail!("The repository has no such branch or tag.")
     }
 
     /// `git ls-tree -z -r` under `revision`, the entries' names NUL-separated.
@@ -304,7 +392,7 @@ impl Fetch {
     }
 
     /// How many commits `from..to` holds; `None` when git can't count them.
-    pub(crate) async fn rev_count(&self, from: &str, to: &str) -> Result<Option<usize>> {
+    async fn rev_count(&self, from: &str, to: &str) -> Option<usize> {
         let out = self
             .run(
                 &["rev-list", "--count", &format!("{from}..{to}")],
@@ -312,10 +400,10 @@ impl Fetch {
             )
             .await;
         match out {
-            Ok(out) => Ok(String::from_utf8_lossy(&out).trim().parse().ok()),
+            Ok(out) => String::from_utf8_lossy(&out).trim().parse().ok(),
             Err(error) => {
                 log::warn!("counting commits behind: {error:#}");
-                Ok(None)
+                None
             }
         }
     }
@@ -421,13 +509,21 @@ impl Fetch {
             dirs = named;
         }
         let mut skills = Vec::new();
-        for (dir, sha) in dirs {
-            // Read enough to refuse the file at the size limit instead of failing the whole listing.
-            let content = self.cat_blob(&sha, MAX_FILE_READ as usize).await?;
-            let text = String::from_utf8(content).context("reading SKILL.md")?;
-            match parse_frontmatter(&text) {
-                Ok(frontmatter) => skills.push((dir, frontmatter.name, frontmatter.description)),
-                Err(error) => log::warn!("leaving out the skill at {dir}: {error:#}"),
+        for dirs in dirs.chunks(BLOBS_AT_ONCE) {
+            self.fetch_blobs(&dirs.iter().map(|(_, sha)| sha.as_str()).collect())
+                .await;
+            for (dir, sha) in dirs {
+                // Read enough to refuse the file at the size limit instead of failing the whole listing.
+                let content = self.cat_blob(sha, MAX_FILE_READ as usize).await?;
+                let frontmatter = String::from_utf8(content)
+                    .context("reading SKILL.md")
+                    .and_then(|text| parse_frontmatter(&text));
+                match frontmatter {
+                    Ok(frontmatter) => {
+                        skills.push((dir.clone(), frontmatter.name, frontmatter.description))
+                    }
+                    Err(error) => log::warn!("leaving out the skill at {dir}: {error:#}"),
+                }
             }
         }
         Ok(skills)
@@ -448,51 +544,96 @@ impl Fetch {
             format!("{commit}:{path}")
         };
         let entries = self.ls_tree(&revision).await?;
+        let entries: Vec<TreeEntry> = entries
+            .into_iter()
+            .filter(|entry| {
+                // Links and submodules never become files.
+                entry.kind == "blob"
+                    && entry.mode & 0o170000 != 0o120000
+                    && !entry
+                        .path
+                        .split('/')
+                        .any(|name| name == ".git" || name == ".DS_Store")
+            })
+            .collect();
         let mut files = Vec::new();
         let mut size = 0_u64;
-        for entry in entries {
-            if entry.kind != "blob" || entry.mode & 0o170000 == 0o120000 {
-                // Links and submodules never become files.
-                continue;
+        for entries in entries.chunks(BLOBS_AT_ONCE) {
+            self.fetch_blobs(&entries.iter().map(|entry| entry.sha.as_str()).collect())
+                .await;
+            for entry in entries {
+                let file_size = self.run(&["cat-file", "-s", &entry.sha], MAX_REPLY).await?;
+                let file_size: u64 = String::from_utf8_lossy(&file_size)
+                    .trim()
+                    .parse()
+                    .context("reading a file's size")?;
+                anyhow::ensure!(file_size <= MAX_FILE_READ, "{} is too large", entry.path);
+                size = size.saturating_add(file_size);
+                anyhow::ensure!(size <= MAX_FOLDER_SIZE as u64, FOLDER_TOO_LARGE);
+                let data = self.cat_blob(&entry.sha, MAX_FILE_READ as usize).await?;
+                files.push(SkillFile {
+                    path: entry.path.clone(),
+                    data: base64::engine::general_purpose::STANDARD.encode(data),
+                    executable: entry.mode & 0o777 == 0o755,
+                });
             }
-            if entry
-                .path
-                .split('/')
-                .any(|name| name == ".git" || name == ".DS_Store")
-            {
-                continue;
-            }
-            let file_size = self.run(&["cat-file", "-s", &entry.sha], MAX_REPLY).await?;
-            let file_size: u64 = String::from_utf8_lossy(&file_size)
-                .trim()
-                .parse()
-                .context("reading a file's size")?;
-            anyhow::ensure!(file_size <= MAX_FILE_READ, "{} is too large", entry.path);
-            size = size.saturating_add(file_size);
-            anyhow::ensure!(
-                size <= MAX_FOLDER_SIZE as u64,
-                "The folder is larger than 32 MB."
-            );
-            let data = self.cat_blob(&entry.sha, MAX_FILE_READ as usize).await?;
-            files.push(SkillFile {
-                path: entry.path,
-                data: base64::engine::general_purpose::STANDARD.encode(data),
-                executable: entry.mode & 0o777 == 0o755,
-            });
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
         Ok((tree_sha, files))
     }
 
-    /// What the skill's source moved to: its ref's commit and whether the folder's tree
-    /// differs from what was added (`None` when it doesn't), with how many commits ahead.
-    pub(crate) async fn check(&self, source: &SkillSource) -> Result<Option<SkillUpdate>> {
-        let commit = self.ref_commit(&source.ref_name).await?;
-        let tree_sha = self.tree_sha(&commit, &source.path).await?;
-        if tree_sha == source.tree_sha {
-            return Ok(None);
+    /// What the sources of the skills in `sources`, by name, moved to at `commit`, the one
+    /// fetched: `None` where the folder's tree still is what was added, else the commit with how
+    /// many commits it is ahead.
+    pub(crate) async fn check(
+        &self,
+        commit: &str,
+        sources: &[(String, SkillSource)],
+    ) -> Vec<(String, Result<Option<SkillUpdate>>)> {
+        let mut checked = Vec::new();
+        let mut moved = Vec::new();
+        for (name, source) in sources {
+            match self.tree_sha(commit, &source.path).await {
+                Ok(tree_sha) if tree_sha == source.tree_sha => {
+                    checked.push((name.clone(), Ok(None)));
+                }
+                Ok(_) => moved.push((name, source)),
+                Err(error) => checked.push((name.clone(), Err(error))),
+            }
         }
-        let behind = self.rev_count(&source.commit, &commit).await?.unwrap_or(0);
-        Ok(Some(SkillUpdate { commit, behind }))
+        if moved.is_empty() {
+            return checked;
+        }
+        // The history only now that there's something to count, and only its commits.
+        let commits: BTreeSet<&str> = moved
+            .iter()
+            .map(|(_, source)| source.commit.as_str())
+            .chain([commit])
+            .collect();
+        let has_history = match self
+            .fetch_objects(&[], &["--depth=2147483647", "--filter=tree:0"], &commits)
+            .await
+        {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("fetching the commits to count: {error:#}");
+                false
+            }
+        };
+        for (name, source) in moved {
+            let behind = if has_history {
+                self.rev_count(&source.commit, commit).await
+            } else {
+                None
+            };
+            checked.push((
+                name.clone(),
+                Ok(Some(SkillUpdate {
+                    commit: commit.to_string(),
+                    behind: behind.unwrap_or(0),
+                })),
+            ));
+        }
+        checked
     }
 }

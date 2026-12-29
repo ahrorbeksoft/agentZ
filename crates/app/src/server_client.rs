@@ -157,6 +157,8 @@ pub enum ServerUpdate {
 pub enum ServerClientEvent {
     /// An agent on this machine wants a tool run on another.
     RelayToolCall(RelayToolCall),
+    /// The agent's call that runs a command on another machine is gone, so it stops there.
+    StopRelayedCommand { machine: String, command: String },
     /// Another machine's pages server needs this machine's artifacts answered.
     RelayArtifact {
         relay_id: u64,
@@ -174,7 +176,6 @@ pub enum ServerClientEvent {
     AppCall {
         call_id: u64,
         call: agentz_protocol::setup::AppCall,
-        from: agentz_protocol::setup::ToolOrigin,
     },
     /// The server's activity log changed ([`Event::ActivityChanged`]).
     ActivityChanged,

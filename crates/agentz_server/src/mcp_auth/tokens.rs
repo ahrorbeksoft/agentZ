@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use futures::AsyncReadExt as _;
 use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, RedirectPolicy, Request};
 use serde::{Deserialize, Serialize};
@@ -49,24 +49,7 @@ pub struct TokenResponse {
     #[serde(default)]
     pub expires_in: Option<u64>,
     #[serde(default)]
-    pub token_type: Option<String>,
-    #[serde(default)]
     pub scope: Option<String>,
-}
-
-impl std::fmt::Debug for TokenResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TokenResponse")
-            .field("access_token", &"[redacted]")
-            .field(
-                "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "[redacted]"),
-            )
-            .field("expires_in", &self.expires_in)
-            .field("token_type", &self.token_type)
-            .field("scope", &self.scope)
-            .finish()
-    }
 }
 
 impl TokenResponse {
@@ -90,12 +73,10 @@ impl TokenResponse {
 
 /// An OAuth token error response (RFC 6749 Section 5.2). `error` is the only part that
 /// can ever be shown, and only as a charset-checked code — `error_description` is
-/// reflected text that stays in the struct, never in a message or log.
+/// reflected text, which isn't even read.
 #[derive(Deserialize, PartialEq)]
 pub struct OAuthTokenError {
     pub error: String,
-    #[serde(default)]
-    pub error_description: Option<String>,
 }
 
 /// The one string an OAuth error may show: a known fixed RFC 6749 code, `unknown`
@@ -316,8 +297,9 @@ async fn post_token_request(
         .await
         .map_err(|_| anyhow!("the token response couldn't be read"))?;
 
-    let token_response: TokenResponse =
-        serde_json::from_str(&response_body).context("the token response isn't valid JSON")?;
+    // Without serde's own words, which quote what the server sent.
+    let token_response: TokenResponse = serde_json::from_str(&response_body)
+        .map_err(|_| anyhow!("the token response isn't valid JSON"))?;
     if token_response.access_token.is_empty() {
         bail!("the token response had no access token");
     }

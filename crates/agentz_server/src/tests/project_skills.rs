@@ -21,7 +21,7 @@ fn skill(checkout: &Path, folder: &str, name: &str, description: &str) {
 impl TestClient {
     async fn project_skills(&mut self, project_id: ProjectId) -> Vec<ProjectSkill> {
         match self.ok(Request::ProjectSkills(project_id)).await {
-            Response::ProjectSkills(skills) => skills,
+            Response::ProjectSkills(found) => found.skills,
             response => panic!("unexpected response: {response:?}"),
         }
     }
@@ -294,7 +294,6 @@ async fn project_skill_links_are_each_checkouts_own() {
 /// A block that isn't exactly what agentZ writes — a record pointing out of the checkout,
 /// a pattern that climbs, a block never closed — fails the reconcile before anything is
 /// touched: the links it recorded stay, and the file is left byte for byte.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bad_project_skills_block_touches_nothing() {
     if child_process::output(tokio::process::Command::new("git").arg("--version"))
@@ -433,7 +432,6 @@ async fn project_skills_never_reach_through_links() {
 /// A cloned checkout — a pasture's `.git` is a full copy — keeps the source's block under
 /// the source's tag until `retag` keys it to the clone: then its own reconcile owns the
 /// copied links, and the source's block and links are the source's alone.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cloned_checkout_rekeys_its_skills_block() {
     if child_process::output(tokio::process::Command::new("git").arg("--version"))
@@ -475,9 +473,9 @@ async fn a_cloned_checkout_rekeys_its_skills_block() {
             .expect("SKILL.md"),
     )
     .expect("clone's SKILL.md");
-    std::os::unix::fs::symlink(
-        "../../.agents/skills/db-migrate",
-        clone.join(".mock/skills/db-migrate"),
+    crate::folder_links::make(
+        Path::new("../../.agents/skills/db-migrate"),
+        &clone.join(".mock/skills/db-migrate"),
     )
     .expect("clone's copied link");
 
@@ -491,8 +489,51 @@ async fn a_cloned_checkout_rekeys_its_skills_block() {
         source_exclude,
         "the source's file is byte for byte"
     );
-    assert_eq!(
-        std::fs::read_link(checkout.join(".mock/skills/db-migrate")).expect("source's link"),
-        PathBuf::from("../../.agents/skills/db-migrate")
-    );
+    assert!(crate::folder_links::leads_to(
+        &checkout.join(".mock/skills/db-migrate"),
+        Path::new("../../.agents/skills/db-migrate")
+    ));
+}
+
+/// The switch answers before its links are made, so the page asks for the skills next and
+/// hears why they couldn't be, until a reconcile goes through again.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_hears_why_a_projects_skills_were_not_linked() {
+    if child_process::output(tokio::process::Command::new("git").arg("--version"))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let checkout = server.project_dir.path();
+    git(checkout, &["init", "-q", "-b", "main"]).await;
+    skill(checkout, ".claude/skills", "deploy", "Ship it.");
+    // The mock's folder is a link, which nothing is ever made through.
+    let outside = tempfile::tempdir().expect("outside");
+    crate::folder_links::make(outside.path(), &checkout.join(".mock")).expect("a link");
+
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let project_id = client.add_project(checkout).await;
+    for (on, fails) in [(true, true), (false, false)] {
+        client
+            .ok(Request::SetProjectSkills { project_id, on })
+            .await;
+        let Response::ProjectSkills(found) = client.ok(Request::ProjectSkills(project_id)).await
+        else {
+            panic!("expected the project's skills");
+        };
+        assert_eq!(found.skills.len(), 1);
+        assert_eq!(
+            found
+                .error
+                .as_ref()
+                .is_some_and(|error| error.contains(".mock")),
+            fails,
+            "{found:?}"
+        );
+    }
 }

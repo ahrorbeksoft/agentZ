@@ -404,7 +404,7 @@ impl Server {
                 let status = crate::git::git(
                     &root,
                     &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
-                    &[("GIT_OPTIONAL_LOCKS", "0")],
+                    &crate::folder_git::NO_LOCKS,
                 )
                 .await;
                 Ok(status

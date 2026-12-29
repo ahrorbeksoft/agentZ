@@ -1,5 +1,5 @@
-//! What a server's setup catalog asks the app for ([`AppCall`]), who asked ([`ToolOrigin`]),
-//! and the log of the changes agents made ([`Activity`]) — `design/agent-control-everything`.
+//! What a server's setup catalog asks the app for ([`AppCall`]), and
+//! the log of the changes agents made ([`Activity`]) — `design/agent-control-everything`.
 //!
 //! The flow: a catalog action the server can't do itself sends [`crate::Event::AppCall`] to
 //! the app, which answers [`crate::Request::AppCallResult`]. A change meant for another
@@ -250,20 +250,6 @@ pub enum SyncCall {
     },
     /// Sharing's Revoke: `machine`'s synced logins are pulled and its exit here closes.
     RevokeMachine { machine: String },
-}
-
-/// Where a catalog call came from, for the card another machine's user would see and the
-/// activity log.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ToolOrigin {
-    /// The machine the asking thread's server runs on.
-    pub machine: String,
-    /// The asking thread on that machine; `None` for reads with no credential.
-    pub thread_id: Option<ThreadId>,
-    /// Its title.
-    pub title: String,
-    /// The agent running there.
-    pub agent: String,
 }
 
 /// One change an agent made, for the Activity log.

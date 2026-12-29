@@ -4,7 +4,7 @@
 //! (`AGENTZ_TOOL_TOKEN` for the CLI, the session's MCP credential otherwise) and a top-level
 //! thread; `Asks` actions first raise a setup card the call waits on (`tools/setup.rs`).
 //!
-//! Each action's area file (`catalog/{agents,skills,machines,settings,threads}.rs`) builds a
+//! Each action's area file (`catalog/{agents,skills,machines,settings,usage,threads}.rs`) builds a
 //! [`CatalogAction`]: the typed [`Request`] the Settings change maps to — dispatched for a
 //! client of the server's own ([`Server::run_catalog_request`]), so behavior, events and
 //! persistence stay shared — or the [`AppCall`] the app answers
@@ -20,9 +20,11 @@ mod agents;
 mod arguments;
 mod definitions;
 mod machines;
+mod remote_card;
 mod settings;
 mod skills;
 mod threads;
+mod usage;
 
 use std::sync::atomic::Ordering;
 
@@ -32,10 +34,12 @@ use futures::channel::mpsc;
 use projects::ThreadId;
 use serde_json::{Map, Value, json};
 
-use agentz_protocol::setup::{AppCall, SettingsPlace, ToolOrigin, settings_place};
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::setup::{APP_SETTING_KEYS, AppCall, SettingsPlace, settings_place};
 use agentz_protocol::{ClientKind, Request, Response, ServerMessage};
 
 use self::definitions::{Tier, Tool};
+use self::remote_card::remote_card;
 use super::super::Client;
 use super::activity::Change;
 use super::setup::{Finish, Start};
@@ -43,7 +47,11 @@ use super::{
     Caller, ClientId, Failure, Input, Server, failure, invalid, invalid_with_schema, tool_result,
 };
 
-pub(super) use self::arguments::{arg, check_arguments, is_secret_named, reject_secrets};
+use self::arguments::{
+    check_arguments, is_secret_named, reject_secrets, secret_refused, text_looks_secret,
+};
+
+pub(super) use self::arguments::arg;
 
 /// The most a search query or tool name may be long, as their schemas say.
 const NAME_LIMIT: usize = 256;
@@ -79,6 +87,27 @@ const MACHINE_TARGET_TOOLS: [&str; 12] = [
     "agentz_machine_restart",
     "agentz_shared_use",
 ];
+
+/// The tools the app does itself, whichever thread asks: no other machine's server runs them,
+/// so they take no `machine`.
+const APP_TOOLS: [&str; 5] = [
+    "agentz_account_exit",
+    "agentz_machine_add",
+    "agentz_machine_list",
+    "agentz_machine_update_all",
+    "agentz_thread_mark_unread",
+];
+
+/// Whether the app does this call, so another machine's server would only refuse it once the
+/// user had allowed it: an [`APP_TOOLS`] tool, an app setting, or one of Shared's values,
+/// which the app keeps but for the accounts', each machine's own.
+fn app_does(tool: &Tool, arguments: &Map<String, Value>) -> bool {
+    let sets_app_setting = matches!(tool.name, "agentz_settings_get" | "agentz_settings_set")
+        && APP_SETTING_KEYS.contains(&arg::text(arguments, "key").as_str());
+    let is_shared =
+        arg::text(arguments, "scope") == "shared" && !tool.name.starts_with("agentz_account_");
+    APP_TOOLS.contains(&tool.name) || sets_app_setting || is_shared
+}
 
 /// Whether `name` is a catalog name, routing the call here before the ordinary tools' match.
 pub(super) fn is_catalog_tool(name: &str) -> bool {
@@ -183,7 +212,6 @@ pub(super) fn via_app(
     lines: Vec<String>,
     target: String,
     call: AppCall,
-    thread_id: Option<ThreadId>,
 ) -> CatalogAction {
     CatalogAction {
         summary,
@@ -191,30 +219,50 @@ pub(super) fn via_app(
         target,
         via_app: true,
         must_ask: false,
-        start: app_call(call, thread_id),
+        start: app_call(call),
+    }
+}
+
+/// The registry or custom agent `agentId` names.
+pub(super) fn agent(server: &Server, arguments: &Map<String, Value>) -> Result<AgentId, Failure> {
+    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
+    if server.registry.agent(&agent_id).is_some() || server.custom_agents.contains_key(&agent_id) {
+        Ok(agent_id)
+    } else {
+        Err(invalid(format!("There's no agent {agent_id}.")))
     }
 }
 
 /// A start that runs `request` and answers `value` on `Response::Ok`.
 pub(super) fn request(request: Request, value: Value) -> Start {
-    request_then(request, move |server, result, finish| {
-        finish(
-            server,
-            match result {
-                Ok(Response::Ok) => Ok(value),
-                // No response is shown raw: it may carry state the tool shouldn't.
-                Ok(_) => Err(failure(
-                    "orchestration_error",
-                    "the request answered with an unexpected response kind".to_string(),
-                )),
-                Err(error) => Err(failure("orchestration_error", error.to_string())),
-            },
-        );
+    answered(request, move |_, response| {
+        matches!(response, Response::Ok).then_some(value)
     })
 }
 
-/// A start that runs `request` and projects the response with `project` — never the whole
-/// response, so nothing private leaks.
+/// A start that runs `request` and answers what `project` makes of its response: `None` for
+/// one it doesn't expect. No response is answered raw, since it may carry state the tool
+/// shouldn't.
+pub(super) fn answered(
+    request: Request,
+    project: impl FnOnce(&mut Server, Response) -> Option<Value> + Send + 'static,
+) -> Start {
+    request_then(request, move |server, result, finish| {
+        let result = match result {
+            Ok(response) => project(server, response).ok_or_else(|| {
+                failure(
+                    "orchestration_error",
+                    "the request answered with an unexpected response kind",
+                )
+            }),
+            Err(error) => Err(failure("orchestration_error", error.to_string())),
+        };
+        finish(server, result);
+    })
+}
+
+/// A start that runs `request` and hands on whatever it answered, for an action that goes on
+/// from there ([`answered`] for the others).
 pub(super) fn request_then(
     request: Request,
     next: impl FnOnce(&mut Server, anyhow::Result<Response>, Finish) + Send + 'static,
@@ -227,11 +275,8 @@ pub(super) fn request_then(
 }
 
 /// An app call's start.
-pub(super) fn app_call(call: AppCall, thread_id: Option<ThreadId>) -> Start {
-    Box::new(move |server, finish| {
-        let from = server.tool_origin(thread_id);
-        server.send_app_call(call, from, finish);
-    })
+fn app_call(call: AppCall) -> Start {
+    Box::new(move |server, finish| server.send_app_call(call, finish))
 }
 
 impl Server {
@@ -403,30 +448,31 @@ impl Server {
         if let Err(failure) = reject_secrets(arguments) {
             return Some(Err(failure));
         }
+        // The card is raised on the calling thread, whose machine does the step.
+        if tool.tier == Tier::Card
+            && let Some(machine) = arguments.get("machine").and_then(Value::as_str)
+            && self.is_other_machine(machine)
+        {
+            return Some(Err(invalid(format!(
+                "{} runs on the thread's own machine; ask from a thread on {machine}.",
+                tool.name
+            ))));
+        }
         if let Err(message) = check_arguments(&tool.schema, arguments) {
             return Some(Err(invalid_with_schema(message, tool.schema.clone())));
         }
         // A change's credential and top-level rule are checked before its action builds —
         // a denied caller learns nothing of what exists.
-        if tool.tier != Tier::Read
-            && let Err(failure) = self.catalog_caller(&caller, authenticated, tool.name)
-        {
-            return Some(Err(failure));
-        }
-        if tool.tier == Tier::Card {
-            // The card is raised on the calling thread, whose machine does the step.
-            if let Some(machine) = arguments.get("machine").and_then(Value::as_str)
-                && self.is_other_machine(machine)
-            {
-                return Some(Err(invalid(format!(
-                    "{} runs on the thread's own machine; ask from a thread on {machine}.",
-                    tool.name
-                ))));
-            }
-            let thread_id = match self.catalog_caller(&caller, authenticated, tool.name) {
-                Ok(thread_id) => thread_id,
+        let changed_by = match tool.tier {
+            Tier::Read => None,
+            _ => match self.catalog_caller(&caller, authenticated, tool.name) {
+                Ok(thread_id) => Some(thread_id),
                 Err(failure) => return Some(Err(failure)),
-            };
+            },
+        };
+        if tool.tier == Tier::Card
+            && let Some(thread_id) = changed_by
+        {
             return self.raise_interactive(thread_id, tool.name, arguments, waiting);
         }
         // A `machine` naming another machine sends the call through the app — except on the
@@ -436,15 +482,21 @@ impl Server {
             && self.is_other_machine(machine)
             && !MACHINE_TARGET_TOOLS.contains(&tool.name)
         {
+            if app_does(tool, arguments) {
+                return Some(Err(invalid(format!(
+                    "The app does this for every machine it reaches; call {} without machine.",
+                    tool.name
+                ))));
+            }
             let machine = machine.to_string();
-            return self.catalog_remote(caller, authenticated, tool, arguments, machine, waiting);
+            return self.catalog_remote(changed_by, tool, arguments, machine, waiting);
         }
         let action = match self.catalog_request(tool, arguments) {
             Ok(action) => action,
             Err(failure) => return Some(Err(failure)),
         };
         let place = settings_place(tool.name, arguments);
-        self.run_catalog_action(caller, authenticated, tool, action, None, place, waiting)
+        self.run_catalog_action(changed_by, tool, action, None, place, waiting)
     }
 
     /// The credential checks every change passes: the session's own credential and a
@@ -486,11 +538,11 @@ impl Server {
     }
 
     /// A call naming another machine, sent as [`AppCall::Remote`] once its tier allows it:
-    /// reads go at once, every change asks first — naming both machines.
+    /// reads go at once, every change asks first — naming both machines and what it changes
+    /// there ([`remote_card`]).
     fn catalog_remote(
         &mut self,
-        caller: Caller,
-        authenticated: bool,
+        changed_by: Option<ThreadId>,
         tool: &'static Tool,
         arguments: &Map<String, Value>,
         machine: String,
@@ -506,41 +558,19 @@ impl Server {
             name: tool.name.to_string(),
             arguments: Value::Object(inner),
         };
-        match tool.tier {
-            Tier::Read => {
-                let (client, id) = waiting;
-                let finish: Finish = Box::new(move |server, result| {
-                    server.send_tool_result(client, id, tool_result(result));
-                });
-                self.send_app_call(call, self.tool_origin(caller.thread_id), finish);
-                None
-            }
-            _ => {
-                let thread_id = match self.catalog_caller(&caller, authenticated, tool.name) {
-                    Ok(thread_id) => thread_id,
-                    Err(failure) => return Some(Err(failure)),
-                };
-                let (summary, lines, target) = remote_card(self, tool, &machine, arguments);
-                let action = CatalogAction {
-                    summary,
-                    lines,
-                    target,
-                    via_app: true,
-                    must_ask: false,
-                    start: app_call(call, Some(thread_id)),
-                };
-                let place = settings_place(tool.name, arguments);
-                self.run_catalog_action(
-                    caller,
-                    authenticated,
-                    tool,
-                    action,
-                    Some(machine),
-                    place,
-                    waiting,
-                )
-            }
+        if changed_by.is_none() {
+            let (client, id) = waiting;
+            let finish: Finish = Box::new(move |server, result| {
+                server.send_tool_result(client, id, tool_result(result));
+            });
+            self.send_app_call(call, finish);
+            return None;
         }
+        let (summary, lines, target) =
+            remote_card(tool, &self.machine.hostname, &machine, arguments);
+        let action = via_app(summary, lines, target, call);
+        let place = settings_place(tool.name, arguments);
+        self.run_catalog_action(changed_by, tool, action, Some(machine), place, waiting)
     }
 
     /// The remote call's target: the app relays, and the machine is one it reaches.
@@ -574,14 +604,13 @@ impl Server {
     }
 
     /// Runs a checked action by its tier — a read or `Runs` at once, `Asks` behind a card —
-    /// and logs the change it makes. `remote_machine` is the machine a call was relayed to:
-    /// every such change asks, whatever its tier, and the log records that machine. `place`
-    /// is where in Settings the change shows, which the log and the result name.
-    #[expect(clippy::too_many_arguments)]
+    /// and logs the change it makes. `changed_by` is the thread making it, `None` for a read.
+    /// `remote_machine` is the machine a call was relayed to: every such change asks, whatever
+    /// its tier, and the log records that machine. `place` is where in Settings the change
+    /// shows, which the log and the result name.
     fn run_catalog_action(
         &mut self,
-        caller: Caller,
-        authenticated: bool,
+        changed_by: Option<ThreadId>,
         tool: &'static Tool,
         action: CatalogAction,
         remote_machine: Option<String>,
@@ -589,18 +618,9 @@ impl Server {
         waiting: (ClientId, u64),
     ) -> Option<Result<Value, Failure>> {
         let (client, id) = waiting;
-        let is_change = tool.tier != Tier::Read;
-        let thread_id = match tool.tier {
-            Tier::Read => caller.thread_id,
-            _ => match self.catalog_caller(&caller, authenticated, tool.name) {
-                Ok(thread_id) => Some(thread_id),
-                Err(failure) => return Some(Err(failure)),
-            },
-        };
         // A change the app does while it lives on another device is a remote's, and every
-        // remote change asks — even ones the policy would let run here. `is_change` gates
-        // the whole ask: a remote read still goes at once, and never touches the thread a
-        // read has no claim on.
+        // remote change asks — even ones the policy would let run here. Only a change asks: a
+        // remote read still goes at once.
         let always_asks = remote_machine.is_some()
             || action.must_ask
             || (action.via_app
@@ -608,8 +628,8 @@ impl Server {
                     .relays
                     .latest_peers()
                     .is_some_and(|peers| peers.is_remote));
-        let asks = is_change
-            && ((tool.tier == Tier::Asks && !self.always_allows(tool.name)) || always_asks);
+        let asks = (tool.tier == Tier::Asks && !self.always_allows(tool.name)) || always_asks;
+        let asking_thread = changed_by.filter(|_| asks);
         // Always Allow keeps a tool that asks from asking here; it can't stop a change that
         // asks every time.
         let can_always_allow = tool.tier == Tier::Asks
@@ -639,15 +659,13 @@ impl Server {
                 let finish: Finish = Box::new(move |server, result| {
                     let result = result.map(|mut value| {
                         // Only changes log; a read leaves no trace.
-                        if let Some(thread_id) = thread_id
-                            && is_change
-                        {
+                        if let Some(thread_id) = changed_by {
                             let setting = place.as_ref().map(SettingsPlace::label);
                             let activity_id = server.log_activity(Change {
                                 thread_id,
                                 tool: name,
                                 summary,
-                                allowed: asks,
+                                allowed: asking_thread.is_some(),
                                 machine,
                                 place,
                             });
@@ -665,7 +683,7 @@ impl Server {
                 start(server, finish);
             }
         });
-        if asks {
+        if let Some(thread_id) = asking_thread {
             let prompt = super::setup::SetupPrompt {
                 tool: tool.name,
                 title: action.summary.clone(),
@@ -677,15 +695,9 @@ impl Server {
                 target: action.target,
                 machine,
             };
-            match self.raise_setup_card(
-                thread_id.expect("a change's thread is checked above"),
-                prompt,
-                Some(start),
-                Some(waiting),
-            ) {
-                Ok(_) => None,
-                Err(failure) => Some(Err(failure)),
-            }
+            self.raise_setup_card(thread_id, prompt, Some(start), waiting)
+                .err()
+                .map(Err)
         } else {
             let finish: Finish = Box::new(move |server, result| {
                 server.send_tool_result(client, id, tool_result(result));
@@ -703,7 +715,6 @@ impl Server {
         &mut self,
         client: ClientId,
         id: u64,
-        from: ToolOrigin,
         name: String,
         arguments: Value,
     ) {
@@ -768,7 +779,6 @@ impl Server {
             );
         }
         // The asking machine's server logs the change, so it isn't logged again here.
-        let _ = from;
         let finish: Finish = Box::new(move |server, result| {
             server.respond(client, id, Ok(Response::ToolResult(tool_result(result))));
         });
@@ -795,25 +805,6 @@ impl Server {
                     format!("{} starts nothing.", tool.name),
                 ))
             })
-    }
-
-    /// Who asked, for an [`AppCall`]'s `from` and the remote machine's card.
-    pub(in crate::server) fn tool_origin(&self, thread_id: Option<ThreadId>) -> ToolOrigin {
-        let (title, agent) = thread_id
-            .and_then(|thread_id| self.projects.thread(thread_id))
-            .map(|thread| {
-                (
-                    thread.title.clone(),
-                    thread.agent_id.clone().unwrap_or_default(),
-                )
-            })
-            .unwrap_or_default();
-        ToolOrigin {
-            machine: self.machine.hostname.clone(),
-            thread_id,
-            title,
-            agent,
-        }
     }
 
     /// Whether the client said hello as the app — the only kind that answers cards and
@@ -863,66 +854,4 @@ impl Server {
             })
             .ok();
     }
-}
-
-/// The card a remote change raises, naming both machines: the tool's ask, the concrete
-/// change its arguments describe, and where it runs.
-fn remote_card(
-    server: &Server,
-    tool: &Tool,
-    machine: &str,
-    arguments: &Map<String, Value>,
-) -> (String, Vec<String>, String) {
-    let ask = tool
-        .description
-        .split([':', '.'])
-        .next()
-        .unwrap_or(tool.description)
-        .trim();
-    let subject = ["name", "target", "id", "key", "path"]
-        .iter()
-        .find_map(|key| {
-            arguments.get(*key).map(|value| match value {
-                Value::String(text) => format!(" \"{text}\""),
-                value => format!(" {value}"),
-            })
-        })
-        .unwrap_or_default();
-    // What it changes there, spelled out where the tool can say it.
-    let mut lines: Vec<String> = match tool.name {
-        "agentz_network_set" => {
-            const SWITCHES: [(&str, &str); 5] = [
-                ("thisNetwork", "listen on this network"),
-                ("tailscale", "join Tailscale"),
-                ("browsers", "serve its browsers"),
-                ("trustTailscale", "trust its Tailscale account"),
-                ("httpsExit", "run the HTTPS exit"),
-            ];
-            SWITCHES
-                .iter()
-                .filter_map(|(key, description)| {
-                    arguments.get(*key).and_then(Value::as_bool).map(|on| {
-                        format!(
-                            "Turns {machine}'s {description} switch {}.",
-                            if on { "on" } else { "off" }
-                        )
-                    })
-                })
-                .collect()
-        }
-        _ => Vec::new(),
-    };
-    lines.push(format!(
-        "Runs {} on {machine} through the app; its server checks and runs it.",
-        tool.name
-    ));
-    lines.push(format!(
-        "{} asks; {machine} is the machine it lands on. Nothing happens before you allow this.",
-        server.machine.hostname
-    ));
-    (
-        format!("{ask}{subject} on {machine}?"),
-        lines,
-        format!("{}:{}:{}", tool.name, machine, subject.trim()),
-    )
 }

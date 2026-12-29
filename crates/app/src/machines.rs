@@ -530,11 +530,12 @@ impl Machines {
                     ServerClientEvent::RelayToolCall(call) => {
                         this.relay_tool_call(client, call.clone(), cx)
                     }
-                    ServerClientEvent::AppCall {
-                        call_id,
-                        call,
-                        from,
-                    } => this.app_call(client, *call_id, call.clone(), from.clone(), cx),
+                    ServerClientEvent::StopRelayedCommand { machine, command } => {
+                        this.stop_relayed_command(machine, command.clone(), cx)
+                    }
+                    ServerClientEvent::AppCall { call_id, call } => {
+                        this.app_call(client, *call_id, call.clone(), cx)
+                    }
                     ServerClientEvent::ActivityChanged => {}
                     ServerClientEvent::LearnedAddresses(addresses) => {
                         this.keep_learned_addresses(machine, addresses.clone(), cx)
