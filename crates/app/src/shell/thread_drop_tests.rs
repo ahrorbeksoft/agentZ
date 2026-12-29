@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::draft_tests::{active_thread, demo_snapshot, install_mock_agent};
+use super::panel_tests::support::{hold, hold_from, key, let_go};
 use super::panel_tests::{open_beside, open_shell, set_panel};
 use super::*;
 use crate::server_client::ServerClient;
@@ -104,13 +105,6 @@ fn a_thread_dropped_on_the_composer_is_mentioned(cx: &mut TestAppContext) {
     assert!(organizing.is_empty(), "{organizing:?}");
 }
 
-fn key(thread: u64) -> ThreadKey {
-    ThreadKey {
-        machine: MachineId::Local,
-        thread: ThreadId(thread),
-    }
-}
-
 fn center(selector: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is shown"))
@@ -128,21 +122,7 @@ fn open_five(cx: &mut TestAppContext) -> (Entity<Shell>, &mut VisualTestContext)
 
 /// Picks up a thread's card and holds it at `at`.
 fn hold_card(card: &'static str, at: Point<Pixels>, cx: &mut VisualTestContext) {
-    let start = center(card, cx);
-    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(
-        start + point(px(0.), px(4.)),
-        MouseButton::Left,
-        Modifiers::none(),
-    );
-    for _ in 0..2 {
-        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
-    }
-}
-
-fn let_go(at: Point<Pixels>, cx: &mut VisualTestContext) {
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
+    hold_from(center(card, cx), at, cx);
 }
 
 /// The requests that pin, unpin, archive, unarchive or reorder threads.
@@ -376,12 +356,6 @@ fn settle(cx: &mut VisualTestContext) {
             .advance_clock(crate::slide_drag::SLIDE_DURATION);
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
-    }
-}
-
-fn hold(at: Point<Pixels>, cx: &mut VisualTestContext) {
-    for _ in 0..2 {
-        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
     }
 }
 
