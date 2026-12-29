@@ -491,6 +491,7 @@ fn saves_after_changes_pause() {
     let state_path = dir.path().join("state.json");
     let mut store = ProjectStore::load(Some(state_path.clone())).expect("loads");
     store.add_project(dir.path().to_path_buf());
+    store.save_changes();
     assert!(!state_path.exists(), "saving waits for changes to pause");
     std::thread::sleep(SAVE_DEBOUNCE * 3);
     let saved: PersistedState = read_state(&state_path).expect("readable").expect("saved");
