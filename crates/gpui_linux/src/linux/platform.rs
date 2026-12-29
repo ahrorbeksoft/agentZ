@@ -54,6 +54,7 @@ pub(crate) const SCROLL_LINES: f32 = 3.0;
 pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(crate) const DOUBLE_CLICK_DISTANCE: Pixels = px(5.0);
+#[cfg(feature = "keyring")]
 pub(crate) const KEYRING_LABEL: &str = "zed-github-account";
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -70,6 +71,7 @@ pub(crate) struct PlatformHandlers {
     pub(crate) validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     pub(crate) keyboard_layout_change: Option<Box<dyn FnMut()>>,
     pub(crate) text_scale_factor_change: Option<Box<dyn FnMut()>>,
+    pub(crate) reduce_motion_change: Option<Box<dyn FnMut()>>,
     pub(crate) system_sleep: Option<Box<dyn FnMut()>>,
     pub(crate) system_wake: Option<Box<dyn FnMut()>>,
     pub(crate) power_mode_change: Option<Box<dyn FnMut()>>,
@@ -96,6 +98,7 @@ pub(crate) struct LinuxCommon {
     pub(crate) auto_hide_scrollbars: bool,
     pub(crate) button_layout: WindowButtonLayout,
     pub(crate) text_scale_factor: f32,
+    pub(crate) reduce_motion: bool,
     pub(crate) callbacks: PlatformHandlers,
     pub(crate) signal: LoopSignal,
     pub(crate) menus: Vec<OwnedMenu>,
@@ -148,6 +151,7 @@ impl LinuxCommon {
             auto_hide_scrollbars: false,
             button_layout: WindowButtonLayout::linux_default(),
             text_scale_factor: 1.0,
+            reduce_motion: false,
             callbacks,
             signal,
             menus: Vec::new(),
@@ -164,6 +168,28 @@ impl LinuxCommon {
         };
 
         (common, main_receiver, power_receiver)
+    }
+
+    /// Keeps the desktop's reduced motion setting and tells the app when it changed.
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    pub(crate) fn set_reduce_motion(common: &Rc<RefCell<Self>>, reduce_motion: bool) {
+        let callback = {
+            let mut common = common.borrow_mut();
+            if common.reduce_motion == reduce_motion {
+                return;
+            }
+            common.reduce_motion = reduce_motion;
+            common.callbacks.reduce_motion_change.take()
+        };
+        // Called with nothing borrowed, since the app reads the setting back.
+        if let Some(mut callback) = callback {
+            callback();
+            common
+                .borrow_mut()
+                .callbacks
+                .reduce_motion_change
+                .get_or_insert(callback);
+        }
     }
 
     pub(crate) fn start_power_listener(&mut self) {
@@ -1091,6 +1117,12 @@ impl Platform for LinuxPlatform {
         self.with_common(|common| common.auto_hide_scrollbars)
     }
 
+    #[cfg(not(feature = "keyring"))]
+    fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
+        keyring_disabled()
+    }
+
+    #[cfg(feature = "keyring")]
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
         let url = url.to_string();
         let username = username.to_string();
@@ -1110,6 +1142,12 @@ impl Platform for LinuxPlatform {
         })
     }
 
+    #[cfg(not(feature = "keyring"))]
+    fn read_credentials(&self, _url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+        keyring_disabled()
+    }
+
+    #[cfg(feature = "keyring")]
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
         let url = url.to_string();
         self.background_executor().spawn(async move {
@@ -1138,6 +1176,12 @@ impl Platform for LinuxPlatform {
         })
     }
 
+    #[cfg(not(feature = "keyring"))]
+    fn delete_credentials(&self, _url: &str) -> Task<Result<()>> {
+        keyring_disabled()
+    }
+
+    #[cfg(feature = "keyring")]
     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
         let url = url.to_string();
         self.background_executor().spawn(async move {
@@ -1173,6 +1217,14 @@ impl Platform for LinuxPlatform {
         self.with_common(|common| common.callbacks.text_scale_factor_change = Some(callback));
     }
 
+    fn reduce_motion(&self) -> bool {
+        self.with_common(|common| common.reduce_motion)
+    }
+
+    fn on_reduce_motion_change(&self, callback: Box<dyn FnMut()>) {
+        self.with_common(|common| common.callbacks.reduce_motion_change = Some(callback));
+    }
+
     fn register_url_scheme(&self, _: &str) -> Task<anyhow::Result<()>> {
         Task::ready(Err(anyhow!("register_url_scheme unimplemented")))
     }
@@ -1194,6 +1246,15 @@ impl Platform for LinuxPlatform {
     }
 
     fn add_recent_document(&self, _path: &Path) {}
+}
+
+#[cfg(not(feature = "keyring"))]
+fn keyring_disabled<T>() -> Task<Result<T>> {
+    let error = std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "credential storage is unsupported without the `keyring` feature",
+    );
+    Task::ready(Err(error.into()))
 }
 
 /// Opens `target` with the first of the desktop's launchers that succeeds. Returns whether one

@@ -180,6 +180,7 @@ pub(crate) struct MacPlatformState {
     on_keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_observer: Option<ProcessInfoObserver>,
     power_mode_observer: Option<ProcessInfoObserver>,
+    reduce_motion_observer: Option<ProcessInfoObserver>,
     on_displays_changed: Option<Box<dyn FnMut()>>,
     on_system_sleep: Option<Box<dyn FnMut()>>,
     on_system_wake: Option<Box<dyn FnMut()>>,
@@ -259,6 +260,7 @@ impl MacPlatform {
             on_keyboard_layout_change: None,
             thermal_observer: None,
             power_mode_observer: None,
+            reduce_motion_observer: None,
             on_displays_changed: None,
             on_system_sleep: None,
             on_system_wake: None,
@@ -786,6 +788,16 @@ impl Platform for MacPlatform {
             let appearance: Option<Retained<NSAppearance>> = msg_send![&app, effectiveAppearance];
             crate::window_appearance::window_appearance_from_native(appearance.as_deref())
         }
+    }
+
+    fn reduce_motion(&self) -> bool {
+        crate::window_appearance::reduce_motion()
+    }
+
+    fn on_reduce_motion_change(&self, callback: Box<dyn FnMut()>) {
+        let observer =
+            crate::window_appearance::observe_reduce_motion(&self.foreground_executor(), callback);
+        self.0.lock().reduce_motion_observer = Some(observer);
     }
 
     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {

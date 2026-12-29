@@ -10,7 +10,8 @@ use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, anyhow};
 use base64::Engine as _;
 use gpui::{
-    AnyElement, App, Asset, FontWeight, Hsla, ImageFormat, ImageSource, RenderImage, img, rgb,
+    AnyElement, App, Asset, FontFallbacks, FontWeight, Hsla, ImageFormat, ImageSource, RenderImage,
+    img, rgb,
 };
 pub use projects::{MONOGRAM_COLORS, monogram_text};
 use projects::{Project, ProjectIcon, ProjectId, WorkspaceKind, monogram};
@@ -205,9 +206,20 @@ pub fn render_icon(icon: IconName, color: Hsla, size: Pixels) -> Div {
         )
 }
 
+/// Draws the emoji in `element` in color. On Linux the text system's own fallbacks try symbol
+/// fonts first, which draw a gear or a lightning as a flat outline. Only for an element that
+/// holds an emoji: in text, a check mark would turn into one.
+pub fn emoji_font<E: Styled>(mut element: E) -> E {
+    if cfg!(target_os = "linux") {
+        element.text_style().font_fallbacks =
+            Some(FontFallbacks::from_fonts(vec!["Noto Color Emoji".into()]));
+    }
+    element
+}
+
 /// An emoji at 80% of the space's height, as t3code sets one.
 pub fn render_emoji(emoji: SharedString, size: Pixels) -> Div {
-    div()
+    emoji_font(div())
         .size(size)
         .flex_none()
         .flex()

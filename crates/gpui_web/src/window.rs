@@ -1,6 +1,6 @@
 use crate::display::WebDisplay;
 use crate::events::{
-    ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
+    ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform, platform_info,
 };
 use crate::ime_mirror::ImeMirror;
 use crate::platform::WebWindowLifecycle;
@@ -59,6 +59,7 @@ pub(crate) struct WebWindowInner {
     pub(crate) viewport: RefCell<WebViewport>,
     pub(crate) has_device_pixel_support: bool,
     pub(crate) is_mac: bool,
+    pub(crate) os: gpui::OperatingSystem,
     pub(crate) touch_input: bool,
     pub(crate) state: RefCell<WebWindowMutableState>,
     pub(crate) callbacks: RefCell<WebWindowCallbacks>,
@@ -210,6 +211,7 @@ impl WebWindow {
         };
 
         let is_mac = is_mac_platform(&browser_window);
+        let os = platform_info(&browser_window).os;
 
         let inner = Rc::new(WebWindowInner {
             browser_window,
@@ -218,6 +220,7 @@ impl WebWindow {
             viewport: RefCell::new(viewport),
             has_device_pixel_support,
             is_mac,
+            os,
             touch_input,
             state: RefCell::new(mutable_state),
             callbacks: RefCell::new(WebWindowCallbacks::default()),
@@ -862,7 +865,6 @@ impl PlatformWindow for WebWindow {
         }
         match change {
             TextInputStateChange::FocusGained => {
-                self.inner.ime_mirror.set_read_only(false);
                 if !self.inner.ime_mirror.is_focused() {
                     self.inner.focus_ime_mirror();
                 }

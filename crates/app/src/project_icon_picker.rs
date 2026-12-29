@@ -27,7 +27,7 @@ use crate::dialog_layout::{
     dialog_surface, footer_button,
 };
 use crate::project_info::{
-    MONOGRAM_COLORS, automatic_monogram, monogram_swatch, monogram_text, named_color,
+    MONOGRAM_COLORS, automatic_monogram, emoji_font, monogram_swatch, monogram_text, named_color,
     render_monogram,
 };
 use crate::quick_loading::loading_line;
@@ -508,11 +508,11 @@ impl ProjectIconPicker {
             .enumerate()
             .map(|(index, (emoji, label))| {
                 let emoji = *emoji;
-                Self::tile(
+                emoji_font(Self::tile(
                     format!("project-emoji-{index}").into(),
                     *self.emoji == *emoji,
                     cx,
-                )
+                ))
                 .debug_selector(move || format!("project-emoji-{label}"))
                 .tooltip(Tooltip::text(*label))
                 .text_size(px(20.))

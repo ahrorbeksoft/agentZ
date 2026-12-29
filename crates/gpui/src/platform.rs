@@ -481,6 +481,13 @@ pub trait Platform: 'static {
 
     fn on_text_scale_factor_change(&self, _callback: Box<dyn FnMut()>) {}
 
+    /// Returns whether the system asks apps to do without non-essential motion.
+    fn reduce_motion(&self) -> bool {
+        false
+    }
+
+    fn on_reduce_motion_change(&self, _callback: Box<dyn FnMut()>) {}
+
     fn open_url(&self, url: &str);
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>);
     fn register_url_scheme(&self, url: &str) -> Task<Result<()>>;

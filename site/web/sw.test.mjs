@@ -10,13 +10,13 @@ const MODULE_PATH = `/wasm/agentz_bg.${BUILD}.wasm`;
 const PRECACHE = ["/", `/agentz.${BUILD}.js`, MODULE_PATH];
 
 // `refuses(path, response)` says whether a put fails, as Chrome's does when out of room.
-function load({ refuses = () => false } = {}) {
+function load({ refuses = () => false, windows = [] } = {}) {
   const source = readFileSync(new URL("./sw.js", import.meta.url), "utf8")
     .replace("__BUILD_HASH__", BUILD)
     .replace("__PRECACHE__", JSON.stringify(PRECACHE));
   const listeners = {};
   const stores = new Map();
-  const worker = { skippedWaiting: false, warnings: [], stores };
+  const worker = { skippedWaiting: false, warnings: [], stores, opened: [] };
   const cacheFor = (name) => {
     if (!stores.has(name)) {
       stores.set(name, new Map());
@@ -38,7 +38,13 @@ function load({ refuses = () => false } = {}) {
   const self = {
     location: { origin: "https://agent.example" },
     registration: { active: {}, update: async () => {} },
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => windows,
+      openWindow: async (path) => {
+        worker.opened.push(path);
+      },
+    },
     addEventListener: (name, listener) => {
       listeners[name] = listener;
     },
@@ -76,6 +82,13 @@ function load({ refuses = () => false } = {}) {
     listeners.install({ waitUntil: (promise) => (done = promise) });
     await done;
   };
+  worker.click = async (tag) => {
+    let done;
+    const notification = { tag, closed: false, close: () => (notification.closed = true) };
+    listeners.notificationclick({ notification, waitUntil: (promise) => (done = promise) });
+    await done;
+    return notification;
+  };
   worker.message = (data) => {
     listeners.message({ data });
   };
@@ -109,4 +122,33 @@ test("SKIP_WAITING message activates the waiting worker", () => {
   assert.ok(!worker.skippedWaiting);
   worker.message({ type: "SKIP_WAITING" });
   assert.ok(worker.skippedWaiting);
+});
+
+function appWindow(url) {
+  const messages = [];
+  const client = { url, messages, focused: false };
+  client.postMessage = (message) => messages.push({ ...message });
+  client.focus = async () => {
+    client.focused = true;
+  };
+  return client;
+}
+
+test("a clicked notification brings the app forward and names itself to it", async () => {
+  const signIn = appWindow("https://agent.example/oauth/callback");
+  const app = appWindow("https://agent.example/local/12");
+  const worker = load({ windows: [signIn, app] });
+  const notification = await worker.click("local-12");
+  assert.ok(notification.closed);
+  assert.ok(app.focused);
+  assert.deepEqual(app.messages, [{ type: "NOTIFICATION_CLICKED", tag: "local-12" }]);
+  assert.deepEqual(signIn.messages, []);
+  assert.deepEqual(worker.opened, []);
+});
+
+test("a notification clicked with no window open opens the app", async () => {
+  const worker = load();
+  const notification = await worker.click("local-12");
+  assert.ok(notification.closed);
+  assert.deepEqual(worker.opened, ["/"]);
 });

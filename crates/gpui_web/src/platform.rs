@@ -50,6 +50,8 @@ pub struct WebPlatform {
     notifications: WebNotifications,
     /// The page's `online` and `visibilitychange` listeners standing in for the system's wake.
     wake_listeners: RefCell<Vec<EventListenerHandle>>,
+    /// `prefers-reduced-motion`'s `change` listener.
+    reduce_motion_listener: RefCell<Option<EventListenerHandle>>,
     glyph_blending: gpui_wgpu::GlyphBlending,
 }
 
@@ -231,6 +233,7 @@ impl WebPlatform {
             _cursor_restore_listeners: cursor_restore_listeners,
             notifications: WebNotifications::default(),
             wake_listeners: RefCell::new(Vec::new()),
+            reduce_motion_listener: RefCell::new(None),
             glyph_blending,
         }
     }
@@ -247,6 +250,14 @@ impl WebPlatform {
     ) -> anyhow::Result<FetchHttpClient> {
         FetchHttpClient::with_user_agent(self.foreground_executor.to_send(), user_agent)
     }
+}
+
+/// The browser's own reading of the system's reduced motion setting.
+fn reduced_motion_query(browser_window: &web_sys::Window) -> Option<web_sys::MediaQueryList> {
+    browser_window
+        .match_media("(prefers-reduced-motion: reduce)")
+        .ok()
+        .flatten()
 }
 
 async fn initialize_graphics(
@@ -484,8 +495,23 @@ impl Platform for WebPlatform {
         }
     }
 
+    fn reduce_motion(&self) -> bool {
+        reduced_motion_query(&self.browser_window).is_some_and(|query| query.matches())
+    }
+
+    fn on_reduce_motion_change(&self, mut callback: Box<dyn FnMut()>) {
+        let listener = reduced_motion_query(&self.browser_window).map(|query| {
+            EventListenerHandle::add(query.as_ref(), "change", move |_event: JsValue| callback())
+        });
+        *self.reduce_motion_listener.borrow_mut() = listener;
+    }
+
     fn open_url(&self, url: &str) {
-        if let Err(error) = self.browser_window.open_with_url(url) {
+        // Without `noopener` the page opened could send this tab somewhere else.
+        if let Err(error) = self
+            .browser_window
+            .open_with_url_and_target_and_features(url, "_blank", "noopener")
+        {
             log::warn!("Failed to open URL '{url}': {error:?}");
         }
     }
@@ -734,13 +760,7 @@ impl Platform for WebPlatform {
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
-        if let Some(text) = item.text()
-            && let Some(window) = web_sys::window()
-        {
-            // Fire-and-forget; called synchronously inside the user's input
-            // event, which satisfies the browser's user-activation requirement.
-            drop(window.navigator().clipboard().write_text(&text));
-        }
+        crate::clipboard::write(&item);
     }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {

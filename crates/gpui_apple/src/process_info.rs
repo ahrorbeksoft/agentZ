@@ -1,7 +1,10 @@
 use block2::RcBlock;
 use futures::{StreamExt, channel::mpsc};
 use gpui::{ForegroundExecutor, PowerMode, Task, ThermalState};
-use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2::{
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
+};
 use objc2_foundation::{
     NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol, NSProcessInfo,
     NSProcessInfoPowerStateDidChangeNotification, NSProcessInfoThermalState,
@@ -75,6 +78,24 @@ impl ProcessInfoObserver {
         center: Retained<NSNotificationCenter>,
         name: &NSNotificationName,
         executor: &ForegroundExecutor,
+        callback: Box<dyn FnMut()>,
+    ) -> Self {
+        Self::observing(
+            center,
+            name,
+            Some(&NSProcessInfo::processInfo()),
+            executor,
+            callback,
+        )
+    }
+
+    /// Observes any notification the same way: `callback` runs later on the foreground
+    /// executor, never from inside the poster's call. `object` limits it to one sender.
+    pub fn observing(
+        center: Retained<NSNotificationCenter>,
+        name: &NSNotificationName,
+        object: Option<&AnyObject>,
+        executor: &ForegroundExecutor,
         mut callback: Box<dyn FnMut()>,
     ) -> Self {
         let (sender, mut receiver) = mpsc::unbounded();
@@ -86,12 +107,7 @@ impl ProcessInfoObserver {
             }
         });
         let observer = unsafe {
-            center.addObserverForName_object_queue_usingBlock(
-                Some(name),
-                Some(&NSProcessInfo::processInfo()),
-                None,
-                &block,
-            )
+            center.addObserverForName_object_queue_usingBlock(Some(name), object, None, &block)
         };
         let task = executor.spawn(async move {
             while receiver.next().await.is_some() {
