@@ -371,6 +371,43 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     assert!(sent.contains(&Request::UseLocal(ThreadId(1))));
 }
 
+/// A message waiting for its worktree is drawn as its entry will be, mentions as links and in
+/// Markdown, and the entry goes on with that Markdown, so nothing moves as it takes its place.
+#[gpui::test]
+fn a_waiting_message_becomes_its_entry_unchanged(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let message = "Fix [@login.rs](file:///tmp/demo/login.rs):\n\n- **first** this\n- then that";
+    let setup = WorkspaceSetup::new(
+        WorkspaceKind::Worktree,
+        "main".into(),
+        message.into(),
+        false,
+    );
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx)
+    });
+    cx.run_until_parked();
+    let markdown = |view: &AgentView| view.markdowns.get(&(0, 0)).cloned();
+    let waiting = view
+        .read_with(cx, |view, _| markdown(view))
+        .expect("the message's Markdown");
+    waiting.read_with(cx, |waiting, _| {
+        assert_eq!(waiting.source().to_string(), message)
+    });
+    let bubble = cx.debug_bounds("user-bubble-0").expect("its bubble");
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = None, cx);
+        thread.set_entries_for_test(vec![Entry::UserMessage(message.into())], cx);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| markdown(view)) == Some(waiting));
+    let entry = cx.debug_bounds("user-bubble-0").expect("the entry's");
+    assert_eq!(entry.size, bubble.size);
+    assert_eq!(entry.origin.x, bubble.origin.x);
+}
+
 /// A worktree a cleanup removed is made again on its branch before the message goes: an
 /// activity row says so, and a failure offers Retry but not Use Local.
 #[gpui::test]
@@ -633,10 +670,7 @@ fn the_picker_offers_one_terminal(cx: &mut TestAppContext) {
                             icon: None,
                         },
                         supports_current_platform: true,
-                        install_state: InstallState::Installed {
-                            version: "1.0.0".into(),
-                            update_available: false,
-                        },
+                        install_state: InstallState::installed("1.0.0"),
                         custom_command: None,
                         accounts: Some(AccountSupport::default()),
                     }],
@@ -685,4 +719,60 @@ fn the_picker_offers_one_terminal(cx: &mut TestAppContext) {
             .iter()
             .any(|request| matches!(request, Request::CreateTerminalThread { .. }))
     );
+}
+
+/// An agent with no account yet (one just installed) asks for its first over the composer, in
+/// place of the server's error, and its panel has no usage to wait for.
+#[gpui::test]
+fn an_agent_without_an_account_asks_for_one(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (view, cx) = open(3, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let set_account = |accounts, account, cx: &mut VisualTestContext| {
+        client.update(cx, |client, cx| {
+            client.set_accounts_for_test([(AgentId::new("mock"), accounts)].into(), cx);
+            let mut snapshot = snapshot(None);
+            for thread in &mut snapshot.threads {
+                thread.account = account;
+            }
+            client
+                .projects()
+                .clone()
+                .update(cx, |store, cx| store.set_snapshot(snapshot, cx))
+        });
+        cx.run_until_parked();
+    };
+    cx.update(|_, cx| {
+        install_agents(&client, &[("mock", "Mock")], cx);
+        let registry = client.read(cx).registry().clone();
+        registry.update(cx, |registry, cx| {
+            let mut snapshot = (**registry).clone();
+            snapshot.agents[0].accounts = Some(Default::default());
+            registry.set_snapshot(snapshot, cx);
+        });
+        let thread = view.read(cx).thread.clone();
+        thread.update(cx, |thread, cx| {
+            thread.set_status_for_test(ConnectionStatus::Failed("no account".into()), cx)
+        });
+    });
+    set_account(Default::default(), None, cx);
+    let asked: Rc<RefCell<Vec<AgentId>>> = Rc::default();
+    let _subscription = cx.update(|_, cx| {
+        let asked = asked.clone();
+        cx.subscribe(&view, move |_, event, _| {
+            if let AgentViewEvent::AddAccount { agent_id } = event {
+                asked.borrow_mut().push(agent_id.clone());
+            }
+        })
+    });
+    assert!(cx.debug_bounds("error-text").is_none());
+    click_on("account-notice-add", cx);
+    assert_eq!(*asked.borrow(), [AgentId::new("mock")]);
+
+    // On an account, what fails is an error again.
+    set_account(first_account(None), Some(AccountId(1)), cx);
+    assert!(cx.debug_bounds("account-notice-add").is_none());
+    assert!(cx.debug_bounds("error-text").is_some());
 }

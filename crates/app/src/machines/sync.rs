@@ -1,16 +1,43 @@
 //! What the machines follow from the app: the saved machines, the settings machines share,
 //! and each machine's peers.
 
-use agentz_protocol::{PeerMachine, Peers, Request};
-use gpui::{Context, Entity};
+use agentz_protocol::skills::SkillFile;
+use agentz_protocol::{PeerMachine, Peers, Request, Response};
+use anyhow::{Result, bail};
+use collections::HashMap;
+use gpui::{App, AsyncApp, Context, Entity, Task};
 use ui::SharedString;
+use util::ResultExt as _;
 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::server_client::ServerClient;
-use crate::shared_settings::{self, ListStep, SharedMachineSettings, SharedSection, list_steps};
+use crate::shared_settings::{
+    ListStep, SharedMachineSettings, SharedSection, SharedSkill, list_steps, skill_files,
+};
 
 use super::project_groups::peer_checkouts;
 use super::{MachineId, Machines, transport_of};
+
+const IN_BROWSER: bool = cfg!(target_family = "wasm");
+
+/// A shared skill's files as `machine` was given them, kept on this device too.
+async fn files_given(
+    machine: &Entity<ServerClient>,
+    skill: &SharedSkill,
+    cx: &mut AsyncApp,
+) -> Result<Vec<SkillFile>> {
+    let read = machine.read_with(cx, |client, _| {
+        client.request(Request::ReadSkill(skill.name.clone()))
+    });
+    let files = match read.await? {
+        Response::SkillFiles(files) => files,
+        response => bail!("unexpected response: {response:?}"),
+    };
+    cx.update(|cx| skill_files::replace(skill, files.clone(), cx))
+        .await
+        .log_err();
+    Ok(files)
+}
 
 impl Machines {
     /// Follows the saved machines: connects to newly enabled ones, and drops removed or
@@ -28,13 +55,20 @@ impl Machines {
             })
             .cloned()
             .collect();
+        self.forget_removed(cx);
         let mut changed = false;
         self.clients.retain(|client| {
             let client = client.read(cx);
             let keep = match client.machine() {
                 MachineId::Local => true,
                 MachineId::Remote(id) => profiles.iter().any(|profile| {
-                    profile.id == id && transport_of(profile) == *client.transport()
+                    // Machines without an SSH target all have one transport, so one that's now
+                    // another machine is told by its id.
+                    let is_another = match (&profile.machine_id, client.machine_id()) {
+                        (Some(saved), Some(known)) => *saved != known,
+                        _ => false,
+                    };
+                    profile.id == id && transport_of(profile) == *client.transport() && !is_another
                 }),
             };
             changed |= !keep;
@@ -354,6 +388,7 @@ impl Machines {
             });
             return;
         }
+        self.retry_missing_skills(&shared, cx);
         for client in loaded {
             self.sync_shared_lists(&client, &shared, cx);
         }
@@ -390,20 +425,29 @@ impl Machines {
         let store = AppSettingsStore::global(cx);
         let client = client.clone();
         let task = cx.spawn(async move |this, cx| {
+            // Read first: a skill whose files can't be had keeps the copy the machine has,
+            // rather than lose it with nothing in its place.
+            let mut skills = HashMap::default();
+            for step in &steps {
+                let ListStep::AddSkill(skill) = step else {
+                    continue;
+                };
+                let Ok(files) = this.update(cx, |this, cx| this.shared_skill_files(skill, cx))
+                else {
+                    return;
+                };
+                let files = files.await.map_err(|error| {
+                    log::error!("reading the shared skill {}: {error:#}", skill.name)
+                });
+                skills.insert(skill.name.clone(), files.ok());
+            }
             for step in steps {
                 let request = match &step {
-                    ListStep::AddSkill(skill) => {
-                        let files = cx
-                            .update(|cx| shared_settings::skill_files::read(skill.name.clone(), cx))
-                            .await;
-                        match files {
-                            Ok(files) => Some(Request::AddSkill(files)),
-                            Err(error) => {
-                                log::error!("reading the shared skill {}: {error:#}", skill.name);
-                                continue;
-                            }
-                        }
-                    }
+                    ListStep::AddSkill(skill) => match skills.remove(&skill.name).flatten() {
+                        Some(files) => Some(Request::AddSkill(files)),
+                        None => continue,
+                    },
+                    ListStep::DeleteSkill(name) if skills.get(name) == Some(&None) => continue,
                     ListStep::DeleteSkill(name) => Some(Request::DeleteSkill(name.clone())),
                     ListStep::SaveMcpServer { replacing, server } => Some(Request::SaveMcpServer {
                         replacing: replacing.clone(),
@@ -435,6 +479,77 @@ impl Machines {
             .ok();
         });
         self.shared_list_syncs.insert(machine, task);
+    }
+
+    /// A shared skill's files. One that came with the account has none on this device, or those
+    /// of the skill it replaced, so they're taken from a connected machine that was given it,
+    /// and kept.
+    fn shared_skill_files(
+        &self,
+        skill: &SharedSkill,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Vec<SkillFile>>> {
+        let shared = &AppSettingsStore::global(cx).read(cx).settings().shared;
+        let given = self.machine_given(skill, shared, cx).cloned();
+        let skill = skill.clone();
+        cx.spawn(async move |this, cx| {
+            // A browser can't tell whose files it has (`skill_files::read`), so there a machine
+            // that was given the skill goes first.
+            if IN_BROWSER
+                && let Some(given) = &given
+                && let Some(files) = files_given(given, &skill, cx).await.log_err()
+            {
+                return Ok(files);
+            }
+            let missing = match cx.update(|cx| skill_files::read(&skill, cx)).await {
+                Ok(files) => return Ok(files),
+                Err(error) => error,
+            };
+            match &given {
+                Some(given) if !IN_BROWSER => files_given(given, &skill, cx).await,
+                Some(_) => Err(missing),
+                None => {
+                    this.update(cx, |this, _| {
+                        if !this.missing_skills.contains(&skill) {
+                            this.missing_skills.push(skill);
+                        }
+                    })?;
+                    Err(missing)
+                }
+            }
+        })
+    }
+
+    /// A connected machine that was given the revision of the skill Shared has now, and still
+    /// has it.
+    fn machine_given(
+        &self,
+        skill: &SharedSkill,
+        shared: &SharedMachineSettings,
+        cx: &App,
+    ) -> Option<&Entity<ServerClient>> {
+        self.clients.iter().find(|client| {
+            let client = client.read(cx);
+            client.is_online()
+                && client.skills().iter().any(|has| has.name == skill.name)
+                && shared.sharing(client.machine()).is_some_and(|sharing| {
+                    sharing.skills_given.get(&skill.name) == Some(&skill.revision)
+                })
+        })
+    }
+
+    /// The machines waiting for a skill nobody could give are tried again once one that can
+    /// connects.
+    fn retry_missing_skills(&mut self, shared: &SharedMachineSettings, cx: &App) {
+        let (found, missing): (Vec<_>, Vec<_>) = std::mem::take(&mut self.missing_skills)
+            .into_iter()
+            .partition(|skill| self.machine_given(skill, shared, cx).is_some());
+        self.missing_skills = missing;
+        self.shared_list_attempts.retain(|_, steps| {
+            !steps
+                .iter()
+                .any(|step| matches!(step, ListStep::AddSkill(skill) if found.contains(skill)))
+        });
     }
 
     /// Tells each server about the other machines and the projects combined with its own, so

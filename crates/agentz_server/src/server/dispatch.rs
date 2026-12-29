@@ -40,6 +40,7 @@ impl Server {
             self.attachment_writer.flush();
             self.accounts.flush_saves();
             self.queues.flush_saves();
+            self.saved_workspace_setups.flush();
             self.artifacts.flush_writes();
             self.restarts.flush();
         }
@@ -512,6 +513,7 @@ impl Server {
                     .map(|thread| thread.id)
                     .collect::<Vec<_>>();
                 for thread_id in &threads {
+                    self.drop_workspace_setup(*thread_id);
                     self.queues.remove(*thread_id);
                     self.message_ids.forget_thread(*thread_id);
                 }
@@ -838,13 +840,6 @@ impl Server {
             }
             Request::Reload(connection) => {
                 self.update_thread(connection, |thread| thread.reload())?;
-                if let ConnectionId::LoginSession(login_session_id) = connection {
-                    self.check_login_session_with_command(login_session_id);
-                }
-                Ok(Response::Ok)
-            }
-            Request::CheckLogin(connection) => {
-                self.update_thread(connection, |thread| thread.check_login())?;
                 if let ConnectionId::LoginSession(login_session_id) = connection {
                     self.check_login_session_with_command(login_session_id);
                 }

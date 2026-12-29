@@ -400,8 +400,8 @@ impl Shell {
             &explorer,
             window,
             move |this, _, event: &FileExplorerEvent, window, cx| match event {
-                FileExplorerEvent::Open(path) => {
-                    this.open_file_in_panel(host.machine, path, None, window, cx)
+                FileExplorerEvent::Open { path, line } => {
+                    this.open_file_in_panel(host.machine, path, *line, window, cx)
                 }
                 FileExplorerEvent::Back => this.leave_full_place(cx),
             },

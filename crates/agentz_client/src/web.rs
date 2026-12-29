@@ -148,6 +148,18 @@ pub async fn connect(
     })
 }
 
+/// The socket closed before it opened: nothing answers at the address, as far as a page is told.
+#[derive(Debug)]
+struct NotOpened(String);
+
+impl std::fmt::Display for NotOpened {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotOpened {}
+
 /// Opens a WebSocket to the machine at `address` and says `hello`, which lets the browser in
 /// as a device: its id, and its new token after pairing.
 async fn open_as_device(
@@ -296,7 +308,7 @@ impl Socket {
     async fn opened(&mut self) -> Result<()> {
         match self.events.next().await {
             Some(SocketEvent::Opened) => Ok(()),
-            Some(SocketEvent::Closed(reason)) => bail!("{reason}"),
+            Some(SocketEvent::Closed(reason)) => Err(NotOpened(reason).into()),
             Some(SocketEvent::Message(_)) => bail!("the machine spoke before the browser"),
             None => bail!("the connection closed"),
         }
@@ -351,7 +363,7 @@ fn not_reached(address: &str) -> String {
          turned this network away"
             .into()
     } else {
-        format!("{address} wasn't reached. Is agentZ running there, with Tailscale connected?")
+        format!("reaching {address}")
     }
 }
 

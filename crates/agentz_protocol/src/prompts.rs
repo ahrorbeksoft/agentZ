@@ -46,6 +46,54 @@ impl PromptPart {
     }
 }
 
+/// A message as the user's entry shows it: what's mentioned in it as links, `[@name](uri)`, as
+/// Zed writes them. Shown until the entry is there, in its place, so it's written as the
+/// server's agent thread writes that one (`agent_thread`'s `message_markdown`).
+pub fn prompt_markdown(
+    prompt: &[PromptPart],
+    thread_title: impl Fn(ThreadId) -> String,
+    is_folder: impl Fn(&Path) -> bool,
+) -> String {
+    let text: String = prompt
+        .iter()
+        .map(|part| match part {
+            PromptPart::Text(text) => text.clone(),
+            PromptPart::Path(path) => {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                // A folder's link ends so, and doesn't open as a file.
+                let end = if is_folder(path) { "/" } else { "" };
+                format!("[@{name}]({}{end})", file_uri(path))
+            }
+            PromptPart::Thread(thread_id) => {
+                let title = thread_title(*thread_id);
+                format!("[@{title}](agentz://thread/{})", thread_id.0)
+            }
+            PromptPart::Image(id) => id.markdown_link(),
+            PromptPart::Conversation { uri, title, .. } => format!("[@{title}]({uri})"),
+            PromptPart::Secret { name, path } => format!("[@{name}]({})", secret_uri(name, path)),
+        })
+        .collect();
+    crate::thread::trim_message_text(&text).to_string()
+}
+
+/// Percent-encoded, so a path with spaces stays one link in markdown.
+#[cfg(not(target_family = "wasm"))]
+fn file_uri(path: &Path) -> String {
+    url::Url::from_file_path(path)
+        .map_or_else(|()| format!("file://{}", path.display()), String::from)
+}
+
+/// A browser has no file paths of its own; the machine's path is parsed as a URL, which
+/// percent-encodes it the same way but for a `#` or `?` in it.
+#[cfg(target_family = "wasm")]
+fn file_uri(path: &Path) -> String {
+    let uri = format!("file://{}", path.display());
+    url::Url::parse(&uri).map_or(uri, String::from)
+}
+
 /// Whether `name` can name a secret added to a message: letters, digits and underscores,
 /// starting with a letter or underscore, as an environment variable's name (t3code's
 /// `pastedSecretNameProblem`), so it reads plainly in the message and its link.

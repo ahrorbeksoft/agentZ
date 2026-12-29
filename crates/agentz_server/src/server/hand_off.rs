@@ -239,6 +239,7 @@ impl Server {
         self.attachment_writer.flush();
         self.accounts.flush_saves();
         self.queues.flush_saves();
+        self.saved_workspace_setups.flush();
         self.artifacts.flush_writes();
         let mut keys: Vec<TerminalKey> = Vec::new();
         let mut terminals = Vec::new();
@@ -305,26 +306,23 @@ impl Server {
         reply: HandOffReply,
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
-        handover: Result<(Handover, bool)>,
+        handover: Result<Handover>,
     ) {
         self.handing_off = false;
-        let result =
-            handover.and_then(|(handover, took_agents)| handover.commit().map(|()| took_agents));
-        match result {
-            Ok(took_agents) => {
+        // A checkout may have ended since: the new server reads the file again once it's told
+        // to take over.
+        self.saved_workspace_setups.flush();
+        match handover.and_then(Handover::commit) {
+            Ok(()) => {
                 self.detach_terminals(&keys);
                 if let Some(pages) = &self.pages {
                     pages.stop_listening();
                 }
                 self.network.exit_handed_off();
                 self.exit_routes.handed_off();
-                // A server from before agents were handed over didn't take them: they end with
-                // this one, as they did then.
-                if took_agents {
-                    for thread_id in &threads {
-                        if let Some(thread) = self.threads.get_mut(thread_id) {
-                            thread.release();
-                        }
+                for thread_id in &threads {
+                    if let Some(thread) = self.threads.get_mut(thread_id) {
+                        thread.release();
                     }
                 }
                 // The new server owns the state files now.
@@ -335,6 +333,7 @@ impl Server {
                 self.attachment_writer.stop_writing();
                 self.accounts.stop_saving();
                 self.queues.stop_saving();
+                self.saved_workspace_setups.stop_saving();
                 self.artifacts.stop_writing();
                 self.handed_off.store(true, Ordering::Release);
                 log::info!("handed off to the new server; stopping");
@@ -349,6 +348,7 @@ impl Server {
                     }
                 }
                 self.resume_terminals(&keys);
+                self.resume_workspace_setups();
                 reply(self, Err(error.context("handing off to the new server")));
             }
         }
@@ -391,6 +391,7 @@ impl Server {
             thread.set_attachments(self.attachments_for_thread(thread_id));
             let (queued_messages, steering) = self.queues.state(thread_id);
             thread.set_queued_messages(queued_messages, steering);
+            thread.set_workspace_setup(self.workspace_setup(thread_id));
             if let Some(token) = handed.token {
                 thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);

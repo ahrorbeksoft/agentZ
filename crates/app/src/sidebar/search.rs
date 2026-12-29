@@ -299,7 +299,7 @@ impl Sidebar {
                 .size_full()
                 .child(
                     h_flex().justify_center().py_6().child(
-                        Label::new("No threads found")
+                        Label::new(crate::controls::NO_MATCHES)
                             .size(LabelSize::Small)
                             .color(Color::Muted),
                     ),

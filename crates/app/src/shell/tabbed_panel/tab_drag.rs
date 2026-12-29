@@ -1,6 +1,6 @@
 //! Dragging a tab of the side panel (`design/panels`, topics 8 A and 11 A;
 //! `design/december-26`, topic 17), the thread's own too while that's one: over its own bar it
-//! slides among the others; over another group's bar it goes in among its tabs, and over a
+//! slides among the others, scrolling the bar at an end with more; over another group's bar it goes in among its tabs, and over a
 //! group's area to the edge it's nearest, as a new group there, or into its bar in the middle.
 
 use gpui::{Bounds, Context, DragMoveEvent, Point, Window};
@@ -8,7 +8,7 @@ use ui::prelude::*;
 
 use super::super::Shell;
 use crate::machines::ThreadKey;
-use crate::slide_drag::SlideDrag;
+use crate::slide_drag::{DRAG_SCROLL_STEP, SlideDrag, drag_scroll_direction, scroll_while_held};
 use crate::tab_line::TAB_LINE_HEIGHT;
 use crate::tabbed_panel::layout::NavDirection;
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
@@ -141,6 +141,7 @@ impl Shell {
         // Past the last one drawn: with the thread's own tab after it, that one stays there.
         let end = drawn.last().map_or(0, |last| last + 1);
         let bar = self.panel_bars.get(&group).map(|bar| bar.scroll.clone());
+        let mut slides = false;
         let Some(drag) = self.panel_tab_drag.as_mut() else {
             return;
         };
@@ -160,13 +161,7 @@ impl Shell {
             if drag.group == group {
                 drag.in_bar = true;
                 drag.target = None;
-                if let Some(bar) = bar {
-                    let bounds = bar.bounds();
-                    let first_tab = bounds.left() + bar.offset().x;
-                    drag.slide.pointer = position.x;
-                    let left = drag.slide.start(bounds.left(), bounds.right());
-                    drag.slide.reorder(left - first_tab);
-                }
+                slides = true;
             } else {
                 // Before the first tab whose middle is past the pointer.
                 let next = bar.and_then(|bar| {
@@ -193,7 +188,70 @@ impl Shell {
                 _ => None,
             };
         }
+        if slides {
+            self.slide_panel_tab(position.x, cx);
+        }
         cx.notify();
+    }
+
+    /// The dragged tab follows the pointer along its own bar, and the others make room for it.
+    fn slide_panel_tab(&mut self, pointer: Pixels, cx: &mut Context<Self>) {
+        let Some(drag) = self.panel_tab_drag.as_mut() else {
+            return;
+        };
+        let Some(bar) = self.panel_bars.get(&drag.group).map(|bar| &bar.scroll) else {
+            return;
+        };
+        let bounds = bar.bounds();
+        let first_tab = bounds.left() + bar.offset().x;
+        drag.slide.pointer = pointer;
+        let left = drag.slide.start(bounds.left(), bounds.right());
+        drag.slide.reorder(left - first_tab);
+        if !drag.slide.is_scrolling && self.panel_tab_scroll_direction().is_some() {
+            let task = scroll_while_held(Self::scroll_panel_tabs_step, cx);
+            if let Some(drag) = self.panel_tab_drag.as_mut() {
+                drag.slide.is_scrolling = true;
+                drag.slide._scroll = task;
+            }
+        }
+        cx.notify();
+    }
+
+    fn panel_tab_scroll_direction(&self) -> Option<f32> {
+        let drag = self.panel_tab_drag.as_ref().filter(|drag| drag.in_bar)?;
+        let bar = &self.panel_bars.get(&drag.group)?.scroll;
+        let bounds = bar.bounds();
+        let left = drag.slide.held_start();
+        drag_scroll_direction(
+            (left, left + drag.slide.length(drag.index)),
+            (bounds.left(), bounds.right()),
+            bar.offset().x,
+            bar.max_offset().x,
+        )
+    }
+
+    fn scroll_panel_tabs_step(&mut self, cx: &mut Context<Self>) -> bool {
+        // Let go of where the shell didn't hear it, which only its next drawing notices.
+        if !cx.has_active_drag() {
+            return false;
+        }
+        let direction = self.panel_tab_scroll_direction();
+        let Some(drag) = self.panel_tab_drag.as_mut() else {
+            return false;
+        };
+        let Some(direction) = direction else {
+            drag.slide.is_scrolling = false;
+            return false;
+        };
+        let pointer = drag.slide.pointer;
+        if let Some(bar) = self.panel_bars.get(&drag.group).map(|bar| &bar.scroll) {
+            let offset = bar.offset();
+            let x = (offset.x + DRAG_SCROLL_STEP * direction).clamp(-bar.max_offset().x, px(0.));
+            bar.set_offset(gpui::point(x, offset.y));
+        }
+        // The tabs pass under the held one.
+        self.slide_panel_tab(pointer, cx);
+        true
     }
 
     /// Letting go: it stays where it slid to along its bar, or goes where it was aimed.

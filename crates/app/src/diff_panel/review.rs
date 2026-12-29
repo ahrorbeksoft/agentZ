@@ -3,7 +3,7 @@
 
 use gpui::{Context, ListOffset, ScrollStrategy, Window, px};
 
-use super::rows::{Row, content_hash};
+use super::rows::Row;
 use super::{DiffPanel, MarkViewedAndNext, ReviewNextFile, ReviewPreviousFile};
 
 impl DiffPanel {
@@ -20,7 +20,7 @@ impl DiffPanel {
             .or_else(|| {
                 diff.files
                     .iter()
-                    .position(|file| self.viewed.get(&file.path) != Some(&content_hash(file)))
+                    .position(|file| !self.viewed.contains_key(&file.path))
             })
             .or(Some(0))
     }
@@ -68,7 +68,7 @@ impl DiffPanel {
             .find(|file_index| {
                 diff.files
                     .get(*file_index)
-                    .is_some_and(|file| self.viewed.get(&file.path) != Some(&content_hash(file)))
+                    .is_some_and(|file| !self.viewed.contains_key(&file.path))
             });
         if let Some(next) = next {
             self.set_review_file(next, cx);

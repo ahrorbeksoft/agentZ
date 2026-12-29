@@ -295,3 +295,47 @@ async fn the_mcp_sign_in_says_its_flow_is_missing() {
         .await;
     assert_eq!(failure.value["code"], json!("invalid_request"));
 }
+
+/// Allowed, Log Out answers once the login is gone from the account's home, though the session
+/// it opens for it was still starting when it asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn logging_out_waits_for_the_agent() {
+    let Some(server) = login_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let added = client
+        .call_tool(
+            caller.clone(),
+            "agentz_account_add",
+            json!({"agentId": "mock"}),
+        )
+        .await;
+    assert!(!added.is_error, "{}", added.value);
+    let login = server.data_dir.path().join("accounts/mock/2/login");
+    std::fs::write(&login, "").expect("its login");
+
+    let mut user = server.connect().await;
+    let connection = ConnectionId::Thread(thread_id);
+    user.subscribe_thread(connection).await;
+    let id = call_started(
+        &mut client,
+        caller,
+        "agentz_account_log_out",
+        json!({"agentId": "mock", "account": 2}),
+    )
+    .await;
+    let card_id = wait_for_card(&mut user, connection).await;
+    user.ok(Request::AnswerSetupCard {
+        thread_id,
+        id: card_id,
+        answer: SetupAnswer::Allow,
+    })
+    .await;
+    let result = call_answered(&mut client, id).await;
+    assert!(!result.is_error, "{}", result.value);
+    assert_eq!(result.value["loggedOut"], json!(true));
+    assert!(!login.exists());
+}

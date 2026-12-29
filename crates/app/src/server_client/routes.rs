@@ -192,12 +192,6 @@ pub(crate) fn saved_route(address: &str) -> Route {
     Route::new(kind, address, host)
 }
 
-/// Whether `address` is a Cloud Relay tunnel's, which takes the account's access alone.
-#[cfg(target_family = "wasm")]
-pub(crate) fn is_relay_address(address: &str) -> bool {
-    is_relay_host(address_host(address))
-}
-
 /// The host of `host:port`, `[v6]:port` or a URL (`wss://t-abc.1lc.uz/connect`).
 pub(super) fn address_host(address: &str) -> &str {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);

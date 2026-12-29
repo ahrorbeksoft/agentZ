@@ -18,7 +18,7 @@ use super::parts::thread_agent_icon;
 use super::{Shelf, Sidebar};
 use crate::controls::AgentIcon;
 use crate::machines::ThreadKey;
-use crate::slide_drag::eased_progress;
+use crate::slide_drag::{eased_progress, raised_shadow_opacity};
 use crate::theme_colors::words_on_tint;
 
 /// How opaque the held card's place in the list is while it's carried outside.
@@ -128,12 +128,7 @@ fn label_origin(
 /// What's held is raised: opaque in the selected row's color, outlined, with a shadow.
 fn render_raised_surface(radius: Pixels, opacity: f32, cx: &App) -> gpui::Div {
     let colors = cx.theme().colors();
-    // Lighter on a light theme, as the ui crate's elevations are.
-    let shadow = if cx.theme().appearance().is_light() {
-        0.16
-    } else {
-        0.45
-    };
+    let shadow = raised_shadow_opacity(cx);
     div()
         .debug_selector(|| "held-thread".into())
         .size_full()

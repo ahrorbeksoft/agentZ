@@ -93,6 +93,12 @@ impl AgentView {
             .flex_1()
             .min_w_0()
             .h_full()
+            .when(shows_thread, |this| {
+                this.children(
+                    self.render_crumb_line(cx)
+                        .map(|line| div().flex_none().w_full().pr(card_clearance).child(line)),
+                )
+            })
             .when(shows_thread && shows_new_thread_screen, |this| {
                 this.child(self.render_new_thread(window, cx))
             })
@@ -107,7 +113,6 @@ impl AgentView {
                         .w_full()
                         // The column moves left to stay clear of the card.
                         .pr(card_clearance)
-                        .children(self.render_crumb_line(cx))
                         .children(self.render_find_bar(window, cx))
                         .children(self.render_restore_notice(cx))
                         .children((self.renaming && self.is_phone()).then(|| {
@@ -285,18 +290,22 @@ impl AgentView {
                 !self.is_panel_tab && !self.is_own_tab && !self.in_mobile_shell,
                 |this| this.child(self.render_toolbar(cx)),
             )
-            // Its title is on its tab, which has no room to rename in.
-            .when(self.is_own_tab && self.renaming, |this| {
-                this.child(
-                    h_flex()
-                        .flex_none()
-                        .h(TOOLBAR_HEIGHT)
-                        .px_2()
-                        .border_b_1()
-                        .border_color(cx.theme().colors().border)
-                        .child(self.render_rename_input(cx)),
-                )
-            })
+            // Its title is on its tab, which has no room to rename in. One with a parent has it in
+            // its breadcrumb line.
+            .when(
+                self.is_own_tab && self.renaming && self.parent(cx).is_none(),
+                |this| {
+                    this.child(
+                        h_flex()
+                            .flex_none()
+                            .h(TOOLBAR_HEIGHT)
+                            .px_2()
+                            .border_b_1()
+                            .border_color(cx.theme().colors().border)
+                            .child(self.render_rename_input(cx)),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .flex_1()
@@ -410,6 +419,8 @@ impl Render for AgentView {
         }
         self.refocus_after_drawer(window, cx);
         self.refocus_after_files(window, cx);
+        // The panel comes and goes with its button and with the room there is.
+        self.tell_explorer_if_shown(cx);
         self.sync_mention_query(cx);
         let menu_open = self.mention_query.is_some() || !self.matching_commands(cx).is_empty();
         self.composer

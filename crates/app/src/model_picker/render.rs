@@ -748,7 +748,7 @@ impl ModelPicker {
                         .px_3()
                         .py_3()
                         .child(
-                            Label::new("No matching models")
+                            Label::new(crate::controls::NO_MATCHES)
                                 .size(LabelSize::Small)
                                 .color(Color::Muted),
                         )
@@ -889,7 +889,7 @@ fn no_image_mark(target: usize, value: &acp::SessionConfigValueId) -> impl IntoE
             move || format!("picker-no-images-{}", value.0)
         })
         .child(
-            Icon::from_path("icons/image_off.svg")
+            Icon::new(IconName::ImageOff)
                 .size(IconSize::Custom(sized(11.)))
                 .color(Color::Muted),
         )

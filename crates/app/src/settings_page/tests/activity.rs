@@ -51,14 +51,7 @@ fn the_activity_page_lists_changes_and_links_to_their_setting(cx: &mut TestAppCo
         registry.update(cx, |registry, cx| {
             registry.set_snapshot(
                 RegistrySnapshot {
-                    agents: vec![listing(
-                        "mock",
-                        "Mock",
-                        InstallState::Installed {
-                            version: "2.0.0".into(),
-                            update_available: false,
-                        },
-                    )],
+                    agents: vec![listing("mock", "Mock", InstallState::installed("2.0.0"))],
                     is_fetching: false,
                     fetch_error: None,
                 },

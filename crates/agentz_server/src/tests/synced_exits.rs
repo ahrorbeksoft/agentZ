@@ -54,7 +54,7 @@ fn key_source() -> Option<(TestServer, AgentCommand)> {
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents");
     std::fs::write(
         data_dir.path().join("agents/accounts.json"),
-        r#"{"mock": {"accounts": [{"id": 1, "logs_in_with_key": true}], "last_id": 1, "colors_given": true}}"#,
+        r#"{"mock": {"accounts": [{"id": 1, "logs_in_with_key": true}], "last_id": 1}}"#,
     )
     .expect("accounts");
     let home = account_home(data_dir.path(), SOURCE_ACCOUNT);

@@ -29,7 +29,7 @@ impl TerminalView {
 
     /// Whether mouse events go to the program: it asked for them, and shift isn't held to
     /// select instead.
-    fn mouse_mode(&self, shift: bool, cx: &App) -> bool {
+    pub(crate) fn mouse_mode(&self, shift: bool, cx: &App) -> bool {
         self.modes(cx).intersects(TerminalModes::MOUSE_MODE) && !shift
     }
 

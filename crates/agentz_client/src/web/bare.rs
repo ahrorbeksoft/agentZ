@@ -53,7 +53,15 @@ pub async fn pair(
     machine: Option<String>,
 ) -> Result<WebPairing> {
     // Dropping the socket closes it: the machine is connected to as any other from now on.
-    let (_, device, token, welcome) = open_bare(address, hello, client_version, machine).await?;
+    let (_, device, token, welcome) = open_bare(address, hello, client_version, machine)
+        .await
+        .map_err(|error| match error.downcast_ref::<super::NotOpened>() {
+            // Someone just typed it: most often its Tailscale or its server is off.
+            Some(_) => {
+                anyhow!("{error:#}; is agentZ running on that machine with Tailscale connected?")
+            }
+            None => error,
+        })?;
     Ok(WebPairing {
         device,
         token,

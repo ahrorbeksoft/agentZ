@@ -98,7 +98,8 @@ pub struct WorkspaceSetup {
     pub kind: WorkspaceKind,
     /// What its branch starts from: `main`, or `origin/main`.
     pub base: String,
-    /// The first message's text, shown as the user's until the agent has it.
+    /// The first message as the user's entry shows it ([`crate::prompt_markdown`]), until the
+    /// agent has it.
     pub message: String,
     /// The id the client that sent it gave it ([`crate::Request::Prompt`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]

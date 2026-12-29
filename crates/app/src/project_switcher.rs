@@ -17,11 +17,12 @@ use ui::{
 };
 
 use crate::AddProject;
+use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{list_row_icon, picker_search_row};
 use crate::project_info::render_project_icon;
 use crate::sidebar::render_chat_icon;
 use crate::status_marks::render_status_icon;
-use search_folding::{SearchText as _, fold_search_text, fuzzy_match};
+use search_folding::{MatchRank, SearchQuery};
 
 mod machine_filter;
 
@@ -123,25 +124,19 @@ impl ProjectSwitcher {
     }
 
     fn update_entries(&mut self, cx: &mut Context<Self>) {
-        let query = fold_search_text(self.search.read(cx).text().trim());
+        let query = SearchQuery::new(self.search.read(cx).text().trim());
         let machines = self.machines.read(cx);
 
-        let mut entries = Vec::new();
-        let mut sections = Vec::new();
-        let mut match_positions = Vec::new();
-        if let Some(positions) = fuzzy_match(&query, ALL_PROJECTS_LABEL) {
-            entries.push(Entry::AllProjects);
-            sections.push(SharedString::default());
-            match_positions.push(positions);
+        // Each with the heading it's under, the entries before the projects under none.
+        let mut found: Vec<(MatchRank, Entry, SharedString, Vec<usize>)> = Vec::new();
+        if let Some((rank, positions)) = query.rank(ALL_PROJECTS_LABEL) {
+            found.push((rank, Entry::AllProjects, SharedString::default(), positions));
         }
         if Machines::chats_enabled(cx)
-            && let Some(positions) = fuzzy_match(&query, CHATS_LABEL)
+            && let Some((rank, positions)) = query.rank(CHATS_LABEL)
         {
-            entries.push(Entry::Chats);
-            sections.push(SharedString::default());
-            match_positions.push(positions);
+            found.push((rank, Entry::Chats, SharedString::default(), positions));
         }
-        let mut groups = machines.project_groups(cx);
         let section = |group: &crate::machines::ProjectGroup| -> (usize, SharedString) {
             if !machines.has_remotes() {
                 return (0, "Projects".into());
@@ -158,31 +153,40 @@ impl ProjectSwitcher {
                 _ => (0, "On several machines".into()),
             }
         };
-        // Stable, so each section keeps the projects' order.
-        groups.sort_by_cached_key(|group| section(group).0);
-        for group in groups {
-            let positions = fuzzy_match(&query, &group.name()).or_else(|| {
-                // A match on the path or machine alone has nothing in the name to highlight.
-                group
-                    .members
-                    .iter()
-                    .any(|(machine, project)| {
-                        project.path.to_string_lossy().search_contains(&query)
-                            || (*machine != MachineId::Local
-                                && machines.label(*machine, cx).search_contains(&query))
-                    })
-                    .then(Vec::new)
-            });
-            if let Some(positions) = positions {
-                sections.push(section(&group).1);
-                entries.push(Entry::Project(group.key));
-                match_positions.push(positions);
-            }
+        let mut groups: Vec<_> = machines
+            .project_groups(cx)
+            .into_iter()
+            .filter_map(|group| {
+                let (rank, positions) = match_group(&query, &group, machines, cx)?;
+                Some((section(&group), rank, group.key, positions))
+            })
+            .collect();
+        // Stable, so projects that match as closely keep their order in each section.
+        groups.sort_by_key(|((place, _), rank, ..)| (*place, *rank));
+        found.extend(
+            groups
+                .into_iter()
+                .map(|((_, title), rank, key, positions)| {
+                    (rank, Entry::Project(key), title, positions)
+                }),
+        );
+        // The sections come before how closely a name matches, so once a name holds what's
+        // typed, those with only its letters go: Enter would open one under an earlier heading.
+        let holds_it = |(rank, entry, ..): &(MatchRank, Entry, SharedString, Vec<usize>)| {
+            rank.is_whole() && matches!(entry, Entry::Project(_))
+        };
+        if found.iter().any(holds_it) {
+            found.retain(|(rank, ..)| !matches!(rank, MatchRank::Letters(_)));
         }
 
-        self.entries = entries;
-        self.sections = sections;
-        self.match_positions = match_positions;
+        self.entries.clear();
+        self.sections.clear();
+        self.match_positions.clear();
+        for (_, entry, section, positions) in found {
+            self.entries.push(entry);
+            self.sections.push(section);
+            self.match_positions.push(positions);
+        }
         self.selected_index = self
             .selected_index
             .min(self.entries.len().saturating_sub(1));
@@ -382,7 +386,6 @@ impl ProjectSwitcher {
 impl Render for ProjectSwitcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
-        let has_projects = !self.machines.read(cx).project_groups(cx).is_empty();
         let mut rows = Vec::with_capacity(self.entries.len() + 1);
         for (index, entry) in self.entries.clone().into_iter().enumerate() {
             if self.starts_section(index) {
@@ -424,16 +427,11 @@ impl Render for ProjectSwitcher {
                             .p_1()
                             .children(rows)
                             .when(self.entries.is_empty(), |list| {
-                                list.child(
-                                    div().px_2().py_1p5().child(
-                                        Label::new(if has_projects {
-                                            "No matching projects"
-                                        } else {
-                                            "Add your first project"
-                                        })
-                                        .color(Color::Muted),
-                                    ),
-                                )
+                                let query = self.search.read(cx).text();
+                                list.child(picker_note(nothing_listed(
+                                    query,
+                                    "Add your first project",
+                                )))
                             }),
                     )
                     .vertical_scrollbar_for(&self.scroll_handle, window, cx),
@@ -464,6 +462,22 @@ impl Render for ProjectSwitcher {
                 ),
             )
     }
+}
+
+/// How a project matches what's typed, by its name, or by a folder or another machine it's in,
+/// which has nothing in the name to light up.
+pub(crate) fn match_group(
+    query: &SearchQuery,
+    group: &ProjectGroup,
+    machines: &Machines,
+    cx: &App,
+) -> Option<(MatchRank, Vec<usize>)> {
+    query.rank_or(&group.name(), |query| {
+        group.members.iter().any(|(machine, project)| {
+            query.is_in(&project.path.to_string_lossy())
+                || (*machine != MachineId::Local && query.is_in(&machines.label(*machine, cx)))
+        })
+    })
 }
 
 /// The machines a project combined from several is on, each by its icon (its kind, as
@@ -517,12 +531,8 @@ mod view_tests {
     use crate::machines::{MachineId, Machines, Scope};
     use crate::server_client::ServerClient;
 
-    /// While chats are on, Chats comes second, under All projects, and picking it shows only
-    /// chats. Off, it's gone, and a picked Chats shows every project.
-    #[gpui::test]
-    fn chats_come_second_and_show_only_chats(cx: &mut TestAppContext) {
-        use gpui::AppContext as _;
-
+    /// This Mac, with projects in these folders.
+    fn init_projects(paths: &[&str], cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::init_for_test(cx);
             let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
@@ -531,16 +541,19 @@ mod view_tests {
             projects.update(cx, |store, cx| {
                 store.set_snapshot(
                     ProjectsSnapshot {
-                        projects: vec![Project {
-                            share_project_skills: false,
-                            kept_off_skills: Vec::new(),
-                            id: ProjectId(1),
-                            path: "/work/agentZ".into(),
-                            custom_name: None,
-                            icon: None,
-                            workspaces: Vec::new(),
-                            repository: None,
-                        }],
+                        projects: (1..)
+                            .zip(paths)
+                            .map(|(id, path)| Project {
+                                share_project_skills: false,
+                                kept_off_skills: Vec::new(),
+                                id: ProjectId(id),
+                                path: path.into(),
+                                custom_name: None,
+                                icon: None,
+                                workspaces: Vec::new(),
+                                repository: None,
+                            })
+                            .collect(),
                         ..Default::default()
                     },
                     cx,
@@ -548,6 +561,49 @@ mod view_tests {
             });
             crate::machines::init_for_test(vec![client], cx);
         });
+    }
+
+    /// Enter picks the project named as typed: those that only have the letters, which could
+    /// be under an earlier machine's heading, show only while no name holds it.
+    #[gpui::test]
+    fn a_name_that_holds_the_query_leaves_out_loose_matches(cx: &mut TestAppContext) {
+        init_projects(&["/work/a-pipeline", "/work/my-api", "/work/api"], cx);
+        let (switcher, cx) =
+            cx.add_window_view(|window, cx| ProjectSwitcher::new(|_, _, _| {}, window, cx));
+        cx.run_until_parked();
+        let found = |query: &str, cx: &mut gpui::VisualTestContext| {
+            switcher.update(cx, |switcher, cx| {
+                let query = query.to_string();
+                switcher
+                    .search
+                    .update(cx, |search, cx| search.set_text(query, cx));
+            });
+            cx.run_until_parked();
+            switcher.read_with(cx, |switcher, cx| {
+                let machines = switcher.machines.read(cx);
+                switcher
+                    .entries
+                    .iter()
+                    .filter_map(|entry| match entry {
+                        Entry::Project(key) => Some(machines.group(key, cx)?.name().to_string()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(found("api", cx), ["api", "my-api"]);
+        assert_eq!(found("apln", cx), ["a-pipeline"]);
+        // "All projects" isn't one.
+        assert_eq!(found("al", cx), ["a-pipeline"]);
+    }
+
+    /// While chats are on, Chats comes second, under All projects, and picking it shows only
+    /// chats. Off, it's gone, and a picked Chats shows every project.
+    #[gpui::test]
+    fn chats_come_second_and_show_only_chats(cx: &mut TestAppContext) {
+        use gpui::AppContext as _;
+
+        init_projects(&["/work/agentZ"], cx);
         let (switcher, cx) =
             cx.add_window_view(|window, cx| ProjectSwitcher::new(|_, _, _| {}, window, cx));
         cx.run_until_parked();

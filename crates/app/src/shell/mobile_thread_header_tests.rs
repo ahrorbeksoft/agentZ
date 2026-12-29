@@ -134,6 +134,8 @@ fn the_attention_banner_waits_under_the_header(cx: &mut TestAppContext) {
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(660.)));
     cx.run_until_parked();
+    // The list has the thread at its top already.
+    assert!(cx.debug_bounds("mobile-attention-banner").is_none());
     shell.update_in(cx, |shell, window, cx| {
         shell.open_thread(key, window, cx);
     });
@@ -153,4 +155,43 @@ fn the_attention_banner_waits_under_the_header(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("mobile-thread-header").is_some());
     assert!(cx.debug_bounds("mobile-attention-banner").is_none());
+}
+
+/// A terminal is headed by the CLI running in it, or as a terminal, never as an agent.
+#[gpui::test]
+fn a_terminals_header_names_what_runs_in_it(cx: &mut TestAppContext) {
+    init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let subline = |agents: Vec<(ThreadId, String)>, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = Machines::local(cx).read(cx).projects().clone();
+            store.update(cx, |store, cx| {
+                let mut snapshot = store.snapshot();
+                snapshot.threads = vec![
+                    serde_json::from_value(serde_json::json!({
+                        "id": 12,
+                        "project_id": 1,
+                        "title": "demo shell",
+                        "terminal": {},
+                    }))
+                    .expect("a terminal thread"),
+                ];
+                snapshot.terminal_agents = agents;
+                store.set_snapshot(snapshot, cx);
+            });
+        });
+        shell.read_with(cx, |shell, cx| {
+            let key = ThreadKey {
+                machine: MachineId::Local,
+                thread: ThreadId(12),
+            };
+            let thread = shell.thread(key, cx).expect("the terminal");
+            shell.thread_subline(key.machine, &thread, cx).to_string()
+        })
+    };
+    assert_eq!(subline(Vec::new(), cx), "Terminal · demo · This Mac");
+    assert_eq!(
+        subline(vec![(ThreadId(12), "Claude Code".into())], cx),
+        "Claude Code · demo · This Mac"
+    );
 }

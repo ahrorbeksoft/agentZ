@@ -3,7 +3,7 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
-use agentz_protocol::agents::{AgentId, InstallState};
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::models::ModelGrammar;
 use projects::{AccountId, ProjectId, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
@@ -82,14 +82,11 @@ impl Server {
                 .ok_or_else(|| invalid("agentId is required outside a thread."))?,
         };
         let registry = self.registry_snapshot();
-        if !matches!(
-            registry.install_state(&agent_id),
-            InstallState::Installed { .. }
-        ) {
+        if !registry.install_state(&agent_id).is_installed() {
             let installed: Vec<String> = registry
                 .agents
                 .iter()
-                .filter(|agent| matches!(agent.install_state, InstallState::Installed { .. }))
+                .filter(|agent| agent.install_state.is_installed())
                 .map(|agent| agent.id().0.to_string())
                 .collect();
             return Err(failure(

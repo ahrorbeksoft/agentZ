@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
 use crate::mcp_sign_in::McpSignInDialog;
 use agentz_protocol::artifacts::ArtifactId;
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use gpui::{
     AnyView, App, Context, Decorations, Entity, FocusHandle, Focusable, Subscription, Task, Window,
 };
@@ -32,6 +32,7 @@ use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{AddProject, NewThread, OpenSettings};
 
+mod account_menu;
 mod artifact_pages;
 mod attention;
 mod back_stack;
@@ -79,6 +80,8 @@ mod panel_places_tests;
 mod panel_resize_tests;
 mod panel_sizes;
 #[cfg(test)]
+mod panel_tab_tests;
+#[cfg(test)]
 mod panel_tests;
 mod routes;
 #[cfg(test)]
@@ -113,6 +116,7 @@ use tabbed_panel::{DraggedPanelTab, MIN_THREAD_WIDTH, PanelTabDrag};
 
 pub const KEY_CONTEXT: &str = "Shell";
 pub use full_place::KEY_CONTEXT as FULL_PLACE_KEY_CONTEXT;
+pub use tabbed_panel::{KEY_CONTEXT as SIDE_PANEL_KEY_CONTEXT, init_keys as init_side_panel_keys};
 
 /// The project a draft opens in when there's no thread to show.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,7 +188,7 @@ impl ThreadView {
     fn add_title_items(&self, menu: ContextMenu, cx: &mut Context<ContextMenu>) -> ContextMenu {
         match self {
             Self::Agent(view) => AgentView::add_title_items(view, menu, cx),
-            Self::Terminal(view) => TerminalThreadView::add_title_items(view, menu),
+            Self::Terminal(view) => TerminalThreadView::add_title_items(view, menu, cx),
         }
     }
 
@@ -273,6 +277,9 @@ pub struct Shell {
     /// What had focus as a sheet opened, which gets it back as it closes.
     sheet_previous_focus: Option<FocusHandle>,
     open_threads: HashMap<ThreadKey, OpenThread>,
+    /// The machines whose threads' panels have been checked against its list
+    /// (`kept_threads.rs`).
+    pruned_layouts: HashSet<MachineId>,
     /// The threads opened, most recent last, whose views are kept (`kept_threads.rs`).
     recent_threads: Vec<ThreadKey>,
     active_thread: Option<ThreadKey>,
@@ -324,8 +331,8 @@ pub struct Shell {
     mobile_showing_thread: bool,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
     edge_swipe: EdgeSwipe,
-    /// Whether the overlay sidebar drawer is open where it can't sit inline: tablet portrait,
-    /// or a narrow desktop window.
+    /// Whether the overlay sidebar drawer is open where it can't sit inline: a touch tablet
+    /// held upright, or a narrow desktop window.
     tablet_drawer_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -353,6 +360,7 @@ impl Shell {
                 },
             ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
+                this.forget_deleted_threads(cx);
                 // Close views (and stop their agents) for threads that were deleted, removed
                 // along with their project, or whose machine was removed. Archived threads stay
                 // open, read-only.
@@ -415,10 +423,10 @@ impl Shell {
                 // New Thread would be dispatched from the window's root, above the shell's
                 // handlers, and do nothing.
                 if closed_active_thread {
-                    // A sheet keeps it, and gives it to the shell as it closes.
+                    // A sheet or a dialog keeps it, and gives it to the shell as it closes.
                     if this.has_sheet() {
                         this.sheet_previous_focus = None;
-                    } else {
+                    } else if this.shown_modal().is_none() {
                         window.focus(&this.focus_handle, cx);
                     }
                     // As t3code after deleting the open thread: the project's next thread, or
@@ -469,8 +477,11 @@ impl Shell {
                     MachinesEvent::ShowThread(thread) => {
                         window.activate_window();
                         cx.activate(true);
+                        this.clear_way(window, cx);
                         this.go_to(Place::Thread(*thread), window, cx);
-                        this.show_own_thread(cx);
+                        if this.thread(*thread, cx).is_some() {
+                            this.show_own_thread(cx);
+                        }
                     }
                     MachinesEvent::ArtifactPublished(machine, artifact) => {
                         this.open_published_artifact(*machine, artifact, window, cx)
@@ -547,8 +558,11 @@ impl Shell {
                     window.activate_window();
                     shell
                         .update(cx, |shell, cx| {
+                            shell.clear_way(window, cx);
                             shell.open_thread(thread, window, cx);
-                            shell.show_own_thread(cx);
+                            if shell.thread(thread, cx).is_some() {
+                                shell.show_own_thread(cx);
+                            }
                         })
                         .ok();
                 })
@@ -587,6 +601,7 @@ impl Shell {
             usage_sheet: None,
             sheet_previous_focus: None,
             open_threads: HashMap::default(),
+            pruned_layouts: HashSet::default(),
             recent_threads: Vec::new(),
             active_thread: None,
             active_project: None,
@@ -636,7 +651,8 @@ impl Shell {
 
     /// With no thread open. Before the first project, Zed's Welcome page.
     /// Otherwise a draft is opening, as t3code's index route opens one, so nothing shows
-    /// meanwhile; with no agent to start it in, what to do.
+    /// meanwhile. With no agent on any machine Welcome stays, to install one; with none where
+    /// the draft would start, what to do.
     fn render_no_thread(&self, cx: &mut Context<Self>) -> AnyElement {
         // A browser paired with no machine yet has nothing to wait for: it's welcomed, to add
         // one.
@@ -655,20 +671,24 @@ impl Shell {
         if !has_session || self._starting_draft.is_some() {
             return div().into_any_element();
         }
-        if self.machines.read(cx).project_groups(cx).is_empty() {
+        if self.machines.read(cx).project_groups(cx).is_empty() || !self.has_agent(cx) {
             return self.render_welcome(cx).into_any_element();
         }
         render_no_thread_selected().into_any_element()
     }
 
-    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = &self.focus_handle;
-        let has_agent = self
-            .machines
+    /// Whether an agent is installed on any machine.
+    fn has_agent(&self, cx: &App) -> bool {
+        self.machines
             .read(cx)
             .clients()
             .iter()
-            .any(|client| self.default_agent(client.read(cx).machine(), cx).is_some());
+            .any(|client| self.default_agent(client.read(cx).machine(), cx).is_some())
+    }
+
+    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let focus = &self.focus_handle;
+        let has_agent = self.has_agent(cx);
         // Folders are a machine's, so a browser with none adds one first.
         let has_machine = !self.machines.read(cx).clients().is_empty();
         let is_signed_in = crate::user_account::UserAccountStore::try_global(cx)
@@ -700,7 +720,7 @@ impl Shell {
                 section.button(SectionButton::new(
                     "Install an Agent…",
                     IconName::Sparkle,
-                    cx.listener(|this, _, window, cx| this.open_agent_settings(window, cx)),
+                    cx.listener(|this, _, window, cx| this.open_agent_registry(window, cx)),
                 ))
             })
             .button(SectionButton::new(
@@ -786,31 +806,31 @@ impl Render for Shell {
         let shell = v_flex()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::open_folder))
-            .on_action(cx.listener(Self::new_thread))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_folder)))
+            .on_action(cx.listener(Self::under_dialogs(Self::new_thread)))
             .when(Machines::chats_enabled(cx), |shell| {
-                shell.on_action(cx.listener(Self::new_chat))
+                shell.on_action(cx.listener(Self::under_dialogs(Self::new_chat)))
             })
-            .on_action(cx.listener(Self::open_settings))
-            .on_action(cx.listener(Self::open_dictation_settings))
-            .on_action(cx.listener(Self::open_usage))
-            .on_action(cx.listener(Self::open_stats))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_settings)))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_dictation_settings)))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_usage)))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_stats)))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(|_: &crate::ResetLayout, _, cx| PanelLayouts::reset_sizes(cx))
             // A phone has no side panel.
             .when(!is_phone_shell, |shell| {
-                shell.on_action(cx.listener(Self::toggle_side_panel))
+                shell.on_action(cx.listener(Self::under_dialogs(Self::toggle_side_panel)))
             })
-            .on_action(cx.listener(Self::toggle_project_switcher))
+            .on_action(cx.listener(Self::under_dialogs(Self::toggle_project_switcher)))
             // The open thread's.
-            .on_action(cx.listener(Self::toggle_diff))
-            .on_action(cx.listener(Self::toggle_terminal))
-            .on_action(cx.listener(Self::browse_files))
-            .on_action(cx.listener(Self::open_in_editor))
+            .on_action(cx.listener(Self::under_dialogs(Self::toggle_diff)))
+            .on_action(cx.listener(Self::under_dialogs(Self::toggle_terminal)))
+            .on_action(cx.listener(Self::under_dialogs(Self::browse_files)))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_in_editor)))
             // The sidebar's cards.
-            .on_action(cx.listener(Self::open_card))
-            .on_action(cx.listener(Self::open_previous_card))
-            .on_action(cx.listener(Self::open_next_card))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_card)))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_previous_card)))
+            .on_action(cx.listener(Self::under_dialogs(Self::open_next_card)))
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             // While the sidebar's undo notice shows, where it can be seen.
             .when(
@@ -869,7 +889,7 @@ impl Render for Shell {
                     cx.open_url(&home);
                 }
             }))
-            .on_action(cx.listener(Self::show_artifact_in_list))
+            .on_action(cx.listener(Self::under_dialogs(Self::show_artifact_in_list)))
             .on_action(|_: &diagnostics::ToggleFpsOverlay, window, _| {
                 window.cycle_debug_frame_overlay_mode()
             })

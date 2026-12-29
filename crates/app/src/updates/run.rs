@@ -32,7 +32,7 @@ use gpui::{
 use http_client::HttpClient;
 use util::ResultExt as _;
 
-use super::plan::{How, MachineAgentsRow, ServerRow, UpdatePlan};
+use super::plan::{AgentUpdateRow, How, MachineAgentsRow, ServerRow, UpdatePlan};
 #[cfg(target_family = "wasm")]
 use super::web_check;
 use super::{AppUpdate, Updates, UpdatesEvent, install};
@@ -45,12 +45,20 @@ use crate::settings_page::{RestartStops, handoff_failed_message, restart_update_
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back after handing off.
 pub(super) const HANDOFF_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long an agent may show neither an update under way nor its end before it counts as
+/// settled at the version it has.
+const AGENT_SETTLES_WITHIN: Duration = Duration::from_secs(30);
 /// How long an individual agent update on a machine may take before failing.
 pub(super) const AGENT_UPDATE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a machine may be gone while its agents update. Its server goes on installing
+/// through a short drop.
+const MACHINE_OFFLINE_TIMEOUT: Duration = Duration::from_secs(30);
 const BACK_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 pub(crate) struct UpdateRun {
+    /// The machines' agents, and from `first_server` on the servers.
     pub(crate) rows: Vec<RunRow>,
+    first_server: usize,
     /// The app restarts once every server is done.
     pub(crate) restarts_app: bool,
     /// Every server has had its turn; failed ones wait for Retry.
@@ -162,7 +170,7 @@ impl Updates {
                 state: RowState::Waiting,
             })
             .collect();
-        let server_offset = rows.len();
+        let first_server = rows.len();
         rows.extend(servers.iter().map(|server| RunRow {
             machine: server.machine,
             label: server.label.clone(),
@@ -187,12 +195,13 @@ impl Updates {
                 .ok();
                 return;
             }
-            for (index, machine_agents) in agents.into_iter().enumerate() {
-                let state = update_machine_agents(&this, index, machine_agents, cx).await;
-                set_state(&this, index, state, cx);
-            }
+            let machines = agents
+                .into_iter()
+                .enumerate()
+                .map(|(index, row)| update_machine_agents(this.clone(), index, row, cx.clone()));
+            futures::future::join_all(machines).await;
             for (index, server) in servers.into_iter().enumerate() {
-                let row_index = server_offset + index;
+                let row_index = first_server + index;
                 set_state(&this, row_index, RowState::Working("starting".into()), cx);
                 let state = update_server(&this, row_index, server, &fallback, window, cx).await;
                 set_state(&this, row_index, state, cx);
@@ -201,6 +210,7 @@ impl Updates {
         });
         self.run = Some(UpdateRun {
             rows,
+            first_server,
             restarts_app,
             finished: false,
             _task: task,
@@ -208,18 +218,18 @@ impl Updates {
         cx.notify();
     }
 
-    /// Every server has had its turn: with none failed, the app restarts into its update, or
-    /// the Update is over.
+    /// Every server has had its turn: with none failed, the app restarts into its update,
+    /// whatever became of the agents (one that can't be installed would otherwise keep the app
+    /// from its update for good, and is listed again after the restart). Without an update of
+    /// the app, the Update is over once nothing failed.
     fn finish(&mut self, cx: &mut Context<Self>) {
         let Some(run) = &mut self.run else { return };
         run.finished = true;
-        let all_done = run.rows.iter().all(|row| row.state == RowState::Done);
-        if all_done {
-            if run.restarts_app {
-                self.restart(cx);
-            } else {
-                self.run = None;
-            }
+        let is_done = |row: &RunRow| row.state == RowState::Done;
+        if run.restarts_app && run.rows.iter().skip(run.first_server).all(is_done) {
+            self.restart(cx);
+        } else if run.rows.iter().all(is_done) {
+            self.run = None;
         }
         cx.notify();
     }
@@ -470,68 +480,119 @@ fn ask_to_restart(
     .log_err();
 }
 
-/// Updates each outdated registry agent on one machine, reporting per-machine progress
-/// (t3code `192328533`). Running turns keep going on their current agent and switch when idle
-/// (`server/agent_updates.rs`).
+/// Updates a machine's outdated registry agents, all at once as t3code does (`192328533`),
+/// with how many are done as its progress. Running turns keep going on their current agent and
+/// switch when idle (`server/agent_updates.rs`).
 async fn update_machine_agents(
-    this: &WeakEntity<Updates>,
+    this: WeakEntity<Updates>,
     index: usize,
     machine_agents: MachineAgentsRow,
-    cx: &mut AsyncApp,
-) -> RowState {
-    let total = machine_agents.agents.len();
-    let mut failures = Vec::new();
-    for (pos, agent) in machine_agents.agents.into_iter().enumerate() {
-        let step = if total > 1 {
-            format!("updating {} ({}/{total})", agent.name, pos + 1)
-        } else {
-            format!("updating {}", agent.name)
-        };
-        set_state(this, index, RowState::Working(step.into()), cx);
-        let request = machine_agents.client.read_with(cx, |client, _| {
-            client.request(Request::InstallAgent(agent.id.clone()))
-        });
-        if let Err(error) = request.await {
-            failures.push(format!("{}: {error}", agent.name));
-            continue;
+    mut cx: AsyncApp,
+) {
+    let cx = &mut cx;
+    let client = machine_agents.client;
+    let agents = machine_agents.agents;
+    let requests = client.read_with(cx, |client, _| {
+        agents
+            .iter()
+            .map(|agent| client.request(Request::InstallAgent(agent.id.clone())))
+            .collect::<Vec<_>>()
+    });
+    show_progress(&this, index, &agents, 0, cx);
+    let mut outcomes: Vec<Option<Result<(), String>>> = futures::future::join_all(requests)
+        .await
+        .into_iter()
+        .map(|asked| asked.err().map(|error| Err(error.to_string())))
+        .collect();
+    let mut waited = Duration::ZERO;
+    let mut offline = Duration::ZERO;
+    let mut seen_updating = vec![false; agents.len()];
+    loop {
+        let done = outcomes.iter().flatten().count();
+        if done == agents.len() {
+            break;
         }
-        let mut waited = Duration::ZERO;
-        let outcome = loop {
-            cx.background_executor().timer(BACK_POLL_INTERVAL).await;
-            waited += BACK_POLL_INTERVAL;
-            let state = machine_agents.client.read_with(cx, |client, cx| {
-                client
-                    .registry()
-                    .read(cx)
-                    .agents
-                    .iter()
-                    .find(|listing| listing.metadata.id == agent.id)
-                    .map(|listing| listing.install_state.clone())
-            });
-            match state {
-                Some(InstallState::Installed {
-                    update_available: false,
-                    ..
-                }) => break Ok(()),
-                Some(InstallState::Installed { ref version, .. }) if version == &agent.to => {
-                    break Ok(());
-                }
-                Some(InstallState::Failed(error)) => break Err(error.to_string()),
-                _ if waited >= AGENT_UPDATE_TIMEOUT => {
-                    break Err("timed out after 10 minutes".to_string());
-                }
-                _ => {}
-            }
+        show_progress(&this, index, &agents, done, cx);
+        cx.background_executor().timer(BACK_POLL_INTERVAL).await;
+        waited += BACK_POLL_INTERVAL;
+        let is_online = client.read_with(cx, |client, _| client.is_online());
+        offline = if is_online {
+            Duration::ZERO
+        } else {
+            offline + BACK_POLL_INTERVAL
         };
-        if let Err(error) = outcome {
-            failures.push(format!("{}: {error}", agent.name));
+        for ((agent, outcome), seen_updating) in
+            agents.iter().zip(&mut outcomes).zip(&mut seen_updating)
+        {
+            if outcome.is_some() {
+                continue;
+            }
+            let state = client.read_with(cx, |client, cx| {
+                client.registry().read(cx).install_state(&agent.id)
+            });
+            *seen_updating |= matches!(
+                state,
+                InstallState::Installed {
+                    is_updating: true,
+                    ..
+                }
+            );
+            *outcome = match state {
+                InstallState::Installed {
+                    ref version,
+                    update_available,
+                    is_updating: false,
+                    ..
+                } if !update_available || *version == agent.to => Some(Ok(())),
+                InstallState::Installed {
+                    is_updating: false,
+                    update_error: Some(error),
+                    ..
+                }
+                | InstallState::Failed(error) => Some(Err(error.to_string())),
+                // It ended at another version, as npm picks one where a policy hides the newest.
+                InstallState::Installed {
+                    ref version,
+                    is_updating: false,
+                    ..
+                } if is_online && (*seen_updating || waited >= AGENT_SETTLES_WITHIN) => {
+                    Some(Err(format!("{version} was installed, not {}", agent.to)))
+                }
+                _ if offline >= MACHINE_OFFLINE_TIMEOUT => {
+                    Some(Err("the machine went offline".to_string()))
+                }
+                _ if waited >= AGENT_UPDATE_TIMEOUT => {
+                    Some(Err("timed out after 10 minutes".to_string()))
+                }
+                _ => None,
+            };
         }
     }
-    if failures.is_empty() {
+    let failures: Vec<String> = agents
+        .iter()
+        .zip(outcomes)
+        .filter_map(|(agent, outcome)| Some(format!("{}: {}", agent.name, outcome?.err()?)))
+        .collect();
+    let state = if failures.is_empty() {
         RowState::Done
     } else {
         RowState::Failed(failures.join("; ").into())
-    }
+    };
+    set_state(&this, index, state, cx);
+}
+
+fn show_progress(
+    this: &WeakEntity<Updates>,
+    index: usize,
+    agents: &[AgentUpdateRow],
+    done: usize,
+    cx: &mut AsyncApp,
+) {
+    let step = match agents {
+        [agent] => format!("updating {}", agent.name),
+        _ => format!("updating {} agents ({done}/{})", agents.len(), agents.len()),
+    };
+    set_state(this, index, RowState::Working(step.into()), cx);
 }
 
 /// Waits for the machine's server to be a new one (another process, or version), connected
