@@ -7162,6 +7162,10 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   - *The Worker is in the way here*, as it never is of a device's traffic: a call and its answer
     pass through its memory unencrypted, and go on to whoever makes the app. Nothing of either
     is stored, logged or put in an error.
+  - *The zone lets apps through or doesn't*: claude.ai and ChatGPT call from their servers, not
+    a browser, so a bot check on the domain (Cloudflare's Bot Fight Mode) answers them with 403
+    and an HTML page before the Worker sees them. agentZ's own 403s are JSON. A call the check
+    stops on its way to a machine is said so.
   - *What's kept*: the server keeps the names of apps that started or wrote something
     (`state.json`), so a thread says "Started by Claude Code, a connected app" after the app is
     removed; its log and Activity say what an app did, never the text or command. **Remove ends

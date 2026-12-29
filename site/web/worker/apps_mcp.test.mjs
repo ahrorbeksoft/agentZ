@@ -291,6 +291,7 @@ test("a machine's answer is passed on, and what isn't one of its own is no answe
       ["another shape", () => Response.json({ content: [{ type: "image" }], isError: false }), silent],
       ["too much", () => mac.says("a".repeat(2 << 20)), silent],
       ["nobody", () => { throw new TypeError("no route"); }, silent],
+      ["Cloudflare's bot check", () => new Response("<title>Just a moment...", { status: 403, headers: { "Content-Type": "text/html; charset=UTF-8" } }), { text: "Cloudflare stopped the call before it got to macbook.", isError: true }],
       ["the switch", () => Response.json({ error: "off" }, { status: 403 }), { text: "macbook lets no connected apps in. The user can change that in Settings › Sharing.", isError: true }],
       ["too many", () => Response.json({ error: "Claude Code has 8 calls open here." }, { status: 429 }), { text: "Claude Code has 8 calls open here.", isError: true }],
     ]) {
