@@ -10,7 +10,8 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_env::{EnvRow, new_text_input, new_variable_row};
-use super::rows::{render_row, render_section, render_section_with_actions};
+use super::kept_forms::{KeptForms, field_texts};
+use super::rows::{render_empty_row, render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
 use crate::controls::{ActionButton, ActionStyle, error_line, text_field};
 
@@ -22,6 +23,17 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let agent_id = agent.map(|agent| agent.id().clone());
+        let machine = self.agents_machine;
+        let kept = &mut cx.default_global::<KeptForms>().custom_agent;
+        if let Some((_, form)) =
+            kept.take_if(|(kept_on, form)| *kept_on == machine && form.agent_id == agent_id)
+        {
+            let focus = form.name.focus_handle(cx);
+            self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
+            window.focus(&focus, cx);
+            return;
+        }
         let command = agent
             .and_then(|agent| agent.custom_command.clone())
             .unwrap_or_default();
@@ -41,8 +53,8 @@ impl SettingsPage {
             .map(|agent| agent.name().to_string())
             .unwrap_or_default();
         let name = new_text_input("My Agent", &name_text, cx);
-        let form = CustomAgentForm {
-            agent_id: agent.map(|agent| agent.id().clone()),
+        let mut form = CustomAgentForm {
+            agent_id,
             name: name.clone(),
             command: new_text_input("/path/to/agent", &path, cx),
             args: new_text_input("--flag value", &command.args.join(" "), cx),
@@ -52,7 +64,9 @@ impl SettingsPage {
                 .collect(),
             error: None,
             saving: None,
+            opened_with: Vec::new(),
         };
+        form.opened_with = field_texts(form.fields(), cx);
         self.show_agents_page(AgentsPage::CustomAgent(form), window, cx);
         window.focus(&name.focus_handle(cx), cx);
     }
@@ -72,8 +86,16 @@ impl SettingsPage {
         }
     }
 
+    /// Cancel, which throws what was changed away.
+    fn cancel_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let AgentsPage::CustomAgent(form) = &mut self.agents_page {
+            form.opened_with = field_texts(form.fields(), cx);
+        }
+        self.close_custom_agent_form(window, cx);
+    }
+
     /// Sends the form to the server, which starts the agent to check it before keeping it.
-    fn save_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_custom_agent_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let registry = self.registry(cx);
         let AgentsPage::CustomAgent(form) = &mut self.agents_page else {
             return;
@@ -128,7 +150,10 @@ impl SettingsPage {
                 };
                 form.saving = None;
                 match saved {
-                    Ok(_) => this.show_agents_page(AgentsPage::Installed, window, cx),
+                    Ok(_) => {
+                        this.agents_page = AgentsPage::Installed;
+                        this.show_agents_page(AgentsPage::Installed, window, cx);
+                    }
                     Err(error) => {
                         form.error = Some(format!("{error:#}").into());
                         cx.notify();
@@ -218,13 +243,7 @@ impl SettingsPage {
             })
             .collect();
         if variables.is_empty() {
-            variables.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("No variables.").color(Color::Muted))
-                    .into_any_element(),
-            );
+            variables.push(render_empty_row("No variables."));
         }
         let add_variable = Button::new("custom-agent-add-env", "Add Variable")
             .style(ButtonStyle::Subtle)
@@ -247,7 +266,7 @@ impl SettingsPage {
         let environment = v_flex()
             .gap_2()
             .child(render_section_with_actions(
-                "Environment Variables",
+                "Environment variables",
                 variables,
                 add_variable.into_any_element(),
                 cx,
@@ -273,7 +292,7 @@ impl SettingsPage {
                     ActionButton::new("custom-agent-cancel", "Cancel")
                         .style(ActionStyle::Ghost)
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_custom_agent_form(window, cx)
+                            this.cancel_custom_agent_form(window, cx)
                         })),
                 ),
             )
@@ -311,11 +330,17 @@ pub(super) struct CustomAgentForm {
     pub(super) error: Option<SharedString>,
     /// The server is starting the agent to check it.
     saving: Option<Task<()>>,
+    /// Its fields' texts as it was opened.
+    opened_with: Vec<String>,
 }
 
 impl CustomAgentForm {
-    /// Its fields in the order they show, which Tab goes through.
-    pub(super) fn fields(&self) -> Vec<&Entity<TextInput>> {
+    /// Whether anything changed in it would be lost with it.
+    pub(super) fn is_changed(&self, cx: &App) -> bool {
+        self.saving.is_none() && field_texts(self.fields(), cx) != self.opened_with
+    }
+
+    fn fields(&self) -> Vec<&Entity<TextInput>> {
         let mut fields = vec![&self.name, &self.command, &self.args];
         fields.extend(self.env.iter().flat_map(|row| [&row.key, &row.value]));
         fields

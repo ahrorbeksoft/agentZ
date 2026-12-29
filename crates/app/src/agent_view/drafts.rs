@@ -1,6 +1,7 @@
 //! Composer drafts: what the composer holds, carried to a thread made in its place, and its
 //! unsent text kept on the server as it's typed.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use agentz_protocol::attachments::AttachmentId;
@@ -11,8 +12,9 @@ use projects::{ThreadId, UnsentMention};
 use text_input::ChipId;
 use util::ResultExt as _;
 
+use crate::dictation::session::{DictationSession, NewPlace};
 use crate::image_markup::Mark;
-use crate::machines::MachineId;
+use crate::machines::{MachineId, ThreadKey};
 use crate::mention_menu::Mention;
 use crate::server_client::ServerClient;
 
@@ -57,12 +59,15 @@ impl AgentView {
         let composer = self.composer.read(cx);
         let text = composer.text();
         let mut draft = ComposerDraft::default();
+        // Where each part is here.
+        let mut spans: Vec<Range<usize>> = Vec::new();
         let mut index = 0;
         for chip in composer.chips() {
             if chip.range.start > index {
                 draft
                     .prompt
                     .push(PromptPart::Text(text[index..chip.range.start].to_string()));
+                spans.push(index..chip.range.start);
             }
             index = chip.range.end;
             let part = match self.mentions.get(&chip.id) {
@@ -90,12 +95,29 @@ impl AgentView {
                 None => PromptPart::Text(chip.copy_text.to_string()),
             };
             draft.prompt.push(part);
+            spans.push(chip.range.clone());
         }
         if index < text.len() {
             draft
                 .prompt
                 .push(PromptPart::Text(text[index..].to_string()));
+            spans.push(index..text.len());
         }
+        let from = self.thread_key(cx);
+        let dictation = DictationSession::global(cx).read(cx);
+        draft.dictation = dictation.can_move_from(from).then(|| {
+            let place = |offset: usize| {
+                let part = spans.partition_point(|span| span.end <= offset);
+                let start = spans.get(part).map_or(offset, |span| span.start);
+                (part, offset.saturating_sub(start))
+            };
+            CarriedDictation {
+                from,
+                words: dictation
+                    .words_in(text)
+                    .map(|words| (place(words.start), place(words.end))),
+            }
+        });
         draft
     }
 
@@ -127,7 +149,10 @@ impl AgentView {
             }
             cx.notify();
         }
-        self.restore_prompt(&draft.prompt, cx);
+        let starts = self.restore_parts(&draft.prompt, cx);
+        if let Some(dictation) = draft.dictation {
+            self.go_on_dictating(dictation, &starts, cx);
+        }
         self.restore_marks(&draft.marks, cx);
     }
 
@@ -238,6 +263,29 @@ impl AgentView {
                 self.apply_marks(chip, id, marks.clone(), cx);
             }
         }
+    }
+
+    fn go_on_dictating(
+        &mut self,
+        dictation: CarriedDictation,
+        starts: &[usize],
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.composer.read(cx).text().len();
+        let offset = |(part, offset): (usize, usize)| {
+            starts
+                .get(part)
+                .map_or(end, |start| end.min(start + offset))
+        };
+        let place = NewPlace {
+            key: self.thread_key(cx),
+            view: cx.entity(),
+            composer: self.composer.clone(),
+            words: dictation
+                .words
+                .map(|(start, end)| offset(start)..offset(end)),
+        };
+        DictationSession::move_to(dictation.from, place, cx);
     }
 
     /// What's typed: the text with each chip as what copying it gives, and what the chips
@@ -416,19 +464,33 @@ impl AgentView {
         }
     }
 
-    /// What the composer holds, for a restart to carry to the next launch
-    /// (`updates/carried_drafts.rs`).
+    pub(crate) fn is_composer_of(&self, machine: &str, thread: ThreadId, cx: &App) -> bool {
+        self.thread_id == thread && self.store.read(cx).machine().slug() == machine
+    }
+
+    /// What the composer holds and its machine doesn't have, for a restart to carry to the
+    /// next launch (`updates/carried_drafts.rs`).
     pub(crate) fn draft_to_carry(&self, cx: &App) -> Option<crate::updates::CarriedDraft> {
         // A sent message being edited: the thread's draft is saved.
         if self.editing.is_some() {
             return None;
         }
         let draft = self.typed_draft(cx);
-        Some(crate::updates::CarriedDraft {
-            machine: self.store.read(cx).machine().slug(),
+        let text = draft.text?;
+        let store = self.store.read(cx);
+        let is_kept = store.thread(self.thread_id).is_some_and(|thread| {
+            thread.unsent_text.as_deref() == Some(text.as_str())
+                && thread.unsent_mentions == draft.mentions
+        });
+        (!is_kept).then(|| crate::updates::CarriedDraft {
+            machine: store.machine().slug(),
             thread: self.thread_id.0,
-            text: draft.text?,
+            text,
             mentions: draft.mentions,
+            machine_had: store
+                .thread(self.thread_id)
+                .and_then(|thread| thread.unsent_text.clone()),
+            carried_at: crate::updates::carried_now(),
         })
     }
 
@@ -452,6 +514,17 @@ pub struct ComposerDraft {
     pub(super) screen: Option<NewThreadScreen>,
     /// Send was pressed while the thread was being made.
     pub(super) send: bool,
+    /// The dictation that goes on in the new thread.
+    pub(super) dictation: Option<CarriedDictation>,
+}
+
+/// A dictation into the new thread, for the one made in its place to go on with.
+#[derive(Clone, Debug)]
+pub(super) struct CarriedDictation {
+    from: ThreadKey,
+    /// Where its words start and end, each as a part of the prompt and an offset in its text:
+    /// mentions can read differently in the other thread. None once the user edited them.
+    words: Option<((usize, usize), (usize, usize))>,
 }
 
 /// What the new thread screen had loaded or was set to, beyond the composer.
@@ -493,12 +566,14 @@ impl ComposerDraft {
             marks: Vec::new(),
             screen: None,
             send: false,
+            dictation: None,
         }
     }
 }
 
 /// Copies an image kept for thread `from` on `source`'s machine to thread `to` on `target`'s,
-/// and gives the copy's id.
+/// and gives the copy's id. On one machine its server does it: the image, megabytes of it,
+/// doesn't come here and go back.
 pub(super) async fn copy_image(
     source: &Entity<ServerClient>,
     from: ThreadId,
@@ -507,26 +582,33 @@ pub(super) async fn copy_image(
     id: AttachmentId,
     cx: &mut gpui::AsyncApp,
 ) -> anyhow::Result<AttachmentId> {
-    let response = source
-        .read_with(cx, |client, _| {
-            client.request(Request::Attachment {
-                thread_id: from,
-                id,
-                thumbnail: false,
+    let copy = if source == target {
+        Request::CopyAttachment {
+            thread_id: to,
+            from,
+            id,
+        }
+    } else {
+        let response = source
+            .read_with(cx, |client, _| {
+                client.request(Request::Attachment {
+                    thread_id: from,
+                    id,
+                    thumbnail: false,
+                })
             })
-        })
-        .await?;
-    let Response::AttachmentData(data) = response else {
-        anyhow::bail!("unexpected response: {response:?}");
+            .await?;
+        let Response::AttachmentData(data) = response else {
+            anyhow::bail!("unexpected response: {response:?}");
+        };
+        Request::AddAttachment {
+            thread_id: to,
+            mime_type: data.mime_type,
+            data: data.data,
+        }
     };
     let response = target
-        .read_with(cx, |client, _| {
-            client.request(Request::AddAttachment {
-                thread_id: to,
-                mime_type: data.mime_type,
-                data: data.data,
-            })
-        })
+        .read_with(cx, |client, _| client.request(copy))
         .await?;
     match response {
         Response::Attachment(id) => Ok(id),

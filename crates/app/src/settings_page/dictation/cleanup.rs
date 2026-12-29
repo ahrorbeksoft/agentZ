@@ -482,7 +482,7 @@ impl SettingsPage {
         div()
             .debug_selector(|| "dictation-cleanup-try".into())
             .child(render_row(
-                "Try It",
+                "Try it",
                 "",
                 div()
                     .debug_selector(|| "dictation-cleanup-try-button".into())

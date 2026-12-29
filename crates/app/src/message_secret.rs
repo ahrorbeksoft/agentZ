@@ -27,7 +27,6 @@ use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
     dialog_title, footer_button,
 };
-use crate::form_fields;
 use key_shapes::{NameProblem, detect_key, name_problem};
 
 const KEY_CONTEXT: &str = "AddSecretDialog";
@@ -42,7 +41,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
-    form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 /// Saves a value on the thread's server, answering the file it went to or one of the
@@ -96,6 +94,11 @@ impl AddSecretDialog {
         };
         dialog.subscribe_to_value(cx);
         dialog
+    }
+
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        !self.value.read(cx).text().is_empty() || !self.name.read(cx).text().is_empty()
     }
 
     fn new_value_input(cx: &mut Context<Self>) -> Entity<TextInput> {
@@ -181,12 +184,6 @@ impl AddSecretDialog {
             })
             .log_err();
         });
-    }
-
-    /// Tab and Shift-Tab go between the value and its name.
-    fn focus_next_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = [&self.value, &self.name].map(|input| input.focus_handle(cx));
-        form_fields::focus_next_field(&fields, forward, window, cx);
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -279,16 +276,6 @@ impl Render for AddSecretDialog {
             .debug_selector(|| "add-secret-dialog".into())
             .on_action(cx.listener(|this, _: &menu::Cancel, _, cx| this.cancel(cx)))
             .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| this.add(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &form_fields::FocusNextField, window, cx| {
-                    this.focus_next_field(true, window, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &form_fields::FocusPreviousField, window, cx| {
-                    this.focus_next_field(false, window, cx)
-                }),
-            )
             .text_ui(cx)
             .child(
                 dialog_body(window)

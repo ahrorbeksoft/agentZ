@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::{
@@ -17,6 +18,7 @@ use ui::SharedString;
 
 use super::*;
 use crate::machines::GroupKey;
+use crate::server_client::SharedAccounts;
 
 const DEVBOX: MachineId = MachineId::Remote(1);
 
@@ -89,7 +91,7 @@ fn stats(machine_id: &str, buckets: Vec<UsageBucket>, sessions: Vec<UsageSession
 }
 
 /// Claude's accounts on a machine: `(id, email, Rename's label)`.
-fn accounts(of: &[(u64, Option<&str>, Option<&str>)]) -> BTreeMap<AgentId, AgentAccounts> {
+fn accounts(of: &[(u64, Option<&str>, Option<&str>)]) -> SharedAccounts {
     let accounts = of
         .iter()
         .map(|(id, email, label)| {
@@ -114,10 +116,10 @@ fn accounts(of: &[(u64, Option<&str>, Option<&str>)]) -> BTreeMap<AgentId, Agent
         .collect();
     BTreeMap::from([(
         claude(),
-        AgentAccounts {
+        Arc::new(AgentAccounts {
             accounts,
             ..AgentAccounts::default()
-        },
+        }),
     )])
 }
 

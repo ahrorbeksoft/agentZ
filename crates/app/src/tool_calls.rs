@@ -27,6 +27,7 @@ mod small_calls;
 pub mod terminal_text;
 mod titles;
 mod tool_words;
+mod usage_view;
 mod web;
 
 pub use answer::{Block, Fact, FactValue, Item, Page, without_scheme};

@@ -72,6 +72,48 @@ fn viewed_images_are_the_distinct_images_a_turn_opened() {
     );
 }
 
+/// An agent writes a screenshot again under the same name: each message that shows it asks for
+/// the file anew, and drawing it again asks for nothing.
+#[gpui::test]
+fn a_picture_shown_again_is_read_again(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    let files: Rc<RefCell<Vec<String>>> = Rc::default();
+    client.update(cx, |client, _| {
+        let files = files.clone();
+        client.answer_for_test(move |request| {
+            let Request::ImageFile { path, .. } = request else {
+                return None;
+            };
+            files.borrow_mut().push(path.clone());
+            Some(Response::AttachmentData(
+                agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TINY_PNG.into(),
+                },
+            ))
+        })
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Show the page".into()),
+                Entry::AgentMessage("Before: ![home](shots/home.png)".into()),
+                Entry::UserMessage("Fix it".into()),
+                Entry::AgentMessage("After: ![home](shots/home.png)".into()),
+            ],
+            cx,
+        )
+    });
+    for _ in 0..3 {
+        cx.run_until_parked();
+        view.update(cx, |_, cx| cx.notify());
+    }
+    cx.run_until_parked();
+    assert_eq!(*files.borrow(), ["shots/home.png"; 2]);
+}
+
 /// The images a run viewed show at its end, each once, in the order they were viewed, and
 /// none while the turn is folded; a click opens one in the viewer, with arrows to the
 /// others.

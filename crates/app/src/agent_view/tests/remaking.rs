@@ -166,13 +166,7 @@ fn a_failed_copy_keeps_the_draft(cx: &mut TestAppContext) {
 fn an_attachment_on_its_way_is_waited_for(cx: &mut TestAppContext) {
     let (view, requests, replaced, cx) = open_draft(
         |request| match request {
-            Request::Attachment { .. } => Some(Response::AttachmentData(
-                agentz_protocol::attachments::AttachmentData {
-                    mime_type: "image/png".into(),
-                    data: TINY_PNG.into(),
-                },
-            )),
-            Request::AddAttachment { .. } => Some(Response::Attachment(image_id())),
+            Request::CopyAttachment { .. } => Some(Response::Attachment(image_id())),
             _ => None,
         },
         cx,

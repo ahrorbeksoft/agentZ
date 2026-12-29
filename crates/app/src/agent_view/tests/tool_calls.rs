@@ -603,10 +603,10 @@ fn a_file_row_says_what_came_of_it(cx: &mut TestAppContext) {
         [words("Edited"), code("src/round.ts")]
     );
 
-    let read = format!("Read {}/src/cart.ts (1 - 120)", folder.display());
+    let moved = format!("Move {}/src/cart.ts (a copy)", folder.display());
     assert_eq!(
-        parts(at(&read, Read, &["src/cart.ts"]), cx),
-        [words("Read"), code("src/cart.ts"), words("(1 - 120)")]
+        parts(at(&moved, Move, &["src/cart.ts"]), cx),
+        [words("Moved"), code("src/cart.ts"), words("(a copy)")]
     );
     assert_eq!(
         parts(at("Delete src/old.ts", Delete, &["src/old.ts"]), cx),
@@ -778,6 +778,8 @@ fn a_long_diff_line_scrolls_sideways(cx: &mut TestAppContext) {
         "lines {lines:?} should overflow scroller {scroller:?}"
     );
     assert!(scroller.right() <= px(480.));
+    // The scrollbar lies under the last line, not over it.
+    assert!(scroller.bottom() - lines.bottom() >= px(10.));
     let initial_left = lines.left();
     cx.simulate_mouse_move(scroller.center(), None, gpui::Modifiers::none());
     cx.simulate_event(gpui::ScrollEvent {

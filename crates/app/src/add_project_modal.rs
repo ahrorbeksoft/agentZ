@@ -16,7 +16,8 @@ use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::controls::{NO_MATCHES, error_line};
 use crate::dialog_layout::{
-    DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
+    DialogFrame, PICKER_WIDTH, dialog_surface, in_sheet, sheet_header, sheet_header_action,
+    sheet_search_field,
 };
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::quick_loading::loading_line;
@@ -716,7 +717,7 @@ impl Render for AddProjectModal {
             )
             .vertical_scrollbar_for(&self.scroll_handle, window, cx);
 
-        dialog_surface(DialogFrame::Picker, rems(36.), window, cx)
+        dialog_surface(DialogFrame::Picker, PICKER_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "add-project-modal".into())
             .when(sheet, |root| root.flex_1().min_h_0())
@@ -790,7 +791,7 @@ impl Render for AddProjectModal {
                 };
                 let is_search = matches!(self.step, Step::Machine);
                 root.child(sheet_header(
-                    "Add Project",
+                    "Add project",
                     cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
                     action,
                     cx,

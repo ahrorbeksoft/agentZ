@@ -195,13 +195,13 @@ fn the_limit_notice_continues_at_the_reset(cx: &mut TestAppContext) {
     );
 }
 
-/// t3code's Snooze Until Reset on the limit notice: the thread is snoozed until the limit
-/// resets, and the button gives way to the snoozed thread's notice, whose Wake Now wakes it.
-#[gpui::test]
-fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
+/// Stops the thread at its account's limit, which resets in two hours.
+pub(super) fn stop_at_the_limit(
+    view: &Entity<AgentView>,
+    cx: &mut VisualTestContext,
+) -> std::time::SystemTime {
     use agentz_protocol::accounts::{AccountStatus, StatusRead};
 
-    let (view, cx) = open(2, false, cx);
     let now = crate::clock::now();
     let resets_at = now + Duration::from_secs(2 * 60 * 60);
     let accounts = first_account(Some(StatusRead {
@@ -225,6 +225,17 @@ fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
         thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
         thread.set_turn_error_for_test("Usage limit reached", cx);
     });
+    cx.run_until_parked();
+    resets_at
+}
+
+/// t3code's Snooze Until Reset on the limit notice: the thread is snoozed until the limit
+/// resets, and the button gives way to the snoozed thread's notice, whose Wake Now wakes it.
+#[gpui::test]
+fn the_limit_notice_snoozes_until_the_reset(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let resets_at = stop_at_the_limit(&view, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
     cx.run_until_parked();
     assert!(cx.debug_bounds("snooze-notice").is_none());
 

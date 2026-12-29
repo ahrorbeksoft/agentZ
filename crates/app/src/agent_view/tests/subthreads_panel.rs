@@ -180,8 +180,8 @@ fn a_subthread_says_what_it_waits_for(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(px(1440.), px(1000.)));
     cx.run_until_parked();
     for selector in [
-        "inspector-trailing-14-Pending Approval",
-        "inspector-trailing-16-Awaiting Input",
+        "inspector-trailing-14-Pending approval",
+        "inspector-trailing-16-Awaiting input",
         "subthread-count-2 need you",
         "subthread-count-4 working",
     ] {
@@ -213,7 +213,7 @@ fn a_chats_row_says_how_it_stands(cx: &mut TestAppContext) {
         "inspector-heading-Chats · 1 working",
         "inspector-trailing-21-Working",
         "inspector-trailing-22-Waiting",
-        "inspector-trailing-23-Pending Approval",
+        "inspector-trailing-23-Pending approval",
         "inspector-trailing-24-3h",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector} is shown");

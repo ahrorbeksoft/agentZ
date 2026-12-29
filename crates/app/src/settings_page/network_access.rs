@@ -19,8 +19,9 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_row_with_details, render_row_with_status};
+use super::rows::{render_empty_row, render_row_with_details, render_row_with_status};
 use super::{SettingsPage, render_section, render_section_with_actions};
+use crate::controls::code_boxes;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
@@ -295,12 +296,8 @@ impl SettingsPage {
                     .gap_2()
                     .child(
                         h_flex()
-                            .gap_2()
-                            .child(
-                                Label::new(offer.spaced_code())
-                                    .size(LabelSize::Large)
-                                    .buffer_font(cx),
-                            )
+                            .gap(px(10.))
+                            .child(code_boxes(&offer.spaced_code(), cx))
                             .child(copy("sharing-copy-code", offer.code.clone(), "Copy Code")),
                     )
                     .when(browser_reachable, |column| {
@@ -385,17 +382,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = if status.devices.is_empty() {
-            vec![
-                h_flex()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        Label::new("No devices yet.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            ]
+            vec![render_empty_row("No devices yet.")]
         } else {
             status
                 .devices

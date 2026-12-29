@@ -32,7 +32,7 @@ static URL_REMOTE: LazyLock<Regex> =
 /// error means git couldn't tell (it couldn't start or took too long), not that there's no
 /// repository.
 pub(crate) async fn resolve(path: PathBuf) -> Result<Option<RepositoryIdentity>> {
-    if !path.is_dir() {
+    if !path.is_dir() || !may_be_in_repository(&path) {
         return Ok(None);
     }
     let Some(root) = git(&path, &["rev-parse", "--show-toplevel"]).await? else {
@@ -47,6 +47,22 @@ pub(crate) async fn resolve(path: PathBuf) -> Result<Option<RepositoryIdentity>>
     };
     Ok(primary_remote(&remote_fetch_urls(&remotes))
         .map(|(remote_name, remote_url)| identity(remote_name, remote_url, PathBuf::from(root))))
+}
+
+/// Whether the folder or one above it has a `.git`, looked for without starting git: each
+/// project that isn't in a repository is checked every minute, day and night. Where that can't
+/// be told, git decides.
+fn may_be_in_repository(path: &Path) -> bool {
+    // A symlinked project's own parents aren't those of its repository.
+    let Ok(path) = std::fs::canonicalize(path) else {
+        return true;
+    };
+    path.ancestors().any(
+        |folder| match std::fs::symlink_metadata(folder.join(".git")) {
+            Ok(_) => true,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        },
+    )
 }
 
 /// What git printed, or `None` when it answered with a failure, as it does outside a
@@ -498,6 +514,9 @@ mod tests {
             None,
             "not a repository"
         );
+        // Asked every minute of each such project, git isn't started for it.
+        let git_ran = crate::git::commands_in(&repository);
+        assert_eq!(git_ran, 0);
         crate::git::git(&repository, &["init", "--quiet"], &[])
             .await
             .expect("git init");

@@ -40,6 +40,7 @@ impl ProjectStore {
             pin_order_key: None,
             active_order_key: None,
             has_custom_title: false,
+            has_generated_title: false,
             model: None,
             completed_at: None,
             failure: None,

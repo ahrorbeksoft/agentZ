@@ -1,8 +1,8 @@
 //! Making a new thread again in its place, with another agent, account, checkout, machine or
 //! project, or as a terminal. What its composer holds goes along: the message waits for the
-//! images, files and dictated words still on their way here, then each attachment is copied to the new thread, since this
-//! one's go with it. This thread is deleted only once the new one shows; whatever fails before
-//! leaves it as it was, saying why.
+//! images and files still on their way here, then each is copied to the new thread, since this
+//! one's go with it. A dictation goes on in the new one. This thread is deleted only once the
+//! new one shows; whatever fails before leaves it as it was, saying why.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -46,7 +46,7 @@ pub(super) enum MadeAs {
 pub(super) struct Remaking {
     /// The composer goes to the new thread, so an attachment that fails to arrive here stops it.
     brings_composer: bool,
-    /// Told once the composer waits for no attachment or dictated words.
+    /// Told once the composer waits for no attachment.
     arrived: Option<oneshot::Sender<()>>,
     /// The composer's text as Send was pressed meanwhile: the message goes from the new thread,
     /// unless it was changed since.
@@ -286,11 +286,10 @@ impl AgentView {
     }
 
     /// Goes on once nothing of the message is on its way: an attachment arrived or its chip was
-    /// deleted, or the last dictated words are in.
+    /// deleted.
     pub(super) fn note_arrivals(&mut self, cx: &App) {
         if self.remaking.arrived.is_some()
             && !self.has_pending_uploads(cx)
-            && !self.is_dictating(cx)
             && let Some(arrived) = self.remaking.arrived.take()
         {
             // Gone if making the thread stopped meanwhile.
@@ -321,13 +320,9 @@ impl AgentView {
             .takes_send(self.thread_key(cx))
     }
 
-    /// Told once the composer's attachments are here and its dictation, stopped now, has its
-    /// last words in. `None` if there's nothing to wait for.
+    /// Told once the composer's attachments are here. `None` if there's nothing to wait for.
     fn wait_for_arrivals(&mut self, cx: &mut Context<Self>) -> Option<oneshot::Receiver<()>> {
-        if self.is_dictating(cx) {
-            DictationSession::finish(cx);
-        }
-        if !self.has_pending_uploads(cx) && !self.is_dictating(cx) {
+        if !self.has_pending_uploads(cx) {
             return None;
         }
         let (sender, receiver) = oneshot::channel();

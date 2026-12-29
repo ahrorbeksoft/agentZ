@@ -14,6 +14,7 @@ use util::ResultExt as _;
 
 use crate::controls::fold_arrow;
 use crate::theme_colors::words_on_tint;
+use crate::thread_entity::Delivery;
 use crate::times::format_moment;
 
 use super::AgentView;
@@ -54,16 +55,31 @@ pub(super) struct ReplacedMessages {
 
 impl AgentView {
     /// Whether the message at `index` offers Edit from Here: one of the user's own, or one of
-    /// theirs an agent rewrote, between turns, where Fork is offered (not in a subthread or subchat).
+    /// theirs an agent rewrote, between turns, where Fork is offered (not in a subthread or
+    /// subchat), or one that didn't get through.
     pub(super) fn can_edit_message(&self, index: usize, cx: &App) -> bool {
         let thread = self.thread.read(cx);
+        if thread.pending_at(index).is_some() {
+            return !self.is_archived && thread.delivery(index) == Some(Delivery::NotSent);
+        }
         self.can_fork(cx)
             && !self.is_archived
             && self.takes_messages(cx)
             && self.client.read(cx).is_online()
             && !thread.is_working()
-            && thread.pending_at(index).is_none()
             && thread.is_users_to_edit(index)
+    }
+
+    /// What the pencil of the message at `index` is called, where it offers one: a message that
+    /// didn't get through goes back in the composer, with nothing after it to give way.
+    pub(super) fn edit_label(&self, index: usize, cx: &App) -> Option<&'static str> {
+        self.can_edit_message(index, cx).then(|| {
+            if self.thread.read(cx).pending_at(index).is_some() {
+                "Edit"
+            } else {
+                "Edit from Here"
+            }
+        })
     }
 
     /// Puts the message at `index` in the composer to edit, keeping what was typed for a
@@ -75,6 +91,10 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         if !self.can_edit_message(index, cx) {
+            return;
+        }
+        if let Some(unsent) = self.thread.read(cx).pending_at(index) {
+            self.take_back_unsent(unsent, window, cx);
             return;
         }
         let Some(Entry::UserMessage(text)) = self.thread.read(cx).entries().get(index).cloned()
@@ -128,6 +148,30 @@ impl AgentView {
             _changes_load: changes_load,
         });
         self.continue_error = None;
+        window.focus(&self.composer.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Gives the composer back a message that didn't get through, before what's typed there:
+    /// it leaves the conversation, where it would otherwise wait to be sent for good.
+    pub(super) fn take_back_unsent(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = self
+            .thread
+            .update(cx, |thread, cx| thread.take_back_unsent(id, cx));
+        let Some(mut prompt) = taken else {
+            return;
+        };
+        let draft = self.composer_prompt(cx);
+        if !draft.is_empty() {
+            prompt.push(PromptPart::Text("\n\n".into()));
+            prompt.extend(draft);
+        }
+        self.restore_prompt(&prompt, cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
     }

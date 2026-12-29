@@ -73,8 +73,8 @@ pub(super) fn account_groups(
     agents: &[AgentListing],
     client: &ServerClient,
     takes: impl Fn(&AgentListing) -> bool,
-) -> Vec<AccountGroup> {
-    agents
+) -> Rc<Vec<AccountGroup>> {
+    let groups = agents
         .iter()
         .filter(|agent| agent.install_state.is_installed())
         .filter(|agent| takes(agent))
@@ -84,17 +84,17 @@ pub(super) fn account_groups(
             entries: account_entries(&client.accounts(agent.id())),
         })
         .filter(|group| !group.entries.is_empty())
-        .collect()
+        .collect();
+    Rc::new(groups)
 }
 
-/// The menu, beside the row's other controls. With a single account in all, there's nothing
-/// to choose, and none.
+/// The menu, beside the row's other controls, over the list's `groups`. With a single account
+/// in all, there's nothing to choose, and none.
 pub(super) fn render_accounts_menu(
     item: KeptOffItem,
-    groups: Vec<AccountGroup>,
+    groups: Rc<Vec<AccountGroup>>,
     client: Entity<ServerClient>,
     send: Rc<dyn Fn(Request, &mut App)>,
-    window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let accounts: Vec<AgentAccount> = groups
@@ -120,61 +120,60 @@ pub(super) fn render_accounts_menu(
         format!("{loading} of {}", accounts.len())
     };
     let selector = item.selector();
-    let groups = Rc::new(groups);
-    let menu_item = item;
     // Rebuilt after each click, from what the client shows, so it stays open on the new checks.
-    let menu = ContextMenu::build_persistent(window, cx, move |mut menu, _, cx| {
-        menu = menu.keep_open_on_confirm(true);
-        let item = menu_item.clone();
-        let kept_off = item.kept_off(client.read(cx));
-        for group in groups.iter() {
-            menu = menu.header(group.agent_name.clone());
-            for entry in &group.entries {
-                let account = AgentAccount {
-                    agent_id: group.agent_id.clone(),
-                    account: entry.account,
-                };
-                let loads = !kept_off.contains(&account);
-                let entry = entry.clone();
-                let entry_selector = format!(
-                    "{}-{}-{}",
-                    item.selector(),
-                    group.agent_id.0,
-                    account_selector(entry.account)
-                );
-                let (item, client, send) = (item.clone(), client.clone(), send.clone());
-                menu = menu.custom_entry(
-                    move |_, cx| {
-                        let selector = entry_selector.clone();
-                        div()
-                            .w_full()
-                            .debug_selector(move || selector)
-                            .child(render_account_entry(&entry, loads, cx))
-                            .into_any_element()
-                    },
-                    move |_, cx| {
-                        let mut kept_off = item.kept_off(client.read(cx));
-                        if loads {
-                            kept_off.push(account.clone());
-                            kept_off.sort();
-                        } else {
-                            kept_off.retain(|other| *other != account);
-                        }
-                        client.update(cx, |client, cx| match &item {
-                            KeptOffItem::Skill(name) => {
-                                client.show_skill_kept_off(name, kept_off.clone(), cx)
+    let build =
+        move |mut menu: ContextMenu, _: &mut Window, cx: &mut gpui::Context<ContextMenu>| {
+            menu = menu.keep_open_on_confirm(true);
+            let item = item.clone();
+            let kept_off = item.kept_off(client.read(cx));
+            for group in groups.iter() {
+                menu = menu.header(group.agent_name.clone());
+                for entry in &group.entries {
+                    let account = AgentAccount {
+                        agent_id: group.agent_id.clone(),
+                        account: entry.account,
+                    };
+                    let loads = !kept_off.contains(&account);
+                    let entry = entry.clone();
+                    let entry_selector = format!(
+                        "{}-{}-{}",
+                        item.selector(),
+                        group.agent_id.0,
+                        account_selector(entry.account)
+                    );
+                    let (item, client, send) = (item.clone(), client.clone(), send.clone());
+                    menu = menu.custom_entry(
+                        move |_, cx| {
+                            let selector = entry_selector.clone();
+                            div()
+                                .w_full()
+                                .debug_selector(move || selector)
+                                .child(render_account_entry(&entry, loads, cx))
+                                .into_any_element()
+                        },
+                        move |_, cx| {
+                            let mut kept_off = item.kept_off(client.read(cx));
+                            if loads {
+                                kept_off.push(account.clone());
+                                kept_off.sort();
+                            } else {
+                                kept_off.retain(|other| *other != account);
                             }
-                            KeptOffItem::McpServer(name) => {
-                                client.show_mcp_server_kept_off(name, kept_off.clone(), cx)
-                            }
-                        });
-                        send(item.request(kept_off), cx);
-                    },
-                );
+                            client.update(cx, |client, cx| match &item {
+                                KeptOffItem::Skill(name) => {
+                                    client.show_skill_kept_off(name, kept_off.clone(), cx)
+                                }
+                                KeptOffItem::McpServer(name) => {
+                                    client.show_mcp_server_kept_off(name, kept_off.clone(), cx)
+                                }
+                            });
+                            send(item.request(kept_off), cx);
+                        },
+                    );
+                }
             }
-        }
-        menu
-    });
+            menu
+        };
     Some(
         div()
             .debug_selector({
@@ -182,9 +181,11 @@ pub(super) fn render_accounts_menu(
                 move || selector
             })
             .child(
-                DropdownMenu::new(SharedString::from(selector), label, menu)
-                    .settings_select()
-                    .trigger_size(ButtonSize::Compact),
+                DropdownMenu::lazy(SharedString::from(selector), label, move |window, cx| {
+                    ContextMenu::build_persistent(window, cx, build.clone())
+                })
+                .settings_select()
+                .trigger_size(ButtonSize::Compact),
             )
             .into_any_element(),
     )

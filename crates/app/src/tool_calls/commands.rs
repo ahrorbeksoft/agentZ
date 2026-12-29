@@ -166,11 +166,38 @@ fn ssh_command(command: &str) -> Option<(String, String)> {
     let (target, quoted) = words.split_once(char::is_whitespace)?;
     let quoted = quoted.trim();
     let quote = quoted.chars().next().filter(|c| *c == '\'' || *c == '"')?;
-    let inner = quoted.strip_prefix(quote)?.strip_suffix(quote)?;
+    let quoted = quoted.strip_prefix(quote)?;
+    let end = quote_end(quoted, quote)?;
+    // Anything after it runs here, not there.
+    if !quoted[end + quote.len_utf8()..].trim().is_empty() {
+        return None;
+    }
+    let inner = &quoted[..end];
     let host = target.rsplit('@').next()?;
     let host = host.split('.').next().unwrap_or(host);
     (!host.is_empty() && !inner.trim().is_empty())
         .then(|| (host.to_string(), inner.trim().to_string()))
+}
+
+/// Where a quoted word ends, `text` starting after its opening quote: a backslash escapes in
+/// double quotes, and in single ones `'\''` goes on with the same word.
+fn quote_end(text: &str, quote: char) -> Option<usize> {
+    const ESCAPED: &str = r"'\''";
+    let mut at = 0;
+    loop {
+        let rest = &text[at..];
+        let character = rest.chars().next()?;
+        if quote == '\'' && rest.starts_with(ESCAPED) {
+            at += ESCAPED.len();
+        } else if character == quote {
+            return Some(at);
+        } else {
+            at += character.len_utf8();
+            if quote == '"' && character == '\\' {
+                at += text[at..].chars().next()?.len_utf8();
+            }
+        }
+    }
 }
 
 /// A folder in words: a pasture or worktree by its name, another folder by its last part, the
@@ -362,6 +389,27 @@ mod tests {
 
         let (command, place) = split_place("ls -la", Some(project));
         assert_eq!((command.as_str(), place), ("ls -la", None));
+    }
+
+    /// Only a command that runs whole on the other machine is said to run there.
+    #[test]
+    fn an_ssh_with_more_after_it_stays_as_typed() {
+        for typed in [
+            "ssh devbox1 'cat log' | grep 'error'",
+            "ssh one 'a' && ssh two 'b'",
+            "ssh one \"a\"; echo \"b\"",
+        ] {
+            assert_eq!(split_place(typed, None), (typed.to_string(), None));
+        }
+        for (typed, command) in [
+            (r#"ssh one "echo \"hi\"""#, r#"echo \"hi\""#),
+            (r"ssh one 'echo it'\''s'", r"echo it'\''s"),
+        ] {
+            assert_eq!(
+                split_place(typed, None),
+                (command.to_string(), Some("on one".to_string()))
+            );
+        }
     }
 
     #[test]

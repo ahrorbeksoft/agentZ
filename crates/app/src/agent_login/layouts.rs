@@ -1,15 +1,108 @@
-//! The login as each layout shows it: an account's rows, a thread's card and a dialog's body,
-//! each with what the agent said and the methods to pick from.
+//! The login as each layout shows it: a thread's card, a dialog's body and an account's rows,
+//! each the usual way to log in as one button with the others under it, or the picked one's
+//! step (`design/december-29`, topic 3 A).
 
 use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::{LoginInput, login_input, logs_in_through_terminal};
-use gpui::{AnyElement, App, Context, SharedString, Window, div};
+use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, SharedString, Window, div};
 use markdown::{MarkdownElement, MarkdownFont, MarkdownStyle};
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 
+use super::ways::{self, Way};
 use super::{AgentLogin, CARD_WIDTH, LoginLayout};
 use crate::agent_icons::agent_logo_or;
-use crate::controls::{error_line, icon_tile};
+use crate::controls::{
+    ActionButton, ActionSize, ActionStyle, CARD_CORNER_RADIUS, error_line, fold_arrow, icon_tile,
+};
+use crate::dialog_layout::{FooterRole, SHEET_TITLE_SIZE, dialog_footer, footer_button, in_sheet};
+
+/// Between a login's parts: its head, its button and what's under it.
+pub(crate) const PARTS_GAP: Pixels = px(14.);
+
+/// A login's head, in its card and its dialogs: the agent's logo on the title's line, and
+/// under it, from the edge, what the agent said or the step's way.
+pub(crate) fn login_head(
+    agent_id: Option<&AgentId>,
+    title: impl Into<SharedString>,
+    line: Option<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    let logo = match agent_id {
+        Some(agent_id) => agent_logo_or(agent_id, IconName::Sparkle, Color::Default, cx),
+        None => Icon::new(IconName::Sparkle),
+    };
+    v_flex()
+        .gap_1()
+        .child(
+            h_flex()
+                .gap(px(9.))
+                .child(logo.size(IconSize::Custom(rems_from_px(20_f32))))
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(if in_sheet(window) {
+                            SHEET_TITLE_SIZE.into()
+                        } else {
+                            gpui::AbsoluteLength::from(rems_from_px(15_f32))
+                        })
+                        // As tall as the logo.
+                        .when(!in_sheet(window), |title| {
+                            title.line_height(rems_from_px(20_f32))
+                        })
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().colors().text)
+                        .child(title.into()),
+                ),
+        )
+        .children(line)
+}
+
+/// The muted line under a login's title.
+pub(crate) fn login_line(line: impl Into<SharedString>) -> AnyElement {
+    Label::new(line)
+        .size(LabelSize::Small)
+        .color(Color::Muted)
+        .into_any_element()
+}
+
+/// A step's foot: Back at the left, and what else there is at the right. On a phone they share
+/// the row.
+pub(crate) fn login_foot(
+    back: Option<AnyElement>,
+    buttons: Vec<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    if in_sheet(window) {
+        dialog_footer(None, back.into_iter().chain(buttons).collect(), window, cx)
+    } else {
+        // Its words, not its box, are on the card's edge.
+        let back = back.map(|back| h_flex().ml(px(-12.)).child(back).into_any_element());
+        dialog_footer(back, buttons, window, cx)
+    }
+}
+
+/// Back to the ways to log in, at the left of a step's foot.
+pub(crate) fn back_button(
+    id: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
+) -> AnyElement {
+    if in_sheet(window) {
+        return footer_button(id, "Back", FooterRole::Cancel, false, on_click, window);
+    }
+    div()
+        .debug_selector(move || id.into())
+        .child(
+            ActionButton::new(id, "Back")
+                .style(ActionStyle::Ghost)
+                .start_icon(Icon::new(IconName::ChevronLeft).size(IconSize::Small))
+                .on_click(on_click),
+        )
+        .into_any_element()
+}
 
 impl AgentLogin {
     /// What the agent said when it asked for the login, as markdown (Zed shows it so).
@@ -18,247 +111,291 @@ impl AgentLogin {
         let mut style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
         style.base_text_style.font_size = rems_from_px(12_f32).into();
         style.base_text_style.color = cx.theme().colors().text_muted;
-        Some(MarkdownElement::new(markdown.clone(), style).into_any_element())
+        Some(
+            div()
+                .text_size(rems_from_px(12_f32))
+                .child(MarkdownElement::new(markdown.clone(), style))
+                .into_any_element(),
+        )
     }
 
-    /// Under a card's title, as Zed's: what the agent said, or when it says nothing, that every
-    /// thread with it shares the login, or the account it's for.
-    fn render_head_line(&self, window: &Window, cx: &App) -> AnyElement {
+    /// The picked method while its step shows: its name, or for a key or a gateway, whose
+    /// fields have labels, what it is.
+    pub(crate) fn step_line(&self, cx: &App) -> Option<SharedString> {
+        let thread = self.thread.read(cx);
+        let method = thread
+            .authenticating()
+            .or(self.entering.as_ref())
+            .or(self.chosen.as_ref())?;
+        let way = Way::of(self.agent_id.as_ref(), method, thread.agent_name());
+        match login_input(method) {
+            LoginInput::Nothing => Some(way.name),
+            LoginInput::ApiKey | LoginInput::Gateway => way.line.or(Some(way.name)),
+        }
+    }
+
+    /// Under the title: the step's way, else what the agent said, else the account it's for,
+    /// else that every thread with the agent shares the login.
+    pub(crate) fn head_line(&self, window: &Window, cx: &App) -> AnyElement {
+        if let Some(line) = self.step_line(cx) {
+            return login_line(line);
+        }
         if let Some(description) = self.render_description(window, cx) {
             return description;
         }
-        let line = self.account.clone().unwrap_or_else(|| {
+        login_line(self.account.clone().unwrap_or_else(|| {
             format!(
                 "Every thread with {} shares the login.",
                 self.thread.read(cx).agent_name()
             )
             .into()
-        });
-        Label::new(line)
-            .size(LabelSize::Small)
-            .color(Color::Muted)
-            .into_any_element()
+        }))
     }
 
-    /// Each method a row to pick: its icon in a tile, its name, the agent's description of it
-    /// and a chevron. None is put forward.
-    fn render_methods(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors().clone();
-        let thread = self.thread.read(cx);
-        let agent_name = thread.agent_name().clone();
-        let methods = thread.auth_methods().to_vec();
-        v_flex()
-            .gap_0p5()
-            .children(methods.into_iter().map(|method| {
-                let id = method.id().0.to_string();
-                let description = method_description(&method, &agent_name);
-                let selector = format!("login-method-{id}");
-                h_flex()
-                    .id(SharedString::from(format!("login-method-{id}")))
-                    .debug_selector(move || selector)
-                    .px_2p5()
-                    .py(px(9.))
-                    .gap_3()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|row| row.bg(colors.element_hover))
-                    .child(icon_tile(
-                        Icon::new(method_icon(&method)).color(Color::Muted),
-                        px(24.),
-                        cx,
-                    ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_px()
-                            .child(Label::new(method.name().to_string()))
-                            .children(description.map(|description| {
-                                Label::new(description)
-                                    .size(LabelSize::XSmall)
-                                    .color(Color::Muted)
-                            })),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(IconSize::XSmall)
-                            .color(Color::Muted),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose(method.clone(), window, cx)
-                    }))
-            }))
-            .into_any_element()
-    }
-
-    /// A dialog's body: what the agent said and the methods, or the picked one's step.
-    fn render_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(step) = self.render_step(window, cx) {
-            return step;
-        }
-        v_flex()
-            .children(
-                self.render_description(window, cx)
-                    .map(|description| div().mb_2p5().child(description)),
-            )
-            .child(self.render_methods(cx))
-            .into_any_element()
-    }
-
-    /// An account card's rows, under the status row the settings page shows: what the agent
-    /// said and the methods, or the picked one's step with Back.
-    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors().clone();
-        // The Account tab shows no status row over a login under way.
-        let is_authenticating = self.thread.read(cx).is_authenticating();
-        if let Some(step) = self.render_step(window, cx) {
-            return v_flex()
-                .px_4()
-                .py_3()
-                .gap_3()
-                .when(!is_authenticating, |rows| {
-                    rows.border_t_1().border_color(colors.border)
-                })
-                .child(step)
-                .children(self.render_footer(cx))
-                .into_any_element();
-        }
-        v_flex()
-            .children(self.render_description(window, cx).map(|description| {
-                // Reads as part of the status row above, aligned with its text.
-                div().pl(px(35.)).pr_4().pb_3().child(description)
-            }))
-            .child(
-                div()
-                    .px(px(6.))
-                    .pt_1()
-                    .pb(px(6.))
-                    .border_t_1()
-                    .border_color(colors.border)
-                    .child(self.render_methods(cx)),
-            )
-            .into_any_element()
-    }
-
-    /// A thread's card, in the look of Add Account's dialog: the agent's icon and "Log in to …"
-    /// on one line, with what the agent said under it, then the methods, or the picked one's
-    /// step with Back.
-    fn render_card(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors().clone();
+    /// The usual way as the one button, with the others folded under it. `inset` is how far a
+    /// row lights up past its text.
+    fn render_ways(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let thread = self.thread.read(cx);
         let agent_name = thread.agent_name().clone();
         let has_terminal_method = thread.auth_methods().iter().any(logs_in_through_terminal);
-        let auth_error = thread.auth_error().cloned();
-        let icon = match &self.agent_id {
-            Some(agent_id) => agent_logo_or(agent_id, IconName::Sparkle, Color::Default, cx),
-            None => Icon::new(IconName::Sparkle),
+        let Some((usual, others)) = ways::by_use(self.agent_id.as_ref(), thread.auth_methods())
+        else {
+            return div().into_any_element();
         };
+        let sheet = in_sheet(window);
+        let way = Way::of(self.agent_id.as_ref(), &usual, &agent_name);
+        let selector = format!("login-method-{}", usual.id().0);
+        let main = v_flex()
+            .gap(px(7.))
+            .child(
+                div()
+                    .debug_selector({
+                        let selector = selector.clone();
+                        move || selector
+                    })
+                    .child(
+                        ActionButton::new(SharedString::from(selector), way.button)
+                            .style(ActionStyle::Primary)
+                            .size(if sheet {
+                                ActionSize::Sheet
+                            } else {
+                                ActionSize::Wide
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose(usual.clone(), window, cx)
+                            })),
+                    ),
+            )
+            .children(way.button_line.map(|line| {
+                h_flex()
+                    .justify_center()
+                    .text_center()
+                    .child(Label::new(line).size(LabelSize::Small).color(Color::Muted))
+            }));
+        let check_again = has_terminal_method.then(|| {
+            h_flex()
+                .child(
+                    Label::new("Logged in another way?")
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(
+                    Button::new("login-retry", "Check Again")
+                        .style(ButtonStyle::Transparent)
+                        .label_size(LabelSize::Small)
+                        .color(Color::Accent)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.thread
+                                .update(cx, |thread, cx| thread.retry_session(cx));
+                        })),
+                )
+        });
+        if others.is_empty() {
+            return v_flex()
+                .gap(PARTS_GAP)
+                .child(main)
+                .children(check_again)
+                .into_any_element();
+        }
+        let is_open = self.shows_other_ways;
+        let has_check_again = check_again.is_some();
+        let fold = h_flex()
+            .id("login-other-ways")
+            .debug_selector(|| "login-other-ways".into())
+            .h(if sheet { px(44.) } else { px(32.) })
+            .justify_between()
+            .rounded_sm()
+            .cursor_pointer()
+            .child(
+                Label::new("Other ways")
+                    .size(LabelSize::Custom(rems_from_px(13_f32)))
+                    .color(Color::Muted),
+            )
+            .child(fold_arrow(is_open).size(IconSize::Small))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.shows_other_ways = !this.shows_other_ways;
+                cx.notify();
+            }));
+        let rows: Vec<AnyElement> = if is_open {
+            others
+                .into_iter()
+                .map(|method| self.render_way(method, &agent_name, sheet, cx))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        v_flex()
+            .gap(PARTS_GAP)
+            .child(main)
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    // The line and the rows are taller than their text, which the card's edge
+                    // is measured from.
+                    .mb(if sheet || is_open && has_check_again {
+                        px(0.)
+                    } else if !is_open {
+                        px(-4.)
+                    } else {
+                        px(-8.)
+                    })
+                    .child(fold)
+                    .children(rows)
+                    .children(check_again.filter(|_| is_open).map(|line| line.pt_1())),
+            )
+            .into_any_element()
+    }
+
+    /// One of the other ways: its icon in a tile, its name, what it does and a chevron.
+    fn render_way(
+        &self,
+        method: acp::AuthMethod,
+        agent_name: &SharedString,
+        sheet: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hover = cx.theme().colors().element_hover;
+        let way = Way::of(self.agent_id.as_ref(), &method, agent_name);
+        let selector = format!("login-method-{}", method.id().0);
+        // What the agent says of it, where the row says it in other words or cuts it.
+        let description = ways::method_description(&method, agent_name);
+        h_flex()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            // It lights up past its text at both sides.
+            .mx(px(-10.))
+            .px(px(10.))
+            .h(if sheet { px(56.) } else { px(50.) })
+            .flex_none()
+            .gap_3()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(move |row| row.bg(hover))
+            .child(icon_tile(Icon::new(way.icon).color(Color::Muted), px(28.), cx).rounded(px(7.)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(way.name).truncate())
+                    .children(way.line.map(|line| {
+                        Label::new(line)
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate()
+                    })),
+            )
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
+            .when_some(description, |row, description| {
+                row.tooltip(Tooltip::text(description))
+            })
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.choose(method.clone(), window, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// A dialog's body, under the head and over the foot that are the dialog's own.
+    fn render_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match self.render_step(window, cx) {
+            Some(step) => step,
+            None => self.render_ways(window, cx),
+        }
+    }
+
+    /// In an account's card, whose own head is over it: the ways, or the picked one's step
+    /// with Back.
+    fn render_rows(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let border = cx.theme().colors().border;
         let step = self.render_step(window, cx);
         let is_choosing = step.is_none();
-        let head_line = self.render_head_line(window, cx);
-        let auth_error = auth_error.filter(|_| is_choosing).map(error_line);
         let body = match step {
             Some(step) => step,
-            None => {
-                let check_again = has_terminal_method.then(|| {
-                    h_flex()
-                        .px_2p5()
-                        .gap_1()
-                        .child(
-                            Label::new("Logged in another way?")
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        )
-                        .child(
-                            Button::new("login-retry", "Check Again")
-                                .style(ButtonStyle::Transparent)
-                                .label_size(LabelSize::Small)
-                                .color(Color::Accent)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.thread
-                                        .update(cx, |thread, cx| thread.retry_session(cx));
-                                })),
-                        )
-                });
-                v_flex()
-                    .gap_2()
-                    .child(self.render_methods(cx))
-                    .children(check_again)
-                    .into_any_element()
-            }
+            None => self.render_ways(window, cx),
         };
-        let footer = self.render_footer(cx);
+        let description = is_choosing
+            .then(|| self.render_description(window, cx))
+            .flatten();
+        v_flex()
+            .border_t_1()
+            .border_color(border)
+            .child(
+                v_flex()
+                    .p_4()
+                    .gap(PARTS_GAP)
+                    .children(description)
+                    .child(body),
+            )
+            // In line with the account's card.
+            .children(self.render_footer(window, cx).map(|foot| foot.px_4()))
+            .into_any_element()
+    }
+
+    /// A thread's card, in the look of the login's dialogs.
+    fn render_card(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors().clone();
+        let agent_name = self.thread.read(cx).agent_name().clone();
+        let step = self.render_step(window, cx);
+        let error = self
+            .thread
+            .read(cx)
+            .auth_error()
+            .filter(|_| step.is_none())
+            .cloned()
+            .map(error_line);
+        let line = self.head_line(window, cx);
+        let head = login_head(
+            self.agent_id.as_ref(),
+            format!("Log in to {agent_name}"),
+            Some(line),
+            window,
+            cx,
+        );
+        let body = match step {
+            Some(step) => step,
+            None => self.render_ways(window, cx),
+        };
         v_flex()
             .debug_selector(|| "login-card".into())
-            .w(CARD_WIDTH)
-            .p_4()
-            .gap(px(14.))
-            .rounded(px(10.))
+            .w_full()
+            .max_w(CARD_WIDTH)
+            .rounded(CARD_CORNER_RADIUS)
             .border_1()
             .border_color(colors.border)
             .bg(colors.elevated_surface_background)
             .child(
-                h_flex().gap_3().child(icon_tile(icon, px(32.), cx)).child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            Label::new(format!("Log in to {agent_name}"))
-                                .size(LabelSize::Custom(rems_from_px(15_f32))),
-                        )
-                        .child(head_line)
-                        .children(auth_error),
-                ),
+                v_flex()
+                    .p_5()
+                    .gap(PARTS_GAP)
+                    .child(head.children(error))
+                    .child(body),
             )
-            .child(body)
-            .children(footer)
+            .children(self.render_footer(window, cx))
             .into_any_element()
     }
-}
-
-/// A method's icon and name, over its step.
-pub(super) fn render_method_heading(method: &acp::AuthMethod, cx: &App) -> Div {
-    h_flex()
-        .gap_2()
-        .child(icon_tile(
-            Icon::new(method_icon(method)).color(Color::Muted),
-            px(24.),
-            cx,
-        ))
-        .child(Label::new(method.name().to_string()))
-}
-
-/// A method's icon by how it logs in: a browser, a key, a gateway, or a terminal.
-fn method_icon(method: &acp::AuthMethod) -> IconName {
-    if logs_in_through_terminal(method) {
-        return IconName::Terminal;
-    }
-    match login_input(method) {
-        LoginInput::Nothing => IconName::ToolWeb,
-        LoginInput::ApiKey => IconName::Lock,
-        LoginInput::Gateway => IconName::Server,
-    }
-}
-
-/// A method as a button: its name, with "…" when it asks for something before it logs in.
-pub(crate) fn method_button_label(method: &acp::AuthMethod) -> String {
-    match login_input(method) {
-        LoginInput::ApiKey | LoginInput::Gateway => format!("{}…", method.name()),
-        LoginInput::Nothing => method.name().to_string(),
-    }
-}
-
-/// The agent's description of the method, or what a terminal method does when it gives none.
-pub(crate) fn method_description(
-    method: &acp::AuthMethod,
-    agent_name: &SharedString,
-) -> Option<String> {
-    if let Some(description) = method.description().filter(|text| !text.trim().is_empty()) {
-        return Some(description.to_string());
-    }
-    logs_in_through_terminal(method)
-        .then(|| format!("Runs {agent_name}'s login in a terminal where it runs."))
 }
 
 impl Render for AgentLogin {

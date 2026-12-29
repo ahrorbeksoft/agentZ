@@ -129,6 +129,7 @@ impl AgentView {
                     machine,
                     thread_id,
                     path: path.clone(),
+                    entry: header + image.step,
                 };
                 if thumbnail {
                     image.thumbnail()
@@ -693,6 +694,8 @@ pub(super) enum WorkImageSource {
 pub(super) struct WorkImage {
     pub(super) source: WorkImageSource,
     pub(super) name: SharedString,
+    /// The last of the entries that viewed it, counted from the first of them.
+    step: usize,
     /// Only tools still running opened it, so its file may not be there yet.
     pub(super) pending: bool,
 }
@@ -731,21 +734,28 @@ fn viewed_image_files(tool_call: &ToolCall) -> Vec<PathBuf> {
 /// failed or stopped tool viewed nothing.
 pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
     let mut images: Vec<WorkImage> = Vec::new();
-    let mut add = |source: WorkImageSource, name: SharedString, pending: bool| match images
-        .iter_mut()
-        .find(|image| image.source == source)
-    {
-        Some(image) => image.pending &= pending,
-        None => images.push(WorkImage {
-            source,
-            name,
-            pending,
-        }),
-    };
+    let mut add =
+        |source: WorkImageSource, name: SharedString, step: usize, pending: bool| match images
+            .iter_mut()
+            .find(|image| image.source == source)
+        {
+            Some(image) => {
+                if !pending {
+                    image.step = step;
+                }
+                image.pending &= pending;
+            }
+            None => images.push(WorkImage {
+                source,
+                name,
+                step,
+                pending,
+            }),
+        };
     let file_name = |path: &Path| -> Option<SharedString> {
         Some(path.file_name()?.to_string_lossy().into_owned().into())
     };
-    for entry in entries {
+    for (step, entry) in entries.iter().enumerate() {
         let Entry::ToolCall(tool_call) = entry else {
             continue;
         };
@@ -762,7 +772,12 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
                 .and_then(file_name)
                 .unwrap_or_else(|| "Image".into());
             for id in &tool_call.images {
-                add(WorkImageSource::Attachment(id.clone()), name.clone(), false);
+                add(
+                    WorkImageSource::Attachment(id.clone()),
+                    name.clone(),
+                    step,
+                    false,
+                );
             }
             continue;
         }
@@ -771,6 +786,7 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
             add(
                 WorkImageSource::File(path.to_string_lossy().into_owned()),
                 name,
+                step,
                 tool_call.is_running(),
             );
         }

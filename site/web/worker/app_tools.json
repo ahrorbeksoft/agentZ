@@ -674,13 +674,11 @@
               "properties": {
                 "prompt": {
                   "type": "string",
-                  "maxLength": 120000,
-                  "description": "The first message, a complete task for the new thread's agent. Without it the thread starts idle."
+                  "maxLength": 120000
                 },
                 "title": {
                   "type": "string",
-                  "maxLength": 512,
-                  "description": "Optional concise title. Without it, the prompt names the thread."
+                  "maxLength": 512
                 },
                 "agentId": {
                   "type": "string",
@@ -688,8 +686,7 @@
                 },
                 "account": {
                   "type": "string",
-                  "maxLength": 256,
-                  "description": "For an agent with several accounts in orchestrator_capabilities: one of them, by its account key or name. Each account has its own models. Defaults to the agent's default account."
+                  "maxLength": 256
                 },
                 "model": {
                   "type": "string",
@@ -697,17 +694,15 @@
                 },
                 "sidekick": {
                   "type": "string",
-                  "maxLength": 256,
-                  "description": "A Devin fusion sidekick from orchestrator_capabilities' fusion.sidekicks, with model as its lead (or model \"fusion\" for the default pairing). Only when the user asks for fusion or names a pairing."
+                  "maxLength": 256
                 },
                 "effort": {
                   "type": "string",
-                  "maxLength": 256,
-                  "description": "How hard the agent thinks: an effort id or name the agent (or the chosen account) lists in efforts in orchestrator_capabilities, such as low, medium, high, xhigh or max. It applies after any model switch, and fails the launch if the model doesn't offer it. Defaults to the agent's default."
+                  "maxLength": 256
                 },
                 "workspaceStrategy": {
                   "type": "object",
-                  "description": "Where the thread works; the project's own checkout by default (type=root). type=worktree or pasture makes a new one on a new branch (branch, default agentz/<short id>) from baseRef (default: the checkout's current branch); a pasture is a copy-on-write clone of the whole project folder, so dependencies, .env and caches come along. type=existing reuses one of the project's by path, from agentz_workspace_list.",
+                  "additionalProperties": false,
                   "properties": {
                     "type": {
                       "type": "string",
@@ -734,10 +729,11 @@
                   "required": [
                     "type"
                   ],
-                  "additionalProperties": false
+                  "description": "Where the thread works; the project's own checkout by default (type=root). type=worktree or pasture makes a new one on a new branch (branch, default agentz/<short id>) from baseRef (default: the checkout's current branch); a pasture is a copy-on-write clone of the whole project folder, so dependencies, .env and caches come along. type=existing reuses one of the project's by path, from agentz_workspace_list."
                 }
               },
               "additionalProperties": false,
+              "description": "Its fields are agentz_thread_launch's, which describes them.",
               "required": [
                 "agentId"
               ]

@@ -184,18 +184,24 @@ impl AgentView {
         cx.notify();
     }
 
-    /// Whether [`Self::accept_slash_command`] has something to take: a mention, a command or
-    /// the suggested prompt.
+    /// Whether [`Self::accept_slash_command`] has something to take: a mention, a command, the
+    /// suggested prompt or the login's card.
     pub(super) fn has_something_to_accept(&self, cx: &App) -> bool {
         (self.mention_query.is_some() && !self.mention_matches.is_empty())
             || !self.matching_commands(cx).is_empty()
             || self.offered_prompt_suggestion(cx).is_some()
+            || self.shows_login_card(cx)
+    }
+
+    /// Whether the login's card is in the thread's middle, where Tab goes.
+    fn shows_login_card(&self, cx: &App) -> bool {
+        self.needs_login(cx) && self.thread.read(cx).entries().is_empty()
     }
 
     pub(super) fn accept_slash_command(
         &mut self,
         _: &AcceptSlashCommand,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.mention_query.is_some() && !self.mention_matches.is_empty() {
@@ -212,6 +218,10 @@ impl AgentView {
                 self.accept_command(&name, cx);
             }
             None if self.accept_prompt_suggestion(cx) => {}
+            None if self.shows_login_card(cx) => {
+                window.focus(&self.login_focus, cx);
+                window.focus_next_in_scope(true, cx);
+            }
             None => cx.propagate(),
         }
     }

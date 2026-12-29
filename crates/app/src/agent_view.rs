@@ -61,6 +61,7 @@ mod messages;
 mod model_picker_targets;
 mod model_settings;
 mod motion;
+mod named_files;
 mod new_thread;
 mod new_thread_choices;
 mod notices;
@@ -126,7 +127,7 @@ use work_groups::is_work;
 use crate::mention_menu::{Mention, MentionKind, MentionMatch, MentionQuery};
 
 use crate::agent_icons::agent_logo_or;
-use crate::agent_login::{AgentLogin, LoginDialog, LoginLayout};
+use crate::agent_login::{AgentLogin, LoginLayout};
 use crate::attachment_image::{ImageViewer, ViewedImage};
 use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::AgentIcon;
@@ -259,6 +260,8 @@ pub enum AgentViewEvent {
     Confirm(ConfirmRequest),
     /// A server's sign-in card's Sign In or Authenticate: the dialog over the thread.
     OpenMcpSignIn(Entity<crate::mcp_sign_in::McpSignInDialog>),
+    /// Show the agent's login, in the shell's modal layer.
+    OpenLogin(Entity<crate::agent_login::LoginDialog>),
     /// The composer's Secret… or `/secret`: Add a secret over the thread.
     OpenAddSecret(Entity<crate::message_secret::AddSecretDialog>),
     /// The header's project was clicked: a new thread in it, as in t3code.
@@ -442,6 +445,7 @@ pub struct AgentView {
     _inspector_events: Vec<Subscription>,
     /// The panel's file explorer, while it's been opened.
     file_explorer: files::FilesState,
+    named_files: named_files::NamedFiles,
     /// Whether the panel shows beside the conversation, which the header's button toggles.
     is_inspector_open: bool,
     /// Where the view is too narrow for the panel beside the conversation, whether it floats
@@ -551,8 +555,8 @@ pub struct AgentView {
     tool_terminals: HashMap<String, Entity<TerminalView>>,
     /// The agent's login methods, shown in an empty thread while it needs a login.
     login: Entity<AgentLogin>,
-    /// The login after a message, opened from the line over the composer.
-    login_dialog: Option<(Entity<LoginDialog>, Subscription)>,
+    /// The login's card, where Tab goes from the message box.
+    login_focus: FocusHandle,
     /// What the agent is asking the user, by ACP's `elicitation/create`.
     elicitation_cards: Vec<Entity<ElicitationCard>>,
     /// The server's open setup cards on this thread.
@@ -721,6 +725,7 @@ impl AgentView {
                 }
                 this.remember_non_plan_mode(cx);
                 this.sync_entries(cx);
+                this.recheck_named_files(cx);
                 this.load_waiting_reads(cx);
                 sync_elicitation_cards(&mut this.elicitation_cards, &thread, None, cx);
                 this.sync_setup_cards(cx);
@@ -746,6 +751,7 @@ impl AgentView {
             cx.observe(&client, |this, client, cx| {
                 this.load_subthread_changes(cx);
                 this.save_once_back_online(cx);
+                this.ask_for_named_files(cx);
                 if this.send_when_connected {
                     if client.read(cx).is_online() {
                         this.send_when_connected = false;
@@ -760,10 +766,7 @@ impl AgentView {
             // the mic turns red here even when this composer did not start it.
             cx.observe(
                 &crate::dictation::session::DictationSession::global(cx),
-                |this, _, cx| {
-                    this.note_arrivals(cx);
-                    cx.notify();
-                },
+                |_, _, cx| cx.notify(),
             ),
         ];
         // What's typed is saved as the view closes, when the user leaves the thread.
@@ -922,6 +925,7 @@ impl AgentView {
             mention_dismissed_at: None,
             files: None,
             files_listed_at: None,
+            named_files: Default::default(),
             files_loading: false,
             files_changed: false,
             _files_load: Task::ready(()),
@@ -945,7 +949,7 @@ impl AgentView {
             shown_terminals: Vec::new(),
             tool_terminals: HashMap::default(),
             login,
-            login_dialog: None,
+            login_focus: cx.focus_handle(),
             elicitation_cards: Vec::new(),
             setup_cards: Vec::new(),
             folded_setup_cards: Vec::new(),
@@ -1096,14 +1100,7 @@ pub(crate) fn with_scrollbar(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let handle = window
-        .use_keyed_state(
-            ElementId::Name(format!("{key}-scroll").into()),
-            cx,
-            |_, _| ScrollHandle::new(),
-        )
-        .read(cx)
-        .clone();
+    let handle = kept_scroll_handle(&key, window, cx);
     wrapper
         .child(scroller.track_scroll(&handle))
         .custom_scrollbars(
@@ -1113,6 +1110,18 @@ pub(crate) fn with_scrollbar(
             window,
             cx,
         )
+}
+
+/// The scroll handle of [`with_scrollbar`]'s area of that `key`.
+fn kept_scroll_handle(key: &str, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    window
+        .use_keyed_state(
+            ElementId::Name(format!("{key}-scroll").into()),
+            cx,
+            |_, _| ScrollHandle::new(),
+        )
+        .read(cx)
+        .clone()
 }
 
 impl Focusable for AgentView {

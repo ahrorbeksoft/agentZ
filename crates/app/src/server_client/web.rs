@@ -17,7 +17,7 @@ use gpui::{AsyncApp, WeakEntity};
 use ui::SharedString;
 
 use super::browser_routes::{Usable, check_note, probe_steps, usable_routes};
-use super::connection::{Connected, Probe, ProbeNote};
+use super::connection::{Connected, Probe, ProbeDepth, ProbeNote};
 use super::first_flight::FirstRequests;
 use super::routes::{ConnectionPlan, RouteFailure};
 use super::{MachineStatus, PING_TIMEOUT, ServerClient, ServerUpdate, VERSION};
@@ -112,15 +112,15 @@ impl Connector {
 
     /// Measures the round trip of the route in use with a ping, and meanwhile tries the
     /// routes above it this browser can get in at: the first that connects is moved to, as
-    /// the app moves up. With `full` (Check Now), the routes below it are checked too, each
-    /// with a connection and a ping, and left. Over the relay, the account's credential is
-    /// reused while it has a while left (`relay_access.rs`).
+    /// the app moves up. At [`ProbeDepth::Full`] (Check Now), the routes below it are checked
+    /// too, each with a connection and a ping, and left. Over the relay, the account's
+    /// credential is reused while it has a while left (`relay_access.rs`).
     pub(super) fn probe(
         &self,
         this: &WeakEntity<ServerClient>,
         connection: &Connection,
         route: &Route,
-        full: bool,
+        depth: ProbeDepth,
         cx: &mut AsyncApp,
     ) -> Fuse<LocalBoxFuture<'static, Probe>> {
         let ping = ping_note(connection, route.clone(), cx);
@@ -139,7 +139,7 @@ impl Connector {
                 return (None, Vec::new());
             };
             let usable = usable(&plan);
-            let steps = probe_steps(&usable, &in_use, full);
+            let steps = probe_steps(&usable, &in_use, depth == ProbeDepth::Full);
             let routes: Vec<Route> = usable.iter().map(|usable| usable.route.clone()).collect();
             let attempt = agentz_client::routes::move_up(
                 &routes,

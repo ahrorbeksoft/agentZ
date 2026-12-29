@@ -403,36 +403,38 @@ impl Server {
                 artifact.latest()
             )));
         };
+        // The agent opens the files by the paths it's given: they're on the disk by then, though
+        // the version is listed before.
+        let landed = self.artifacts.landed();
         if let Some(name) = arguments.string("file", 256)? {
             let path = self
                 .artifacts
                 .file_path(&id, version, name)
                 .map_err(|error| invalid(format!("{error:#}")))?;
-            let name = name.to_string();
-            let answer = json!({
+            let mut answer = json!({
                 "artifactId": id.0,
                 "version": version,
                 "file": name,
             });
-            if !caller.relayed {
-                let mut answer = answer;
-                answer["path"] = json!(path);
-                return Ok(Step::Done(answer));
-            }
             let for_app = caller.app.is_some();
-            // The calling machine keeps it where its agent can read it.
+            let name = name.to_string();
             return Ok(Step::Background(
                 async move {
-                    let bytes = read_file(&path).await?;
-                    if for_app && bytes.len() > MAX_APP_FILE_BYTES {
-                        return Err(invalid(format!(
-                            "{name} is {} bytes, over the {MAX_APP_FILE_BYTES} an app can get.",
-                            bytes.len()
-                        )));
+                    landed.await;
+                    if caller.relayed {
+                        // The calling machine keeps it where its agent can read it.
+                        let bytes = read_file(&path).await?;
+                        if for_app && bytes.len() > MAX_APP_FILE_BYTES {
+                            return Err(invalid(format!(
+                                "{name} is {} bytes, over the {MAX_APP_FILE_BYTES} an app can get.",
+                                bytes.len()
+                            )));
+                        }
+                        answer["base64"] =
+                            json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+                    } else {
+                        answer["path"] = json!(path);
                     }
-                    let mut answer = answer;
-                    answer["base64"] =
-                        json!(base64::engine::general_purpose::STANDARD.encode(bytes));
                     Ok(answer)
                 }
                 .boxed(),
@@ -513,7 +515,13 @@ impl Server {
                  a picture or read a page."
             });
         }
-        Ok(Step::Done(answer))
+        Ok(Step::Background(
+            async move {
+                landed.await;
+                Ok(answer)
+            }
+            .boxed(),
+        ))
     }
 
     /// What a publish answers: the link, and for a design, what came over from the version
@@ -560,7 +568,8 @@ impl Server {
     }
 }
 
-/// Publishes once the files are read off the server's task.
+/// Publishes once the files are read off the server's task, and answers once they're on the
+/// disk, where the agent and other threads read them by path. Pages show it at once.
 fn publish_then(
     thread_id: ThreadId,
     update: Option<ArtifactId>,
@@ -593,7 +602,15 @@ fn publish_then(
                     })
                     .map_err(|error| invalid(format!("{error:#}")))?;
                 server.artifacts_changed(Some(id.clone()));
-                Ok(Step::Done(server.published_json(&id, version)))
+                let answer = server.published_json(&id, version);
+                let landed = server.artifacts.landed();
+                Ok(Step::Then(
+                    async move {
+                        landed.await;
+                        Box::new(move |_: &mut Server| Ok(Step::Done(answer))) as Continuation
+                    }
+                    .boxed(),
+                ))
             }) as Continuation
         }
         .boxed(),

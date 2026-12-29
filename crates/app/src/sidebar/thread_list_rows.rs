@@ -167,7 +167,7 @@ pub(super) fn is_working_card(thread: &Thread, status: Option<ThreadStatus>) -> 
     !thread.is_pinned() && matches!(status, Some(ThreadStatus::Working | ThreadStatus::Waiting))
 }
 
-fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKey {
+pub(super) fn card_key(store: &Entity<ProjectStore>, thread: &Thread, cx: &App) -> ThreadKey {
     ThreadKey {
         machine: store.read(cx).machine(),
         thread: thread.id,
@@ -455,9 +455,10 @@ impl Sidebar {
             },
             cx,
         );
-        let (snoozed_count, snoozed_rows) = self.snoozed_shelf_entries(cx);
-        let mut cards: Vec<CardData> = self
-            .shown_cards(cx)
+        let (cards, snoozed) = self.cards_and_snoozed(cx);
+        let snoozed_count = snoozed.len();
+        let snoozed_rows = self.snoozed_shelf_entries(snoozed, cx);
+        let mut cards: Vec<CardData> = cards
             .into_iter()
             .map(|(store, thread)| {
                 let key = card_key(&store, &thread, cx);

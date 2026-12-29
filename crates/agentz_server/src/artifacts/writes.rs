@@ -1,28 +1,37 @@
 //! Artifact writes on one background thread, in the order the store made them: a version's
 //! source and files before its metadata, and a removal after the writes before it. The server's
-//! loop doesn't wait for their `fsync`s; reads flush first, so they never see a version half
-//! written.
+//! loop doesn't wait for their `fsync`s: what's queued is read from memory until it's on the
+//! disk ([`ArtifactWrites::read`]), so a read never sees a version half written either.
 
-use std::path::PathBuf;
-use std::sync::mpsc;
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 
 use anyhow::{Context as _, Result};
+use futures::channel::oneshot;
+use parking_lot::Mutex;
 use util::ResultExt as _;
+
+/// The files queued and not written yet, by path, as their last write leaves them.
+type Queued = Arc<Mutex<HashMap<PathBuf, Arc<Vec<u8>>>>>;
 
 enum WriteMessage {
     Write {
         folder: PathBuf,
         name: String,
-        bytes: Vec<u8>,
+        bytes: Arc<Vec<u8>>,
     },
     RemoveDir(PathBuf),
-    Flush(mpsc::Sender<()>),
+    /// Told once everything queued before it is done.
+    Flush(oneshot::Sender<()>),
     #[cfg(unix)]
     Discard,
 }
 
 pub(crate) struct ArtifactWrites {
     sender: Option<mpsc::Sender<WriteMessage>>,
+    queued: Queued,
     thread: Option<std::thread::JoinHandle<()>>,
     synchronous: bool,
 }
@@ -30,11 +39,16 @@ pub(crate) struct ArtifactWrites {
 impl ArtifactWrites {
     pub(crate) fn start() -> Self {
         let (sender, receiver) = mpsc::channel::<WriteMessage>();
+        let queued = Queued::default();
         let thread = std::thread::Builder::new()
             .name("artifacts-writer".into())
-            .spawn(move || run(receiver))
+            .spawn({
+                let queued = queued.clone();
+                move || run(receiver, queued)
+            })
             .log_err();
         Self {
+            queued,
             sender: thread.is_some().then_some(sender),
             synchronous: thread.is_none(),
             thread,
@@ -47,9 +61,25 @@ impl ArtifactWrites {
     pub(crate) fn synchronous() -> Self {
         Self {
             sender: None,
+            queued: Queued::default(),
             thread: None,
             synchronous: true,
         }
+    }
+
+    /// Writes nothing until the closure is called, which writes all that's queued by the time
+    /// the writes are dropped.
+    #[cfg(test)]
+    pub(crate) fn held() -> (Self, impl FnOnce()) {
+        let (sender, receiver) = mpsc::channel::<WriteMessage>();
+        let queued = Queued::default();
+        let writes = Self {
+            sender: Some(sender),
+            queued: queued.clone(),
+            thread: None,
+            synchronous: false,
+        };
+        (writes, move || run(receiver, queued))
     }
 
     pub(crate) fn write(&self, folder: PathBuf, name: String, bytes: Vec<u8>) -> Result<()> {
@@ -59,6 +89,8 @@ impl ArtifactWrites {
         let Some(sender) = &self.sender else {
             return Ok(());
         };
+        let bytes = Arc::new(bytes);
+        self.queued.lock().insert(folder.join(&name), bytes.clone());
         sender
             .send(WriteMessage::Write {
                 folder,
@@ -66,6 +98,15 @@ impl ArtifactWrites {
                 bytes,
             })
             .context("the artifacts writer stopped")
+    }
+
+    /// The file as its last write leaves it, written already or not.
+    pub(crate) fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        let queued = self.queued.lock().get(path).cloned();
+        match queued {
+            Some(bytes) => Ok(bytes.to_vec()),
+            None => std::fs::read(path),
+        }
     }
 
     pub(crate) fn remove_dir_all(&self, folder: PathBuf) -> Result<()> {
@@ -84,15 +125,23 @@ impl ArtifactWrites {
             .context("the artifacts writer stopped")
     }
 
+    /// Done once every write and removal queued by now has landed.
+    pub(crate) fn landed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let landed = self.sender.as_ref().and_then(|sender| {
+            let (done, landed) = oneshot::channel();
+            sender.send(WriteMessage::Flush(done)).log_err()?;
+            Some(landed)
+        });
+        async move {
+            if let Some(landed) = landed {
+                landed.await.log_err();
+            }
+        }
+    }
+
     /// Waits until every queued write and removal has landed.
     pub(crate) fn flush(&self) {
-        let Some(sender) = &self.sender else {
-            return;
-        };
-        let (done, written) = mpsc::channel();
-        if sender.send(WriteMessage::Flush(done)).log_err().is_some() {
-            written.recv().log_err();
-        }
+        futures::executor::block_on(self.landed());
     }
 
     /// Stops writing, dropping what's pending: another server owns the files now.
@@ -120,7 +169,7 @@ impl Drop for ArtifactWrites {
     }
 }
 
-fn run(receiver: mpsc::Receiver<WriteMessage>) {
+fn run(receiver: mpsc::Receiver<WriteMessage>, queued: Queued) {
     while let Ok(message) = receiver.recv() {
         match message {
             WriteMessage::Write {
@@ -129,6 +178,15 @@ fn run(receiver: mpsc::Receiver<WriteMessage>) {
                 bytes,
             } => {
                 super::write(&folder, &name, &bytes).log_err();
+                // Unless it's queued again, with something newer.
+                let path = folder.join(&name);
+                let mut queued = queued.lock();
+                if queued
+                    .get(&path)
+                    .is_some_and(|newest| Arc::ptr_eq(newest, &bytes))
+                {
+                    queued.remove(&path);
+                }
             }
             WriteMessage::RemoveDir(folder) => {
                 if folder.exists() {

@@ -59,7 +59,11 @@ fn read_attachment(path: &Path) -> anyhow::Result<Vec<u8>> {
             return Ok(bytes);
         }
     }
-    anyhow::bail!("it's larger than {} MB", MAX_ATTACHMENT_SIZE >> 20)
+    Err(too_large())
+}
+
+fn too_large() -> anyhow::Error {
+    anyhow::anyhow!("it's larger than {} MB", MAX_ATTACHMENT_SIZE >> 20)
 }
 
 impl AgentView {
@@ -473,12 +477,11 @@ impl AgentView {
                 let data = cx
                     .background_spawn(async move {
                         let bytes = read()?;
-                        anyhow::ensure!(
-                            bytes.len() <= MAX_ATTACHMENT_SIZE,
-                            "it's larger than {} MB",
-                            MAX_ATTACHMENT_SIZE >> 20
-                        );
-                        Ok(encode_base64(&bytes))
+                        // Pasted text has no file whose size was looked at.
+                        if bytes.len() > MAX_ATTACHMENT_SIZE {
+                            return Err(too_large());
+                        }
+                        anyhow::Ok(encode_base64(&bytes))
                     })
                     .await?;
                 let response = client
@@ -561,6 +564,14 @@ impl AgentView {
             }
         }
         cx.notify();
+    }
+
+    /// Why files the user gave were left out.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn attachments_refused(&mut self, reasons: &[String], cx: &mut Context<Self>) {
+        if !reasons.is_empty() {
+            self.attachment_failed(reasons.join(" "), cx);
+        }
     }
 
     pub(crate) fn attachment_failed(&mut self, error: String, cx: &mut Context<Self>) {

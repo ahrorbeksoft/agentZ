@@ -353,7 +353,9 @@ impl SettingsPage {
         let machine = self.agents_machine;
         let pushed = Machines::try_global(cx).is_some_and(|machines| {
             machines.update(cx, |machines, cx| {
-                machines.push_login_now(&from.machine_id, &agent_id, from.account, machine, cx)
+                machines
+                    .push_login_now(&from.machine_id, &agent_id, from.account, machine, cx)
+                    .is_some()
             })
         });
         if !pushed {

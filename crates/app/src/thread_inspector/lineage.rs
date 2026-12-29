@@ -26,11 +26,10 @@ impl ThreadInspector {
     fn lineage_rows(&self, cx: &mut Context<Self>) -> LineageRows {
         let store = self.store.read(cx);
         let thread = store.thread(self.thread_id);
-        let is_subchat = thread.is_some_and(|thread| thread.is_subchat());
         let related: Vec<LineageRow> = thread
             .and_then(|thread| thread.parent())
             .and_then(|parent| store.thread(parent))
-            .map(|parent| LineageRow::new(parent, LineageKind::Parent { is_subchat }, store))
+            .map(|parent| LineageRow::new(parent, LineageKind::Parent, store))
             .into_iter()
             .collect();
         let mut chats: Vec<LineageRow> = store
@@ -199,20 +198,15 @@ impl ThreadInspector {
         let background = self.background(cx);
         let hover = rows::row_hover(cx);
         let icon = match &kind {
-            LineageKind::Parent { .. } => Icon::new(IconName::CornerLeftUp),
+            LineageKind::Parent => Icon::new(IconName::CornerLeftUp),
             LineageKind::Subchat => Icon::new(IconName::Chat),
         };
-        // t3code's `relationshipHint`: what a click does.
+        // What a click does, as t3code's `relationshipHint` says.
         let (selector, hint): (String, &str) = match kind {
-            LineageKind::Parent { is_subchat: true } => {
-                ("inspector-parent".into(), "Open parent thread in this chat")
-            }
-            LineageKind::Parent { is_subchat: false } => {
-                ("inspector-parent".into(), "Open parent agent in this chat")
-            }
-            LineageKind::Subchat => (format!("inspector-subchat-{}", id.0), "Open chat"),
+            LineageKind::Parent => ("inspector-parent".into(), "Open Parent Thread"),
+            LineageKind::Subchat => (format!("inspector-subchat-{}", id.0), "Open Chat"),
         };
-        let is_parent = matches!(kind, LineageKind::Parent { .. });
+        let is_parent = matches!(kind, LineageKind::Parent);
         let delete_title = title.clone();
         let card = (self.card_row == Some(id)).then(|| {
             details_card(
@@ -390,7 +384,7 @@ pub(super) struct SubthreadCard {
 
 #[derive(Clone)]
 enum LineageKind {
-    Parent { is_subchat: bool },
+    Parent,
     Subchat,
 }
 

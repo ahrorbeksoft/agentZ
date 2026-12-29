@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use gpui::{AppContext as _, Context};
 use projects::ThreadId;
 use util::ResultExt as _;
@@ -84,15 +84,6 @@ pub(crate) fn viewed_path(machine: MachineId) -> Option<PathBuf> {
             .join("machines")
             .join(format!("viewed-{}.json", machine.slug())),
     })
-}
-
-pub(super) fn read_viewed(path: &std::path::Path) -> Result<BTreeMap<u64, SystemTime>> {
-    match crate::storage::read(path)? {
-        Some(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        None => Ok(BTreeMap::new()),
-    }
 }
 
 fn write_viewed(path: &std::path::Path, viewed: &BTreeMap<u64, SystemTime>) -> Result<()> {

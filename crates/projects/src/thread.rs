@@ -103,6 +103,10 @@ pub struct Thread {
     /// before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic_title: Option<String>,
+    /// A CLI wrote its automatic title: once a thread, and the agent's own titles don't
+    /// replace it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_generated_title: bool,
     /// The model last selected in the thread, as the agent names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

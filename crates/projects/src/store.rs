@@ -83,6 +83,7 @@ impl ProjectStore {
             saved_revision: 0,
             is_unsaved: false,
             saver: state_path.map(|path| Saver::new(path, "projects-saver")),
+            has_unsaved_activity: false,
             index: OnceLock::new(),
         };
         let highest_id = this
@@ -431,6 +432,7 @@ impl ProjectStore {
         if !std::mem::take(&mut self.is_unsaved) {
             return;
         }
+        self.has_unsaved_activity = false;
         let Some(saver) = &self.saver else {
             return;
         };
@@ -448,6 +450,7 @@ impl ProjectStore {
 
     /// Writes the state now, and returns once it's written: whether it reached the disk.
     pub fn flush_saves(&mut self) -> bool {
+        self.is_unsaved |= self.has_unsaved_activity;
         self.save_changes();
         self.saver.as_ref().is_none_or(Saver::flush)
     }
@@ -484,6 +487,7 @@ impl ProjectStore {
 impl Drop for ProjectStore {
     /// Nothing is lost on quit: the saver writes what it's given before it goes.
     fn drop(&mut self) {
+        self.is_unsaved |= self.has_unsaved_activity;
         self.save_changes();
     }
 }

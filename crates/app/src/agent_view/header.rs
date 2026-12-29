@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use agentz_protocol::thread::ConnectionStatus;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Focusable, Pixels, PromptLevel, Stateful,
-    WeakEntity, Window,
+    AnyElement, App, ClickEvent, Context, Entity, Focusable, MouseButton, Pixels, PromptLevel,
+    Stateful, WeakEntity, Window,
 };
 use projects::{Project, ProjectId, Thread, ThreadId};
 use text_input::TextInput;
@@ -510,6 +510,8 @@ impl RenderOnce for TitleButton {
             .py_0p5()
             .rounded_sm()
             .cursor_pointer()
+            // A press leaves the keys where they are, for when the menu closes.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .when(self.is_open, |this| this.bg(colors.ghost_element_selected))
             .hover(move |style| style.bg(hover))
             .child(

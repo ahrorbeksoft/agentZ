@@ -39,6 +39,23 @@ pub(crate) fn markdown_text(markdown: &str) -> String {
     result
 }
 
+/// The text of its first line that has any. The lines before it are all that's read, as a row
+/// drawn every frame can preview a log hundreds of kilobytes long.
+pub(crate) fn first_line(markdown: &str) -> Option<String> {
+    markdown.lines().find_map(line_text)
+}
+
+/// The text of its last line that has any.
+pub(crate) fn last_line(markdown: &str) -> Option<String> {
+    markdown.lines().rev().find_map(line_text)
+}
+
+fn line_text(line: &str) -> Option<String> {
+    let text = markdown_text(line.trim());
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// `!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)` as its label.
 fn without_links(chars: &[char]) -> String {
     let mut result = String::with_capacity(chars.len());
@@ -233,7 +250,7 @@ fn without_italics(chars: &[char]) -> Vec<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::markdown_text;
+    use super::*;
 
     fn one_line(text: &str) -> String {
         markdown_text(text)
@@ -243,6 +260,14 @@ mod tests {
     }
 
     /// t3code's `subagentDisplay.test.ts`.
+    #[test]
+    fn a_preview_is_a_line_with_words() {
+        let report = "\n```\n## **Done**\nMore\n- the `cart` total\n\n";
+        assert_eq!(first_line(report).as_deref(), Some("Done"));
+        assert_eq!(last_line(report).as_deref(), Some("the cart total"));
+        assert_eq!(first_line(" \n"), None);
+    }
+
     #[test]
     fn drops_markdown_syntax_and_keeps_the_words() {
         let result = "Summary.\n\n## Follow-up\n**Result:** fixed *all* of `snake_case`\n- see [docs](https://a.dev)";

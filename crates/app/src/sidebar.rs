@@ -91,7 +91,9 @@ use selection::CardSelection;
 pub(crate) use switching::JUMP_HINT_DELAY;
 pub use switching::{Direction, NextThread, OpenCard, PreviousThread};
 use thread_list_rows::ThreadListRowKey;
-pub(crate) use thread_menu::{add_project, delete_thread_detail, terminal_project_to_add};
+pub(crate) use thread_menu::{
+    add_project, delete_thread_detail, terminal_project_to_add, threads_deleted_with,
+};
 use undo::{RefusalNotice, UndoNotice};
 
 /// How often relative activity times ("5m") are re-rendered.
@@ -293,7 +295,13 @@ impl Sidebar {
                     MachinesEvent::Undoable(thread, undo) => {
                         this.offer_undo(*thread, undo.clone(), cx)
                     }
-                    MachinesEvent::Refused(machine) => this.show_refusal(*machine, cx),
+                    MachinesEvent::Refused(machine) => {
+                        let machine = this.machines.read(cx).label(*machine, cx);
+                        this.show_refusal(format!("{machine} is offline, so nothing changed"), cx)
+                    }
+                    MachinesEvent::TitleFailed(reason) => {
+                        this.show_refusal(format!("Couldn't title the thread: {reason}"), cx)
+                    }
                     _ => {}
                 },
             ),

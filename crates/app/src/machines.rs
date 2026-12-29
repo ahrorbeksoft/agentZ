@@ -204,6 +204,10 @@ pub enum MachinesEvent {
     ShowThread(ThreadKey),
     /// A machine's agent published an artifact, or a new version of one.
     ArtifactPublished(MachineId, Artifact),
+    /// Files a machine's server couldn't read whole as it started.
+    UnreadableFiles(MachineId, Vec<projects::UnreadableFile>),
+    /// Regenerate Title didn't give one, and why.
+    TitleFailed(String),
 }
 
 pub struct Machines {
@@ -419,7 +423,6 @@ impl Machines {
         Some(self.client(machine, cx)?.read(cx).projects().clone())
     }
 
-    /// Whether any saved machine is enabled. With only this Mac, nothing mentions machines.
     /// The machine's icon: its kind as its server detected it, or as chosen (t3code).
     pub fn machine_icon(&self, machine: MachineId, cx: &App) -> IconName {
         let kind = self
@@ -449,6 +452,7 @@ impl Machines {
         crate::server_client::route_mark(route.kind)
     }
 
+    /// Whether any saved machine is enabled. With only this Mac, nothing mentions machines.
     pub fn has_remotes(&self) -> bool {
         // A browser runs no machine of its own: every one it has is elsewhere.
         let own = if cfg!(target_family = "wasm") { 0 } else { 1 };
@@ -565,6 +569,9 @@ impl Machines {
                         this.app_call(client, *call_id, call.clone(), cx)
                     }
                     ServerClientEvent::ActivityChanged => {}
+                    ServerClientEvent::TitleFailed(reason) => {
+                        cx.emit(MachinesEvent::TitleFailed(reason.clone()))
+                    }
                     ServerClientEvent::LearnedAddresses(addresses) => {
                         this.keep_learned_addresses(machine, addresses.clone(), cx)
                     }
@@ -592,6 +599,9 @@ impl Machines {
                     }
                     ServerClientEvent::ArtifactPublished(artifact) => {
                         cx.emit(MachinesEvent::ArtifactPublished(machine, artifact.clone()))
+                    }
+                    ServerClientEvent::UnreadableFiles(files) => {
+                        cx.emit(MachinesEvent::UnreadableFiles(machine, files.clone()))
                     }
                 }),
                 cx.observe(&registry, |_, _, cx| cx.notify()),

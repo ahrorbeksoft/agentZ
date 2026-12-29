@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
@@ -12,19 +13,18 @@ use projects::Thread;
 use ui::{ContextMenu, PopoverMenuHandle, prelude::*};
 use util::ResultExt as _;
 
-use crate::add_project_modal::AddProjectModal;
+use crate::agent_login::LoginDialog;
 use crate::agent_view::AgentView;
 use crate::app_settings::{AppSettingsStore, is_sidebar_hidden};
 use crate::artifacts_list::ArtifactsList;
-use crate::confirm_dialog::ConfirmDialog;
+use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::diagnostics;
 use crate::diff_panel::{DiffPanel, UndoRevert};
 use crate::edge_swipe::EdgeSwipe;
 use crate::go_to_picker::Place;
-use crate::new_thread_modal::NewThreadModal;
 use crate::panel_layouts::PanelLayouts;
 use crate::project_switcher::ProjectSwitcher;
-use crate::settings_page::{AccountDialog, ImportSkillsDialog, SettingsPage};
+use crate::settings_page::{AccountDialog, SettingsPage};
 use crate::sidebar::{Sidebar, SidebarEvent, UndoThreadAction};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
@@ -55,6 +55,8 @@ mod go_to_tests;
 mod kept_threads;
 #[cfg(test)]
 mod kept_threads_tests;
+#[cfg(test)]
+mod keyboard_tests;
 #[cfg(test)]
 mod mobile_gesture_tests;
 mod mobile_header;
@@ -110,6 +112,7 @@ mod tests;
 mod thread_drop_tests;
 mod thread_places;
 mod title_bar;
+mod unreadable_files;
 mod updates;
 
 use attention::thread_from_notification_tag;
@@ -213,6 +216,14 @@ impl ThreadView {
 /// The modals opened over whatever has focus, which give it back when they close.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum OverlayKind {
+    NewThread,
+    AddProject,
+    /// Add or edit a machine: over SSH in the app, by pairing in a browser.
+    Machine,
+    /// Add Skill's Import from Agents…, from Settings › Skills.
+    ImportSkills,
+    /// A composer's Add a secret, over its thread.
+    AddSecret,
     ShortcutSheet,
     CommandPalette,
     GoTo,
@@ -235,9 +246,13 @@ enum OverlayKind {
 struct Overlay {
     kind: OverlayKind,
     view: AnyView,
-    /// What had focus, which gets it back, as Zed's modal layer gives it back.
+    focus_handle: FocusHandle,
+    /// What had focus, which gets it back, as Zed's modal layer gives it back. None for what
+    /// the main area shows.
     previous_focus: Option<FocusHandle>,
-    _subscription: Subscription,
+    /// Whether something typed in it would go with a stray press beside it.
+    holds_draft: Option<Box<dyn Fn(&App) -> bool>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 pub struct Shell {
@@ -253,26 +268,25 @@ pub struct Shell {
     drawn_threads: Vec<ThreadKey>,
     sidebar: Entity<Sidebar>,
     update_button: Entity<crate::updates::UpdateButton>,
-    /// A draft New Thread is making, so another press doesn't make a second.
-    _starting_draft: Option<Task<()>>,
+    /// A draft New Thread is making and its project, so another press doesn't make a second.
+    starting_draft: Option<(ProjectKey, Task<()>)>,
     switcher_handle: PopoverMenuHandle<ProjectSwitcher>,
     artifacts_handle: PopoverMenuHandle<ArtifactsList>,
     /// What the Artifacts button's list opens at, once: a card's Show in List. Shared with the
     /// list's builder, which runs while the shell is being updated.
     artifact_to_select: Rc<Cell<Option<(MachineId, ArtifactId)>>>,
-    new_thread_modal: Option<(Entity<NewThreadModal>, Vec<Subscription>)>,
-    add_project_modal: Option<(Entity<AddProjectModal>, Vec<Subscription>)>,
-    /// Add or edit a machine: over SSH in the app, by pairing in a browser.
-    machine_modal: Option<(AnyView, Subscription)>,
+    /// A question, which shows in place of whatever else is open and gives it back.
     confirm_dialog: Option<(Entity<ConfirmDialog>, Subscription)>,
-    /// An agent's account dialog, over Settings. A confirmation it asks for shows in its place.
+    /// Questions that opened by themselves while another was on screen.
+    waiting_questions: VecDeque<ConfirmRequest>,
+    /// What had focus in the dialog a question shows in place of.
+    focus_under_confirm: Option<FocusHandle>,
+    /// An agent's account dialog, over Settings.
     account_dialog: Option<(Entity<AccountDialog>, Subscription)>,
-    /// Add Skill's Import from Agents… dialog, over Settings.
-    import_skills_dialog: Option<(Entity<ImportSkillsDialog>, Subscription)>,
     /// A server's sign-in, over Settings or a thread's card (design/mcp-auth).
     mcp_sign_in: Option<(Entity<McpSignInDialog>, Subscription)>,
-    /// A composer's Add a secret, over its thread.
-    add_secret: Option<(Entity<crate::message_secret::AddSecretDialog>, Subscription)>,
+    /// A thread's login, over it while it's on screen (`Shell::shown_login`).
+    login_dialog: Option<(ThreadKey, Entity<LoginDialog>, Subscription)>,
     overlay: Option<Overlay>,
     /// Shown as a sheet over the window while open.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
@@ -328,6 +342,8 @@ pub struct Shell {
     /// A tab's view closed, or the panel hid, and focus goes back to the thread if it was
     /// there.
     refocus_after_panel_close: bool,
+    /// The focus was lost in the last frame (`Shell::focus_lost`).
+    checks_focus: bool,
     /// The tabbed panel's, which holds focus while anything in it has it.
     panel_focus: FocusHandle,
     should_move_window: bool,
@@ -335,6 +351,8 @@ pub struct Shell {
     mobile_showing_thread: bool,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
     edge_swipe: EdgeSwipe,
+    /// Files that couldn't be read, still to tell the user of (`unreadable_files.rs`).
+    unreadable_files: unreadable_files::UnreadableFiles,
     /// Whether the overlay sidebar drawer is open where it can't sit inline: a touch tablet
     /// held upright, or a narrow desktop window.
     tablet_drawer_open: bool,
@@ -346,6 +364,7 @@ impl Shell {
         let machines = Machines::global(cx);
         let sidebar = cx.new(Sidebar::new);
         let mut subscriptions = vec![
+            cx.on_focus_lost(window, Self::focus_lost),
             cx.observe_in(
                 &crate::dictation::session::DictationSession::global(cx),
                 window,
@@ -448,7 +467,7 @@ impl Shell {
                     // A sheet or a dialog keeps it, and gives it to the shell as it closes.
                     if this.has_sheet() {
                         this.sheet_previous_focus = None;
-                    } else if this.shown_modal().is_none() {
+                    } else if this.shown_modal(cx).is_none() {
                         window.focus(&this.focus_handle, cx);
                     }
                     // As t3code after deleting the open thread: the project's next thread, or
@@ -481,6 +500,7 @@ impl Shell {
                 this.sync_panel(cx);
                 this.open_pending_draft(window, cx);
                 this.mark_shown_threads_viewed(window, cx);
+                this.tell_of_own_unreadable_files(window, cx);
                 cx.notify();
             }),
             cx.subscribe_in(
@@ -494,7 +514,9 @@ impl Shell {
                         this.open_draft_after_archiving(*thread, window, cx)
                     }
                     // The sidebar offers to undo it, or says it was refused.
-                    MachinesEvent::Undoable(..) | MachinesEvent::Refused(_) => {}
+                    MachinesEvent::Undoable(..)
+                    | MachinesEvent::Refused(_)
+                    | MachinesEvent::TitleFailed(_) => {}
                     // A page asked for its thread, as clicking a notification does.
                     MachinesEvent::ShowThread(thread) => {
                         window.activate_window();
@@ -508,11 +530,19 @@ impl Shell {
                     MachinesEvent::ArtifactPublished(machine, artifact) => {
                         this.open_published_artifact(*machine, artifact, window, cx)
                     }
+                    MachinesEvent::UnreadableFiles(machine, files) => {
+                        let label = this.machine_label_elsewhere(*machine, cx);
+                        this.tell_of_unreadable_files(label, files.clone(), window, cx)
+                    }
                 },
             ),
+            cx.observe_window_bounds(window, |_, window, cx| {
+                crate::main_window::remember_place(window, cx)
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
-                #[cfg(target_os = "macos")]
                 if window.is_window_active() {
+                    crate::dictation::window_activated(cx);
+                    #[cfg(target_os = "macos")]
                     crate::dictation::fn_key::window_activated(cx);
                 }
                 // Its modifiers aren't followed once another window or app is typed in.
@@ -597,6 +627,7 @@ impl Shell {
         // Machines give it to each server as it connects, and the observers above as it
         // changes.
         artifact_pages::push_page_theme(&machines, cx);
+        cx.defer_in(window, Self::tell_of_own_unreadable_files);
         Self {
             focus_handle: cx.focus_handle(),
             machines,
@@ -606,18 +637,16 @@ impl Shell {
             drawn_threads: Vec::new(),
             sidebar,
             update_button,
-            _starting_draft: None,
+            starting_draft: None,
             switcher_handle: PopoverMenuHandle::default(),
             artifacts_handle: PopoverMenuHandle::default(),
             artifact_to_select: Rc::default(),
-            new_thread_modal: None,
-            add_project_modal: None,
-            machine_modal: None,
             confirm_dialog: None,
+            waiting_questions: VecDeque::new(),
+            focus_under_confirm: None,
             account_dialog: None,
-            import_skills_dialog: None,
             mcp_sign_in: None,
-            add_secret: None,
+            login_dialog: None,
             overlay: None,
             settings_page: None,
             usage_sheet: None,
@@ -643,10 +672,12 @@ impl Shell {
             thread_places: Default::default(),
             focus_panel_tab: None,
             refocus_after_panel_close: false,
+            checks_focus: false,
             panel_focus: cx.focus_handle(),
             should_move_window: false,
             mobile_showing_thread: false,
             edge_swipe: EdgeSwipe::default(),
+            unreadable_files: Default::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
         }
@@ -690,7 +721,7 @@ impl Shell {
         if self.has_pending_browser_route() {
             return div().into_any_element();
         }
-        if !has_session || self._starting_draft.is_some() {
+        if !has_session || self.starting_draft.is_some() {
             return div().into_any_element();
         }
         if self.machines.read(cx).project_groups(cx).is_empty() || !self.has_agent(cx) {
@@ -715,20 +746,7 @@ impl Shell {
         let has_machine = !self.machines.read(cx).clients().is_empty();
         let is_signed_in = crate::user_account::UserAccountStore::try_global(cx)
             .is_some_and(|account| account.read(cx).is_signed_in());
-        let get_started = Section::new("Get Started")
-            .when(!is_signed_in, |section| {
-                section.button(SectionButton::new(
-                    "Sign In…",
-                    IconName::Person,
-                    cx.listener(|this, _, window, cx| {
-                        this.open_user_account_modal(
-                            crate::user_account_modal::UserAccountModalMode::SignIn,
-                            window,
-                            cx,
-                        )
-                    }),
-                ))
-            })
+        let get_started = Section::new("Get started")
             .when(has_machine, |section| {
                 section.button(SectionButton::for_action(
                     "Add Project…",
@@ -743,6 +761,20 @@ impl Shell {
                     "Install an Agent…",
                     IconName::Sparkle,
                     cx.listener(|this, _, window, cx| this.open_agent_registry(window, cx)),
+                ))
+            })
+            // After what gets a thread going; with no machine it's still the first.
+            .when(!is_signed_in, |section| {
+                section.button(SectionButton::new(
+                    "Sign In…",
+                    IconName::Person,
+                    cx.listener(|this, _, window, cx| {
+                        this.open_user_account_modal(
+                            crate::user_account_modal::UserAccountModalMode::SignIn,
+                            window,
+                            cx,
+                        )
+                    }),
                 ))
             })
             .button(SectionButton::new(
@@ -792,6 +824,8 @@ impl Render for Shell {
             self.tablet_drawer_open = false;
         }
         let show_inline_sidebar = self.shows_inline_sidebar(window, cx);
+        self.sync_login_dialog(cx);
+        self.check_lost_focus(window, cx);
         self.prepare_panel(window, cx);
         self.prepare_full_place(window, cx);
         let panel = self.side_panel(cx);

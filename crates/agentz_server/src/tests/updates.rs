@@ -298,3 +298,48 @@ async fn updates_from_the_release_or_from_the_client() {
         b"the old server"
     );
 }
+
+/// The new server reads the conversations from disk: while one can't be written, as on a full
+/// disk, the update is refused rather than left to lose what's unsaved.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_is_refused_while_a_conversation_cannot_be_saved() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    // A file is where the conversations' folder goes.
+    let transcripts = server.data_dir.path().join("transcripts");
+    std::fs::write(&transcripts, "").expect("writes");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("hello"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread).contains("Echo: hello")
+        })
+        .await;
+
+    let hand_off = || Request::HandOff {
+        stop_running_turns: false,
+        executable: None,
+    };
+    let refused = client.request(hand_off()).await.expect_err("refused");
+    assert!(refused.message.contains("couldn't be saved"), "{refused:?}");
+
+    // Room again: it's written, and only what this server lacks is in the way.
+    std::fs::remove_file(&transcripts).expect("removes");
+    let refused = client.request(hand_off()).await.expect_err("no binary");
+    assert!(refused.message.contains("its binary"), "{refused:?}");
+    let saved = std::fs::read_to_string(transcripts.join(format!("{}.json", thread_id.0)));
+    assert!(saved.expect("saved").contains("Echo: hello"));
+}

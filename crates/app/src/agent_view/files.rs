@@ -44,7 +44,7 @@ impl AgentView {
                 .on_click(cx.listener(|this, _, window, cx| this.show_files(window, cx)))
                 .child(rows::row_icon(IconName::Folder))
                 .child(div().flex_1().min_w_0().child(rows::row_label("Files", cx)))
-                .child(rows::row_chevron(IconName::ChevronRight))
+                .child(rows::fold_chevron(false))
                 .into_any_element(),
         )
     }

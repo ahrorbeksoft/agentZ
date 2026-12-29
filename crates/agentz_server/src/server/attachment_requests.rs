@@ -9,6 +9,7 @@ use agentz_protocol::attachments::{self, AttachmentData, AttachmentId, MAX_ATTAC
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use base64::Engine as _;
+use image::ImageDecoder as _;
 use util::ResultExt as _;
 
 use super::{ClientId, Server};
@@ -27,6 +28,7 @@ impl Server {
     ) {
         let thread_id = match &request {
             Request::AddAttachment { thread_id, .. }
+            | Request::CopyAttachment { thread_id, .. }
             | Request::Attachment { thread_id, .. }
             | Request::ImageFile { thread_id, .. }
             | Request::UploadFile { thread_id, .. }
@@ -49,12 +51,21 @@ impl Server {
             self.attachment_kept_for_draft(thread_id);
         }
         let attachments = self.attachments_for_thread(thread_id);
+        let copied_from = match &request {
+            Request::CopyAttachment { from, .. } => Some(self.attachments_for_thread(*from)),
+            _ => None,
+        };
         let thread_folder = self.projects.thread_folder(thread_id);
         let work = move || match request {
             Request::AddAttachment {
                 mime_type, data, ..
             } => attachments
                 .add_base64_synchronously(&mime_type, &data)
+                .map(Response::Attachment),
+            Request::CopyAttachment { id, .. } => copied_from
+                .context("no thread to copy from")
+                .and_then(|from| from.read(&id))
+                .and_then(|bytes| attachments.add_synchronously(id.mime_type(), &bytes))
                 .map(Response::Attachment),
             Request::Attachment { id, thumbnail, .. } => {
                 read_attachment(&attachments, &id, thumbnail).map(Response::AttachmentData)
@@ -155,7 +166,18 @@ fn read_image_file(path: &str, thread_folder: Option<&Path>) -> Result<Attachmen
 
 /// A PNG of the image scaled to fit [`THUMBNAIL_SIZE`], unless it fits already.
 fn make_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    let image = image::load_from_memory(bytes).context("decoding the image")?;
+    let mut decoder = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .context("reading the image")?
+        .into_decoder()
+        .context("decoding the image")?;
+    // The app turns a photo upright by its EXIF tag, which the thumbnail has no more. A tag
+    // that can't be read turns nothing.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder).context("decoding the image")?;
+    image.apply_orientation(orientation);
     if image.width() <= THUMBNAIL_SIZE && image.height() <= THUMBNAIL_SIZE {
         return Ok(None);
     }
@@ -178,6 +200,27 @@ mod tests {
             .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
             .expect("encoded");
         png
+    }
+
+    /// A JPEG whose EXIF tag says to turn it a quarter to show it, as a phone keeps a photo.
+    fn photo_on_its_side(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb([200, 30, 30]));
+        let mut jpeg = Vec::new();
+        image
+            .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("encoded");
+        let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        jpeg.splice(2..2, exif.iter().copied());
+        jpeg
+    }
+
+    #[test]
+    fn a_photos_thumbnail_is_upright() {
+        let thumbnail = make_thumbnail(&photo_on_its_side(1600, 800))
+            .expect("made")
+            .expect("smaller");
+        let scaled = image::load_from_memory(&thumbnail).expect("a PNG");
+        assert_eq!((scaled.width(), scaled.height()), (320, 640));
     }
 
     #[test]

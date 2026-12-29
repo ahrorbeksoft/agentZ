@@ -1895,9 +1895,11 @@ for message in incoming():
         session_capabilities = capabilities.get("session") or {}
         takes_notices = session_capabilities.get("notices") is not None
         takes_compaction = session_capabilities.get("compaction") is not None
-        takes_suggestions = session_capabilities.get("promptSuggestions") is not None
-        takes_rewind = v2 and ((message["params"].get("capabilities") or {})
-                               .get("session") or {}).get("rewind") is not None
+        # On v2 an agent reads v2's own capabilities.
+        v2_session = (message["params"].get("capabilities") or {}).get("session") or {}
+        takes_suggestions = ((v2_session if v2 else session_capabilities)
+                             .get("promptSuggestions") is not None)
+        takes_rewind = v2 and v2_session.get("rewind") is not None
         if capabilities.get("auth", {}).get("terminal"):
             auth_methods.append({"id": "mock-terminal-login", "name": "Log in in a terminal",
                                  "type": "terminal", "args": ["--login"]})

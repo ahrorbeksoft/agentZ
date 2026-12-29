@@ -29,6 +29,8 @@ use crate::thread_place::PlaceLook;
 use crate::times::format_relative_time;
 
 use super::AgentView;
+#[cfg(target_family = "wasm")]
+use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
 
 /// How long a listing of the thread's folder serves each new @.
 const FILES_STAY_FRESH: Duration = Duration::from_secs(10);
@@ -677,7 +679,7 @@ impl AgentView {
         self.pick_and_attach(options, window, cx);
     }
 
-    /// Attaches the files picked on the browser's device.
+    /// Attaches the files picked on the browser's device, saying which couldn't be.
     #[cfg(target_family = "wasm")]
     fn pick_and_attach(
         &mut self,
@@ -686,14 +688,20 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         // Here, in the click: browsers open the picker for nothing later.
-        let picked = crate::browser_files::pick(options);
+        let picked = crate::browser_files::pick(PickOptions {
+            max_size: Some(MAX_ATTACHMENT_SIZE),
+            ..options
+        });
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
             this.update_in(cx, |this, window, cx| match picked {
-                Ok(Some(files)) => this.attach_browser_files(files, window, cx),
+                Ok(Some(picked)) => {
+                    this.attachments_refused(&picked.refused, cx);
+                    this.attach_browser_files(picked.files, window, cx)
+                }
                 Ok(None) => {}
                 Err(error) => {
-                    this.attachment_failed(format!("Couldn't attach the files: {error:#}"), cx)
+                    this.attachment_failed(format!("Couldn't open the files: {error:#}"), cx)
                 }
             })
             .log_err();

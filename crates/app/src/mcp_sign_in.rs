@@ -34,8 +34,7 @@ use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
-/// The mock's (`web-app-B`).
-const DIALOG_WIDTH: Pixels = px(470.);
+const DIALOG_WIDTH: Pixels = px(480.);
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
 
@@ -364,11 +363,7 @@ impl McpSignInDialog {
     /// The dialog going away without `dismiss` (the shell's modal layer dropping it):
     /// an attempt still waiting for its browser step ends with it.
     pub(crate) fn will_dismiss(&mut self, cx: &mut Context<Self>) {
-        if !self.finished
-            && self
-                .status(cx)
-                .is_some_and(|status| status.state == McpSignInState::Authenticating)
-        {
+        if self.is_authenticating(cx) {
             self.client.read(cx).send(
                 Request::McpSignIn(McpSignInRequest::Cancel {
                     server: self.server.clone(),
@@ -377,6 +372,14 @@ impl McpSignInDialog {
             );
         }
         self.finished = true;
+    }
+
+    /// Whether the attempt waits for its browser step.
+    pub(crate) fn is_authenticating(&self, cx: &App) -> bool {
+        !self.finished
+            && self
+                .status(cx)
+                .is_some_and(|status| status.state == McpSignInState::Authenticating)
     }
 
     /// Escape, a click beside it, or Cancel: an attempt still waiting ends with the

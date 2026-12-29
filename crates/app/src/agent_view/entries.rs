@@ -369,6 +369,7 @@ impl AgentView {
                     );
                 }
                 Entry::AgentMessage(text) => {
+                    self.note_named_files(text, cx);
                     for (part, piece) in message_pieces(text).into_iter().enumerate() {
                         if let MessagePiece::Text(text) = piece {
                             sync_written!((index, part), text);

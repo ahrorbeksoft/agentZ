@@ -190,14 +190,10 @@ impl Choices {
             let path = path.to_path_buf();
             let machine = self.machine;
             menu = menu.item(
-                ContextMenuEntry::new(match cx.platform_info().os {
-                    gpui::OperatingSystem::Mac => "Show in Finder",
-                    gpui::OperatingSystem::Windows => "Show in File Explorer",
-                    _ => "Show in File Manager",
-                })
-                .icon(IconName::FolderOpen)
-                .icon_color(Color::Muted)
-                .handler(move |_, cx| crate::machine_files::reveal(machine, &path, cx)),
+                ContextMenuEntry::new(crate::machine_files::reveal_label(cx))
+                    .icon(IconName::FolderOpen)
+                    .icon_color(Color::Muted)
+                    .handler(move |_, cx| crate::machine_files::reveal(machine, &path, cx)),
             );
         }
         let path = path.display().to_string();
@@ -328,7 +324,8 @@ pub fn render_panel_row(
                         h_flex()
                             .size_full()
                             .justify_end()
-                            .pr(rows::ROW_PADDING - px(4.))
+                            // The button's own padding is the rest of the row's.
+                            .pr(px(6.))
                             .child(rows::row_chevron(IconName::ChevronDown)),
                     ),
                 Tooltip::text("Open In…"),

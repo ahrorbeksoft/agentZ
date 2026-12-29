@@ -19,6 +19,12 @@ use crate::server::subthread_limit::StartingTask;
 /// The code of the error a delegation over the subthread limit gets.
 const SUBTHREAD_LIMIT_CODE: &str = "subthread_limit_reached";
 
+/// Whether a task's thread may delegate tasks of its own: its parent let it (`canDelegate`),
+/// or it's one of its agent's own subagents.
+pub(super) fn may_delegate(task: &projects::Task) -> bool {
+    task.can_delegate || task.is_agents_own()
+}
+
 impl Server {
     pub(super) fn delegate_task(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         if caller.relayed {
@@ -391,7 +397,7 @@ impl Server {
                 "This task has ended, so it can't delegate more.",
             ));
         }
-        if task.is_some_and(|task| !task.can_delegate && !task.is_agents_own()) {
+        if !task.is_none_or(may_delegate) {
             return Err(failure(
                 "capability_denied",
                 "This subthread wasn't allowed to delegate tasks of its own (canDelegate), so do \

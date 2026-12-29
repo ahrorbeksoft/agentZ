@@ -24,6 +24,9 @@ impl AgentView {
             self.reading_aloud = None;
             self.turn_rail_hover = Default::default();
             self.clear_panel_hover(cx);
+            if let Some(inspector) = &self.inspector {
+                inspector.update(cx, |inspector, cx| inspector.set_shown(false, cx));
+            }
         }
         self.thread
             .update(cx, |thread, cx| thread.set_view_kept(kept, cx));

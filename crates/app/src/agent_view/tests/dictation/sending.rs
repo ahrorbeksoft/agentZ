@@ -11,7 +11,7 @@ use crate::dictation::session::SHORTCUT_HOLD;
 /// A recognizer whose final words come when the test says them, so a test acts while they're
 /// surely still coming.
 #[derive(Clone, Default)]
-struct HeldRecognizer {
+pub(super) struct HeldRecognizer {
     on_update: Arc<Mutex<Option<Box<dyn Fn(Update) + Send + Sync>>>>,
 }
 
@@ -35,8 +35,18 @@ impl Recognition for HeldRecognition {
 }
 
 impl HeldRecognizer {
+    /// The last dictation's words so far, still a guess.
+    pub(super) fn guess(&self, text: &str) {
+        let on_update = self.on_update.lock().expect("no test panicked with it");
+        on_update.as_ref().expect("it dictated")(Update::Text {
+            committed: String::new(),
+            tentative: text.into(),
+            language: "en".into(),
+        });
+    }
+
     /// The final words of the last dictation come.
-    fn finish(&self, text: &str) {
+    pub(super) fn finish(&self, text: &str) {
         let on_update = self.on_update.lock().expect("no test panicked with it");
         on_update.as_ref().expect("it dictated")(Update::Done {
             text: text.into(),
@@ -46,7 +56,7 @@ impl HeldRecognizer {
 }
 
 /// A thread's composer holding `draft`, focused, whose dictations hear what the test says.
-fn open_dictating<'a>(
+pub(super) fn open_dictating<'a>(
     directory: &Path,
     draft: &str,
     cx: &'a mut TestAppContext,
@@ -126,48 +136,6 @@ fn enter_while_dictating_sends_once_the_last_words_are_in(cx: &mut TestAppContex
             PromptPart::text("Then the docs.")
         ]
     );
-}
-
-/// Another agent picked for a new thread while dictating into it stops the dictation, and the
-/// thread is made again once its last words are in, with them.
-#[gpui::test]
-fn another_agent_waits_for_the_last_words(cx: &mut TestAppContext) {
-    let _microphone = dictation::microphone_test_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let (view, recognizer, cx) = open_dictating(directory.path(), "Fix ", cx);
-    let client = view.read_with(cx, |view, _| view.client.clone());
-    client.update(cx, |client, _| {
-        client.answer_for_test(|request| {
-            matches!(request, Request::CreateThread { .. })
-                .then_some(Response::ThreadCreated(ThreadId(9)))
-        })
-    });
-    let replaced: Rc<RefCell<Vec<ComposerDraft>>> = Rc::default();
-    cx.update(|_, cx| {
-        let replaced = replaced.clone();
-        cx.subscribe(&view, move |_, event: &AgentViewEvent, _| {
-            if let AgentViewEvent::Replaced { draft, .. } = event {
-                replaced.borrow_mut().push(draft.clone());
-            }
-        })
-        .detach();
-    });
-
-    listen(&view, cx);
-    view.update(cx, |view, cx| {
-        view.change_new_thread_agent_for_test(AgentId::new("other"), cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(phase(cx), DictationPhase::Finishing);
-    assert!(replaced.borrow().is_empty(), "the last words are coming");
-    recognizer.finish("the login.");
-    run_until(&view, cx, "finished", is(DictationPhase::Idle));
-    cx.run_until_parked();
-    let drafts = replaced.borrow();
-    assert_eq!(drafts.len(), 1);
-    assert_eq!(drafts[0].prompt, PromptPart::text("Fix the login."));
 }
 
 /// While dictating, the composer has Send though nothing is written yet, in place of a working
