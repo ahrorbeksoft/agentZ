@@ -514,10 +514,6 @@ impl Server {
                 self.projects.remove_project(project_id);
                 Ok(Response::Ok)
             }
-            Request::SetScope(scope) => {
-                self.projects.set_scope(scope);
-                Ok(Response::Ok)
-            }
             Request::SetThreadOrder(order) => {
                 self.projects.set_thread_order(order);
                 Ok(Response::Ok)

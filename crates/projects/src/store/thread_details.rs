@@ -67,7 +67,6 @@ impl ProjectStore {
         }
     }
 
-    /// The subchats opened beside this thread, oldest first.
     /// The subchats started beside the thread, but those left empty: started with nothing
     /// sent or typed, they go once the user leaves them.
     pub fn subchats(&self, id: ThreadId) -> impl Iterator<Item = &Thread> {

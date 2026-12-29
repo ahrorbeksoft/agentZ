@@ -108,7 +108,6 @@ fn identity(remote_name: String, remote_url: String, root_path: PathBuf) -> Repo
         .collect();
     RepositoryIdentity {
         display_name: (!repository_path.is_empty()).then(|| repository_path.clone()),
-        owner: segments.first().map(|owner| owner.to_string()),
         name: segments.last().map(|name| name.to_string()),
         canonical_key,
         root_path,
@@ -392,7 +391,6 @@ mod tests {
         );
         assert_eq!(identity.canonical_key, "github.com/team/repo");
         assert_eq!(identity.display_name.as_deref(), Some("Team/Repo"));
-        assert_eq!(identity.owner.as_deref(), Some("Team"));
         assert_eq!(identity.name.as_deref(), Some("Repo"));
     }
 

@@ -667,7 +667,8 @@ there but can't be read stops the server from starting, since an empty store wou
 thread for deleted and remove its files. `state.json` is written only when what it keeps
 changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
 threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
-local servers: `runtime_changed`), which clients still hear of through `revision`.
+local servers: `runtime_changed`), which clients still hear of through `revision`. The saver gets
+a copy of the projects once for each batch of input (`save_changes`), not at every change in it.
 
 ## Features
 
@@ -1192,7 +1193,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `SharedSection::AutoArchive`). The server checks at start, as the setting changes and every 10
   minutes, and archives (`ProjectStore::stale_threads`) the agent threads in the thread list
   whose last activity (or creation) is older than that, unless pinned, working, blocked,
-  awaiting input or waiting, open in some client, or with something for their agent to do.
+  awaiting input or waiting, waiting for a limit to reset (`Thread::continues_at`), open in some
+  client, or with something for their agent to do. A thread taken out of the Archived shelf
+  counts from then.
   Workspaces threads, drafts, subthreads and terminal threads are never archived.
 - **Subthreads at once** (Settings › Subthreads, a stepper from 1 to 16, then "No limit" (`None`),
   from which − goes back to 16; 4 by default, `DEFAULT_SUBTHREAD_LIMIT`; picked in
@@ -1313,7 +1316,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
   09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
-  by hand too (`Thread::woke_at`).- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
+  by hand too (`Thread::woke_at`), as it does taking a thread out of the Archived shelf.
+- **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   newest first, with its project, a gray "Draft" badge at the end of that line
   (`render_draft_badge`, picked in `design/draft-cards/` over t3code's yellow pen and tint,

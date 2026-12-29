@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
 use projects::{
-    PlannedWorkspace, ProjectIcon, ProjectId, ProjectScope, ThreadOrder, ThreadSection,
-    UnsentMention,
+    PlannedWorkspace, ProjectIcon, ProjectId, ThreadOrder, ThreadSection, UnsentMention,
 };
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +116,6 @@ pub enum Request {
         icon: Option<ProjectIcon>,
     },
     RemoveProject(ProjectId),
-    SetScope(ProjectScope),
     SetThreadOrder(ThreadOrder),
     ToggleArchivedExpanded,
     ToggleWorkspacesExpanded,

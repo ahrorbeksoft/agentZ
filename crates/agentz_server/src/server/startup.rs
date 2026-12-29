@@ -211,7 +211,7 @@ impl Server {
             secret_calls: HashMap::default(),
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
-            projects_sent: projects.snapshot().for_clients(),
+            projects_sent: projects.client_snapshot(),
             projects_log: super::session_resume::ProjectsLog::new(projects.revision()),
             kept_copies: Default::default(),
             registry_sent: RegistrySnapshot::default(),

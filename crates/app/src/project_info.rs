@@ -436,7 +436,6 @@ mod tests {
                 remote_name: "origin".into(),
                 remote_url: format!("https://{repository}.git"),
                 display_name: None,
-                owner: None,
                 name: None,
             }),
         }
