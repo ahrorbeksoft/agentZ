@@ -172,17 +172,17 @@ fn only_a_changes_row_thats_seen_asks_for_them(cx: &mut TestAppContext) {
         client.add_capability_for_test(CAPABILITY_THREAD_DIFF);
         client.hold_unanswered_for_test();
     });
+    let asked = |cx: &mut VisualTestContext| {
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter(|request| matches!(request, Request::ThreadChanges { .. }))
+                .count()
+        })
+    };
     let mut turns = 0;
     let mut asked_after_a_turn = |cx: &mut VisualTestContext| {
-        let asked = |cx: &mut VisualTestContext| {
-            client.read_with(cx, |client, _| {
-                client
-                    .sent_for_test()
-                    .iter()
-                    .filter(|request| matches!(request, Request::ThreadChanges { .. }))
-                    .count()
-            })
-        };
         let before = asked(cx);
         turns += 1;
         snapshot.threads[1].completed_at =
@@ -197,11 +197,11 @@ fn only_a_changes_row_thats_seen_asks_for_them(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.toggle_inspector(cx));
     cx.run_until_parked();
     assert_eq!(asked_after_a_turn(cx), 0, "hidden");
+    let before = asked(cx);
     view.update(cx, |view, cx| view.toggle_inspector(cx));
     cx.run_until_parked();
-    let sent = client.read_with(cx, |client, _| client.sent_for_test().len());
+    assert_eq!(asked(cx) - before, 1, "shown, it asks for what it missed");
     assert_eq!(asked_after_a_turn(cx), 1, "shown again");
-    assert!(sent > 0);
 
     view.update(cx, |view, cx| view.set_kept(true, cx));
     assert_eq!(asked_after_a_turn(cx), 0, "left for another thread");
