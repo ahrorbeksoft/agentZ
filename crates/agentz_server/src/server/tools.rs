@@ -30,6 +30,7 @@ mod delegation;
 mod follow_ups;
 mod fusion;
 mod launch;
+mod pages;
 mod pending_requests;
 mod project_tools;
 mod relay;
@@ -1154,8 +1155,10 @@ fn timestamp(time: SystemTime) -> String {
 impl Server {
     /// The tools for `tools/list`, the design tool's description ending with the caller's
     /// project's design defaults. A Claude caller is given the catalog's actions as ordinary
-    /// tools too; every other agent finds them through `agentz_tool_search`. A chat is given
-    /// only the tools it may call.
+    /// tools too; every other agent finds them through `agentz_tool_search`. Tools the caller
+    /// would always be refused ([`Self::run_tool`], [`Self::delegating_parent`],
+    /// [`Self::catalog_caller`], a chat's [`Self::chat_may_call`]) are left out: most agents
+    /// carry the definitions in every request.
     pub(super) fn tool_definitions(&self, caller: Option<ToolCaller>) -> Value {
         let caller = caller.and_then(|caller| self.resolve_caller(&caller).ok());
         let project_id = caller.and_then(|caller| caller.project_id);
@@ -1163,12 +1166,26 @@ impl Server {
             &self.artifacts.design_defaults(project_id),
             self.native_subagents,
         );
-        let is_claude = caller
+        let Some(list) = tools.as_array_mut() else {
+            return tools;
+        };
+        let is_chat = caller.is_some_and(|caller| caller.is_chat());
+        let thread = caller
             .and_then(|caller| caller.thread_id)
-            .and_then(|thread_id| self.projects.thread(thread_id))
-            .is_some_and(|thread| thread.agent_id.as_deref() == Some("claude-acp"));
-        if is_claude && let Some(list) = tools.as_array_mut() {
-            list.extend(catalog::catalog_definitions());
+            .and_then(|thread_id| self.projects.thread(thread_id));
+        let task = thread.and_then(|thread| thread.task.as_ref());
+        let delegates = task.is_none_or(delegation::may_delegate);
+        list.retain(|tool| {
+            let name = tool["name"].as_str().unwrap_or_default();
+            let is_open_to_chats = CHAT_TOOLS.contains(&name)
+                || matches!(name, catalog::SEARCH_TOOL | catalog::CALL_TOOL);
+            (!is_chat || is_open_to_chats)
+                && (delegates || !matches!(name, "delegate_task" | "delegate_tasks"))
+        });
+        if thread.is_some_and(|thread| thread.agent_id.as_deref() == Some("claude-acp")) {
+            let changes_agentz =
+                thread.is_some_and(|thread| thread.task.is_none() && !thread.is_subchat());
+            list.extend(catalog::catalog_definitions(changes_agentz));
         }
         if let Some(chat) = caller.filter(|caller| caller.is_chat())
             && let Some(list) = tools.as_array_mut()

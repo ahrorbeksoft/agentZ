@@ -11,6 +11,7 @@ use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::super::mistakes::{Mistake, mistake_in, row_field, with_mistake};
+use super::super::rows::render_empty_row;
 use super::super::sharing::MachineScope;
 use super::super::skills::render_error;
 use super::super::{
@@ -470,13 +471,7 @@ impl SettingsPage {
             })
             .collect();
         if items.is_empty() {
-            items.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new(none).color(Color::Muted))
-                    .into_any_element(),
-            );
+            items.push(render_empty_row(none));
         }
         let add = div()
             .debug_selector(move || add_id.into())

@@ -17,7 +17,6 @@ use util::ResultExt as _;
 
 use crate::checkpoints::Checkpoints;
 use crate::continuations;
-use crate::transcripts;
 
 use super::workspace_requests::new_session_window;
 use super::{ClientId, Server};
@@ -113,28 +112,17 @@ impl Server {
         {
             return self.respond(client, id, Ok(Response::Entries(entries.to_vec())));
         }
-        let data_dir = self.data_dir.clone();
-        let saver = self.transcript_saver.handle();
+        let transcript = self.read_transcript(thread_id);
         self.spawn_then(
             async move {
-                let read = tokio::task::spawn_blocking(move || {
-                    if let Some(saver) = saver {
-                        saver.flush_thread(thread_id);
-                    }
-                    transcripts::load(&data_dir, thread_id)
-                })
-                .await;
-                match read {
-                    Err(error) => Err(anyhow::Error::from(error).context("reading the transcript")),
-                    Ok(Err(error)) => Err(error),
-                    Ok(Ok(None)) => Err(anyhow!("the thread has no saved conversation")),
-                    Ok(Ok(Some(transcript))) => transcript
-                        .edits
-                        .into_iter()
-                        .find(|part| part.mark.made_at == made_at)
-                        .map(|part| Response::Entries(part.entries))
-                        .context("no such edit"),
-                }
+                transcript
+                    .await?
+                    .context("the thread has no saved conversation")?
+                    .edits
+                    .into_iter()
+                    .find(|part| part.mark.made_at == made_at)
+                    .map(|part| Response::Entries(part.entries))
+                    .context("no such edit")
             },
             move |server, result| server.respond(client, id, result),
         );

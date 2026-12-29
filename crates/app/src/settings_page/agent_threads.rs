@@ -12,7 +12,9 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, prelude::*};
 use util::ResultExt as _;
 
 use super::agent_panel::SessionList;
-use super::rows::{render_loading_row, render_rows, render_section_title, render_status_row};
+use super::rows::{
+    render_empty_row, render_loading_row, render_rows, render_section_title, render_status_row,
+};
 use super::{SESSIONS_INITIAL_COUNT, SESSIONS_PAGE_COUNT, SettingsPage, SettingsPageEvent};
 use crate::machines::ThreadKey;
 use crate::quick_loading::ask_again_button;
@@ -131,14 +133,6 @@ impl SettingsPage {
         let agent_name = connection.agent_name().clone();
         let client = connection.client().clone();
         let machine = self.machines.read(cx).label(self.agents_machine, cx);
-        let message = |text: String| {
-            div()
-                .px_4()
-                .py_3()
-                .child(Label::new(text).color(Color::Muted))
-                .into_any_element()
-        };
-
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut toolbar = None;
         let mut notes: Vec<(SharedString, Color)> = Vec::new();
@@ -156,11 +150,11 @@ impl SettingsPage {
                         .into_any_element(),
                 ],
             )),
-            Some(SessionList::Listed(AgentSessions::LoggedOut)) => rows.push(message(format!(
-                "Log in to {agent_name} to see its threads here."
-            ))),
+            Some(SessionList::Listed(AgentSessions::LoggedOut)) => rows.push(render_empty_row(
+                format!("Log in to {agent_name} to see its threads here."),
+            )),
             Some(SessionList::Listed(AgentSessions::Unsupported | AgentSessions::Unknown(_))) => {
-                rows.push(message(format!(
+                rows.push(render_empty_row(format!(
                     "{agent_name} doesn't list its threads, so they can't be imported."
                 )))
             }
@@ -200,7 +194,7 @@ impl SettingsPage {
                     })
                     .count();
                 match project {
-                    None => rows.push(message(format!(
+                    None => rows.push(render_empty_row(format!(
                         "Add a project on {machine} to import threads into it."
                     ))),
                     Some(project) => {
@@ -230,7 +224,7 @@ impl SettingsPage {
                             cx,
                         ));
                         if in_project.is_empty() {
-                            rows.push(message(format!(
+                            rows.push(render_empty_row(format!(
                                 "No threads with {agent_name} in {}.",
                                 project.name()
                             )));

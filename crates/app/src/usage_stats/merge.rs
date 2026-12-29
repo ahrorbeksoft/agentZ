@@ -6,7 +6,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::SystemTime;
 
-use agentz_protocol::accounts::AgentAccounts;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::usage_stats::{
     CostByType, PriceSource, SourceStatus, UsageAccount, UsageBucket, UsagePeriod, UsagePlace,
@@ -16,13 +15,14 @@ use projects::{AccountId, ProjectId};
 use ui::SharedString;
 
 use crate::machines::{GroupKey, MachineId};
+use crate::server_client::SharedAccounts;
 
 /// One machine's answer, with what the app knows of the machine to name its figures.
 pub struct Answer<'a> {
     pub machine: MachineId,
     pub stats: &'a UsageStats,
     /// The machine's accounts, for telling one login's accounts on several machines.
-    pub accounts: &'a BTreeMap<AgentId, AgentAccounts>,
+    pub accounts: &'a SharedAccounts,
     /// The machine's projects, by the combined project each is in, with its name.
     pub groups: &'a HashMap<ProjectId, (GroupKey, SharedString)>,
 }

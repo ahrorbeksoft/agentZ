@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::monogram::monogram_color_index;
+use crate::saving::RETRY_AFTER;
+use crate::saving::SAVE_DEBOUNCE;
 
 #[test]
 fn durable_writes_replace_the_file_or_leave_it() {
@@ -1090,6 +1092,24 @@ fn runtime_changes_do_not_write_the_state() {
     );
     assert_eq!(store.saved_revision(), saved_revision);
 
+    // A terminal's log goes on all day: what it did last is saved with the next change that
+    // is, or as the state is flushed.
+    let revision = store.revision();
+    store.record_terminal_activity(thread);
+    assert!(store.revision() > revision, "clients hear of it");
+    store.save_changes();
+    std::thread::sleep(SAVE_DEBOUNCE * 2);
+    assert_eq!(file_identity(&state_path), file);
+    let active_at = |store: &ProjectStore| {
+        let active_at = store.thread(thread)?.last_activity_at?;
+        let since_epoch = active_at.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since_epoch.as_millis())
+    };
+    store.flush_saves();
+    let saved = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    assert_eq!(active_at(&saved), active_at(&store));
+
+    file = file_identity(&state_path);
     store.rename_thread(thread, "Fix the login bug".into());
     assert!(store.saved_revision() > saved_revision);
     store.flush_saves();
@@ -1115,4 +1135,48 @@ fn a_flush_says_whether_the_state_was_written() {
     saver.save(1);
     assert!(!saver.flush());
     assert!(!saver.flush(), "it still isn't there");
+}
+
+/// A state that couldn't be written, as on a full disk, is written once it can be: by itself,
+/// when it's flushed, and as the saver ends. A newer one takes its place.
+#[test]
+fn a_state_that_could_not_be_written_is_tried_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let folder = dir.path().join("folder");
+    let path = folder.join("state.json");
+    let block = || {
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::write(&folder, "").expect("a file where the folder goes");
+    };
+    let saved = || read_state::<u32>(&path).expect("readable");
+
+    block();
+    let saver = Saver::new(path.clone(), "test-saver");
+    saver.save(1);
+    assert!(!saver.flush());
+    saver.save(2);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    assert!(saver.flush());
+    assert_eq!(saved(), Some(2));
+
+    block();
+    saver.save(3);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while saved() != Some(3) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tried again by itself"
+        );
+        std::thread::sleep(RETRY_AFTER);
+    }
+
+    block();
+    saver.save(4);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    drop(saver);
+    assert_eq!(saved(), Some(4));
 }

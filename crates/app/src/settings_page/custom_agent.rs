@@ -11,7 +11,7 @@ use util::ResultExt as _;
 
 use super::agent_env::{EnvRow, new_text_input, new_variable_row};
 use super::mistakes::{Mistake, mistake_in, row_field, with_mistake};
-use super::rows::{render_row, render_section, render_section_with_actions};
+use super::rows::{render_empty_row, render_row, render_section, render_section_with_actions};
 use super::{AgentsPage, SettingsPage};
 use crate::command_args;
 use crate::controls::{ActionButton, ActionStyle, error_line, text_field};
@@ -223,13 +223,7 @@ impl SettingsPage {
             })
             .collect();
         if variables.is_empty() {
-            variables.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("No variables.").color(Color::Muted))
-                    .into_any_element(),
-            );
+            variables.push(render_empty_row("No variables."));
         }
         let add_variable = Button::new("custom-agent-add-env", "Add Variable")
             .style(ButtonStyle::Subtle)

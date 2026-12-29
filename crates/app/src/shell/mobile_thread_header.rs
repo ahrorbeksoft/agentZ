@@ -246,44 +246,36 @@ impl Shell {
     /// on {machine label} needs approval" / "… needs input".
     fn other_waiting_thread(&self, cx: &App) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
         let machines = self.machines.read(cx);
-        let mut best: Option<(ThreadKey, ThreadStatus, SharedString)> = None;
-        for (machine, thread) in machines.active_threads(cx) {
-            let key = ThreadKey {
-                machine,
-                thread: thread.id,
-            };
-            if self.active_thread == Some(key) {
-                continue;
-            }
-            let Some(status) = machines
-                .projects(machine, cx)
-                .and_then(|store| store.read(cx).thread_status(thread.id))
-            else {
-                continue;
-            };
-            if !matches!(
-                status,
-                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-            ) {
-                continue;
-            }
-            let verb = match status {
-                ThreadStatus::PendingApproval => "needs approval",
-                _ => "needs input",
-            };
-            let agent = self
-                .who_runs_in(machine, &thread, cx)
-                .unwrap_or_else(|| "Agent".into());
-            let machine_label = machines.label(machine, cx);
-            let text: SharedString = format!("{agent} on {machine_label} {verb}").into();
-            let is_more_urgent = status == ThreadStatus::PendingApproval;
-            if best.is_none() || is_more_urgent {
-                best = Some((key, status, text));
-                if is_more_urgent {
-                    break;
-                }
-            }
-        }
-        best
+        let shown = self.active_thread.filter(|_| self.mobile_showing_thread);
+        let (machine, status, thread) = machines
+            .waiting_threads(cx)
+            .filter(|(machine, _, thread)| {
+                shown
+                    != Some(ThreadKey {
+                        machine: *machine,
+                        thread: thread.id,
+                    })
+            })
+            // An approval before a question, then as the list has them.
+            .min_by(|a, b| {
+                let is_question = |status| status != ThreadStatus::PendingApproval;
+                is_question(a.1)
+                    .cmp(&is_question(b.1))
+                    .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
+            })?;
+        let verb = match status {
+            ThreadStatus::PendingApproval => "needs approval",
+            _ => "needs input",
+        };
+        let agent = self
+            .who_runs_in(machine, thread, cx)
+            .unwrap_or_else(|| "Agent".into());
+        let machine_label = machines.label(machine, cx);
+        let key = ThreadKey {
+            machine,
+            thread: thread.id,
+        };
+        let text = format!("{agent} on {machine_label} {verb}").into();
+        Some((key, status, text))
     }
 }

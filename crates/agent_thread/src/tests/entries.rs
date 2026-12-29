@@ -57,35 +57,6 @@ fn a_sent_message_keeps_its_first_lines_indentation() {
 }
 
 #[test]
-fn diff_line_counts() {
-    let diff = FileDiff {
-        path: PathBuf::from("a.rs"),
-        old_text: Some("a\nb\nc\nd\n".into()),
-        new_text: "a\nB\nB2\nc\nd\n".into(),
-        start_line: None,
-    };
-    assert_eq!(diff.line_counts(), (2, 1));
-    assert_eq!(diff.changed_lines(), (vec!["b"], vec!["B", "B2"]));
-    assert_eq!(
-        diff.hunk(1),
-        vec![
-            (DiffLineKind::Context, "a"),
-            (DiffLineKind::Removed, "b"),
-            (DiffLineKind::Added, "B"),
-            (DiffLineKind::Added, "B2"),
-            (DiffLineKind::Context, "c"),
-        ]
-    );
-    let created = FileDiff {
-        path: PathBuf::from("b.rs"),
-        old_text: None,
-        new_text: "x\ny\n".into(),
-        start_line: None,
-    };
-    assert_eq!(created.line_counts(), (2, 0));
-}
-
-#[test]
 fn diffs_are_numbered_from_their_locations() {
     let diff = |path: &str, old_text: Option<&str>| FileDiff {
         path: PathBuf::from(path),

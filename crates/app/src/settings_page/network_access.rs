@@ -19,7 +19,7 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_row_with_details, render_row_with_status};
+use super::rows::{render_empty_row, render_row_with_details, render_row_with_status};
 use super::search::{always_kept, is_only_matching, wrap_section};
 use super::skills::render_error;
 use super::{SettingsPage, render_section};
@@ -411,17 +411,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = if status.devices.is_empty() {
-            vec![
-                h_flex()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        Label::new("No devices yet.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            ]
+            vec![render_empty_row("No devices yet.")]
         } else {
             status
                 .devices

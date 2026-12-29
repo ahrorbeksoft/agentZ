@@ -42,6 +42,8 @@ impl Server {
             self.save_transcripts();
             self.transcript_saver.flush();
             self.attachment_writer.flush();
+            // Terminals' last activity isn't saved by itself.
+            self.projects.flush_saves();
             self.accounts.flush_saves();
             self.queues.flush_saves();
             self.saved_workspace_setups.flush();
@@ -114,6 +116,11 @@ impl Server {
                 id,
                 request: Request::ThreadDiff { thread_id, scope },
             } => self.thread_diff(client, id, thread_id, scope),
+            Input::Request {
+                client,
+                id,
+                request: Request::ThreadChanges { thread_id, scope },
+            } => self.thread_changes(client, id, thread_id, scope),
             Input::Request {
                 client,
                 id,
@@ -274,6 +281,7 @@ impl Server {
                 id,
                 request:
                     request @ (Request::AddAttachment { .. }
+                    | Request::CopyAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
                     | Request::UploadFile { .. }),
@@ -711,6 +719,7 @@ impl Server {
             | Request::SendQueuedMessageNow { .. }
             | Request::ClearQueue(_)) => self.queue_request(request),
             Request::AddAttachment { .. }
+            | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
             | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
@@ -783,6 +792,10 @@ impl Server {
                 elicitation,
             } => {
                 self.update_thread(connection, |thread| thread.dismiss_elicitation(elicitation))?;
+                Ok(Response::Ok)
+            }
+            Request::UnreadableFilesSeen => {
+                self.unreadable_files.clear();
                 Ok(Response::Ok)
             }
             Request::DismissNotice { connection, notice } => {
@@ -1031,6 +1044,7 @@ impl Server {
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. }
+            | Request::ThreadChanges { .. }
             | Request::FileChanges { .. }
             | Request::RestoreCheckpoint { .. }
             | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),

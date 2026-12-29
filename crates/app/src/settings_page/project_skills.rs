@@ -9,8 +9,8 @@ use ui::{Switch, ToggleState, prelude::*};
 use util::ResultExt as _;
 
 use super::rows::{
-    render_loading_row, render_row, render_row_description, render_row_with_details,
-    render_section_with_actions,
+    render_empty_row, render_loading_row, render_row, render_row_description,
+    render_row_with_details, render_section_with_actions,
 };
 use super::search::wrap_section;
 use super::skills::render_error;
@@ -191,7 +191,7 @@ impl SettingsPage {
                     .into_any_element(),
             );
         } else if self.project_skills.skills.is_empty() && agentz_skills.is_empty() {
-            rows.push(muted_row(
+            rows.push(render_empty_row(
                 "No skills yet — the project's skills folders are empty, and agentZ has none.",
             ));
         } else {
@@ -261,15 +261,6 @@ fn store_for_rows(
     cx: &App,
 ) -> Option<gpui::Entity<crate::project_store::ProjectStore>> {
     page.machines.read(cx).projects(key.machine, cx)
-}
-
-/// A muted one-line row.
-fn muted_row(text: &'static str) -> AnyElement {
-    div()
-        .px_4()
-        .py_3()
-        .child(Label::new(text).size(LabelSize::Small).color(Color::Muted))
-        .into_any_element()
 }
 
 /// A project skill's row: its name and description, then its folder, the agents that load it

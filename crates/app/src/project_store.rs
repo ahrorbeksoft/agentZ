@@ -124,7 +124,7 @@ impl ProjectStore {
         let viewed_path = viewed::viewed_path(machine);
         let viewed = viewed_path
             .as_deref()
-            .and_then(|path| viewed::read_viewed(path).log_err().flatten())
+            .map(|path| crate::storage::load_state(path).state)
             .unwrap_or_default();
         Self {
             machine,

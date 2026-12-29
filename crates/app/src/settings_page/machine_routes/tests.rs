@@ -115,6 +115,7 @@ fn a_machine_row_names_its_route_and_opens_its_routes(cx: &mut TestAppContext) {
     assert_eq!(round_trip_text(Duration::from_millis(3)), "3 ms");
     assert_eq!(round_trip_text(Duration::from_micros(300)), "<1 ms");
 
+    let mut probes = devbox.update(cx, |client, _| client.probe_requests_for_test());
     let (_, cx) = open_machines(cx);
     assert!(cx.debug_bounds("machine-route-remote-1").is_some());
     // This Mac has only its socket, so no routes to open.
@@ -123,8 +124,11 @@ fn a_machine_row_names_its_route_and_opens_its_routes(cx: &mut TestAppContext) {
     let button = cx
         .debug_bounds("machine-routes-button-remote-1")
         .expect("devbox1's line ends with its routes");
+    assert!(probes.try_recv().is_err());
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    // A Cloud Relay's is timed only as it's asked for: the list shows how it stands now.
+    assert!(probes.try_recv().is_ok(), "each route is timed");
     assert!(cx.debug_bounds("machine-routes-list-1").is_some());
     assert!(cx.debug_bounds("machine-1-route-0").is_some());
     assert!(cx.debug_bounds("machine-1-route-1").is_some());
@@ -132,6 +136,7 @@ fn a_machine_row_names_its_route_and_opens_its_routes(cx: &mut TestAppContext) {
     // It stays open until closed.
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    assert!(probes.try_recv().is_err(), "closing it asks nothing");
     assert!(cx.debug_bounds("machine-routes-list-1").is_none());
 }
 
