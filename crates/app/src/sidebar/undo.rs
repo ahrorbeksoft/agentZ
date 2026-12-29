@@ -44,7 +44,7 @@ pub(super) struct RefusalNotice {
 }
 
 impl Sidebar {
-    /// Says for a moment, in the undo notice's place, that a change to something of the
+    /// Says for a moment, above the undo notice's place, that a change to something of the
     /// machine's wasn't made.
     pub(super) fn show_refusal(&mut self, machine: MachineId, cx: &mut Context<Self>) {
         let expiry = cx.spawn(async move |this, cx| {
@@ -71,7 +71,6 @@ impl Sidebar {
         undo: ThreadUndo,
         cx: &mut Context<Self>,
     ) {
-        self.refusal_notice = None;
         let mut actions = self
             .undo_notice
             .take()

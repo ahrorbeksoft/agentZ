@@ -165,6 +165,13 @@ fn a_drafts_row_is_as_tall_as_a_card(cx: &mut TestAppContext) {
     }
 }
 
+fn terminal(id: u64) -> projects::Thread {
+    let mut terminal = thread(id, false, None);
+    terminal.agent_id = None;
+    terminal.terminal = Some(Default::default());
+    terminal
+}
+
 /// A search result keeps what its card says of the thread: one that waits for the user has
 /// its icon before the time, and one at rest none.
 #[gpui::test]
@@ -173,8 +180,19 @@ fn a_search_result_has_its_threads_status(cx: &mut TestAppContext) {
     show_snapshot(
         &store,
         ProjectsSnapshot {
-            threads: vec![thread(1, false, None), thread(2, false, None)],
+            threads: vec![
+                thread(1, false, None),
+                thread(2, false, None),
+                terminal(3),
+                terminal(4),
+            ],
             blocked_threads: vec![ThreadId(1)],
+            // An agent CLI at rest, and a command.
+            terminal_agents: vec![(ThreadId(3), "Claude Code".into())],
+            terminal_commands: vec![
+                (ThreadId(3), "claude".into()),
+                (ThreadId(4), "npm run dev".into()),
+            ],
             ..Default::default()
         },
         cx,
@@ -188,4 +206,6 @@ fn a_search_result_has_its_threads_status(cx: &mut TestAppContext) {
     let row = bounds(cx, "search-result-1");
     assert!(row.contains(&bounds(cx, "search-status-1").center()));
     assert!(cx.debug_bounds("search-status-2").is_none());
+    assert!(cx.debug_bounds("search-status-3").is_none());
+    assert!(cx.debug_bounds("search-status-4").is_some());
 }

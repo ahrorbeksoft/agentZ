@@ -140,17 +140,22 @@ impl Sidebar {
         // path outside git, and its worktree or pasture only while it's still in there.
         let folder = store.and_then(|store| store.terminal_folder(thread.id));
         let (project, branch, path, checkout) = match (folder, store) {
-            (Some(folder), Some(store)) => (
-                project_at(store.projects(), &folder.path),
-                folder.branch.clone(),
-                (!folder.is_repository).then(|| {
+            (Some(folder), Some(store)) => {
+                let project = project_at(store.projects(), &folder.path);
+                // In no project, only the path says which repository it's in.
+                let path = (!folder.is_repository || project.is_none()).then(|| {
                     folder
                         .display_path
                         .clone()
-                        .unwrap_or_else(|| folder.path.display().to_string())
-                }),
-                checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
-            ),
+                        .unwrap_or_else(|| compact_path(&folder.path))
+                });
+                (
+                    project,
+                    folder.branch.clone(),
+                    path,
+                    checkout.filter(|checkout| folder.path.starts_with(&checkout.folder)),
+                )
+            }
             _ => (
                 project,
                 checkout.as_ref().and_then(ThreadCheckout::branch),
@@ -168,11 +173,12 @@ impl Sidebar {
             branch: branch.map(SharedString::from),
             path: path.map(SharedString::from),
             workspace: checkout.and_then(|checkout| {
-                let workspace = checkout.workspace?;
-                Some((
-                    workspace.kind,
-                    describe_folder(workspace.kind, &checkout.folder),
-                ))
+                // Its own, or the project's own folder when that's a linked worktree.
+                let (kind, folder) = match checkout.workspace {
+                    Some(workspace) => (workspace.kind, checkout.folder),
+                    None => (WorkspaceKind::Worktree, checkout.head?.worktree?),
+                };
+                Some((kind, describe_folder(kind, &folder)))
             }),
             agent,
             account,
@@ -194,7 +200,7 @@ pub(crate) struct ThreadDetails {
     /// The machine's icon and name.
     pub(crate) machine: (IconName, SharedString),
     pub(crate) branch: Option<SharedString>,
-    /// Where a terminal is, outside git.
+    /// Where a terminal is, outside git or every project.
     pub(crate) path: Option<SharedString>,
     /// The worktree or pasture it works in, described.
     pub(crate) workspace: Option<(WorkspaceKind, SharedString)>,

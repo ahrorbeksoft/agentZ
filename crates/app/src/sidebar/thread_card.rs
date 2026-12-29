@@ -693,7 +693,7 @@ impl Sidebar {
         let row = v_flex()
             .id(thread_element_id("draft-row", thread_id))
             .debug_selector(|| format!("draft-row-{}", thread_id.thread.0))
-            .group(group_name.clone())
+            .group(group_name)
             .w_full()
             .when(shows_all_projects, |row| row.h(CARD_HEIGHT))
             .px_2p5()

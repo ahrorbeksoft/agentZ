@@ -325,6 +325,11 @@ impl ServerClient {
             let registry = self.registry.read(cx);
             session.registry = Some((**registry).clone());
             session.accounts = self.accounts.clone();
+        } else if let Some(session) = &self.local_copy.copy.session
+            && session.projects_thread_ids.is_some()
+        {
+            // Only what changed since a copy that isn't kept: alone, it would miss the rest.
+            self.local_copy.copy.session = None;
         }
         let threads: Vec<ThreadCopy> = self
             .threads
@@ -361,6 +366,7 @@ mod tests {
 
     use agentz_protocol::thread::Entry;
     use gpui::TestAppContext;
+    use projects::ProjectsSnapshot;
 
     use super::*;
 
@@ -471,5 +477,32 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 2, "written again");
+    }
+    /// A session resumed has only the threads that changed. It's kept once the app's copy
+    /// fills in the rest, and never alone: the next launch would miss the others.
+    #[gpui::test]
+    fn a_part_of_the_projects_is_never_kept_alone(cx: &mut TestAppContext) {
+        let client = cx.update(|cx| {
+            crate::init_for_test(cx);
+            ServerClient::new_for_test(MachineId::Remote(4243), "devbox".into(), cx)
+        });
+        let part: SessionSnapshot = serde_json::from_value(serde_json::json!({
+            "projects": ProjectsSnapshot::default(),
+            "projects_thread_ids": [1, 2],
+            "agent_settings": {},
+        }))
+        .expect("a session");
+        client.update(cx, |client, cx| {
+            client.note_projects_revision_for_test();
+            client.keep_session(&part, cx);
+            client.take_in_local_copy(cx);
+            let kept = client.local_copy.copy.session.as_ref();
+            assert!(kept.is_some_and(|kept| kept.projects_thread_ids.is_none()));
+
+            client.keep_session(&part, cx);
+            client.change_sent();
+            client.take_in_local_copy(cx);
+            assert!(client.local_copy.copy.session.is_none());
+        });
     }
 }

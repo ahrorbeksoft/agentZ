@@ -185,11 +185,12 @@ impl Sidebar {
         // The card's icon, or for a terminal with something running, its row's.
         let status = self.store(machine, cx).and_then(|store| {
             let store = store.read(cx);
-            store.thread_status(thread.id).or_else(|| {
-                store
-                    .terminal_command(thread.id)
-                    .map(|_| ThreadStatus::Working)
-            })
+            // An agent CLI's own status says whether it works; only its being open is a command.
+            let runs_command = store.terminal_agent(thread.id).is_none()
+                && store.terminal_command(thread.id).is_some();
+            store
+                .thread_status(thread.id)
+                .or(runs_command.then_some(ThreadStatus::Working))
         });
         let is_renaming = self.renaming_thread == Some(thread_id);
         let is_menu_open = self.is_row_menu_open(thread_id);

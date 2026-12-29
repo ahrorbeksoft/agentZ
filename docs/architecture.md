@@ -6128,7 +6128,7 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   uses). The answer names the branch made: launched threads' and delegated tasks' `workspace`
   (`type`, `path`, `branch`, and `requestedBranch` when it got a suffix,
   `Server::note_made_workspace`), and the handoff's `branch` with `requestedBranch`.
-- **UI**: the new thread screen's checkout picker (`agent_view/checkout_pickers.rs`), card markers, thread menu (Sync,
+- **UI**: the new thread screen's checkout picker (`agent_view/checkout_pickers.rs`), the details popover, thread menu (Sync,
   Bring Branch), Project Settings › Checkouts. Removing asks again when work
   would be lost; branches are kept; a workspace in use can't be removed.
 - Left out of cow: symlinked dependency folders, jj, orientation files.
