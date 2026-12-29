@@ -66,7 +66,7 @@ impl Server {
             .projects()
             .iter()
             .map(|project| {
-                json!({
+                let mut listed = json!({
                     "projectId": project.id.0,
                     "name": project.name().to_string(),
                     "path": project.path,
@@ -74,9 +74,13 @@ impl Server {
                         .repository
                         .as_ref()
                         .map(|repository| repository.canonical_key.clone()),
-                    "isCaller": caller.project_id == Some(project.id),
-                    "machines": self.relays.checkout_machines(Some(project.id)),
-                })
+                });
+                // An app was let in on this machine, not told of the others.
+                if caller.app.is_none() {
+                    listed["isCaller"] = json!(caller.project_id == Some(project.id));
+                    listed["machines"] = json!(self.relays.checkout_machines(Some(project.id)));
+                }
+                listed
             })
             .collect();
         Ok(Step::Done(json!({ "projects": projects })))
@@ -165,7 +169,7 @@ impl Server {
         };
         // A call relayed from another machine came for the checkout it names, and stays there:
         // the relaying server resolved `project` to it already.
-        if caller.relayed && caller.project_id != Some(project_id) {
+        if caller.relayed && caller.app.is_none() && caller.project_id != Some(project_id) {
             return Err(failure(
                 "capability_denied",
                 "A call from another machine reaches only the project it was sent for.",

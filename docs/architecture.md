@@ -610,7 +610,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 
 | File | Owner | What |
 |---|---|---|
-| `state.json` | server | Projects, threads, workspaces |
+| `state.json` | server | Projects, threads, workspaces, and the names of the connected apps that started or wrote in them |
 | `spaces.json` | server | From 0.8 and before, when agentZ had workspaces: the server makes its shells terminal threads as it starts, and removes it (Shells from a workspace, under Terminals) |
 | `queues.json` | server | Each thread's queued messages, and whether the first one steers |
 | `workspace-setups.json` | server | First messages waiting for their thread's new worktree or pasture, with how far each has come |
@@ -5626,7 +5626,8 @@ for `t3_`.
   writes) with `activityId` and `setting` (the place's label) on its result: what it
   did in a line, never its arguments or secrets, and `SettingsPlace`
   (`agentz_protocol::setup::settings_place`, shared by server and app), the page in
-  Settings where what it changed shows. There is no undo (the user's call: a row says
+  Settings where what it changed shows. What a connected app did is there too, under its
+  name, leading to the thread it did it to. There is no undo (the user's call: a row says
   what changed and links to the setting). `Request::Activity` lists the log and
   `Event::ActivityChanged` refreshes an open page: Settings › Activity
   (`settings_page/activity.rs`) lists every machine's, newest first, with its thread,
@@ -5765,7 +5766,8 @@ of an owner-only file holding it, to read inside the command that needs it
   `SecretRequest::lost_its_setting`). Declined or closed, the call fails (`user_declined`). It
   waits, outlives its call, a restart and a handoff, and reuses the card of the very same call as
   `request_secret` does, but needs no turn in progress and saves while the agent has failed. A call
-  for another `machine`, and one for Shared's MCP servers, which the app keeps, is refused, naming
+  for another `machine`, one for Shared's MCP servers, which the app keeps, and one from a connected app, which has no
+  thread for the card, is refused, naming
   where to enter it: the value would have to be relayed.
 - **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at
   once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
@@ -7348,7 +7350,7 @@ leaves out): what works, how each was tried, and what's left out and why.
     from an older build whose module is gone, reloads once; the assets answer the page in
     place of a file they don't have, which the Worker and `sw.js` take as missing.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, the Worker answering `/api/*` and `/wasm/*`; unknown paths (`/pair`) load
+  agent.1lc.uz, the Worker answering `/api/*`, `/wasm/*`, `/mcp` and `/.well-known/*`; unknown paths (`/pair`) load
   the app. The 1lc.uz zone's
   "Security Headers" response-header rule in Cloudflare sets `Permissions-Policy:
   microphone=()` on every host, which forbids dictation's `getUserMedia` whatever the user
@@ -7365,7 +7367,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
 - **Cloudflare Worker + D1** (`site/web/worker/{index,relay}.ts`, `site/web/migrations/0001_accounts.sql`,
   `0002_invites.sql`, `0003_relay.sql`, `0006_prelogin_pepper.sql`, `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the
   same `agentz-web` Worker serves static SPA assets and handles `/api/auth/*`, `/api/sync/*`, and
-  `/api/relay/*` against one D1 database (`agentz-accounts`). Invite-only username/password sign-up
+  `/api/relay/*` (and connected apps' `/api/apps/*` and `/mcp`) against one D1 database
+  (`agentz-accounts`). Invite-only username/password sign-up
   (checked against `INVITE_CODES` or D1 `invite_codes`) with per-IP limits on sign-ups, sign-ins
   and prelogin, each try counted in one statement (`rate_limits`); prelogin answers a name nobody
   has with a salt made from a secret pepper, `PRELOGIN_PEPPER` or the one `0006_prelogin_pepper.sql`
@@ -7455,6 +7458,60 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   account, links one at a time (`relay_linking`), and answers an enable for the account it's
   already linked to with the link it has. A failed link is kept as the status's `error`, shown
   on the switch's row while it stays off.
+- **Connected apps** (`site/web/worker/apps_{oauth,tokens,requests,levels,mcp}.ts`,
+  `app_tools.json`, `0007_connected_apps.sql`, `site/web/oauth/`,
+  `crates/agentz_server/src/network/app_calls.rs`, `server/connected_apps.rs`,
+  `server/tools/connected_apps.rs`, `crates/projects/src/connected_apps.rs`,
+  `crates/app/src/connect_app_modal.rs`, `user_account/store/connected_apps.rs`,
+  `settings_page/{user_account,network_access}/connected_apps.rs`): Claude Code, Codex,
+  claude.ai, ChatGPT and any MCP client with OAuth use the tools agentZ's own agents have, on
+  all the account's machines, through one address, `https://agent.1lc.uz/mcp`. The Worker's
+  variable `CONNECTED_APPS` (`site/web/wrangler.jsonc`) turns it on: without it every path of it
+  answers 404, and the app shows nothing of it.
+  - *Letting an app in* (OAuth 2.1 with PKCE, dynamic registration, `iss`): the app opens the
+    account's own page (`/oauth/authorize`), which names where access goes, asks for one of the
+    levels in `apps_levels.ts` (Read only, Full access; none picked to start with) and always
+    takes the account's password, within the sign-in's limit, so neither a session nor an
+    unlocked browser lets an app in. Only an app on this computer (a loopback address) or an
+    `https:` one may be sent back to. A request that's wrong in itself never goes back by
+    itself: the user presses for it, so the page is no open redirect. The page's own CSS and
+    script are the only ones it runs, and nothing may frame it.
+  - *What the app holds*: a client id the Worker sealed and doesn't store, an access token of
+    an hour, and a refresh token that changes with each use (two uses within a minute, an app's processes
+    renewing at once, get the same new one); the Worker keeps hashes. An older
+    refresh token than the last two ends the approval. So do Remove, 30 days unused, a
+    password change and the account's deletion, each from the next call on, as every call
+    reads the approval and its level afresh. Neither token opens anything of the account's, nor
+    does a session open `/mcp`.
+  - *A call*: the Worker names the machine (`machine` in the call; the only one that's there
+    without it, and lists ask every one), signs a credential for that call alone
+    (`typ: "agentz-app-call"`, five minutes, with the app, its level and this machine) and sends it
+    as `POST /app/call` down the machine's tunnel. The server takes it from the tunnel alone,
+    holds to its own switch (Settings › Sharing › Connected apps) and decides by its own table
+    what the level may call (`TOOLS`), whatever the Worker let by. Setup tools go by their
+    catalog tier: `Read` at both levels, `Runs` at Full access, and what asks the user in a card
+    never; so does making an agent's mode the default of the user's next threads
+    (`agentz_account_defaults`), for agents too. No tool has an app speak in the user's own name
+    (`agentz_thread_edit`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
+    An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
+    characters within 50 seconds. Starting and sending take a `clientRequestId`, so a call sent
+    twice does it once; the last 200 of each app are remembered.
+  - *The Worker is in the way here*, as it never is of a device's traffic: a call and its answer
+    pass through its memory unencrypted, and go on to whoever makes the app. Nothing of either
+    is stored, logged or put in an error.
+  - *The zone lets apps through or doesn't*: claude.ai and ChatGPT call from their servers, not
+    a browser, so a bot check on the domain (Cloudflare's Bot Fight Mode) answers them with 403
+    and an HTML page before the Worker sees them. agentZ's own 403s are JSON. A call the check
+    stops on its way to a machine is said so.
+  - *What's kept*: the server keeps the names of apps that started or wrote something
+    (`state.json`), so a thread says "Started by Claude Code, a connected app" after the app is
+    removed; its log and Activity say what an app did, never the text or command, nor the
+    thread's title, which can be the text (the app's page puts it in as it shows the row). **Remove ends
+    what an app may do, not what it did**: its threads, queued messages, terminals and what it
+    set up go on.
+  - *The tools' definitions* are made from the server's by a test
+    (`tools/connected_apps/definitions.rs`), which fails while `app_tools.json` is another; write
+    it with `AGENTZ_WRITE_APP_TOOLS=1 cargo test -p agentz_server definitions`.
 - **Client-side E2E vault** (`crates/app/src/user_account/{crypto,vault,api,store}.rs`): derives
   a 32-byte master key via PBKDF2-HMAC-SHA256 (`ring` on native, Web Crypto `SubtleCrypto` on
   wasm32) and splits it with SHA-256 domain separation into `auth_key` and `vault_key`. Encrypts
@@ -7511,7 +7568,8 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   Change Password modal matching `PairModal`, Welcome screen Sign In row, an avatar menu
   with sync status and quick actions in the title bar and the phone's header (the account's
   picture is `controls::avatar` everywhere, with a dot for the sync there), and Settings › Account with profile, per-category sync
-  switches, and Signed-in Devices: each session's name, kind, when it signed in and was last
+  switches, Connected apps (the address, each app with Remove, and Connect an App…, also in the
+  command palette), and Signed-in Devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.
 - **Public computers** (the user's decision of December 16, 2026; `crates/app/src/browser_data.rs`,
   `crates/app/src/web_storage.rs`, `crates/app/src/user_account/store/browser.rs`): the web's

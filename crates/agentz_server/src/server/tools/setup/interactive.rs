@@ -446,7 +446,8 @@ fn succeed(
     let place = card_place(&pending.kind);
     let setting = place.as_ref().map(SettingsPlace::label);
     let activity_id = server.log_activity(Change {
-        thread_id,
+        thread_id: Some(thread_id),
+        app: None,
         tool: pending.tool,
         summary,
         allowed: true,

@@ -23,6 +23,7 @@ mod browser_files;
 mod clock;
 mod command_palette;
 mod confirm_dialog;
+mod connect_app_modal;
 mod controls;
 mod diagnostics;
 mod dialog_layout;
@@ -167,6 +168,8 @@ actions!(
         OpenUsage,
         /// Opens the Stats sheet: tokens and cost over time.
         OpenStats,
+        /// Says how Claude Code, ChatGPT and other apps get agentZ's tools.
+        ConnectApp,
         /// Shows or hides the open thread's changes.
         ToggleDiff,
         /// Shows or hides the sidebar.
@@ -461,6 +464,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             shared_ssh::init(cx);
             pair_modal::init(cx);
             user_account_modal::init(cx);
+            connect_app_modal::init(cx);
             confirm_dialog::init(cx);
             shortcut_sheet::init(cx);
             command_palette::init(cx);
