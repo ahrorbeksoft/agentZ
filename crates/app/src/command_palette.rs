@@ -20,10 +20,14 @@ const HIDDEN_NAMESPACES: &[&str] = &["menu", "text_input"];
 
 /// t3code's search terms: words that find a command besides its name, as "messages" finds
 /// t3code's "Find in current thread".
-const SEARCH_TERMS: &[(&str, &[&str])] = &[(
-    "agent::FindInThread",
-    &["find", "search", "messages", "plans"],
-)];
+const SEARCH_TERMS: &[(&str, &[&str])] = &[
+    (
+        "agent::FindInThread",
+        &["find", "search", "messages", "plans"],
+    ),
+    // What it was called before.
+    ("agentz::AddProject", &["open folder"]),
+];
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -215,6 +219,7 @@ impl Render for CommandPalette {
             .on_action(cx.listener(Self::cancel))
             .child(
                 h_flex()
+                    .flex_none()
                     .px_3()
                     .py_2()
                     .border_b_1()
@@ -223,11 +228,13 @@ impl Render for CommandPalette {
             )
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put, as in Zed.
-                div()
+                v_flex()
                     .id("command-palette-scroll")
+                    .min_h_0()
                     .child(
                         v_flex()
                             .id("command-palette-entries")
+                            .min_h_0()
                             .max_h(rems(24.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)

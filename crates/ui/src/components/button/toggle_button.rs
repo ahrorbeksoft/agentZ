@@ -346,7 +346,7 @@ impl<T: ButtonBuilder, const COLS: usize, const ROWS: usize> RenderOnce
                     })
                     .child(
                         h_flex()
-                            .when(!icon_only, |this| this.w_full().px_2().gap_1p5())
+                            .when(!icon_only, |this| this.w_full().px_3().gap_1p5())
                             .justify_center()
                             .flex_none()
                             .when_some(icon, |this, icon| {
@@ -380,7 +380,7 @@ impl<T: ButtonBuilder, const COLS: usize, const ROWS: usize> RenderOnce
             })
         });
 
-        let border_color = cx.theme().colors().border.opacity(0.6);
+        let border_color = cx.theme().colors().border;
         let is_outlined_or_filled = self.style == ToggleButtonGroupStyle::Outlined
             || self.style == ToggleButtonGroupStyle::Filled;
         let is_transparent = self.style == ToggleButtonGroupStyle::Transparent;

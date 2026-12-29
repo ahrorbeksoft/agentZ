@@ -192,7 +192,7 @@ fn a_server_that_cant_hand_off_asks_before_restarting(cx: &mut TestAppContext) {
         request.message.as_ref(),
         "It can't hand over live, so updating restarts it, which stops 2 terminals. Turns \
          continue where they left off, agent CLIs in terminals come back with their sessions, \
-         and shells start fresh."
+         and terminals start fresh."
     );
     assert_eq!(request.confirm_label.as_ref(), "Restart and Update");
     assert_eq!(request.cancel_label.as_ref(), "Cancel");

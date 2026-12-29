@@ -157,6 +157,42 @@ fn cmd_click_opens_a_link_and_a_plain_click_one_the_program_set(cx: &mut TestApp
     assert_eq!(cx.opened_url().as_deref(), Some("https://zed.dev/docs"));
 }
 
+/// Whether Alt is Meta follows the keyboard's system, not the build's: a Mac's browser types with
+/// Option too.
+#[gpui::test]
+fn option_types_characters_in_a_macs_browser(cx: &mut TestAppContext) {
+    let (client, terminal) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        let terminal = Terminal::shared(&client, TerminalKey::Drawer(ThreadId(1)), cx);
+        (client, terminal)
+    });
+    let (view, cx) =
+        cx.add_window_view(|_, cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx));
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
+    let meta_l_was_sent = |cx: &mut VisualTestContext, os| {
+        cx.set_platform_info(gpui::PlatformInfo {
+            os,
+            target: gpui::PlatformTarget::Web,
+        });
+        let sent = client.read_with(cx, |client, _| client.sent_for_test().len());
+        cx.simulate_keystrokes("alt-l");
+        client.read_with(cx, |client, _| {
+            client.sent_for_test()[sent..].iter().any(|request| {
+                matches!(
+                    request,
+                    Request::TerminalInput { input: TerminalInput::Bytes(bytes), .. }
+                        if bytes == b"\x1bl"
+                )
+            })
+        })
+    };
+    assert!(!meta_l_was_sent(cx, gpui::OperatingSystem::Mac));
+    assert!(meta_l_was_sent(cx, gpui::OperatingSystem::Linux));
+}
+
 #[gpui::test]
 fn cmd_f_finds_in_the_terminal_and_enter_steps_through_the_matches(cx: &mut TestAppContext) {
     let range = |line, column| TerminalRange {

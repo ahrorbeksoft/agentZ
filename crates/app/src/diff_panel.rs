@@ -33,7 +33,7 @@ use undo::UndoNotice;
 
 /// t3code's 5 seconds before a working tree or branch diff is asked for again.
 const LIVE_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-const KEY_CONTEXT: &str = "DiffPanel";
+pub(crate) const KEY_CONTEXT: &str = "DiffPanel";
 
 gpui::actions!(
     diff_panel,

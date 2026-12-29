@@ -13,8 +13,8 @@ use agentz_protocol::setup::{AppCall, MachineCall, SyncCall};
 use agentz_protocol::{Request, Response};
 
 use super::{
-    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
-    request_then, via_app,
+    CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, invalid, request,
+    via_app,
 };
 
 /// The machines tools' [`CatalogAction`], or `None` for another area's.
@@ -33,28 +33,18 @@ pub(super) fn action(
         "agentz_network_status" => Some(network_status()),
         "agentz_network_set" => Some(network_set(server, arguments)),
         "agentz_device_revoke" => Some(device_revoke(server, arguments)),
-        "agentz_machine_revoke" => Some(machine_revoke(server, arguments)),
+        "agentz_machine_revoke" => Some(machine_revoke(arguments)),
         "agentz_machine_list" => Some(machine_list()),
-        "agentz_machine_add" => Some(machine_add(server, arguments)),
-        "agentz_machine_edit" => Some(machine_edit(server, arguments)),
-        "agentz_machine_remove" => Some(machine_remove(server, arguments)),
+        "agentz_machine_add" => Some(machine_add(arguments)),
+        "agentz_machine_edit" => Some(machine_edit(arguments)),
+        "agentz_machine_remove" => Some(machine_remove(arguments)),
         "agentz_machine_retry" => Some(machine_retry(server, arguments)),
-        "agentz_machine_keep_running" => Some(machine_keep_running(server, arguments)),
+        "agentz_machine_keep_running" => Some(machine_keep_running(arguments)),
         "agentz_machine_update_server" => Some(machine_update_server(server, arguments)),
         "agentz_machine_update_all" => Some(machine_update_all()),
-        "agentz_machine_restart" => Some(machine_restart(server, arguments)),
+        "agentz_machine_restart" => Some(machine_restart(arguments)),
         "agentz_machine_icon" => Some(machine_icon(arguments)),
         _ => None,
-    }
-}
-
-/// The agent `agentId` names.
-fn agent(server: &Server, arguments: &Map<String, Value>) -> Result<AgentId, Failure> {
-    let agent_id = AgentId::new(arg::text(arguments, "agentId"));
-    if server.registry.agent(&agent_id).is_some() || server.custom_agents.contains_key(&agent_id) {
-        Ok(agent_id)
-    } else {
-        Err(invalid(format!("There's no agent {agent_id}.")))
     }
 }
 
@@ -123,12 +113,11 @@ fn account_sync(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         )],
         format!("agentz_account_sync:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::AddTarget {
-            agent_id: agent_id,
+            agent_id,
             account,
-            machine: machine,
+            machine,
             route_through_source: route,
         }),
-        None,
     ))
 }
 
@@ -146,11 +135,10 @@ fn account_sync_remove(
         )],
         format!("agentz_account_sync_remove:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::RemoveTarget {
-            agent_id: agent_id,
+            agent_id,
             account,
-            machine: machine,
+            machine,
         }),
-        None,
     ))
 }
 
@@ -170,12 +158,11 @@ fn account_sync_route(
         Vec::new(),
         format!("agentz_account_sync_route:{agent_id}:{account}:{machine}"),
         AppCall::Sync(SyncCall::SetRoute {
-            agent_id: agent_id,
+            agent_id,
             account,
-            machine: machine,
+            machine,
             on,
         }),
-        None,
     ))
 }
 
@@ -192,11 +179,10 @@ fn account_sync_now(
         Vec::new(),
         format!("agentz_account_sync_now:{agent_id}:{account}:{machine:?}"),
         AppCall::Sync(SyncCall::SyncNow {
-            agent_id: agent_id,
+            agent_id,
             account,
             machine,
         }),
-        None,
     ))
 }
 
@@ -214,7 +200,7 @@ fn account_long_lived_login(
         format!("agentz_account_long_lived_login:{agent_id}:{account}"),
         request(
             Request::AccountSync(AccountSyncRequest::MakeLongLivedLogin {
-                agent_id: agent_id,
+                agent_id,
                 account,
             }),
             json!({"started": true}),
@@ -241,11 +227,10 @@ fn account_exit(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         }],
         format!("agentz_account_exit:{agent_id}:{account}:{exit:?}"),
         AppCall::Sync(SyncCall::SetExit {
-            agent_id: agent_id,
+            agent_id,
             account,
             exit,
         }),
-        None,
     ))
 }
 
@@ -254,40 +239,34 @@ fn network_status() -> Result<CatalogAction, Failure> {
         String::new(),
         Vec::new(),
         String::new(),
-        request_then(
+        answered(
             Request::Network(NetworkRequest::Status),
-            |server, result, finish| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::Network(NetworkResponse::Status(status))) => Ok(json!({
-                            "settings": {
-                                "thisNetwork": status.settings.this_network,
-                                "tailscale": status.settings.tailscale,
-                                "browsers": status.settings.browsers,
-                                "trustTailscale": status.settings.trust_tailscale,
-                                "httpsExit": status.settings.https_exit,
-                            },
-                            "port": status.port,
-                            "addresses": status.addresses,
-                            "error": status.error,
-                            "devices": status
-                                .devices
-                                .iter()
-                                .map(|device| json!({"id": device.id.0, "name": device.name}))
-                                .collect::<Vec<_>>(),
-                        })),
-                        Ok(_) => Err(failure("orchestration_error", "unexpected response")),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
+            |_, response| match response {
+                Response::Network(NetworkResponse::Status(status)) => Some(json!({
+                    "settings": {
+                        "thisNetwork": status.settings.this_network,
+                        "tailscale": status.settings.tailscale,
+                        "browsers": status.settings.browsers,
+                        "trustTailscale": status.settings.trust_tailscale,
+                        "httpsExit": status.settings.https_exit,
                     },
-                );
+                    "port": status.port,
+                    "addresses": status.addresses,
+                    "error": status.error,
+                    "devices": status
+                        .devices
+                        .iter()
+                        .map(|device| json!({"id": device.id.0, "name": device.name}))
+                        .collect::<Vec<_>>(),
+                })),
+                _ => None,
             },
         ),
     ))
 }
 
 /// The switches a `network_set` call turns, named as the schema names them.
-const SWITCHES: [(&str, &str); 5] = [
+pub(super) const SWITCHES: [(&str, &str); 5] = [
     ("thisNetwork", "This network listens"),
     ("tailscale", "Tailscale listens"),
     ("browsers", "Browsers can pair"),
@@ -347,24 +326,14 @@ fn network_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
     // doesn't roll back what the user changed meanwhile.
     let start: Start = Box::new(move |server, finish| {
         let settings = settings_with(&arguments, &server.network.status().settings);
-        server.run_catalog_request(
-            Request::Network(NetworkRequest::Set(settings)),
-            move |server, result| {
-                finish(
-                    server,
-                    match result {
-                        Ok(Response::Network(NetworkResponse::Status(_))) | Ok(Response::Ok) => {
-                            Ok(json!({"set": true}))
-                        }
-                        Ok(_) => Err(failure(
-                            "orchestration_error",
-                            "unexpected response".to_string(),
-                        )),
-                        Err(error) => Err(failure("orchestration_error", error.to_string())),
-                    },
-                );
-            },
-        );
+        let set = Request::Network(NetworkRequest::Set(settings));
+        answered(set, |_, response| {
+            matches!(
+                response,
+                Response::Network(NetworkResponse::Status(_)) | Response::Ok
+            )
+            .then(|| json!({"set": true}))
+        })(server, finish);
     });
     Ok(bare(
         "Change this machine's Sharing".to_string(),
@@ -405,10 +374,7 @@ fn device_revoke(
     ))
 }
 
-fn machine_revoke(
-    _server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn machine_revoke(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let machine = machine(arguments)?;
     Ok(via_app(
         format!("Revoke {machine}"),
@@ -416,8 +382,7 @@ fn machine_revoke(
             "Every account synced to {machine} stops syncing and its logins there are pulled; its Agent HTTPS exit credential here goes too."
         )],
         format!("agentz_machine_revoke:{machine}"),
-        AppCall::Sync(SyncCall::RevokeMachine { machine: machine }),
-        None,
+        AppCall::Sync(SyncCall::RevokeMachine { machine }),
     ))
 }
 
@@ -427,18 +392,16 @@ fn machine_list() -> Result<CatalogAction, Failure> {
         Vec::new(),
         String::new(),
         AppCall::Machine(MachineCall::List),
-        None,
     ))
 }
 
-fn machine_add(server: &Server, arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
+fn machine_add(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let ssh = arg::text(arguments, "target");
     let label = arg::opt_text(arguments, "label");
     let on = arguments
         .get("on")
         .map(|value| value.as_bool().unwrap_or(true))
         .unwrap_or(true);
-    let _ = server;
     Ok(via_app(
         format!("Add the machine {}", label.as_deref().unwrap_or(&ssh)),
         vec![format!(
@@ -450,14 +413,10 @@ fn machine_add(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
             label,
             on,
         }),
-        None,
     ))
 }
 
-fn machine_edit(
-    _server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn machine_edit(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let machine = machine(arguments)?;
     let label = arg::opt_text(arguments, "label");
     let ssh = arg::opt_text(arguments, "target");
@@ -472,21 +431,16 @@ fn machine_edit(
             ssh_target: ssh,
             enabled,
         }),
-        None,
     ))
 }
 
-fn machine_remove(
-    _server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn machine_remove(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let machine = machine(arguments)?;
     Ok(via_app(
         format!("Remove the machine {machine}"),
         vec!["The app stops connecting to it and its synced logins are pulled.".to_string()],
         format!("agentz_machine_remove:{machine}"),
-        AppCall::Machine(MachineCall::Remove { machine: machine }),
-        None,
+        AppCall::Machine(MachineCall::Remove { machine }),
     ))
 }
 
@@ -502,35 +456,30 @@ fn machine_retry(
         AppCall::Machine(MachineCall::Retry {
             machine: machine.clone(),
         }),
-        None,
     );
     // Reaching another machine's connection always asks, the Runs tier notwithstanding.
     action.must_ask = server.is_other_machine(&machine);
     Ok(action)
 }
 
-fn machine_keep_running(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn machine_keep_running(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let machine = machine(arguments)?;
     let on = arg::boolean(arguments, "on");
-    let _ = server;
     Ok(via_app(
         format!(
             "{} {machine}'s agentZ server running when the app is closed",
             if on { "Keep" } else { "Stop keeping" }
         ),
-        vec![format!(
-            "The machine's login service {} — its server starts on boot and stays up.",
-            if on { "is installed" } else { "is removed" }
-        )],
+        vec![
+            if on {
+                "The machine's login service is installed: its server starts on boot and stays up."
+            } else {
+                "The machine's login service is removed: its server no longer starts on boot."
+            }
+            .to_string(),
+        ],
         format!("agentz_machine_keep_running:{machine}"),
-        AppCall::Machine(MachineCall::KeepRunning {
-            machine: machine,
-            on,
-        }),
-        None,
+        AppCall::Machine(MachineCall::KeepRunning { machine, on }),
     ))
 }
 
@@ -548,7 +497,6 @@ fn machine_update_server(
         AppCall::Machine(MachineCall::UpdateServer {
             machine: machine.clone(),
         }),
-        None,
     );
     action.must_ask = server.is_other_machine(&machine);
     Ok(action)
@@ -560,25 +508,19 @@ fn machine_update_all() -> Result<CatalogAction, Failure> {
         vec!["Each restarts on the app's version; running turns continue after.".to_string()],
         "agentz_machine_update_all".to_string(),
         AppCall::Machine(MachineCall::UpdateAll),
-        None,
     );
     // Every machine it reaches restarts — always confirmed, the Runs tier notwithstanding.
     action.must_ask = true;
     Ok(action)
 }
 
-fn machine_restart(
-    server: &Server,
-    arguments: &Map<String, Value>,
-) -> Result<CatalogAction, Failure> {
+fn machine_restart(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let machine = machine(arguments)?;
-    let _ = server;
     Ok(via_app(
         format!("Restart {machine}'s server"),
         vec!["Its turns stop and continue once it's back.".to_string()],
         format!("agentz_machine_restart:{machine}"),
-        AppCall::Machine(MachineCall::Restart { machine: machine }),
-        None,
+        AppCall::Machine(MachineCall::Restart { machine }),
     ))
 }
 

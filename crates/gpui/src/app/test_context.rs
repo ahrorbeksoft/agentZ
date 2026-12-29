@@ -237,6 +237,12 @@ impl TestAppContext {
         self.test_platform.active_idle_sleep_preventions()
     }
 
+    /// Sets the system's reduced motion setting, as the user changing it would.
+    pub fn simulate_system_reduce_motion(&self, reduce_motion: bool) {
+        self.test_platform
+            .simulate_system_reduce_motion(reduce_motion);
+    }
+
     /// Sets the delay for subsequent idle sleep prevention acquisitions.
     pub fn set_idle_sleep_prevention_delay(&self, delay: Duration) {
         self.test_platform.set_idle_sleep_prevention_delay(delay);

@@ -204,7 +204,7 @@ impl ModelPicker {
                             .bottom(sized(6.))
                             .w(sized(2.5))
                             .rounded_full()
-                            .bg(colors.text_accent),
+                            .bg(colors.border_focused),
                     )
                 })
                 .child(
@@ -364,7 +364,7 @@ impl ModelPicker {
                         .bottom(sized(6.))
                         .w(sized(2.5))
                         .rounded_full()
-                        .bg(colors.text_accent),
+                        .bg(colors.border_focused),
                 )
             })
             .child(self.target_icon(&target, cx))
@@ -388,7 +388,7 @@ impl ModelPicker {
                         .inset_0()
                         .rounded(sized(ROW_RADIUS))
                         .border_1()
-                        .border_color(colors.text_accent.opacity(0.6)),
+                        .border_color(colors.border_focused.opacity(0.6)),
                 )
             })
             .tooltip(Tooltip::text(tooltip))

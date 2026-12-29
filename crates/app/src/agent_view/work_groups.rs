@@ -605,13 +605,14 @@ impl AgentView {
     }
 }
 
-/// The gray of a tool call's row: t3code's secondary label, the muted gray a quarter of the way
-/// toward the background, dimmer than the agent's messages.
+/// The gray of a tool call's row: t3code's secondary label, dimmer than the agent's messages. It's
+/// a quarter of the way from the quietest words, which its results are in, to the muted ones, so
+/// it reads on every surface and still comes before its result.
 pub(super) fn work_row_color(cx: &App) -> Hsla {
     let colors = cx.theme().colors();
     // Opaque, since a text highlight keeps its text's alpha and the shimmer's band would only
-    // reach three quarters of the text color.
-    mix(colors.text_muted, colors.editor_background, 0.25)
+    // reach a part of the text color.
+    mix(colors.text_placeholder, colors.text_muted, 0.25)
 }
 
 /// Half the shimmer's band, in characters: t3code's band is a little wider than "Thinking".

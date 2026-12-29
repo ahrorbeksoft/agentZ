@@ -6,7 +6,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::App;
 use serde_json::{Value, json};
 
-use crate::app_settings::{AppSettings, AppSettingsStore};
+use crate::app_settings::{AppSettings, AppSettingsStore, ReduceMotion};
 
 /// Reads one whitelisted `AppSettings` key, answering `{key: value}`.
 pub(super) fn get_setting(key: &str, cx: &App) -> Result<Value> {
@@ -15,9 +15,20 @@ pub(super) fn get_setting(key: &str, cx: &App) -> Result<Value> {
     Ok(json!({key: value}))
 }
 
+/// The value a call means. `reduce_motion` was a switch once: asked for as one it's On or Off,
+/// where a saved file's off was only the default (`app_settings/reduce_motion.rs`).
+fn meant_value(key: &str, value: Value) -> Value {
+    match (key, &value) {
+        ("reduce_motion", Value::Bool(true)) => json!(ReduceMotion::On),
+        ("reduce_motion", Value::Bool(false)) => json!(ReduceMotion::Off),
+        _ => value,
+    }
+}
+
 /// Writes one whitelisted key; `Machines`' settings subscription pushes what servers follow
 /// as it does for the Settings page.
 pub(super) fn set_setting(key: &str, value: Value, cx: &mut App) -> Result<Value> {
+    let value = meant_value(key, value);
     check_setting_range(key, &value)?;
     let store = AppSettingsStore::global(cx);
     let mut outcome = None;
@@ -154,6 +165,20 @@ mod tests {
                 .ok()
                 .and_then(|settings| settings.get(key).cloned());
             assert_eq!(value.ok(), field, "{key} isn't the field's value");
+        }
+    }
+
+    #[test]
+    fn reduced_motion_asked_for_as_a_switch_is_on_or_off() {
+        let mut settings = AppSettings::default();
+        for (asked, set) in [
+            (json!(true), ReduceMotion::On),
+            (json!(false), ReduceMotion::Off),
+            (json!("system"), ReduceMotion::System),
+        ] {
+            let value = meant_value("reduce_motion", asked);
+            assert!(write_setting(&mut settings, "reduce_motion", value).is_ok());
+            assert_eq!(settings.reduce_motion, set);
         }
     }
 

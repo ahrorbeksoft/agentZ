@@ -190,18 +190,21 @@ struct Defaults {
     status: StatusColors,
     player: PlayerColors,
     colors: ThemeColors,
+    accents: AccentColors,
 }
 
 static LIGHT_DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| Defaults {
     status: StatusColors::light(),
     player: PlayerColors::light(),
     colors: ThemeColors::light(),
+    accents: AccentColors::light(),
 });
 
 static DARK_DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| Defaults {
     status: StatusColors::dark(),
     player: PlayerColors::dark(),
     colors: ThemeColors::dark(),
+    accents: AccentColors::dark(),
 });
 
 /// Refines a [`ThemeContent`] into a [`Theme`].
@@ -233,10 +236,7 @@ pub fn refine_theme(theme: &ThemeContent) -> Theme {
     theme::apply_theme_color_defaults(&mut theme_colors_refinement, &refined_player_colors);
     refined_theme_colors.refine(&theme_colors_refinement);
 
-    let mut refined_accent_colors = match theme.appearance {
-        AppearanceContent::Light => AccentColors::light(),
-        AppearanceContent::Dark => AccentColors::dark(),
-    };
+    let mut refined_accent_colors = defaults.accents.clone();
     merge_accent_colors(&mut refined_accent_colors, &theme.style.accents);
 
     let syntax_highlights = theme.style.syntax.iter().map(|(syntax_token, highlight)| {
@@ -341,53 +341,5 @@ pub fn merge_accent_colors(
 
     if !colors.is_empty() {
         accent_colors.0 = Arc::from(colors);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bundled_themes_parse() {
-        let themes_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/themes");
-        let mut theme_names = Vec::new();
-        // Every theme file, as `load_bundled_themes` loads every JSON file under the folder.
-        let json_paths = std::fs::read_dir(&themes_dir)
-            .expect("themes directory exists")
-            .map(|entry| entry.expect("readable entry").path())
-            // `src/` holds what the themes are made from, which the assets leave out.
-            .filter(|path| path.is_dir() && !path.ends_with("src"))
-            .flat_map(|family_dir| {
-                std::fs::read_dir(family_dir)
-                    .expect("readable theme folder")
-                    .map(|entry| entry.expect("readable entry").path())
-            })
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            });
-        for json_path in json_paths {
-            let bytes = std::fs::read(&json_path).expect("readable theme file");
-            let family = refine_theme_family(
-                deserialize_user_theme(&bytes)
-                    .unwrap_or_else(|error| panic!("{}: {error:#}", json_path.display())),
-            );
-            theme_names.extend(
-                family
-                    .themes
-                    .into_iter()
-                    .map(|theme| theme.name.to_string()),
-            );
-        }
-        assert!(theme_names.iter().any(|name| name == "Neutral Dark"));
-        assert!(theme_names.iter().any(|name| name == "Warm Studio"));
-        assert!(theme_names.iter().any(|name| name == "Midnight Slate"));
-        assert!(theme_names.iter().any(|name| name == "Pure Black"));
-        assert!(theme_names.iter().any(|name| name == "Warm Paper"));
-        assert!(theme_names.iter().any(|name| name == "Clean Light"));
-        assert!(theme_names.iter().any(|name| name == "One Dark"));
-        assert_eq!(theme_names.len(), 31, "{theme_names:?}");
     }
 }

@@ -152,7 +152,10 @@ fn reduced_motion_opens_at_once(cx: &mut TestAppContext) {
     let (view, cx) = a_command_and_its_reply(cx);
     cx.update(|_, cx| {
         crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(|settings| settings.reduce_motion = true, cx)
+            store.update(
+                |settings| settings.reduce_motion = crate::app_settings::ReduceMotion::On,
+                cx,
+            )
         })
     });
     open_work(&view, cx);

@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ContentMask, CursorStyle, DispatchPhase, ElementId, ElementInputHandler, Entity,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId, LongPressEvent, PaintQuad, Pixels,
-    Point, SharedString, Style, TextAlign, TextRun, TouchPhase, TransformationMatrix,
-    UnderlineStyle, Window, WrappedLine, fill, point, prelude::*, px, quad, relative, size,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, LayoutId, LongPressEvent, MouseMoveEvent,
+    PaintQuad, Pixels, Point, SharedString, Style, TextAlign, TextRun, TouchPhase,
+    TransformationMatrix, UnderlineStyle, Window, WrappedLine, fill, point, prelude::*, px, quad,
+    relative, size,
 };
 use theme::ActiveTheme as _;
 
@@ -680,6 +681,19 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+
+        // On the window rather than the input, whose own listener hears only of moves over it:
+        // a drag goes on past its edges, as in Zed's editor.
+        window.on_mouse_event({
+            let input = self.input.downgrade();
+            move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble {
+                    input
+                        .update(cx, |input, cx| input.drag_selection(event, cx))
+                        .ok();
+                }
+            }
+        });
 
         // A long press selects the word under the finger, drags out by words, and opens
         // the edit menu where it ends — the touch counterpart of the right-click menu.

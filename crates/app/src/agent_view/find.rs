@@ -15,7 +15,7 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, image_link_ranges, message_pieces};
-use crate::controls::field_frame;
+use crate::controls::{error_line, field_frame};
 use crate::find_bar::{find_button, find_close, find_steps};
 use crate::thread_find::{
     FindOptions, FindTarget, MATCH_TOP_OFFSET, RESCAN_DELAY, Searched, ThreadFind, find_matches,
@@ -613,7 +613,7 @@ impl AgentView {
                             field_frame(focus.is_focused(window), is_invalid, cx)
                                 .min_w_32()
                                 .flex_1()
-                                .pr(px(3.))
+                                .pr_0p5()
                                 .child(
                                     div()
                                         .debug_selector(|| "thread-find-query".into())
@@ -667,7 +667,7 @@ impl AgentView {
                 .children(find.error.clone().map(|error| {
                     div()
                         .debug_selector(|| "thread-find-error".into())
-                        .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
+                        .child(error_line(error))
                 }))
                 .into_any_element(),
         )

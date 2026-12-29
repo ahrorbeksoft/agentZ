@@ -78,6 +78,26 @@ pub fn classify_canvas_fallback(grapheme: &str) -> Option<CanvasFallback> {
     }
 }
 
+/// Whether a grapheme `classify_canvas_fallback` doesn't know is still an emoji: one joined with
+/// others, such as 🤷‍♂️, or asking for emoji presentation. Letters are joined with the same
+/// character in Indic and Arabic scripts.
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn is_joined_emoji(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .next()
+        .is_some_and(|base| base.is_emoji_char() && !base.is_emoji_component())
+        && grapheme.contains(['\u{200d}', '\u{fe0f}'])
+}
+
+/// Whether the grapheme is made of private-use characters, which only a font made for them has.
+#[cfg(any(target_family = "wasm", test))]
+pub(crate) fn is_private_use(grapheme: &str) -> bool {
+    grapheme
+        .chars()
+        .all(|character| character.general_category() == GeneralCategory::PrivateUse)
+}
+
 fn is_cjk(grapheme: &str) -> bool {
     let mut characters = grapheme.chars();
     let Some(base) = characters.next() else {

@@ -11,7 +11,7 @@ use crate::model_picker::{
     current_choice_name, is_fast_mode, is_hidden_option, is_model_setting, model_and_effort,
     select_choices,
 };
-use crate::theme_colors::parse_hex;
+use crate::theme_colors::words_on_tint;
 
 use super::composer::control_label;
 use super::{AgentView, CycleFavoriteModels, CycleModeSelector, ToggleModelSelector};
@@ -428,27 +428,20 @@ impl AgentView {
     }
 }
 
+/// The pill's fill, that pointed at, its border and its words, in a violet of its own: Plan mode
+/// is neither a status nor the accent.
 fn plan_pill_colors(cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
-    match cx.theme().appearance {
-        Appearance::Dark => {
-            let base = parse_hex("#8b7cf6");
-            (
-                base.opacity(0.16),
-                base.opacity(0.24),
-                base.opacity(0.38),
-                parse_hex("#b9aeff"),
-            )
-        }
-        Appearance::Light => {
-            let base = parse_hex("#7c5ce0");
-            (
-                base.opacity(0.12),
-                base.opacity(0.19),
-                base.opacity(0.35),
-                parse_hex("#6542c8"),
-            )
-        }
-    }
+    let (violet, fill, hover, border) = match cx.theme().appearance {
+        Appearance::Dark => (0x8b7cf6, 0.16, 0.24, 0.38),
+        Appearance::Light => (0x7c5ce0, 0.12, 0.19, 0.35),
+    };
+    let violet = Hsla::from(gpui::rgb(violet));
+    (
+        violet.opacity(fill),
+        violet.opacity(hover),
+        violet.opacity(border),
+        words_on_tint(violet, hover, cx),
+    )
 }
 
 pub(crate) fn is_plan_mode(id: &str, name: &str) -> bool {

@@ -221,31 +221,13 @@ impl TextInput {
     }
 
     pub(super) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            let previous = self.previous_boundary(self.cursor_offset());
-            if self.cursor_offset() == previous {
-                window.play_system_bell();
-                return;
-            }
-            // Undo puts the cursor back, without the character selected.
-            self.record_undo(Some(cx.background_executor().now()));
-            self.select_to(previous, cx)
-        }
-        self.replace_text_in_range(None, "", window, cx)
+        let target = |this: &Self| this.previous_boundary(this.cursor_offset());
+        self.delete_to(target, true, window, cx);
     }
 
     pub(super) fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            let next = self.next_boundary(self.cursor_offset());
-            if self.cursor_offset() == next {
-                window.play_system_bell();
-                return;
-            }
-            // Undo puts the cursor back, without the character selected.
-            self.record_undo(Some(cx.background_executor().now()));
-            self.select_to(next, cx)
-        }
-        self.replace_text_in_range(None, "", window, cx)
+        let target = |this: &Self| this.next_boundary(this.cursor_offset());
+        self.delete_to(target, true, window, cx);
     }
 
     pub(super) fn delete_to_previous_word_start(
@@ -254,16 +236,8 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selected_range.is_empty() {
-            let previous = self.previous_word_boundary(self.cursor_offset());
-            if self.cursor_offset() == previous {
-                window.play_system_bell();
-                return;
-            }
-            self.record_undo(None);
-            self.select_to(previous, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+        let target = |this: &Self| this.previous_word_boundary(this.cursor_offset());
+        self.delete_to(target, false, window, cx);
     }
 
     pub(super) fn delete_to_next_word_end(
@@ -272,16 +246,8 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selected_range.is_empty() {
-            let next = self.next_word_boundary(self.cursor_offset());
-            if self.cursor_offset() == next {
-                window.play_system_bell();
-                return;
-            }
-            self.record_undo(None);
-            self.select_to(next, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+        let target = |this: &Self| this.next_word_boundary(this.cursor_offset());
+        self.delete_to(target, false, window, cx);
     }
 
     pub(super) fn delete_to_beginning_of_line(
@@ -290,16 +256,8 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selected_range.is_empty() {
-            let start = self.row_bounds().map_or(0, |row| row.start);
-            if self.cursor_offset() == start {
-                window.play_system_bell();
-                return;
-            }
-            self.record_undo(None);
-            self.select_to(start, cx);
-        }
-        self.replace_text_in_range(None, "", window, cx);
+        let target = |this: &Self| this.row_bounds().map_or(0, |row| row.start);
+        self.delete_to(target, false, window, cx);
     }
 
     pub(super) fn delete_to_end_of_line(
@@ -308,14 +266,33 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = |this: &Self| this.row_bounds().map_or(this.content.len(), |row| row.end);
+        self.delete_to(target, false, window, cx);
+    }
+
+    /// Deletes the selection, or with none from the cursor to `target`. `joins_run` has undo
+    /// take it back with the edits just before it, as a run of Backspaces; otherwise it's a
+    /// step of its own.
+    fn delete_to(
+        &mut self,
+        target: impl FnOnce(&Self) -> usize,
+        joins_run: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.selected_range.is_empty() {
-            let end = self.row_bounds().map_or(self.content.len(), |row| row.end);
-            if self.cursor_offset() == end {
+            let target = target(self);
+            if self.cursor_offset() == target {
                 window.play_system_bell();
                 return;
             }
-            self.record_undo(None);
-            self.select_to(end, cx);
+            if !joins_run {
+                self.last_edit_at = None;
+            }
+            // Undo puts the cursor back, without what's deleted selected: the deletion itself
+            // joins this step.
+            self.record_undo(Some(cx.background_executor().now()));
+            self.select_to(target, cx);
         }
         self.replace_text_in_range(None, "", window, cx);
     }
@@ -393,6 +370,12 @@ impl TextInput {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Linux's selection clipboard, as Zed's editor does; never a secret's text.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if self.is_selecting && self.has_selection() && !self.masked {
+            let text = self.text_for_copy(self.selected_range.clone());
+            cx.write_to_primary(gpui::ClipboardItem::new_string(text));
+        }
         self.is_selecting = false;
         if let Some(pressed) = self.pressed_chip.take()
             && !self.has_selection()
@@ -402,15 +385,51 @@ impl TextInput {
         }
     }
 
+    /// Pastes Linux's selection clipboard where the middle button was clicked, as Zed's
+    /// editor does.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub(super) fn on_middle_mouse_up(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let Some(text) = cx.read_from_primary().and_then(|item| item.text()) else {
+            return;
+        };
+        window.focus(&self.focus_handle, cx);
+        self.move_to(self.index_for_mouse_position(event.position), cx);
+        if self.handles_paste {
+            cx.emit(TextInputEvent::Paste {
+                item: gpui::ClipboardItem::new_string(text),
+                plain: false,
+            });
+        } else {
+            self.insert(&text, cx);
+        }
+    }
+
+    /// Follows a drag that began in the input, wherever the pointer is now.
+    pub(super) fn drag_selection(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.is_selecting {
+            return;
+        }
+        // The button came up where the window wasn't told of it.
+        if event.pressed_button.is_none() {
+            self.is_selecting = false;
+            return;
+        }
+        self.extend_selection(self.index_for_mouse_position(event.position), cx);
+    }
+
+    /// Hovering a chip or the placeholder's hint.
     pub(super) fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_selecting {
-            self.extend_selection(self.index_for_mouse_position(event.position), cx);
-        }
         let hovered = self.chip_at_position(event.position);
         if hovered.map(|(id, _)| id) != self.hovered_chip.map(|(id, _)| id) {
             self.hovered_chip = hovered;
@@ -606,7 +625,8 @@ impl TextInput {
         self.schedule_blink(window, cx);
     }
 
-    /// The content offset closest to a point, which may be inside a chip.
+    /// The content offset closest to a point, which may be inside a chip or outside the
+    /// input: one line goes by the point's x alone.
     pub(super) fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
         if self.content.is_empty() {
             return 0;
@@ -614,15 +634,6 @@ impl TextInput {
         let Some(layout) = self.layout.as_ref() else {
             return 0;
         };
-        let bounds = layout.bounds;
-        if !self.is_multi_line() {
-            if position.y < bounds.top() {
-                return 0;
-            }
-            if position.y > bounds.bottom() {
-                return self.content.len();
-            }
-        }
         let local = position - layout.text_origin();
         self.content_offset(layout.index_for_position(local))
     }

@@ -434,7 +434,7 @@ impl AgentView {
                     config_options,
                     cx,
                 ),
-                None => store.create_thread_with_options(
+                None => store.create_thread(
                     project.project,
                     agent_id,
                     workspace,

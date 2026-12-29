@@ -147,6 +147,20 @@ pub(crate) fn system_appearance() -> Result<WindowAppearance> {
     }
 }
 
+/// Whether Windows' "Animation effects" (Settings › Accessibility › Visual effects) is off.
+pub(crate) fn system_reduce_motion() -> Result<bool> {
+    let mut animates = BOOL::default();
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&mut animates) as *mut BOOL as *mut std::ffi::c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default(),
+        )?
+    };
+    Ok(!animates.as_bool())
+}
+
 #[inline(always)]
 fn is_color_light(color: &Color) -> bool {
     ((5 * color.G as u32) + (2 * color.R as u32) + color.B as u32) > (8 * 128)

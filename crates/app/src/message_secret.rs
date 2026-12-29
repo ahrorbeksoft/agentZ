@@ -22,7 +22,7 @@ use text_input::{TextInput, TextInputEvent};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
-use crate::controls::field_label;
+use crate::controls::{error_line, field_label};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
     dialog_title, footer_button,
@@ -296,11 +296,9 @@ impl Render for AddSecretDialog {
                     .child(self.render_value(window, cx))
                     .child(self.render_name(window, cx))
                     .child(match &self.error {
-                        Some(error) => div().debug_selector(|| "add-secret-error".into()).child(
-                            Label::new(error.clone())
-                                .size(LabelSize::Small)
-                                .color(Color::Error),
-                        ),
+                        Some(error) => {
+                            error_line(error.clone()).debug_selector(|| "add-secret-error".into())
+                        }
                         None => div().child(
                             Label::new(
                                 "Kept out of chat, in a private file only this thread's commands \

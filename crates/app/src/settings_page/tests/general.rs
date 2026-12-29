@@ -135,7 +135,11 @@ fn thread_titles_pick_a_cli_its_model_and_effort(cx: &mut TestAppContext) {
             TitleProviderInfo {
                 provider: TitleProvider::Claude,
                 installed: false,
-                models: vec![model("claude-haiku-4-5", "Claude Haiku 4.5", &[])],
+                models: vec![model(
+                    "claude-haiku-5-5",
+                    "Claude Haiku 5.5",
+                    &["low", "high"],
+                )],
             },
         ],
     };
@@ -664,7 +668,7 @@ fn the_text_size_stepper_steps_and_resets(cx: &mut TestAppContext) {
     assert_eq!(size(cx), text_size::MIN_TEXT_SIZE);
 }
 
-/// Dark and light surface cards take the same width, however many each row has.
+/// Surface cards take the same width, in a full row and in a last one that isn't.
 #[gpui::test]
 fn dark_and_light_surface_cards_share_their_width(cx: &mut TestAppContext) {
     machines_with_copies(cx);
@@ -673,13 +677,15 @@ fn dark_and_light_surface_cards_share_their_width(cx: &mut TestAppContext) {
         page.select(Section::Appearance, window, cx)
     });
     cx.run_until_parked();
-    let dark = cx
-        .debug_bounds("surface-neutral-dark")
-        .expect("the dark card");
-    let light = cx
-        .debug_bounds("surface-warm-paper")
-        .expect("the light card");
-    assert_eq!(light.size.width, dark.size.width);
+    let mut width = |card| cx.debug_bounds(card).expect("the card").size.width;
+    let first = width("surface-neutral-dark");
+    for last in [
+        "surface-claude-warm",
+        "surface-warm-paper",
+        "surface-one-light",
+    ] {
+        assert_eq!(width(last), first, "{last}");
+    }
 }
 
 /// Every settings stepper is the same control: its frame is as high and its ends as big on

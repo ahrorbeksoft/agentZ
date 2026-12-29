@@ -21,7 +21,6 @@ use ui::{ScrollAxes, prelude::*};
 use super::blocks::{self, BlockGroup, BlockInputs, PANEL_BLOCKS, PanelBlock, Part, Place};
 use crate::agent_view::{AgentView, with_scrollbar};
 use crate::app_settings::AppSettingsStore;
-use crate::theme_colors::action_colors;
 use crate::thread_inspector::{METER_ROW_HEIGHT, rows};
 use menu::BlocksMenu;
 pub(crate) use menu::MENU_KEY_CONTEXT;
@@ -434,7 +433,7 @@ fn drop_line(place: Place, cx: &App) -> Div {
         .right(px(8.))
         .h(px(2.))
         .rounded_full()
-        .bg(action_colors(cx).background)
+        .bg(cx.theme().colors().border_focused)
         .map(|line| match place {
             Place::Below => line.bottom(-px(1.)),
             Place::Above => line.top(-px(1.)),

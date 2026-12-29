@@ -217,6 +217,11 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let colors = cx.theme().colors();
+        let hovered = if filled {
+            crate::theme_colors::composer_background(cx).blend(colors.element_hover)
+        } else {
+            colors.element_hover
+        };
         div()
             .id("phone-add")
             .debug_selector(|| "phone-add".into())
@@ -232,7 +237,7 @@ impl AgentView {
                     .border_color(crate::theme_colors::composer_outline(cx))
             })
             .cursor_pointer()
-            .hover(|style| style.bg(colors.element_hover))
+            .hover(move |style| style.bg(hovered))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.open_phone_sheet(PhoneSheet::Add, window, cx);

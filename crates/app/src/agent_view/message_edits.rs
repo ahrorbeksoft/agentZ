@@ -13,6 +13,7 @@ use ui::{Checkbox, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use crate::controls::fold_arrow;
+use crate::theme_colors::words_on_tint;
 use crate::times::format_moment;
 
 use super::AgentView;
@@ -335,7 +336,9 @@ impl AgentView {
             "· replaces {}",
             messages_label(replaced_message_count(&entries[editing.entry..]))
         );
-        let accent = cx.theme().colors().text_accent;
+        const TINT: f32 = 0.12;
+        let accent = cx.theme().colors().border_focused;
+        let words = Color::Custom(words_on_tint(accent, TINT, cx));
         let chip = h_flex()
             .debug_selector(|| "edit-chip".into())
             .w_full()
@@ -348,16 +351,16 @@ impl AgentView {
                     .px_2()
                     .gap_1p5()
                     .rounded_md()
-                    .bg(accent.opacity(0.12))
+                    .bg(accent.opacity(TINT))
                     .child(
                         Icon::new(IconName::Pencil)
                             .size(IconSize::XSmall)
-                            .color(Color::Accent),
+                            .color(words),
                     )
                     .child(
                         Label::new(label)
                             .size(LabelSize::Small)
-                            .color(Color::Accent)
+                            .color(words)
                             .single_line(),
                     ),
             )

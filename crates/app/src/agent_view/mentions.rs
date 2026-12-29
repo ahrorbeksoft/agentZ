@@ -913,7 +913,7 @@ impl AgentView {
                                         this.child(
                                             Label::new(hint)
                                                 .size(LabelSize::Small)
-                                                .color(Color::Placeholder),
+                                                .color(Color::Muted),
                                         )
                                     }),
                             )

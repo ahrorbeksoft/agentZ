@@ -29,6 +29,7 @@ mermaid_svg = { workspace = true, features = ["render"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys.workspace = true
+log.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 

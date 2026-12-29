@@ -14,6 +14,7 @@ use crate::machines::{Machines, Scope};
 use crate::project_info::render_project_icon;
 use crate::project_switcher::{ProjectSwitcher, render_machine_icons};
 use crate::server_client::MachineStatus;
+use crate::theme_colors::words_on_tint;
 use crate::window_decorations::{RoundedTopCorners as _, Side};
 use crate::{ToggleProjectSwitcher, ToggleSidebar, window_decorations};
 
@@ -414,7 +415,8 @@ impl Shell {
             crate::user_account::SyncStatus::Syncing => status_colors.info,
             _ => status_colors.created,
         };
-        let accent = status_colors.info;
+        let accent = cx.theme().colors().border_focused;
+        let initial_color = Color::Custom(words_on_tint(accent, 0.2, cx));
         let shell = cx.entity().downgrade();
         let menu_store = store.clone();
         let tooltip_title: SharedString = format!("@{username}").into();
@@ -477,7 +479,7 @@ impl Shell {
                                 .child(
                                     Label::new(initial)
                                         .size(LabelSize::XSmall)
-                                        .color(Color::Accent),
+                                        .color(initial_color),
                                 )
                                 .child(
                                     div()
