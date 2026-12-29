@@ -338,6 +338,11 @@ enum MessageKind {
         state: AgentState,
         background: Option<Vec<Value>>,
     },
+    /// The agent answered a request to cancel a tool call.
+    ToolCallCancelled {
+        tool_call: acp::ToolCallId,
+        result: std::result::Result<(), agent_client_protocol::Error>,
+    },
     /// [`BACKGROUND_RESULT_GRACE`] passed since the background work with this count ended.
     BackgroundResultOverdue(u64),
     /// The agent took in a message sent into its turn, in the session given: the one of this

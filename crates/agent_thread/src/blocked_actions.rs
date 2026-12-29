@@ -4,7 +4,7 @@
 //! whether Claude stopped there rather than finding another way, which needs the user.
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, Entry, SessionNotice, ToolCall, TurnOutcome};
+use agentz_protocol::thread::{ConnectionStatus, Entry, ToolCall, TurnOutcome};
 use serde::{Deserialize, Serialize};
 
 use crate::AgentThread;
@@ -95,18 +95,9 @@ impl BlockedCall {
 impl AgentThread {
     /// Says what Claude Code blocked in the thread's own session.
     pub(crate) fn note_blocked_action(&mut self, call: BlockedCall) {
-        let tool = call.tool.or_else(|| {
-            self.view
-                .entries
-                .iter()
-                .rev()
-                .find_map(|entry| match entry {
-                    Entry::ToolCall(tool_call) if tool_call.id == call.id => {
-                        tool_call.tool_name.clone()
-                    }
-                    _ => None,
-                })
-        });
+        let tool = call
+            .tool
+            .or_else(|| self.find_tool_call(&call.id)?.tool_name.clone());
         let by_subagent = call.by_subagent.then(|| "a subagent".to_string());
         self.add_blocked_action(tool, call.reason, by_subagent);
     }
@@ -124,19 +115,10 @@ impl AgentThread {
         let Some(call) = BlockedCall::of(update) else {
             return;
         };
-        let card = subagent_card_id(session);
-        let name = self
-            .view
-            .entries
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                Entry::ToolCall(tool_call) if tool_call.id == card => {
-                    Some(format!("subagent “{}”", tool_call.title))
-                }
-                _ => None,
-            });
-        let name = name.unwrap_or_else(|| "a subagent".to_string());
+        let name = self.find_tool_call(&subagent_card_id(session)).map_or_else(
+            || "a subagent".to_string(),
+            |card| format!("subagent “{}”", card.title),
+        );
         self.add_blocked_action(call.tool, call.reason, Some(name));
     }
 
@@ -175,14 +157,11 @@ impl AgentThread {
                 return;
             }
         }
-        let notice = self.next_notice_id;
-        self.next_notice_id += 1;
-        self.view.state.notices.push(SessionNotice {
-            id: notice,
-            severity: acp::NoticeSeverity::Info,
-            title: title.clone(),
-            description: Some(reason.clone()).filter(|reason| !reason.is_empty()),
-        });
+        let notice = self.show_notice(
+            acp::NoticeSeverity::Info,
+            title.clone(),
+            Some(reason.clone()).filter(|reason| !reason.is_empty()),
+        );
         match index {
             Some(index) => self.blocked_actions[index].notice = notice,
             None => self.blocked_actions.push(BlockedAction {

@@ -12,7 +12,7 @@ use agentz_protocol::thread::{
 
 use crate::message_parts::{mention_link, path_name};
 use crate::secret_requests::{hide_secret_values, is_request_secret};
-use crate::{AgentThread, error_message};
+use crate::{AgentThread, MessageKind};
 
 mod sent;
 
@@ -274,12 +274,11 @@ impl AgentThread {
             }
         };
         self.background_stopping(tool_call_id);
-        self.spawn_task(async move {
-            if let Err(error) = response.await {
-                log::warn!(
-                    "the agent didn't cancel the tool call: {}",
-                    error_message(&error)
-                );
+        let tool_call = tool_call_id.clone();
+        self.spawn(async move {
+            MessageKind::ToolCallCancelled {
+                tool_call,
+                result: response.await.map(|_| ()),
             }
         });
     }

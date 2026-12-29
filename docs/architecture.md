@@ -3735,9 +3735,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   waits for any of it, so, as t3code decides (`BackgroundTask::holds_turn`), a command holds
   its turn only once the agent marks it awaited (`agentz_background_wait`, t3code's
   `t3_background_wait`, which the `agentz` server's instructions tell it to call), when it
-  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back), or when the agent
-  ran it in the foreground and a message sent into the turn moved it to the background
-  (`await_moved_commands`, t3code's `945ab375e`); a dev server doesn't. Subagents and other
+  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back), when Claude
+  watches it with its Monitor tool (marked as it's first listed, as t3code does; its result names
+  no id to mark it by), or when the agent ran it in the foreground and a message sent into the
+  turn moved it to the background (`await_new_commands`, t3code's `945ab375e`); a dev server
+  doesn't. Subagents and other
   work hold. While anything holds, and for 15 seconds after the
   last of it ended by itself (the agent goes on with its result, `state_update: running`),
   the thread is Waiting rather than done (`AgentThread::is_waiting`): its card shows t3code's
@@ -3757,7 +3759,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
   commands), each with its icon as the line has, the name, "Shell · Waiting · 1m 12s" under it
   ("Waiting" for those that hold) and its own Stop, which says "Stopping…" while the time goes on
-  (`render_background_task_rows`). The next work after the
+  (`render_background_task_rows`); when the agent refuses to stop it, a notice says why and Stop is
+  back. The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed
   keeps the agent from being stopped as idle. *Stop on a task that waits*

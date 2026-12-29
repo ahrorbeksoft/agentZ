@@ -369,6 +369,11 @@ impl AgentThread {
                 state,
                 background,
             } => self.agent_state_reported(session, state, background),
+            MessageKind::ToolCallCancelled { tool_call, result } => {
+                if let Err(error) = result {
+                    self.background_not_stopped(&tool_call, &error);
+                }
+            }
             MessageKind::BackgroundResultOverdue(ending) => {
                 if ending == self.background_endings {
                     self.background_result_due = false;

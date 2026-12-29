@@ -221,14 +221,7 @@ impl AgentThread {
                 }
             }
             acp::SessionUpdate::Notice(notice) => {
-                let id = self.next_notice_id;
-                self.next_notice_id += 1;
-                self.view.state.notices.push(SessionNotice {
-                    id,
-                    severity: notice.severity,
-                    title: notice.title,
-                    description: notice.description,
-                });
+                self.show_notice(notice.severity, notice.title, notice.description);
             }
             acp::SessionUpdate::CompactionUpdate(update) => self.apply_compaction_update(update),
             acp::SessionUpdate::CompactionSummaryChunk(chunk) => {
@@ -239,6 +232,24 @@ impl AgentThread {
             }
             _ => {}
         }
+    }
+
+    /// Shows a notice until the user dismisses it, by the id it returns.
+    pub(crate) fn show_notice(
+        &mut self,
+        severity: acp::NoticeSeverity,
+        title: String,
+        description: Option<String>,
+    ) -> u64 {
+        let id = self.next_notice_id;
+        self.next_notice_id += 1;
+        self.view.state.notices.push(SessionNotice {
+            id,
+            severity,
+            title,
+            description,
+        });
+        id
     }
 
     /// Offers the agent's likeliest next prompt, as t3code does one: its text alone, since
