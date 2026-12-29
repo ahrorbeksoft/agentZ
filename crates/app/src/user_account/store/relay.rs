@@ -47,6 +47,7 @@ impl UserAccountStore {
             categories: Default::default(),
             removed_machines: Default::default(),
             remembered: true,
+            model_defaults: Default::default(),
         });
         self.status = super::SyncStatus::Idle;
         cx.notify();

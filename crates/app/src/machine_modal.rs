@@ -15,8 +15,9 @@ use ui::{Switch, ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, 
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::boot_service::{self, KeepRunning, ServiceHost};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_heading, dialog_line,
-    dialog_surface, footer_button, footer_note, in_sheet, sheet_header, sheet_header_action,
+    DialogFrame, FooterRole, SHEET_TEXT_SIZE, dialog_body, dialog_field, dialog_footer,
+    dialog_heading, dialog_line, dialog_surface, footer_button, footer_note, in_sheet,
+    sheet_header, sheet_header_action, toggle_height,
 };
 use crate::form_fields::{self, FocusNextField, FocusPreviousField};
 use crate::machines::Machines;
@@ -366,7 +367,12 @@ impl Render for MachineModal {
                     ],
                 )
                 .style(ToggleButtonGroupStyle::Filled)
-                .when(sheet, |group| group.full_width())
+                .when(sheet, |group| {
+                    group
+                        .full_width()
+                        .size(toggle_height())
+                        .label_size(SHEET_TEXT_SIZE)
+                })
                 .selected_index(match self.mode {
                     AddMode::Ssh => 0,
                     AddMode::Pair => 1,

@@ -1,0 +1,137 @@
+use std::sync::{Arc, Mutex};
+
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use http_client::{AsyncBody, FakeHttpClient, Response, StatusCode};
+
+use super::*;
+use crate::user_account::{AccountApi, init_with_client};
+
+/// An account server that answers every request with `rounds` for deriving the password's
+/// keys, and the paths it was asked.
+fn fake_account(rounds: u32, cx: &mut TestAppContext) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::<Mutex<Vec<String>>>::default();
+    let http = FakeHttpClient::create({
+        let asked = asked.clone();
+        move |request| {
+            let path = request.uri().path().to_string();
+            asked.lock().expect("the paths asked").push(path);
+            async move {
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .body(AsyncBody::from(
+                        serde_json::json!({
+                            "client_salt": "AAAAAAAAAAAAAAAAAAAAAA==",
+                            "kdf_iterations": rounds,
+                        })
+                        .to_string(),
+                    ))
+                    .map_err(anyhow::Error::from)
+            }
+        }
+    });
+    cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::init(cx);
+        init_with_client(AccountApi::new(http), cx);
+    });
+    asked
+}
+
+fn open(
+    mode: UserAccountModalMode,
+    cx: &mut TestAppContext,
+) -> (Entity<UserAccountModal>, &mut VisualTestContext) {
+    let (modal, cx) = cx.add_window_view(|window, cx| UserAccountModal::new(mode, window, cx));
+    cx.run_until_parked();
+    (modal, cx)
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is shown"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// What's wrong is said under its field, which takes the keys, until something is typed; the
+/// eye shows a new password's two fields; and Tab goes past them to the buttons, where Enter
+/// presses the one it's on.
+#[gpui::test]
+fn the_form_says_whats_wrong_by_its_field_and_works_from_the_keyboard(cx: &mut TestAppContext) {
+    fake_account(200_000, cx);
+    let (modal, cx) = open(UserAccountModalMode::CreateAccount, cx);
+    let wrong = |cx: &mut VisualTestContext| {
+        modal.read_with(cx, |modal, _| {
+            modal.error.as_ref().and_then(|error| error.field)
+        })
+    };
+    let has_keys = |field: AccountField, cx: &mut VisualTestContext| {
+        modal.update_in(cx, |modal, window, cx| {
+            modal.input(field).focus_handle(cx).is_focused(window)
+        })
+    };
+    cx.simulate_input("invite");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("al");
+    cx.simulate_keystrokes("tab enter");
+    cx.run_until_parked();
+    assert_eq!(wrong(cx), Some(AccountField::Username));
+    assert!(has_keys(AccountField::Username, cx));
+    assert!(cx.debug_bounds("user-account-field-error").is_some());
+    cx.simulate_input("ice");
+    cx.run_until_parked();
+    assert_eq!(wrong(cx), None);
+    assert!(cx.debug_bounds("user-account-field-error").is_none());
+
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("supersecret");
+    cx.simulate_keystrokes("tab");
+    cx.simulate_input("supersecre");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(wrong(cx), Some(AccountField::ConfirmPassword));
+    let masked = |cx: &mut VisualTestContext| {
+        modal.read_with(cx, |modal, cx| {
+            [&modal.password_input, &modal.confirm_password_input]
+                .map(|input| input.read(cx).is_masked())
+        })
+    };
+    assert_eq!(masked(cx), [true, true]);
+    click("user-account-reveal", cx);
+    assert_eq!(masked(cx), [false, false]);
+
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    cx.update(|_, cx| {
+        let closed = closed.clone();
+        cx.subscribe(&modal, move |_, _: &DismissEvent, _| closed.set(true))
+            .detach();
+    });
+    cx.simulate_keystrokes("tab enter");
+    cx.run_until_parked();
+    assert!(closed.get(), "Tab went from the last field to Cancel");
+}
+
+/// An account server that asks for the password to be protected with almost nothing, or with
+/// enough to hang the app, hears nothing of it.
+#[gpui::test]
+fn a_password_isnt_sent_with_too_little_or_too_much_protection(cx: &mut TestAppContext) {
+    for rounds in [1, 99_999, 1_000_001] {
+        let asked = fake_account(rounds, cx);
+        let (modal, cx) = open(UserAccountModalMode::SignIn, cx);
+        cx.simulate_input("alice");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("supersecret");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            *asked.lock().expect("the paths asked"),
+            ["/api/auth/prelogin"],
+            "{rounds}"
+        );
+        assert!(
+            modal.read_with(cx, |modal, _| modal.error.is_some()),
+            "{rounds}"
+        );
+    }
+}

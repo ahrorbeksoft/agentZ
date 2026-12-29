@@ -28,6 +28,7 @@ impl UserAccountStore {
         }
         match outcome {
             Ok((revision, updated_at, maybe_vault)) => {
+                self.models_went_up();
                 if let Some(vault) = maybe_vault {
                     let edited_since =
                         edits_at_start.is_some_and(|edits| edits != self.local_edits);
@@ -47,6 +48,7 @@ impl UserAccountStore {
                     session.last_synced_at = Some(updated_at);
                 }
                 self.persist_session();
+                self.give_model_preferences(cx);
                 self.status = SyncStatus::Synced { at: updated_at };
             }
             Err(error) if is_unauthorized(&error) => {

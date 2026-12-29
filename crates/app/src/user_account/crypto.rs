@@ -11,6 +11,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use sha2::{Digest as _, Sha256};
 
 pub(crate) const DEFAULT_KDF_ITERATIONS: u32 = 200_000;
+/// The rounds an account's password may be protected with, as the Worker's
+/// `MIN_CLIENT_KDF_ITERATIONS` and `MAX_CLIENT_KDF_ITERATIONS` (`site/web/worker/index.ts`).
+pub(crate) const KDF_ITERATIONS: std::ops::RangeInclusive<u32> = 100_000..=1_000_000;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;

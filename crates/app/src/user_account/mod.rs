@@ -4,6 +4,7 @@
 pub(crate) mod api;
 mod cloud_relay;
 pub(crate) mod crypto;
+mod model_defaults;
 mod store;
 pub(crate) mod vault;
 

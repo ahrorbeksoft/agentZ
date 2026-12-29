@@ -10,10 +10,8 @@ use super::rows::{render_loading_row, render_row, render_section, render_section
 use super::{SettingsPage, SettingsPageEvent};
 use crate::quick_loading::ask_again_icon;
 use crate::times::format_ago;
-use crate::user_account::{
-    DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
-};
-use crate::user_account_modal::UserAccountModalMode;
+use crate::user_account::{DeviceSession, SyncStatus, UserAccountStore, sign_out_or_confirm};
+use crate::user_account_modal::{UserAccountModalMode, saved_machines};
 
 impl SettingsPage {
     pub(super) fn render_user_account(
@@ -89,55 +87,34 @@ impl SettingsPage {
         let categories = account.categories();
         let sessions: Vec<DeviceSession> = account.sessions().to_vec();
         let loading_sessions = account.is_loading_sessions();
+        let ending_session = account.is_ending_session();
         let last_synced = account.last_synced_at();
 
         let mut sections = Vec::new();
 
-        // First-sign-in Merge / Replace prompt if still undecided.
+        // The first sign-in's question if still undecided: its dialog says what each answer
+        // replaces, which can't be undone.
         if let SyncStatus::NeedsFirstSyncChoice(pending) = &status {
-            let desc = format!(
-                "This device has {} machine(s) and your cloud vault has {}. Pick how to combine them:",
-                pending.local_machines, pending.cloud_machines
-            );
-            let merge_store = store.clone();
-            let cloud_store = store.clone();
-            let local_store = store.clone();
             sections.push(render_section(
                 "Action Required",
                 vec![render_row(
-                    "Combine local and cloud setup",
-                    desc,
-                    h_flex()
-                        .gap_1p5()
+                    "Choose how to sync",
+                    format!(
+                        "This device has {}, and your cloud vault has {}. Nothing syncs until \
+                         you choose how to combine them.",
+                        saved_machines(pending.local_machines),
+                        pending.cloud_machines
+                    ),
+                    div()
+                        .debug_selector(|| "account-first-sync".into())
                         .child(
-                            Button::new("account-first-merge", "Merge (Recommended)")
+                            Button::new("account-first-sync", "Choose…")
                                 .style(ButtonStyle::Filled)
-                                .size(ButtonSize::Compact)
-                                .on_click(move |_, _, cx| {
-                                    merge_store.update(cx, |s, cx| {
-                                        s.resolve_first_sync(FirstSyncChoice::Merge, cx)
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("account-first-cloud", "Use Cloud")
-                                .style(ButtonStyle::Subtle)
-                                .size(ButtonSize::Compact)
-                                .on_click(move |_, _, cx| {
-                                    cloud_store.update(cx, |s, cx| {
-                                        s.resolve_first_sync(FirstSyncChoice::UseCloud, cx)
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("account-first-local", "Keep Local")
-                                .style(ButtonStyle::Subtle)
-                                .size(ButtonSize::Compact)
-                                .on_click(move |_, _, cx| {
-                                    local_store.update(cx, |s, cx| {
-                                        s.resolve_first_sync(FirstSyncChoice::PushLocal, cx)
-                                    });
-                                }),
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.emit(SettingsPageEvent::OpenUserAccount(
+                                        UserAccountModalMode::FirstSync,
+                                    ));
+                                })),
                         )
                         .into_any_element(),
                     cx,
@@ -277,8 +254,8 @@ impl SettingsPage {
             ),
             switch_row(
                 "sync-cat-agent-defaults",
-                "Default agent behavior",
-                "Model preferences, ACP v2, prompt suggestions, subthread limits, and auto-archive defaults for new machines.",
+                "Model preferences",
+                "The models you hid and their order, for machines you add.",
                 categories.agent_defaults,
                 Box::new(move |val, cx| {
                     s_defaults.update(cx, |s, cx| s.set_category(|c| c.agent_defaults = val, cx));
@@ -331,10 +308,8 @@ impl SettingsPage {
                 .map(|(index, session)| {
                     let detail = session_detail(&session);
                     let control: AnyElement = if session.current {
-                        Label::new("Current")
-                            .size(LabelSize::Small)
-                            .color(Color::Accent)
-                            .into_any_element()
+                        // Its line says that it's this device; Sign Out is above.
+                        div().into_any_element()
                     } else {
                         let revoke_store = store.clone();
                         let session_id = session.id.clone();
@@ -343,10 +318,16 @@ impl SettingsPage {
                         div()
                             .debug_selector(move || format!("end-session-{index}"))
                             .child(
-                                Button::new(("end-session", index), "End")
+                                Button::new(("end-session", index), "Sign Out")
                                     .style(ButtonStyle::Subtle)
                                     .size(ButtonSize::Compact)
-                                    .on_click(move |_, _, cx| {
+                                    // The next device moves up once it's gone: a double click
+                                    // would sign that one out too.
+                                    .disabled(ending_session)
+                                    .on_click(move |event, _, cx| {
+                                        if event.click_count() > 1 {
+                                            return;
+                                        }
                                         revoke_store.update(cx, |s, cx| {
                                             s.revoke_session(session_id.clone(), cx)
                                         });
@@ -415,7 +396,7 @@ fn sync_status_copy(status: &SyncStatus, last_synced: Option<i64>) -> (String, S
         SyncStatus::Error(err) => ("Sync paused — error".into(), err.clone()),
         SyncStatus::NeedsFirstSyncChoice(_) => (
             "Waiting for first-sync choice".into(),
-            "Choose Merge, Use Cloud, or Keep Local above to resume automatic sync.".into(),
+            "Choose how to sync above to start automatic sync.".into(),
         ),
         SyncStatus::Synced { at } => (
             format!("Synced {}", unix_seconds_ago(*at)),

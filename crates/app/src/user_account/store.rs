@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agentz_protocol::agents::AgentId;
+use agentz_protocol::models::ModelPreferences;
 use anyhow::{Context as _, Result, anyhow};
-use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task};
 use http_client::HttpClient;
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
@@ -17,13 +19,13 @@ use super::api::{
     PutVaultResult, RegisterRequest, RemoteVault, is_unauthorized,
 };
 use super::crypto::{
-    DEFAULT_KDF_ITERATIONS, decode_vault_key, decrypt_vault, derive_keys, encode_vault_key,
-    encrypt_vault, random_salt_b64,
+    DEFAULT_KDF_ITERATIONS, DerivedKeys, decode_vault_key, decrypt_vault, derive_keys,
+    encode_vault_key, encrypt_vault, random_salt_b64,
 };
+use super::model_defaults::ModelDefaults;
 use super::vault::{
-    SyncCategories, SyncedAgentDefaults, SyncedMachines, VaultPayload, apply_vault_to_settings,
-    apply_vault_tokens, capture_local_vault, is_self_machine, machine_sync_key, merge_vaults,
-    needs_first_sync_choice,
+    SyncCategories, SyncedMachines, VaultPayload, apply_vault_to_settings, apply_vault_tokens,
+    capture_local_vault, is_self_machine, machine_sync_key, merge_vaults, needs_first_sync_choice,
 };
 
 mod browser;
@@ -94,6 +96,8 @@ struct StoredAccountSession {
     /// it may be anyone's, so it only reads the account: it never changes the vault.
     #[serde(default = "remembered_by_default")]
     remembered: bool,
+    #[serde(default)]
+    model_defaults: ModelDefaults,
 }
 
 fn remembered_by_default() -> bool {
@@ -105,9 +109,15 @@ pub(crate) struct UserAccountStore {
     persist: bool,
     session: Option<StoredAccountSession>,
     status: SyncStatus,
-    last_remote_vault: Option<VaultPayload>,
+    pub(super) last_remote_vault: Option<VaultPayload>,
+    /// This computer's model preferences as the vault being sent has them, and the client's
+    /// settings they were last compared at (`model_defaults.rs`).
+    pub(super) captured_models: Option<BTreeMap<AgentId, ModelPreferences>>,
+    pub(super) models_revision: u64,
     sessions: Vec<DeviceSession>,
     loading_sessions: bool,
+    /// Another device is being signed out.
+    ending_session: bool,
     /// Snapshot of known machine sync keys so local removals create tombstones.
     known_machine_keys: HashSet<String>,
     /// True while applying a pulled vault to `AppSettingsStore` so the observer doesn't echo push.
@@ -119,6 +129,7 @@ pub(crate) struct UserAccountStore {
     #[cfg(target_family = "wasm")]
     _storage_task: Option<Task<()>>,
     _settings_subscription: Option<Subscription>,
+    _models_subscription: Option<Subscription>,
 }
 
 pub(crate) fn init(http: Arc<dyn HttpClient>, cx: &mut App) {
@@ -197,8 +208,11 @@ impl UserAccountStore {
             session,
             status,
             last_remote_vault: None,
+            captured_models: None,
+            models_revision: 0,
             sessions: Vec::new(),
             loading_sessions: false,
+            ending_session: false,
             known_machine_keys,
             applying_remote: false,
             local_edits: 0,
@@ -207,6 +221,7 @@ impl UserAccountStore {
             #[cfg(target_family = "wasm")]
             _storage_task: storage_task,
             _settings_subscription: settings_subscription,
+            _models_subscription: Self::watch_models(cx),
         }
     }
 
@@ -241,6 +256,10 @@ impl UserAccountStore {
         &self.sessions
     }
 
+    pub(crate) fn is_ending_session(&self) -> bool {
+        self.ending_session
+    }
+
     pub(crate) fn is_loading_sessions(&self) -> bool {
         self.loading_sessions
     }
@@ -256,7 +275,23 @@ impl UserAccountStore {
         self.pending_first_sync().is_some()
     }
 
-    fn persist_session(&self) {
+    /// What this device keeps of the account's model preferences, while it may change the
+    /// account: a browser that only reads it changes no machine either.
+    pub(super) fn model_defaults(&self) -> Option<&ModelDefaults> {
+        self.session
+            .as_ref()
+            .filter(|session| session.remembered)
+            .map(|session| &session.model_defaults)
+    }
+
+    pub(super) fn model_defaults_mut(&mut self) -> Option<&mut ModelDefaults> {
+        self.session
+            .as_mut()
+            .filter(|session| session.remembered)
+            .map(|session| &mut session.model_defaults)
+    }
+
+    pub(super) fn persist_session(&self) {
         if !self.persist {
             return;
         }
@@ -363,7 +398,8 @@ impl UserAccountStore {
         let persist = self.persist;
         cx.spawn(async move |this, cx| {
             let salt = random_salt_b64()?;
-            let derived = derive_keys(password, salt.clone(), DEFAULT_KDF_ITERATIONS).await?;
+            let derived =
+                derive_keys_aside(password, salt.clone(), DEFAULT_KDF_ITERATIONS, cx).await?;
             let auth = api
                 .register(&RegisterRequest {
                     username: username.trim(),
@@ -387,6 +423,7 @@ impl UserAccountStore {
                 categories: SyncCategories::default(),
                 removed_machines: BTreeMap::new(),
                 remembered: remember,
+                model_defaults: ModelDefaults::default(),
             };
             if persist {
                 keep_signed_in_data(remember)?;
@@ -426,7 +463,8 @@ impl UserAccountStore {
             let trimmed = username.trim().to_string();
             let prelogin = api.prelogin(&trimmed).await?;
             let derived =
-                derive_keys(password, prelogin.client_salt, prelogin.kdf_iterations).await?;
+                derive_keys_aside(password, prelogin.client_salt, prelogin.kdf_iterations, cx)
+                    .await?;
             let auth = api
                 .login(&LoginRequest {
                     username: &trimmed,
@@ -450,6 +488,7 @@ impl UserAccountStore {
                 categories: SyncCategories::default(),
                 removed_machines: BTreeMap::new(),
                 remembered: remember,
+                model_defaults: ModelDefaults::default(),
             };
             if persist {
                 keep_signed_in_data(remember)?;
@@ -539,6 +578,8 @@ impl UserAccountStore {
             FirstSyncChoice::PushLocal => {
                 if let Some(session) = &mut self.session {
                     session.last_revision = pending.remote_revision;
+                    // All of this device's is a change to the account's.
+                    session.model_defaults.sent = Some(BTreeMap::new());
                 }
                 self.persist_session();
                 self.status = SyncStatus::Idle;
@@ -727,25 +768,26 @@ impl UserAccountStore {
         let Some(token) = self.session.as_ref().map(|s| s.session_token.clone()) else {
             return;
         };
+        if std::mem::replace(&mut self.ending_session, true) {
+            return;
+        }
+        cx.notify();
         let api = self.api.clone();
-        cx.spawn(
-            async move |this, cx| match api.revoke_session(&token, &session_id).await {
-                Ok(()) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.sessions.retain(|s| s.id != session_id);
-                        cx.notify();
-                    });
-                }
-                Err(error) if is_unauthorized(&error) => {
-                    let _ = this.update(cx, |this, cx| {
+        cx.spawn(async move |this, cx| {
+            let result = api.revoke_session(&token, &session_id).await;
+            this.update(cx, |this, cx| {
+                this.ending_session = false;
+                match result {
+                    Ok(()) => this.sessions.retain(|session| session.id != session_id),
+                    Err(error) if is_unauthorized(&error) => {
                         this.handle_session_expired(&token, format!("{error:#}"), cx);
-                    });
+                    }
+                    Err(error) => log::warn!("failed to revoke account session: {error:#}"),
                 }
-                Err(error) => {
-                    log::warn!("failed to revoke account session: {error:#}");
-                }
-            },
-        )
+                cx.notify();
+            })
+            .log_err();
+        })
         .detach();
     }
 
@@ -763,15 +805,17 @@ impl UserAccountStore {
         let base = self.last_remote_vault.clone();
         cx.spawn(async move |this, cx| {
             let prelogin = api.prelogin(&session.username).await?;
-            let current_keys = derive_keys(
+            let current_keys = derive_keys_aside(
                 current_password,
                 prelogin.client_salt,
                 prelogin.kdf_iterations,
+                cx,
             )
             .await?;
             let new_salt = random_salt_b64()?;
             let new_keys =
-                derive_keys(new_password, new_salt.clone(), DEFAULT_KDF_ITERATIONS).await?;
+                derive_keys_aside(new_password, new_salt.clone(), DEFAULT_KDF_ITERATIONS, cx)
+                    .await?;
 
             // Fetch latest remote revision so we re-encrypt the most up-to-date vault.
             let remote = match api.get_vault(&session.session_token).await {
@@ -1016,7 +1060,7 @@ impl UserAccountStore {
         .detach();
     }
 
-    fn capture_current_vault(&self, cx: &App) -> VaultPayload {
+    fn capture_current_vault(&mut self, cx: &App) -> VaultPayload {
         let settings = AppSettingsStore::try_global(cx)
             .map(|store| store.read(cx).settings().clone())
             .unwrap_or_default();
@@ -1028,7 +1072,10 @@ impl UserAccountStore {
             .cloned()
             .unwrap_or_default();
         let now = unix_now();
-        let agent_defaults = capture_agent_defaults(now, cx);
+        let agent_defaults = categories
+            .agent_defaults
+            .then(|| self.capture_model_preferences(now, cx))
+            .flatten();
         let local_id = local_machine_id(cx);
         capture_local_vault(
             &settings,
@@ -1065,17 +1112,24 @@ fn local_machine_id(cx: &App) -> Option<String> {
     Machines::try_global(cx).and_then(|machines| machines.read(cx).local_machine_id(cx))
 }
 
-fn capture_agent_defaults(now: i64, cx: &App) -> Option<SyncedAgentDefaults> {
-    let machines = Machines::try_global(cx)?;
-    let client = machines.read(cx).clients().first()?.read(cx);
-    Some(SyncedAgentDefaults {
-        updated_at: now,
-        model_preferences: client.model_preferences().clone(),
-        general: client.general_settings(),
-        subthreads: client.shared_subthreads(),
-        auto_archive: client.shared_auto_archive(),
-        design_defaults: client.design_settings().general,
-    })
+/// Derives the password's keys on a thread of its own: its 200,000 rounds take the UI's long
+/// enough to see. A browser derives them outside the page's thread itself.
+async fn derive_keys_aside(
+    password: String,
+    client_salt: String,
+    iterations: u32,
+    cx: &AsyncApp,
+) -> Result<DerivedKeys> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        cx.background_spawn(derive_keys(password, client_salt, iterations))
+            .await
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = cx;
+        derive_keys(password, client_salt, iterations).await
+    }
 }
 
 async fn decrypt_remote_vault(

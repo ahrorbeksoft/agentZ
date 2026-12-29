@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::artifacts::DesignDefaults;
 use agentz_protocol::models::{FavoriteModel, ModelPreferences};
 use serde::{Deserialize, Serialize};
 
@@ -14,9 +13,7 @@ use crate::app_settings::{
     UsageWindow,
 };
 use crate::machines::{GroupKey, ProjectGroupingMode};
-use crate::shared_settings::{
-    SharedAutoArchive, SharedGeneralSettings, SharedMachineSettings, SharedSubthreads,
-};
+use crate::shared_settings::SharedMachineSettings;
 use crate::stats_view::StatsFilters;
 use crate::theme_colors::AccentColor;
 use crate::usage_view::UsageFilters;
@@ -205,15 +202,12 @@ pub(crate) struct SyncedSharedSetup {
     pub shared: SharedMachineSettings,
 }
 
+/// What a machine is given when it's new and has none of its own (`model_defaults.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SyncedAgentDefaults {
     pub updated_at: i64,
     pub model_preferences: BTreeMap<AgentId, ModelPreferences>,
-    pub general: SharedGeneralSettings,
-    pub subthreads: SharedSubthreads,
-    pub auto_archive: SharedAutoArchive,
-    pub design_defaults: DesignDefaults,
 }
 
 /// Stable deduplication key for a saved machine profile across devices.
@@ -248,6 +242,31 @@ pub(crate) fn is_self_machine(profile: &MachineProfile, local_machine_id: Option
         .is_some_and(|id| id == local_id)
 }
 
+/// What a device's [`SyncedPreferences`] hold that signing in doesn't ask about: when they
+/// were read, and what changes just by using the app.
+const NOT_ASKED_ABOUT: [&str; 4] = [
+    "updated_at",
+    "last_combined_grouping",
+    "usage_filters",
+    "stats_filters",
+];
+
+/// Whether the cloud's preferences would replace one set on this device: neither the default
+/// nor what the cloud has.
+fn would_lose_a_preference(settings: &AppSettings, remote: Option<&SyncedPreferences>) -> bool {
+    let fields = |preferences: &SyncedPreferences| match serde_json::to_value(preferences) {
+        Ok(serde_json::Value::Object(fields)) => fields,
+        _ => Default::default(),
+    };
+    let default = SyncedPreferences::default();
+    let remote = fields(remote.unwrap_or(&default));
+    let default = fields(&default);
+    fields(&SyncedPreferences::from_settings(settings, 0))
+        .iter()
+        .filter(|(name, _)| !NOT_ASKED_ABOUT.contains(&name.as_str()))
+        .any(|(name, value)| default.get(name) != Some(value) && remote.get(name) != Some(value))
+}
+
 /// Whether signing in should prompt Merge / Use Cloud / Keep Local: true only when this device
 /// has meaningful local machines or non-default settings not already matching the cloud vault.
 pub(crate) fn needs_first_sync_choice(
@@ -269,31 +288,11 @@ pub(crate) fn needs_first_sync_choice(
         return true;
     }
 
-    let default = AppSettings::default();
-    let has_divergent_prefs = match &remote.preferences {
-        Some(prefs) => {
-            (settings.theme_mode != default.theme_mode && settings.theme_mode != prefs.theme_mode)
-                || (settings.dark_theme != default.dark_theme
-                    && settings.dark_theme != prefs.dark_theme)
-                || (settings.light_theme != default.light_theme
-                    && settings.light_theme != prefs.light_theme)
-                || (settings.accent_color != default.accent_color
-                    && settings.accent_color != prefs.accent_color)
-                || (!settings.favorite_models.is_empty()
-                    && settings.favorite_models != prefs.favorite_models)
-        }
-        None => {
-            settings.theme_mode != default.theme_mode
-                || settings.dark_theme != default.dark_theme
-                || settings.light_theme != default.light_theme
-                || settings.accent_color != default.accent_color
-                || !settings.favorite_models.is_empty()
-        }
-    };
-    if has_divergent_prefs {
+    if would_lose_a_preference(settings, remote.preferences.as_ref()) {
         return true;
     }
 
+    let default = AppSettings::default();
     settings.shared != default.shared
         && remote
             .shared_setup

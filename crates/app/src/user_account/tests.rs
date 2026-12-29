@@ -340,6 +340,23 @@ fn detects_meaningful_local_state_for_first_sign_in_prompt() {
     };
     assert!(!needs_first_sync_choice(&settings, &matching_remote, None));
 
+    // Any setting made here that the cloud would replace is asked about, whichever it is; one
+    // the cloud has too isn't, nor what only the cloud changed, nor what the app notes by
+    // itself.
+    let mut elsewhere = matching_remote.clone();
+    let preferences = elsewhere.preferences.as_mut().expect("its preferences");
+    preferences.text_size = 18.;
+    preferences.last_combined_grouping = crate::machines::ProjectGroupingMode::RepositoryPath;
+    assert!(!needs_first_sync_choice(&settings, &elsewhere, None));
+    settings.text_size = 18.;
+    assert!(!needs_first_sync_choice(&settings, &elsewhere, None));
+    settings.text_size = 20.;
+    assert!(needs_first_sync_choice(&settings, &elsewhere, None));
+    settings.text_size = AppSettings::default().text_size;
+    settings.notify_when_unfocused = !settings.notify_when_unfocused;
+    assert!(needs_first_sync_choice(&settings, &matching_remote, None));
+    settings.notify_when_unfocused = !settings.notify_when_unfocused;
+
     // Adding a local-only machine not present in cloud triggers the choice prompt.
     settings.machines.push(MachineProfile {
         id: 2,
