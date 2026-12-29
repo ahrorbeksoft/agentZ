@@ -249,7 +249,7 @@ impl GoToPicker {
                                     div().flex_none().max_w(relative(0.45)).child(
                                         Label::new(detail.clone())
                                             .size(LabelSize::XSmall)
-                                            .color(Color::Placeholder)
+                                            .color(Color::Muted)
                                             .truncate(),
                                     ),
                                 ),
@@ -282,7 +282,7 @@ impl GoToPicker {
                                 .child(
                                     Label::new(written)
                                         .size(LabelSize::XSmall)
-                                        .color(Color::Placeholder),
+                                        .color(Color::Muted),
                                 ),
                         ),
                 )

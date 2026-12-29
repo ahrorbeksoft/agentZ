@@ -18,7 +18,7 @@ use crate::settings_page::{
     AccountEntry, SETTINGS_CORNER_RADIUS, render_entry_avatar, render_row_description,
     render_row_title, render_section_title,
 };
-use crate::theme_colors::soft_card_shadow;
+use crate::theme_colors::{soft_card_shadow, words_on_tint};
 use crate::times::{format_dated_moment, format_span};
 use crate::usage_limits::model_limits::{UsageTone, usage_tone};
 use crate::usage_limits::{Pace, is_resetting, pace, pace_projection};
@@ -642,10 +642,12 @@ impl UsageTimeline<'_> {
                 // Fill the visible bar proportionally with % left so it matches the meters above
                 // and never clips off-screen (`design/usage-stats-2` topic 4 A).
                 let fill = f32::from(left_pct) / 100.;
+                const TINT: f32 = 0.36;
+                // The words start on the bar's fill, and may go on past it.
                 let label_color = if is_resetting(window, now) {
                     Color::Default
                 } else {
-                    tone.text_color()
+                    Color::Custom(words_on_tint(current_color, TINT, cx))
                 };
                 let tooltip = window_tooltip(window, now);
                 let selector = format!("{key}-current");
@@ -666,7 +668,7 @@ impl UsageTimeline<'_> {
                                     .bottom_0()
                                     .w(relative(fill))
                                     .rounded(px(5.))
-                                    .bg(current_color.opacity(0.36)),
+                                    .bg(current_color.opacity(TINT)),
                             )
                         })
                         .when(!label_beside, |bar| {
