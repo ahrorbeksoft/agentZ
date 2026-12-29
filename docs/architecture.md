@@ -940,11 +940,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   (`picker_search_row`). Go To, the palette and New Thread are one window (`PICKER_WIDTH`,
   `PICKER_LIST_HEIGHT`; `design/december-29`, topic 10.3): 36 rem wide, with rows of one height.
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
-  `shell/mobile_pages.rs`,
+  `shell/mobile_pages.rs`, `shell/mobile_layers.rs`,
   `shell/mobile_home.rs`, `sidebar/phone_home.rs`, `sidebar/phone_gestures.rs`, `touch_pan.rs`,
-  `edge_swipe.rs`, `settings_page/phone.rs`; `design/mobile-view`): the web app under 640 px
-  shows one phone page at a time. The Threads home is the sidebar drawn as Needs you / Working /
-  Recent, then its Terminals and Workspaces shelves, behind the phone search; opening a thread
+  `edge_swipe.rs`, `settings_page/phone.rs`; `design/phone`, over what stays of
+  `design/mobile-view`): the web app under 640 px, and on a phone held sideways
+  (`responsive::is_phone_screen`), shows one phone page at a time. The Threads home has the
+  project switcher, Usage and Settings (the account's picture once signed in) in its header, New
+  as a round button over the list's end, and the sidebar drawn as Needs you / Working / Recent,
+  then its Terminals and Workspaces shelves and Snoozed and Archived, folded with their counts,
+  behind the phone search, which scrolls away with the list. A row has its project's tile, or its
+  agent's icon in one project; its status goes to the second line in large text. Opening a thread
   pushes it under its own back header. The list is the route `/` and a
   pushed thread its own (`shell/routes.rs`), so going back (the header's chevron, the edge
   swipe, the browser's Back) closes the thread and the URL and title follow; no draft opens
@@ -954,17 +959,28 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and settles back or closed (`edge_swipe::pan`); it goes where the header's Back does, from
   the changes to their thread, from a thread to the list (`Shell::mobile_back`), and out of
   Settings' pushed pages. Until a machine has answered, an empty list says it's connecting, or
-  why it can't be reached with Retry Now, in place of Welcome. On
+  why it can't be reached with Retry Now, in place of Welcome. Changes, a file and the terminals
+  are layers over their thread (`MobileLayer`), a subthread is a page over the thread it belongs
+  to, and Back takes them off one at a time. On
   the phone home a pinned thread leads its section and has its pin, a row of an offline machine
   is dimmed with the crossed-out cloud, and a horizontal pan reveals a row's Snooze and Archive
-  tiles (their words white or black, whichever reads on the theme's color) or archives on a
-  full swipe through the same undoable archive path, a downward pull at the top refreshes every
+  tiles (Wake Now or Unarchive on a shelf's; their words white or black, whichever reads on the
+  theme's color) or archives on a full swipe through the same undoable archive path, a downward pull at the top refreshes every
   machine (`SidebarEvent::Refresh`, `Shell::mobile_refresh_all`), and a long press raises the
   row over a scrim with the thread's unchanged menu. The search does what the desktop's does
   (`Sidebar::{confirm_search, cancel_search, clear_search}`). Settings' phone root is grouped
   cards with an account card when an account store exists; pushed pages have a chevron back
   control, a centered crumb title and the same edge swipe. A narrow native window keeps the
   desktop chrome (`desktop_chrome_for_test` in tests), including the older narrow settings.
+- **Sizes for fingers** (`ui/src/utils/touch_sizes.rs`): the shell turns them on for the phone's
+  chrome (`set_touch_sizes`), and the shared parts then size themselves: a list's and a menu's
+  rows are at least 44 px with 16 px text, buttons and fields taller, key hints gone, no row
+  picked before one is pressed, and an open menu lies on a dimmed layer, so a tap beside it only
+  closes it. What was designed for the desktop and is shown whole on a phone (Settings, Usage, a
+  thread's details) is scaled with `WithRemSize` and `touch_rem_size`. So a new list, menu or
+  dialog needs nothing of its own for a phone; one drawn by hand asks `has_touch_sizes`. Sheets
+  follow the finger from their grabber or header and close past 110 px or on a flick
+  (`sheet_drag.rs`), dialogs' too.
 - **One icon for each thing** (`design/consistency`, topic 6), at whatever size a place draws
   it, and one thing for each icon: two round bubbles are a chat (`IconName::Chat`), one bubble
   a thread (`Thread`), the robot a subthread (`Bot`), the sparkle an agent without a logo
@@ -2364,27 +2380,34 @@ phone (`responsive.rs`'s `is_phone`/`is_touch_layout`, which the web app also an
 touch device), the shell shows its own chrome and the thread view its compact layout.
 
 - **Shell** (`shell/mobile_home.rs`, `shell/mobile_thread_header.rs`): the home screen is the
-  thread list, a thread's status at its row's right as on its card, its time once it's at
-  rest; a pushed thread gets a 52 px header — Back (closing the changes first), the
-  title over its status, agent, project and machine, and the ⋯ — then the slim attention
-  banner (`render_mobile_attention_banner`) when another thread waits: its status, "{agent} on
-  {machine} needs approval/input", a tap opening that thread. The desktop's diff toggle and
-  header buttons are gone; everything the header did lives in the thread's sheet.
+  thread list; a pushed thread gets a 52 px header: Back, the title over its status, agent,
+  project and, with several, machine, or "Subthread of …", the changes, and the ⋯. The slim
+  attention banner (`render_mobile_attention_banner`) shows under it while another thread waits:
+  that thread's title, what it needs and how many more wait, a tap opening it. It gives way to a
+  layer, to typing and to a low page. Everything else the desktop's header does is in the
+  thread's sheet.
 - **Thread view** (`agent_view/phone.rs` — the size and style helpers — `phone_composer.rs`,
   `phone_sheet.rs` with `phone_sheet/thread_settings.rs`, `phone_sheet/add.rs`,
   `phone_sheet/thread_menu.rs` and `phone_sheet/message_actions.rs`, `phone_docks.rs`,
   `elicitation_card/phone.rs`, `touch_controls.rs`, `agent_view/reply_footer.rs`): rows span
-  the width with 14 px margins, messages at 15/22 px, work rows 36 px with the chevron always
-  out. The composer rests as a 40 px pill and grows into a card whose pickers are bottom
-  sheets (a dimmed scrim, grabber, title and Done); the thread's ⋯ sheet carries pin, rename,
-  regenerate title, review changes (not a chat's, which has no folder), reload agent, a fork's
-  merge back, archive and delete, and Thread settings a Devin pairing's sidekick. On touch, replies get a footer of
+  the width with 14 px margins, messages at 16 px, work rows 36 px with the chevron always
+  out. The composer rests as a 44 px pill and grows into a card whose pickers are bottom
+  sheets (a dimmed scrim, grabber, title and Done); the thread's ⋯ sheet carries review changes,
+  terminal, files, details, find, pin, rename, regenerate title, copy, reload agent, a
+  fork's merge back, snooze, archive and delete, and Thread settings a Devin pairing's sidekick. Thread Details (`phone_sheet/details.rs`) is the side panel's own blocks, in the user's
+  order, and Files the project's explorer, whose files open over the thread. A new thread has its
+  machine, checkout and branch as rows under the composer (`new_thread.rs`'s
+  `render_phone_place`). On touch, replies get a footer of
   44 px copy/more buttons and a long press on a bubble or reply opens the message's sheet
-  (copy, edit, resend, fork) instead of the hover bar, and code blocks always show their Copy;
-  a tap on a tool row still toggles it.
-  Approvals and questions dock over the composer (`phone_docks.rs`,
-  `elicitation_card/phone.rs`) instead of rendering inline twice, and no keyboard hints show
-  on touch. Tooltips never arm from a touch or while the mouse is held (`gpui`'s
+  (copy, select text, edit, resend, fork) instead of the hover bar; Select Text lays the message
+  over its sheet as the browser's own text (`selectable_text.rs`), for the phone's own handles and
+  Copy; code blocks always show their Copy, and a tap on a
+  tool row still toggles it.
+  Approvals, questions and forms dock over the composer (`phone_docks.rs`,
+  `elicitation_card/phone.rs`) instead of rendering inline twice. The composer rests under them,
+  so the turn can still be stopped or told something; while one is written they're a line over
+  it, and while a form's field is typed the composer makes room. No keyboard hints show on
+  touch. Tooltips never arm from a touch or while the mouse is held (`gpui`'s
   `div.rs`): a press drops a waiting tooltip.
 
 ### Dictation
@@ -2748,8 +2771,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Preview, Go to Line…, Show in Finder and Copy Path. A Markdown file opens as its preview (the chat's
   markdown), which ⇧⌘V turns to its lines; a file that isn't text offers Open in Default App. A
   file link in a message (`AgentView::open_link` emits `OpenFile` with its line) and a
-  Changes file header's View File open the file as a tab too, and a phone opens them with the
-  system. ⌘⇧E (`agentz::BrowseFiles`, `Shell::browse_files`, `AgentView::browse_files`) shows
+  Changes file header's View File open the file as a tab too, and a phone opens them over the
+  thread. ⌘⇧E (`agentz::BrowseFiles`, `Shell::browse_files`, `AgentView::browse_files`) shows
   the open thread's Files with its field focused, bringing the panel out and the thread out from
   under what covers it. The field starts empty, or with what's typed selected while the files are
   in sight; floating over the conversation, the panel closes once a file is picked, and Escape
@@ -6717,9 +6740,11 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   a terminal that isn't running: one that ended while the app was closed goes then
   (`Shell::is_terminal_gone`), and while the machine is away the tab says so and closes as any. A
   server that starts again starts those that were on screen again.
-  A phone has them in a drawer under the conversation (`terminal_drawer.rs`, t3code's with Zed's
-  terminal tabs, picked in `design/thread-terminals/`), from the thread's sheet: a
-  30-pixel strip with a tab for each shell, then New Terminal and Full Screen; it opens
+  A phone has them as a page over the thread (`terminal_drawer.rs`, t3code's with Zed's
+  terminal tabs), from the thread's sheet: a 44 px strip with a tab for each shell, then New
+  Terminal, and at the bottom, over the keyboard, a bar of the keys a phone's hasn't
+  (`terminal_view/key_bar.rs`: Esc, Tab, Ctrl for the next key, the arrows, ^C, Paste and the
+  keyboard itself), which takes no focus. It opens
   with the shells still running, or a first one, and follows them as they come and go; a tab's ×
   asks first while a program runs, and the focus goes to the next shell, or the composer after the
   last.
@@ -7529,7 +7554,9 @@ leaves out): what works, how each was tried, and what's left out and why.
   active whenever it shows: an inactive window draws at 30 frames a second.
 - **Back on a phone** (`shell/back_stack.rs`, `shell/browser.rs`'s `sync_phone_history`):
   Android's Back, the browser's edge swipe and its Back button close what's on top (a menu, a
-  dialog, a thread's sheet, the search, a Settings page, Changes, a sheet), then the thread,
+  dialog, a thread's sheet, the search, a Settings page, a file, Changes, the terminals, a sheet),
+  then the thread, through the threads a subthread belongs to, then a picked project's list for
+  every project's,
   and leave the app only from the list. The history mirrors `Shell::back_stack`, one entry for
   each, so what's closed in the app takes its entry away too. Something new that opens over a
   phone's page needs a `Layer` there. Chrome skips entries made before the page was touched, so
@@ -7885,8 +7912,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   answer, or a page that isn't the server's, reads "Can't reach agent.1lc.uz"); then, with a
   setup on both sides, how to combine them: Merge, the account's, or this device's, which makes
   the account a copy of it; Welcome screen Sign In row, an avatar menu
-  with sync status and quick actions in the title bar and the phone's header (the account's
-  picture is `controls::avatar` everywhere, with a dot for the sync there), and Settings › Account with profile, per-category sync
+  with sync status and quick actions in the title bar (the account's picture is
+  `controls::avatar` everywhere, with a dot for the sync there; a phone's header has it too, and
+  it opens Settings), and Settings › Account with profile, per-category sync
   switches, Connected apps (the address, each app with Remove, and Connect an App…, also in the
   command palette), and Signed-in devices: each session's name, kind, when it signed in and was last
   seen, or This device, with End on the others.

@@ -2,7 +2,7 @@ use crate::{
     ButtonCommon, ButtonStyle, IconButtonShape, KeyBinding, List, ListItem, ListItemSpacing,
     ListSeparator, ListSubHeader, Tooltip,
     prelude::*,
-    utils::{RetainedFocusExt as _, WithRemSize},
+    utils::{RetainedFocusExt as _, WithRemSize, has_touch_sizes, touch_rem_size},
 };
 use gpui::{
     Action, Anchor, AnchoredPositionMode, AnyElement, AnyView, App, Bounds, DismissEvent, Entity,
@@ -24,6 +24,8 @@ use web_time::Instant;
 mod preview;
 
 const CONTEXT_MENU_MIN_WIDTH: Pixels = px(200.);
+/// Room for a thumb and 16 px words.
+const TOUCH_MENU_MIN_WIDTH: Pixels = px(250.);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum SubmenuOpenTrigger {
@@ -1626,6 +1628,12 @@ impl ContextMenu {
         self
     }
 
+    /// Whether the row is lit as the one the keyboard acts on. A menu a finger opened lights
+    /// none: it would read as the current choice.
+    fn shows_selected(&self, ix: usize, cx: &App) -> bool {
+        Some(ix) == self.selected_index && !has_touch_sizes(cx)
+    }
+
     fn render_menu_item(
         &self,
         ix: usize,
@@ -1704,7 +1712,7 @@ impl ContextMenu {
                             .when(is_active_descendant(selectable), |item| {
                                 item.aria_active_descendant()
                             })
-                            .toggle_state(Some(ix) == self.selected_index)
+                            .toggle_state(self.shows_selected(ix, cx))
                             .selectable(selectable)
                             .when(selectable, |item| {
                                 item.on_click({
@@ -1751,7 +1759,7 @@ impl ContextMenu {
             ..
         } = submenu;
         let disabled = *disabled;
-        let toggle_state = Some(ix) == self.selected_index
+        let toggle_state = self.shows_selected(ix, cx)
             || matches!(
                 &self.submenu_state,
                 SubmenuState::Open(open_submenu) if open_submenu.item_index == ix
@@ -2162,7 +2170,7 @@ impl ContextMenu {
                     .when_some(keyboard_shortcut, |item, keyboard_shortcut| {
                         item.aria_keyshortcuts(keyboard_shortcut)
                     })
-                    .toggle_state(Some(ix) == self.selected_index)
+                    .toggle_state(self.shows_selected(ix, cx))
                     .when(self.main_menu.is_none() && !*disabled, |item| {
                         item.on_hover(cx.listener(move |this, hovered, window, cx| {
                             if *hovered {
@@ -2440,7 +2448,7 @@ impl ContextMenuItem {
 impl Render for ContextMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme_settings = theme::theme_settings(cx);
-        let ui_font_size = theme_settings.ui_font_size(cx);
+        let ui_font_size = touch_rem_size(theme_settings.ui_font_size(cx), cx);
         let ui_font_family = theme_settings.ui_font(cx).family.clone();
         // Menus can be deferred from inside elements that override the text
         // style (e.g. the editor with a custom `buffer_line_height`), so always
@@ -2512,7 +2520,12 @@ impl Render for ContextMenu {
                             this.w(width).overflow_x_hidden()
                         })
                         .when(self.fixed_width.is_none(), |this| {
-                            this.min_w(CONTEXT_MENU_MIN_WIDTH).flex_1()
+                            this.min_w(if has_touch_sizes(cx) {
+                                TOUCH_MENU_MIN_WIDTH
+                            } else {
+                                CONTEXT_MENU_MIN_WIDTH
+                            })
+                            .flex_1()
                         })
                         .overflow_y_scroll()
                         .track_focus(&self.focus_handle(cx))

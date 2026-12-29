@@ -11,7 +11,7 @@ use gpui::{
     Pixels, Point, StyledText, WeakEntity, Window, canvas, point,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::prelude::*;
+use ui::{prelude::*, utils::has_touch_sizes};
 use util::ResultExt as _;
 
 use crate::attachment_image::{MessagePiece, image_link_ranges, message_pieces};
@@ -117,9 +117,13 @@ impl AgentView {
         self.close_find(window, cx);
     }
 
+    pub(crate) fn is_finding(&self) -> bool {
+        self.find.is_some()
+    }
+
     /// Closes find, clearing its matches, and puts the cursor back in the composer. Whether it
     /// was open.
-    pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(find) = self.find.take() else {
             return false;
         };
@@ -579,6 +583,57 @@ impl AgentView {
             find_button(id, icon, tooltip, action, is_on, true, &focus)
         };
         let options = find.options;
+        // On a phone the query has the width, and what narrows and steps it a row of its own.
+        let is_stacked = has_touch_sizes(cx);
+        let choices = || {
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .child(option(
+                    "thread-find-case",
+                    IconName::CaseSensitive,
+                    "Match Case Sensitivity",
+                    &ToggleCaseSensitive,
+                    options.case_sensitive,
+                ))
+                .child(option(
+                    "thread-find-word",
+                    IconName::WholeWord,
+                    "Match Whole Words",
+                    &ToggleWholeWord,
+                    options.whole_word,
+                ))
+                .child(option(
+                    "thread-find-regex",
+                    IconName::Regex,
+                    "Use Regular Expressions",
+                    &ToggleRegex,
+                    options.regex,
+                ))
+        };
+        let steps = || {
+            find_steps(
+                "thread-find",
+                find.count(&query),
+                has_matches,
+                &SelectPreviousThreadMatch,
+                &SelectNextThreadMatch,
+                &focus,
+            )
+        };
+        let close = find_close("thread-find", &DismissThreadSearch, &focus);
+        let field = field_frame(focus.is_focused(window), is_invalid, cx)
+            .min_w_32()
+            .flex_1()
+            .pr_0p5()
+            .child(
+                div()
+                    .debug_selector(|| "thread-find-query".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(find.input.clone()),
+            )
+            .when(!is_stacked, |field| field.child(choices()));
         Some(
             v_flex()
                 .debug_selector(|| "thread-find".into())
@@ -609,61 +664,20 @@ impl AgentView {
                     h_flex()
                         .w_full()
                         .gap_2()
-                        .child(
-                            field_frame(focus.is_focused(window), is_invalid, cx)
-                                .min_w_32()
-                                .flex_1()
-                                .pr_0p5()
-                                .child(
-                                    div()
-                                        .debug_selector(|| "thread-find-query".into())
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(find.input.clone()),
-                                )
-                                .child(
-                                    h_flex()
-                                        .flex_none()
-                                        .gap_1()
-                                        .child(option(
-                                            "thread-find-case",
-                                            IconName::CaseSensitive,
-                                            "Match Case Sensitivity",
-                                            &ToggleCaseSensitive,
-                                            options.case_sensitive,
-                                        ))
-                                        .child(option(
-                                            "thread-find-word",
-                                            IconName::WholeWord,
-                                            "Match Whole Words",
-                                            &ToggleWholeWord,
-                                            options.whole_word,
-                                        ))
-                                        .child(option(
-                                            "thread-find-regex",
-                                            IconName::Regex,
-                                            "Use Regular Expressions",
-                                            &ToggleRegex,
-                                            options.regex,
-                                        )),
-                                ),
-                        )
-                        .child(
-                            find_steps(
-                                "thread-find",
-                                find.count(&query),
-                                has_matches,
-                                &SelectPreviousThreadMatch,
-                                &SelectNextThreadMatch,
-                                &focus,
-                            )
-                            .child(find_close(
-                                "thread-find",
-                                &DismissThreadSearch,
-                                &focus,
-                            )),
-                        ),
+                        .child(field)
+                        .when(!is_stacked, |bar| bar.child(steps()))
+                        .child(close),
                 )
+                .when(is_stacked, |bar| {
+                    bar.child(
+                        h_flex()
+                            .w_full()
+                            .pt_1()
+                            .justify_between()
+                            .child(choices())
+                            .child(steps()),
+                    )
+                })
                 .children(find.error.clone().map(|error| {
                     div()
                         .debug_selector(|| "thread-find-error".into())

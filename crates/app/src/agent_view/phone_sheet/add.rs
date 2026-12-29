@@ -112,8 +112,23 @@ impl AgentView {
                 format!("File on {label}…")
             }
         };
+        let no_images = (!takes_images).then(|| {
+            div()
+                .debug_selector(|| "phone-sheet-no-images".into())
+                .px(px(16.))
+                .pb(px(4.))
+                .child(
+                    Label::new(format!(
+                        "{} takes no images. A picture can go as a file.",
+                        self.agent_name(cx)
+                    ))
+                    .size(LabelSize::Small)
+                    .color(Color::Muted),
+                )
+        });
         v_flex()
             .child(tiles)
+            .children(no_images)
             .child(sheet_section_header("Context", false, cx))
             .child(self.render_add_context_row(
                 "phone-sheet-add-file",

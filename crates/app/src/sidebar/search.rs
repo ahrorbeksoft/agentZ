@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
 use projects::Thread;
-use ui::{Tooltip, WithScrollbar as _, prelude::*, right_click_menu};
+use ui::{Tooltip, WithScrollbar as _, prelude::*, right_click_menu, utils::has_touch_sizes};
 
 use super::details::render_details_popover;
 use super::parts::format_relative_time;
@@ -77,7 +77,12 @@ impl Sidebar {
 
     /// Opening a result ends the search, as in t3code, and remembers it.
     pub(super) fn open_search_result(&mut self, thread_id: ThreadKey, cx: &mut Context<Self>) {
-        self.clear_search(cx);
+        // A phone's list is a page Back returns to, with its results still there.
+        if has_touch_sizes(cx) {
+            self.remember_search(cx);
+        } else {
+            self.clear_search(cx);
+        }
         cx.emit(SidebarEvent::OpenThread(thread_id));
     }
 

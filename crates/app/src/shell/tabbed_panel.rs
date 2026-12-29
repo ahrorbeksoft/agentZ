@@ -163,6 +163,7 @@ impl Shell {
             return;
         };
         if self.has_changes(key, cx) {
+            self.close_phone_sheet(cx);
             self.update_panel(|tabs| tabs.toggle(PanelTab::Changes), cx);
         }
     }

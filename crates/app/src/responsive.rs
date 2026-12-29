@@ -49,6 +49,9 @@ impl ViewportClass {
     }
 
     pub fn of(window: &Window) -> Self {
+        if is_phone_screen() {
+            return Self::Phone;
+        }
         Self::from_width(window.viewport_size().width)
     }
 
@@ -59,6 +62,34 @@ impl ViewportClass {
     pub fn is_tablet(self) -> bool {
         self == Self::Tablet
     }
+}
+
+/// A touch screen whose short side is narrower than this is a phone's, however it's held: turned
+/// sideways it's as wide as a small tablet, but has no height for a tablet's two columns.
+#[cfg(target_family = "wasm")]
+const PHONE_SCREEN_SIDE: i32 = 500;
+
+/// Whether the browser runs on a phone's screen. The screen, not the window: an open keyboard
+/// makes a tablet's window as low as a phone's. Asked once, as layouts ask many times a frame.
+#[cfg(target_family = "wasm")]
+fn is_phone_screen() -> bool {
+    thread_local! {
+        static IS_PHONE_SCREEN: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
+    }
+    IS_PHONE_SCREEN.with(|is_phone| {
+        *is_phone.get_or_init(|| {
+            has_coarse_pointer()
+                && web_sys::window()
+                    .and_then(|window| window.screen().ok())
+                    .and_then(|screen| Some(screen.width().ok()?.min(screen.height().ok()?)))
+                    .is_some_and(|side| side > 0 && side < PHONE_SCREEN_SIDE)
+        })
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn is_phone_screen() -> bool {
+    false
 }
 
 pub fn is_phone(window: &Window) -> bool {

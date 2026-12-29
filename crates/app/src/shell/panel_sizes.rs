@@ -161,12 +161,14 @@ impl Shell {
         }
         let notice = self.sidebar.read(cx).render_refusal_notice(cx)?;
         let insets = crate::responsive::SafeAreaInsets::current();
+        // Over a phone's message box rather than on it.
+        let gap = if self.is_phone { px(72.) } else { px(8.) };
         Some(
             h_flex()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(insets.bottom + px(8.))
+                .bottom(insets.bottom + gap)
                 .justify_center()
                 .child(notice)
                 .into_any_element(),

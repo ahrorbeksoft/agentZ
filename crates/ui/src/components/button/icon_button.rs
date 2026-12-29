@@ -296,6 +296,7 @@ impl RenderOnce for IconButton {
                 }
                 IconButtonShape::Wide => this,
             })
+            .touch_sized(cx)
             .child(match self.indicator {
                 Some(indicator) => IconWithIndicator::new(icon_element, Some(indicator))
                     .indicator_border_color(self.indicator_border_color)

@@ -10,7 +10,7 @@ use gpui::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, Focusable as _,
     Point, Subscription, WeakEntity, Window, anchored, canvas, deferred, point,
 };
-use ui::{ContextMenu, prelude::*};
+use ui::{ContextMenu, prelude::*, utils::touch_menu_backdrop};
 
 use super::parts::listed_subthreads;
 use super::{Sidebar, SidebarEvent};
@@ -161,15 +161,20 @@ impl Sidebar {
         });
     }
 
-    pub(super) fn render_card_menu(&self) -> Option<AnyElement> {
+    pub(super) fn render_card_menu(&self, window: &Window, cx: &App) -> Option<AnyElement> {
         let card_menu = self.card_menu.as_ref()?;
         Some(
             deferred(
-                anchored()
-                    .position(card_menu.position)
-                    .anchor(Anchor::TopRight)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(card_menu.menu.clone()),
+                div()
+                    .absolute()
+                    .children(touch_menu_backdrop(window, cx))
+                    .child(
+                        anchored()
+                            .position(card_menu.position)
+                            .anchor(Anchor::TopRight)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(card_menu.menu.clone()),
+                    ),
             )
             .with_priority(1)
             .into_any_element(),

@@ -7,6 +7,8 @@ use gpui::{
     anchored, deferred, div, px,
 };
 
+use crate::{prelude::*, utils::touch_menu_backdrop};
+
 pub struct RightClickMenu<M: ManagedView> {
     id: ElementId,
     child_builder: Option<Box<dyn FnOnce(bool, &mut Window, &mut App) -> AnyElement + 'static>>,
@@ -149,9 +151,16 @@ impl<M: ManagedView> Element for RightClickMenu<M> {
                     }
                     anchored = anchored.position(*element_state.position.borrow());
 
-                    let mut element = deferred(anchored.child(div().occlude().child(menu.clone())))
-                        .with_priority(1)
-                        .into_any();
+                    let anchored = anchored.child(div().occlude().child(menu.clone()));
+                    let menu = match touch_menu_backdrop(window, cx) {
+                        Some(backdrop) => div()
+                            .absolute()
+                            .child(backdrop)
+                            .child(anchored)
+                            .into_any_element(),
+                        None => anchored.into_any_element(),
+                    };
+                    let mut element = deferred(menu).with_priority(1).into_any();
 
                     menu_layout_id = Some(element.request_layout(window, cx));
                     element

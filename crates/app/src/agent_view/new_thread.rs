@@ -109,6 +109,13 @@ impl AgentView {
                             )
                             // Where a thread has its panel, the strip's pickers are there
                             // (`design/thread-panel`, topic 4 A).
+                            // A phone's panel is a sheet away, so its rows for where the thread
+                            // will work are here too.
+                            .children(
+                                self.is_phone()
+                                    .then(|| self.render_phone_place(window, cx))
+                                    .flatten(),
+                            )
                             .when(!self.has_own_panel(), |this| {
                                 this.child(self.render_composer_strip(ComposerStyle::NewThread, cx))
                             }),

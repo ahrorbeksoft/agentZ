@@ -18,6 +18,7 @@ use text_input::TextInput;
 use ui::{
     ToggleButtonGroup, ToggleButtonGroupSize, ToggleButtonGroupStyle, ToggleButtonSimple,
     prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
 };
 use util::ResultExt as _;
 
@@ -205,7 +206,9 @@ impl ActionStyle {
 
 impl RenderOnce for ActionButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.is_touch_on_phone && crate::responsive::is_phone(window) {
+        let is_for_fingers =
+            has_touch_sizes(cx) || (self.is_touch_on_phone && crate::responsive::is_phone(window));
+        if self.size == ActionSize::Default && is_for_fingers {
             self.size = ActionSize::Touch;
         }
         let colors = cx.theme().colors();
@@ -341,6 +344,15 @@ pub(crate) fn error_line(error: impl Into<SharedString>) -> gpui::Div {
         )
 }
 
+/// How tall a text field is: a finger's target where fingers work the window.
+fn field_height(cx: &App) -> AbsoluteLength {
+    if has_touch_sizes(cx) {
+        TOUCH_HEIGHT.into()
+    } else {
+        FIELD_HEIGHT.into()
+    }
+}
+
 /// The frame a text field sits in. A focused field has an accent ring, an invalid one a red
 /// border.
 pub(crate) fn field_frame(is_focused: bool, is_invalid: bool, cx: &App) -> gpui::Div {
@@ -352,7 +364,7 @@ pub(crate) fn field_frame(is_focused: bool, is_invalid: bool, cx: &App) -> gpui:
         (colors.border_focused, colors.border_focused.opacity(0.16))
     };
     h_flex()
-        .h(FIELD_HEIGHT)
+        .h(field_height(cx))
         .min_w_0()
         .px(px(9.))
         .gap_1p5()
@@ -384,7 +396,7 @@ pub(crate) fn text_field(
     let is_focused = input_state.focus_handle(cx).is_focused(window);
     field_frame(is_focused, is_invalid, cx)
         .when(input_state.wraps(), |frame| {
-            frame.h_auto().min_h(FIELD_HEIGHT).py(px(2.))
+            frame.h_auto().min_h(field_height(cx)).py(px(2.))
         })
         .child(div().flex_1().min_w_0().child(input.clone()))
 }

@@ -428,6 +428,7 @@ impl ButtonCommon for Button {
 impl RenderOnce for Button {
     #[allow(refining_impl_trait)]
     fn render(mut self, window: &mut Window, cx: &mut App) -> ButtonLike {
+        self.base = self.base.touch_tall(cx);
         let is_disabled = self.base.disabled;
         let is_selected = self.base.selected;
 

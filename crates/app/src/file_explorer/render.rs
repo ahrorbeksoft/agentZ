@@ -8,6 +8,7 @@ use std::path::Path;
 
 use gpui::{AnyElement, App, Context, Focusable as _, Hsla, Stateful, Window, uniform_list};
 use theme::GlobalTheme;
+use ui::utils::{TOUCH_HEIGHT, has_touch_sizes};
 use ui::{HighlightedLabel, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::agent_view::TOOLBAR_HEIGHT;
@@ -157,6 +158,7 @@ impl FileExplorer {
             .id(("file-explorer-row", index))
             .debug_selector(move || format!("file-row-{path}"))
             .h(ROW_HEIGHT)
+            .when(has_touch_sizes(cx), |row| row.h(TOUCH_HEIGHT))
             .w_full()
             .relative()
             .gap_1p5()

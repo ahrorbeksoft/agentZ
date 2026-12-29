@@ -9,10 +9,11 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, FontWeight, KeyBinding, Window, actions};
 use serde::{Deserialize, Serialize};
+use ui::rems_from_px;
 use ui::{ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::app_settings::AppSettingsStore;
-use crate::controls::choice_switch;
+use crate::controls::{choice_switch, wide_choice_switch};
 use crate::machines::{MachineId, Machines};
 use crate::responsive::is_phone;
 use crate::server_client::MachineStatus;
@@ -282,21 +283,26 @@ fn render_tick_row(
 
 /// `Limits | Activity & Cost` tab switch shared by the Usage and Stats sheets
 /// (`design/app-redesign` topic 6 B).
+/// On a phone, `fills`, across the whole header and tall enough for a finger.
 pub(crate) fn render_usage_stats_tabs(
     is_stats: bool,
+    fills: bool,
     on_limits: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     on_stats: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let tabs = [
+        ToggleButtonSimple::new("Limits", on_limits),
+        ToggleButtonSimple::new("Activity & cost", on_stats),
+    ];
+    let id = "usage-sheet-tabs";
+    let picked = usize::from(is_stats);
     div()
         .debug_selector(|| "usage-sheet-tabs".into())
-        .child(choice_switch(
-            "usage-sheet-tabs",
-            [
-                ToggleButtonSimple::new("Limits", on_limits),
-                ToggleButtonSimple::new("Activity & cost", on_stats),
-            ],
-            usize::from(is_stats),
-        ))
+        .child(if fills {
+            wide_choice_switch(id, tabs, picked, true)
+        } else {
+            choice_switch(id, tabs, picked)
+        })
         .into_any_element()
 }
 
@@ -322,6 +328,14 @@ pub(crate) fn render_sheet_header(
         window,
         cx,
     );
+    if crate::responsive::has_phone_chrome(window) {
+        return render_phone_header(
+            machines,
+            render_usage_stats_tabs(is_stats, true, on_limits, on_stats),
+            on_close,
+            cx,
+        );
+    }
     let close = div()
         .debug_selector(|| "close-usage".into())
         .child(
@@ -344,7 +358,9 @@ pub(crate) fn render_sheet_header(
     render_header_bar(
         "usage",
         breadcrumb,
-        vec![render_usage_stats_tabs(is_stats, on_limits, on_stats)],
+        vec![render_usage_stats_tabs(
+            is_stats, false, on_limits, on_stats,
+        )],
         close,
         cx,
     )
@@ -353,6 +369,61 @@ pub(crate) fn render_sheet_header(
     .rounded_t(SETTINGS_CORNER_RADIUS - px(1.))
     .bg(cx.theme().colors().panel_background)
     .into_any_element()
+}
+
+/// The phone's: Back, the sheet's name and the machines in one bar, as its other pages have,
+/// and the switch under it, where both fit at every text size.
+fn render_phone_header(
+    machines: AnyElement,
+    tabs: AnyElement,
+    on_close: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors();
+    v_flex()
+        .debug_selector(|| "usage-header".into())
+        .flex_none()
+        .w_full()
+        .bg(colors.panel_background)
+        .border_b_1()
+        .border_color(colors.border)
+        .child(
+            h_flex()
+                .min_h(px(52.))
+                .pl_2()
+                .pr_4()
+                .gap_1()
+                .child(
+                    div()
+                        .id("close-usage")
+                        .debug_selector(|| "close-usage".into())
+                        .role(gpui::Role::Button)
+                        .aria_label("Back")
+                        .size(crate::responsive::TOUCH_TARGET_MIN)
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(on_close)
+                        .child(
+                            Icon::new(IconName::ChevronLeft)
+                                .size(IconSize::Custom(rems_from_px(20_f32)))
+                                .color(Color::Accent),
+                        ),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Label::new("Usage")
+                            .size(LabelSize::Custom(rems_from_px(16_f32)))
+                            .weight(gpui::FontWeight::SEMIBOLD)
+                            .truncate(),
+                    ),
+                )
+                .child(div().flex_none().child(machines)),
+        )
+        .child(div().px_4().pb_2p5().child(tabs))
+        .into_any_element()
 }
 
 /// How a machine's server is reached, for the menu and the status line.
