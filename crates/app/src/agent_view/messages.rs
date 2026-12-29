@@ -779,17 +779,15 @@ pub(super) fn render_mode_switch(index: usize, switch: &ModeSwitch, cx: &App) ->
         .into_any_element()
 }
 
-/// The user's bubble. On a dark theme it's the sidebar's selected row made solid over the
-/// thread, as t3code's sent messages are (#25323: a 4% fill on its black canvas hid them), which
-/// on a t3code palette is its `sidebarRowActive` and on a Zed theme the text at 11%. On a light
-/// theme, which #25323 leaves as it was, it's the theme's color for things on the editor
-/// (`design/theme-colors`, topic 5), since a light palette's selected row is as light as the
-/// thread.
 /// Names a folded message opening or closing ([`AgentView::note_toggle`]).
 fn message_motion_key(index: usize) -> SharedString {
     format!("message-{index}").into()
 }
 
+/// The user's bubble. On a dark theme it's the sidebar's selected row made solid over the
+/// thread, as t3code's sent messages are (#25323: a 4% fill on its black canvas hid them). On a
+/// light theme, which #25323 leaves as it was, it's the theme's color for things on the editor
+/// (`design/theme-colors`, topic 5).
 pub(super) fn user_message_background(cx: &App) -> Hsla {
     let theme = cx.theme();
     let colors = theme.colors();

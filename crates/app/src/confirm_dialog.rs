@@ -1,7 +1,8 @@
-//! agentZ's own dialog for confirming a destructive action, such as logging out of an agent:
-//! an icon in the danger tint, or a warning's in amber, beside the question, what will happen,
-//! an optional box, and Cancel beside a red button. It sits in the shell's modal layer,
-//! centered, as t3code's dialogs do.
+//! agentZ's own dialog for confirming what can't simply be done again, such as logging out of an
+//! agent: an icon in the accent's tint, or a warning's in amber, beside the question, what will
+//! happen, an optional box, and Cancel beside the main button. The icon and the button are red
+//! where it deletes something. It sits in the shell's modal layer, centered, as t3code's dialogs
+//! do.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,8 +41,9 @@ pub struct ConfirmRequest {
     pub confirm_label: SharedString,
     pub cancel_label: SharedString,
     pub on_confirm: Rc<dyn Fn(&mut Window, &mut App)>,
-    /// Whether it deletes, stops or uses something up, which its icon and its main button say
-    /// in red. The accent's else, as any dialog's main button.
+    /// Whether it deletes something for good, which its icon and its main button say in red.
+    /// Logging out, stopping and restarting can be undone, and have the accent, as any dialog's
+    /// main button.
     pub is_destructive: bool,
     /// A box under the message, which `on_confirm` reads.
     pub check: Option<ConfirmCheck>,
@@ -57,9 +59,9 @@ pub struct ConfirmCheck {
 }
 
 impl ConfirmRequest {
-    /// What most questions share: Cancel beside a red button. The caller names the rest: the
-    /// icon, the title, the message and the button.
-    pub(crate) fn destructive(on_confirm: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    /// What most questions share: Cancel beside the button. The caller names the rest: the
+    /// icon, the title, the message and the button, which is red where `is_destructive` says so.
+    pub(crate) fn question(on_confirm: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self {
             icon: IconName::Warning,
             title: SharedString::default(),
@@ -68,7 +70,7 @@ impl ConfirmRequest {
             confirm_label: SharedString::default(),
             cancel_label: "Cancel".into(),
             on_confirm: Rc::new(on_confirm),
-            is_destructive: true,
+            is_destructive: false,
             check: None,
         }
     }
@@ -82,7 +84,7 @@ impl ConfirmRequest {
                       can log in again any time."
                 .into(),
             confirm_label: "Log Out".into(),
-            ..Self::destructive(on_confirm)
+            ..Self::question(on_confirm)
         }
     }
 
@@ -98,7 +100,7 @@ impl ConfirmRequest {
                       kept. The account stays, to log in again any time."
                 .into(),
             confirm_label: "Log Out".into(),
-            ..Self::destructive(on_confirm)
+            ..Self::question(on_confirm)
         }
     }
 
@@ -148,7 +150,7 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Use Reset".into(),
-            ..Self::destructive(on_confirm)
+            ..Self::question(on_confirm)
         }
     }
 
@@ -176,7 +178,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             check: Some(ConfirmCheck {
                 label: label.into(),
                 detail: None,
@@ -201,7 +203,7 @@ impl ConfirmRequest {
             }),
             detail: None,
             cancel_label: "Cancel".into(),
-            is_destructive: true,
+            is_destructive: false,
             check: Some(ConfirmCheck {
                 label: "Delete local data".into(),
                 detail: Some("(machines, tokens and settings in this browser)".into()),
@@ -222,7 +224,8 @@ impl ConfirmRequest {
                       in the sidebar, but can't continue."
                 .into(),
             confirm_label: "Remove Account".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -267,7 +270,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Remove".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -287,7 +291,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Delete".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -306,7 +311,8 @@ impl ConfirmRequest {
             )
             .into(),
             confirm_label: "Delete".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -326,7 +332,8 @@ impl ConfirmRequest {
             title: format!("Uninstall “{server_name}”?").into(),
             message: message.into(),
             confirm_label: "Uninstall".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -342,7 +349,8 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Delete".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 
@@ -360,7 +368,7 @@ impl ConfirmRequest {
             detail: Some(error.into()),
             confirm_label: "Restart Server".into(),
             cancel_label: "Keep Running".into(),
-            is_destructive: true,
+            is_destructive: false,
             on_confirm: Rc::new(on_confirm),
             check: None,
         }
@@ -378,7 +386,7 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Restart and Update".into(),
-            ..Self::destructive(on_confirm)
+            ..Self::question(on_confirm)
         }
     }
 
@@ -393,7 +401,8 @@ impl ConfirmRequest {
             title: title.into(),
             message: message.into(),
             confirm_label: "Clear".into(),
-            ..Self::destructive(on_confirm)
+            is_destructive: true,
+            ..Self::question(on_confirm)
         }
     }
 }
@@ -489,9 +498,11 @@ impl Render for ConfirmDialog {
         } else {
             (FooterRole::Primary, Color::Accent)
         };
-        // The triangle only warns, and is amber wherever it shows.
+        // The triangle only warns, and is amber wherever it shows; the mark of what failed is
+        // red.
         let icon_color = match self.request.icon {
             IconName::Warning => Color::Warning,
+            IconName::StatusFailed => Color::Error,
             _ => color,
         };
         dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)

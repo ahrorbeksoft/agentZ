@@ -46,8 +46,7 @@ pub(crate) fn row_text(cx: &App) -> Hsla {
     cx.theme().colors().text.opacity(ROW_TEXT_SHARE)
 }
 
-/// A bar's track, in the muted text's color so it shows on every theme: `element.background`
-/// can match the panel (One Dark's #2e343e on #2f343e), which left a bar a floating stub.
+/// A bar's track, in the muted text's color, a step stronger than a gray button.
 pub(crate) fn bar_track(cx: &App) -> Hsla {
     let theme = cx.theme();
     let share = if theme.appearance().is_light() {

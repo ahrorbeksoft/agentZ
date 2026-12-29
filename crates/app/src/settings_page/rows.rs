@@ -260,6 +260,7 @@ pub(super) fn render_row(
         None,
         None,
         description.into(),
+        "",
         None,
         Some(control),
         cx,
@@ -285,6 +286,7 @@ pub(super) fn render_row_with_status(
         None,
         None,
         description.into(),
+        "",
         status,
         Some(control),
         cx,
@@ -304,6 +306,7 @@ pub(super) fn render_row_with_details(
         None,
         None,
         description.into(),
+        "",
         details,
         Some(control),
         cx,
@@ -324,6 +327,7 @@ pub(super) fn render_row_with_reset(
         None,
         reset,
         description.into(),
+        "",
         None,
         Some(control),
         cx,
@@ -345,6 +349,7 @@ pub(super) fn render_row_with_reset_and_details(
         None,
         reset,
         description.into(),
+        "",
         details,
         Some(control),
         cx,
@@ -352,9 +357,11 @@ pub(super) fn render_row_with_reset_and_details(
 }
 
 /// A row whose control is too wide to sit beside its words takes a line of its own under them.
+/// The search finds it by the names of its `choices` too.
 pub(super) fn render_stacked_row(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
+    choices: &str,
     control: AnyElement,
     reset: Option<ResetToDefault>,
     cx: &App,
@@ -364,6 +371,7 @@ pub(super) fn render_stacked_row(
         None,
         reset,
         description.into(),
+        choices,
         Some(div().pt_1p5().child(control).into_any_element()),
         None,
         cx,
@@ -383,6 +391,7 @@ pub(super) fn render_row_with_note(
         note,
         None,
         description.into(),
+        "",
         None,
         Some(control),
         cx,
@@ -390,13 +399,14 @@ pub(super) fn render_row_with_note(
 }
 
 /// Zed's `render_settings_item_layout`: the title, then Reset to Default and the note, over the
-/// description, with the control at the right. The search finds it by its title and
-/// description.
+/// description, with the control at the right. The search finds it by its title, its
+/// description and its `choices`.
 fn render_row_layout(
     title: SharedString,
     note: Option<AnyElement>,
     reset: Option<ResetToDefault>,
     description: SharedString,
+    choices: &str,
     status: Option<AnyElement>,
     control: Option<AnyElement>,
     cx: &App,
@@ -449,7 +459,7 @@ fn render_row_layout(
         )
         .children(control.map(|control| div().max_w_full().child(control)))
         .into_any_element();
-    searchable(&title, &description, row, cx)
+    searchable(&[&title, &description, choices], row, cx)
 }
 
 /// A row of a page's list, which is laid out on its own.

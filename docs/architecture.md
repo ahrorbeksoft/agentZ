@@ -848,11 +848,16 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   Account's frame (`DialogFrame::Card`: 12 px corners, a soft shadow), a `dialog_body` with a
   15 px semibold title and the line under it (`dialog_heading`), 28 px text boxes with a focus
   ring (`dialog_input`, `dialog_field` with its label), and the confirms' foot
-  (`dialog_footer`): a line over a faint fill, a note at the left if there is one and the
-  buttons at the right, 28 px tall. Cancel and Back are plain, the main button is tinted with
-  the accent, or red where it deletes or stops something (`FooterRole`; a confirm says which
-  with `ConfirmRequest::is_destructive`, in its icon too). In a sheet the same parts draw at
-  touch size. The pickers (Go To, New Thread, Add Project, worktrees, the command palette,
+  (`dialog_footer`): on the dialog's own color under a line, a note at the left if there is one
+  and the buttons at the right, 28 px tall (`design/december-29`, topic 2 A). Cancel and Back are
+  plain, the main button is solid in the accent, or red where it deletes something for good
+  (`FooterRole`; a confirm says which with `ConfirmRequest::is_destructive`, in its icon too, and
+  a prompt with `PromptLevel::Warning`): logging out, stopping and restarting have the accent. One
+  that can't be used yet is a gray box whose words still read. Why it failed goes over the foot
+  (`dialog_error`), and a field's own mistake under the field, both with the red × of what failed
+  (`controls::error_line`). A switch between a few choices is `controls::choice_switch`, everywhere:
+  28 px, as the buttons and fields beside it. In a sheet the same parts draw at touch size, and a
+  phone's docks' buttons (`touch_controls.rs`) have the same looks. The pickers (Go To, New Thread, Add Project, worktrees, the command palette,
   shortcuts) keep Zed's frame.
 - **Phone pages and gestures** (`responsive.rs`, `shell/mobile_header.rs`, `shell/mobile_thread_header.rs`,
   `shell/mobile_pages.rs`,
@@ -1434,7 +1439,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   4 elevated stat cards (12 medium labels over 16 figures, as the Limits tab's pooled ones;
   `figures.rs`), a framed 250 px rounded stacked
   bar chart with clean 3-step round Y-axis gridlines, 4-hour X-axis ticks on 24 h, and agent
-  totals in the legend (`chart.rs`), a 4-color `Tokens/Cost by type` card (the theme's blue, cyan, yellow and magenta; `6 px` bar + 4 stat
+  totals in the legend (`chart.rs`; its colors are the surface's eight `accents`, in an order
+  whose neighbors color-blind eyes tell apart, and a 1 px gap parts a bar's agents), a 4-color `Tokens/Cost by type` card (the first four chart colors; `6 px` bar + 4 stat
   blocks with percentages, sized as the Limits tab's window cards), and a framed `Breakdown` table with a dedicated tracked 6 px `Share` bar
   column, each bar filling its row's share of the track (`share_bar_width`, a sliver at the
   least), and 44 px rows (`breakdown.rs`). Each row opens the details dialog (`details.rs`),
@@ -1624,7 +1630,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   confirmation it asks for (Remove Account…, Use Reset) shows in its place and gives it back
   (`Shell::dismiss_modal`). The dialog closes with its account, or once one account is left.
   An account with pools of limits (`AccountStatus::pool`, `other_pools`: Antigravity's) has
-  Zed's `ToggleButtonGroup` over its bars, a tab per pool; the tab is kept per card
+  a switch (`controls::choice_switch`) over its bars, a tab per pool; the tab is kept per card
   (`AgentPanel::limit_tabs`).
   An account with limit resets (`AccountStatus::limit_resets`, Codex's; t3code's
   `ResetCredits`, accounts topic 9) has a line under its bars, "1 limit reset available ·
@@ -2031,18 +2037,38 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   on, deleting a thread says its worktree or pasture goes too
   (`ProjectStore::workspace_removed_on_delete`).
 - **Themes** (`app_settings.rs`, `theme_json`, `theme_colors.rs`, `settings_page/appearance.rs`;
-  `design/app-redesign` topics 1 A, 2 B): System/Light/Dark mode paired with 6 hand-tuned curated
-  surface themes (`assets/themes/curated/agentz.json`, built by `assets/themes/src/curated.py`)
-  — 4 dark (**Neutral Dark**, default; **Warm Studio**; **Midnight Slate**; **Pure Black**) and
-  2 light (**Warm Paper**, default; **Clean Light**) — plus an independent **Accent color**
-  picker (`AccentColor`: Blue, Terracotta, Emerald, Violet, Monochrome; `AppSettings::accent_color`),
-  shown in Settings › Appearance as visual surface cards and accent pills. `apply_surface_and_accent`
-  applies the chosen accent onto interactive tokens while keeping surface luminance steps, soft
-  8–9% hairlines, and readable secondary text consistent everywhere. Non-curated theme names from
-  older `settings.json` files resolve cleanly to the curated defaults. Send is a round button in
-  the accent color (`theme_colors::action_colors`) with readable foreground icon, switches and
-  sliders follow `control_accent`, keyboard focus draws a 2 px inset ring (`focus_ring`), and
-  diff colors stay semantic (`diff_colors`).
+  `design/app-redesign` topics 1 A, 2 B, `design/december-29` topics 4 A, 5 B): System, Light or
+  Dark, with a surface picked for each, and an accent picked apart from them.
+  - *Surfaces* (`theme_colors::{DARK_SURFACES, LIGHT_SURFACES}`): twenty. Fourteen dark: Neutral
+    Dark (the default), Warm Studio, Midnight Slate, Pure Black, One Dark, JetBrains Dark, Ocean,
+    Grove, Iris, Ember, JetBrains Islands, Claude Onyx, T3 Code and Claude Warm. Six light: Warm
+    Paper (the default), Clean Light, Ocean Light, Grove Light, Iris Light and One Light.
+    `assets/themes/src/curated.py` has each one's colors and writes them all to
+    `assets/themes/curated/agentz.json`, the only theme file the app carries; what they're made
+    from (Zed's One in `one/`, four syntax tables in `syntax.json`, licenses) stays in
+    `assets/themes/src`, which the assets leave out. A name in `settings.json` that's none of them
+    falls back to the default. To add one: an entry in `curated.py`, its name in the list, and run
+    the script.
+  - *Accents* (`AccentColor`, `AppSettings::accent_color`): Theme's own (the one its surface comes
+    with), Blue (the default), Terracotta, Emerald, Violet and Monochrome. `apply_accent` puts the
+    picked one in the theme and works out the control colors once (`ControlColors`), as settings
+    are applied rather than as buttons draw.
+  - *The rule*: every word has 4.5:1 on everything it lies on, the surface's five grounds: the
+    sidebar, the thread, menus and dialogs, a gray button (your message on a light surface) and the
+    open card. A mark that isn't a word, a control's edge or a chart's color, has 3:1. A color that
+    doesn't gets lighter on a dark surface or darker on a light one, its hue kept, until it does:
+    `curated.py`'s `readable` for a surface's own, `theme_colors/contrast.rs` for the accent.
+    `text_accent` is the accent for words and links; what's filled or outlined with it reads
+    `border_focused`, the accent as it's picked. Words on a tint of their own color (a badge,
+    "Recommended", a project's letters) take `words_on_tint`. `theme_colors/tests.rs` goes through
+    every surface with every accent, so one that doesn't read can't be added.
+  - *Controls*: a main button is solid in the accent (`main_fill`: dark words on a dark surface,
+    white ones on a light one, the accent moved until they read), one that deletes something for
+    good solid red under white words (`danger_fill`), a gray one the text at 8%
+    (`element_background`). Switches, boxes, circles and sliders that are on follow
+    `control_accent`, and its `edge`, the text at the smallest share with 3:1, outlines those that
+    are off; hairlines (8 to 9% of the text) are for lines. Keyboard focus draws a 2 px inset ring
+    (`focus_ring`), and diff colors stay semantic (`diff_colors`).
 - **Text size** (`text_size.rs`, `AppSettings::text_size`; `design/composer-subthreads`
   topic 17 A, Zed's Increase, Decrease and Reset UI Font Size): Cmd-+ (and Cmd-=) and Cmd--
   step every text in the app by a pixel, from 10 to 24 (14 at first), and Cmd-0 puts it back;
@@ -2810,7 +2836,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `opacity-0`), that drags it, as does the icon its first row leads with (the user's ask of
   December 9, 2026: it takes the press, so letting go where it started doesn't click the row)
   (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
-  (`theme_colors::action_colors`) marks where it lands, and the drop saves it
+  marks where it lands, and the drop saves it
   (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it moves
   down and above when it moves up (dnd-kit's `arrayMove`); dropped on a block of the other part,
   it joins that part, above or below by the half of the block the pointer is over; Lineage and
@@ -2912,8 +2938,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   start on: a model's own window, Claude's "Weekly · Fable", shows only while that model is in
   use), laid out in columns as Machine load's so the bars start at one place: the window's name, a
   bar as t3code's `UsageRow` (`usage_limits/meter.rs`: a 3 px track in the muted text at 20%,
-  `rows::bar_track`, which shows on every theme where `element.background` can be the panel's own
-  color; the fill in the theme's green while there's room (`design/december-26` topic 11 C, in place
+  `rows::bar_track`; the fill in the theme's green while there's room (`design/december-26` topic 11 C, in place
   of the rows' text color since December 12), amber or red once it warns; a 1
   px tick 9 px tall where even spending would be), and "63%" in the same color, in a value column
   just wide enough for "100%" (`USAGE_VALUE_WIDTH`, the load's rows' too). The tiers are `model_limits::usage_tone`'s: red at 10% or less, amber at 15% or
@@ -3016,9 +3041,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   branch at the right. A sent thread's picker menus open upward. The activity bar sits on
   the card's top edge as a tab. The card is t3code's composer (`ComposerSurface.tsx`, PR
   #24865): 16 px corners, a faint outline (`theme_colors::composer_outline`: white at 5% on a
-  dark theme, black at 8% on a light one, a t3code palette's own, its input at 30% over the
-  canvas in dark and its toolbar border in light), on a dark theme a 1 px highlight inside its
-  top edge (white at 3%, a palette's input at 12%) and no shadow, on a light one t3code's
+  dark theme, black at 8% on a light one), on a dark theme a 1 px highlight inside its
+  top edge (white at 3%) and no shadow, on a light one t3code's
   `0 1px 2px` black at 5%; its fill is `elevated_surface_background`, raised over the
   editor-colored thread (topic 2). The editor rests two lines tall (`TextInput::min_lines`,
   t3code's `min-h-[2lh]`), and says "Message the agent…" in every state of a thread, as
@@ -3358,9 +3382,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   user's message is a bubble on the right with its time ("09:07", "Sat
   23:30"), Edit from Here (below) and Copy on hover. On a dark theme the bubble is the sidebar's selected row
   (`ghost_element_selected`) made solid over the thread (`user_message_background`), as t3code's
-  sent messages since #25323: a t3code palette's `sidebarRowActive`, a Zed theme's text at 11%.
+  sent messages since #25323.
   On a light theme, which #25323 left alone, it's `element_background` (`design/theme-colors`
-  topic 5), since a light palette's selected row is as light as the thread. The messages'
+  topic 5), the text at 8%. The messages'
   markdown has t3code's chat hierarchy (`chat_style` in `rendered_markdown.rs`, from
   `.chat-markdown` in t3code's `apps/web/src/index.css` and #24865/#25251): a reply's body at
   90% of the text color (`reply_style`), bold text (`MarkdownStyle::strong`, an agentZ hook in
@@ -5395,7 +5419,7 @@ for `t3_`.
   allow when no permission request waits (never always-allow), and an answered card
   folds to a line under the entry that raised it (`render_setup_outcome`, Answers above).
   Every card's answers are a question card's (`design/consistency` topic 8): `ActionButton`s
-  of 28 px, the yes last and tinted (Allow, Sign In, Retry), the no plain at its left and
+  of 28 px, the yes last and solid (Allow, Sign In, Retry), the no plain at its left and
   Always Allow gray between them, with their keys, which a touch layout leaves out.
 
   What only the app can do — its own settings, the machines list, Shared's values,
@@ -6998,9 +7022,7 @@ leaves out): what works, how each was tried, and what's left out and why.
     labels by calling back into the app. The app's module embeds only what its first frame
     needs (`crates/assets`, `cfg(target_family = "wasm")`): the italic and bold code faces
     (`assets::DEFERRED_FONTS`) are served beside the page and loaded as the app starts
-    (`web_fonts.rs`), the sounds are played from their URLs (`web_media.rs`), and the
-    themes the app never applies (it offers only the curated ones, falling back to One) are
-    left out.
+    (`web_fonts.rs`), and the sounds are played from their URLs (`web_media.rs`).
   - *Compressed as stored.* The module is over the 25 MiB Cloudflare takes for a static file,
     so it's stored brotli'd at level 11 (a third smaller than gzip) and gzipped under
     `/wasm/`, and the Worker (`worker/wasm.ts`, `run_worker_first: /wasm/*`) sends the one

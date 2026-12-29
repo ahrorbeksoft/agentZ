@@ -473,7 +473,7 @@ impl SettingsPage {
                     ),
             )
             .into_any_element();
-        searchable(&server.name, &server.detail(), element, cx)
+        searchable(&[&server.name, &server.detail()], element, cx)
     }
 
     /// Asks before a server goes, its settings and sign-in with it, since nothing brings them

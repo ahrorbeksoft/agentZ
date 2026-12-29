@@ -193,17 +193,20 @@ fn escape_clears_the_search_first(cx: &mut TestAppContext) {
     assert!(closed.get());
 }
 
-/// The search finds what shows other than in a row's words: the themes on their cards, and
-/// Sharing's settings before the machine has said how it's reached.
+/// The search finds Sharing's settings before the machine has said how it's reached.
 #[gpui::test]
-fn search_finds_themes_and_a_page_not_opened_yet(cx: &mut TestAppContext) {
+fn search_finds_a_page_not_opened_yet(cx: &mut TestAppContext) {
     let (page, cx) = open_page(cx);
-    search(&page, "midnight", cx);
-    assert_eq!(shown_section(&page, cx), Section::Appearance);
-    assert!(is_drawn("surface-midnight-slate", cx));
-    assert!(!is_drawn("surface-warm-paper", cx));
-
     search(&page, "cloud relay", cx);
     assert_eq!(shown_section(&page, cx), Section::Sharing);
     assert!(is_drawn("sharing-unavailable", cx));
+}
+
+/// A surface is found by its name, which is only on its card.
+#[gpui::test]
+fn search_finds_a_surface_by_its_name(cx: &mut TestAppContext) {
+    let (page, cx) = open_page(cx);
+    search(&page, "ocean light", cx);
+    assert!(is_drawn("surface-ocean-light", cx));
+    assert!(!is_drawn("surface-ocean", cx), "the dark surfaces");
 }

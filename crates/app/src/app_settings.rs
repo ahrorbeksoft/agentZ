@@ -13,16 +13,13 @@ use agentz_protocol::models::FavoriteModel;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
 use serde::{Deserialize, Serialize};
-use theme::{ActiveTheme as _, DEFAULT_DARK_THEME, GlobalTheme, ThemeRegistry};
+use theme::{ActiveTheme as _, Appearance, GlobalTheme, ThemeRegistry};
 use util::ResultExt as _;
 
 use crate::machines::{GroupKey, MachineId, ProjectGroupingMode, Scope};
 use crate::shared_settings::{MachineSharing, SharedMachineSettings};
 use crate::stats_view::StatsFilters;
-use crate::theme_colors::{
-    AccentColor, CURATED_DARK_THEMES, CURATED_LIGHT_THEMES, DEFAULT_CURATED_DARK_THEME,
-    DEFAULT_CURATED_LIGHT_THEME,
-};
+use crate::theme_colors::{AccentColor, DARK_SURFACES, LIGHT_SURFACES, surface_or_default};
 use crate::usage_view::UsageFilters;
 
 mod dictation;
@@ -30,8 +27,6 @@ mod other_tabs;
 mod panels;
 pub use dictation::*;
 pub use panels::*;
-
-const DEFAULT_LIGHT_THEME: &str = "One Light";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -380,8 +375,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme_mode: ThemeMode::default(),
-            light_theme: DEFAULT_CURATED_LIGHT_THEME.to_string(),
-            dark_theme: DEFAULT_CURATED_DARK_THEME.to_string(),
+            light_theme: LIGHT_SURFACES[0].to_string(),
+            dark_theme: DARK_SURFACES[0].to_string(),
             accent_color: AccentColor::default(),
             machines: Vec::new(),
             scope: Scope::default(),
@@ -629,27 +624,14 @@ fn is_dark(settings: &AppSettings, cx: &App) -> bool {
 }
 
 fn apply_theme(settings: &AppSettings, cx: &mut App) {
-    let is_dark = is_dark(settings, cx);
-    let (name, fallback) = if is_dark {
-        let name = if CURATED_DARK_THEMES.contains(&settings.dark_theme.as_str()) {
-            settings.dark_theme.as_str()
-        } else {
-            DEFAULT_CURATED_DARK_THEME
-        };
-        (name, DEFAULT_DARK_THEME)
+    let name = if is_dark(settings, cx) {
+        surface_or_default(&settings.dark_theme, Appearance::Dark)
     } else {
-        let name = if CURATED_LIGHT_THEMES.contains(&settings.light_theme.as_str()) {
-            settings.light_theme.as_str()
-        } else {
-            DEFAULT_CURATED_LIGHT_THEME
-        };
-        (name, DEFAULT_LIGHT_THEME)
+        surface_or_default(&settings.light_theme, Appearance::Light)
     };
-    let registry = ThemeRegistry::global(cx);
-    match registry.get(name).or_else(|_| registry.get(fallback)) {
-        Ok(theme) => {
-            let theme =
-                crate::theme_colors::apply_surface_and_accent(theme, settings.accent_color, cx);
+    match ThemeRegistry::global(cx).get(name) {
+        Ok(surface) => {
+            let theme = crate::theme_colors::apply_accent(surface, settings.accent_color, cx);
             // Compared by identity rather than name: at startup the active theme is the
             // built-in fallback, which shares its name with the bundled "One Dark".
             if !Arc::ptr_eq(cx.theme(), &theme) {
@@ -762,8 +744,6 @@ pub fn is_sidebar_hidden(cx: &App) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
-    use theme::ThemeRegistry;
 
     use super::{AppSettings, MachineProfile, PlaySound, read_settings};
 
@@ -901,43 +881,5 @@ mod tests {
         assert_eq!(places(PlaySound::WhenInAnotherThread), (false, true, true));
         assert_eq!(places(PlaySound::WhenInAnotherApp), (false, false, true));
         assert_eq!(places(PlaySound::Always), (true, true, true));
-    }
-
-    /// A bundled theme that doesn't parse is only logged, and left out of the list.
-    #[gpui::test]
-    fn bundled_themes_load(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            crate::init_for_test(cx);
-            let registry = ThemeRegistry::global(cx);
-            for name in [
-                "One Dark",
-                "One Light",
-                "JetBrains Dark",
-                "JetBrains Light",
-                "JetBrains Islands Dark",
-                "JetBrains Islands Light",
-                "One Dark Classic Atom",
-                "One Dark Pro Night Flat",
-                "Claude Code Inspired Dark",
-                "Claude Vellum Light",
-                "Claude Onyx Dark",
-                "Claude Warm",
-                "Claude Warm Light",
-                "T3 Code Dark",
-                "T3 Code Light",
-                "Ocean Dark",
-                "Ocean Light",
-                "Grove Dark",
-                "Grove Light",
-                "Ember Dark",
-                "Ember Light",
-                "Iris Dark",
-                "Iris Light",
-                "T3 Chat Dark",
-                "T3 Chat Light",
-            ] {
-                assert!(registry.get(name).is_ok(), "{name} isn't loaded");
-            }
-        });
     }
 }

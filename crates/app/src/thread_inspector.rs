@@ -351,7 +351,7 @@ pub(crate) fn context_color(ratio: f32, cx: &App) -> Hsla {
     } else if ratio >= METER_WARNING {
         status.warning
     } else {
-        cx.theme().colors().text_accent
+        cx.theme().colors().border_focused
     }
 }
 

@@ -384,7 +384,7 @@ impl SettingsPage {
             title: format!("Log out of {name}?").into(),
             message: "Its header will be used instead.".into(),
             confirm_label: "Log Out".into(),
-            ..ConfirmRequest::destructive(move |_, cx| {
+            ..ConfirmRequest::question(move |_, cx| {
                 page.update(cx, |page, cx| {
                     if let McpServersPage::Form(form) = &mut page.mcp_servers_page {
                         form.static_auth_confirmed = true;

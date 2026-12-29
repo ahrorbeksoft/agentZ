@@ -11,8 +11,9 @@ use std::time::{Duration, SystemTime};
 use agentz_protocol::accounts::{LimitResets, LimitWindow};
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Weekday};
 use gpui::{AnyElement, App, FontWeight, Hsla, canvas, relative};
-use ui::{ToggleButtonGroup, ToggleButtonGroupStyle, ToggleButtonSimple, Tooltip, prelude::*};
+use ui::{ToggleButtonSimple, Tooltip, prelude::*};
 
+use crate::controls::choice_switch;
 use crate::settings_page::{
     AccountEntry, SETTINGS_CORNER_RADIUS, render_entry_avatar, render_row_description,
     render_row_title, render_section_title,
@@ -448,8 +449,9 @@ impl UsageTimeline<'_> {
                     .child(render_row_description(range)),
             )
             .child(
-                div().debug_selector(|| "usage-timeline-zoom".into()).child(
-                    ToggleButtonGroup::single_row(
+                div()
+                    .debug_selector(|| "usage-timeline-zoom".into())
+                    .child(choice_switch(
                         "usage-timeline-zoom",
                         [
                             ToggleButtonSimple::new("Weekly", move |_, window, cx| {
@@ -459,22 +461,18 @@ impl UsageTimeline<'_> {
                                 on_five_hour(TimelineZoom::FiveHour, window, cx)
                             }),
                         ],
-                    )
-                    .style(ToggleButtonGroupStyle::Outlined)
-                    .label_size(LabelSize::Small)
-                    .auto_width()
-                    .selected_index(match self.zoom {
-                        TimelineZoom::Weekly => 0,
-                        TimelineZoom::FiveHour => 1,
-                    }),
-                ),
+                        match self.zoom {
+                            TimelineZoom::Weekly => 0,
+                            TimelineZoom::FiveHour => 1,
+                        },
+                    )),
             )
             .into_any_element()
     }
 
     fn render_axis(&self, cells: &[AxisCell], cx: &App) -> AnyElement {
         let colors = cx.theme().colors().clone();
-        let accent = colors.text_accent;
+        let accent = colors.border_focused;
         let measured = self.track_width;
         let on_track_width = self.on_track_width.clone();
         h_flex()
@@ -552,7 +550,7 @@ impl UsageTimeline<'_> {
         let key = format!("timeline-{}", lane.key);
         let window = lane.window;
         let now = self.now;
-        let accent = colors.text_accent;
+        let accent = colors.border_focused;
         // The thread panel meters' color for the window.
         let tone = usage_tone(window, now);
         let current_color = tone.hsla(cx);
@@ -881,7 +879,7 @@ fn render_group(agent: &TimelineAgent, cx: &App) -> AnyElement {
 /// CLIProxyAPI's legend: a swatch for each kind of mark, and a sentence on what a bar is.
 fn render_legend(zoom: TimelineZoom, has_tick: bool, cx: &App) -> AnyElement {
     let colors = cx.theme().colors();
-    let accent = colors.text_accent;
+    let accent = colors.border_focused;
     // A healthy window's color: the current bars take their window's, as the panel's meters.
     let current = UsageTone::Healthy.hsla(cx);
     let swatch = |swatch: Div, text: &'static str| {

@@ -41,6 +41,7 @@ impl SettingsPage {
             vec![render_stacked_row(
                 "Route order",
                 "Tried left first. A machine's own order wins.",
+                "",
                 chips.into_any_element(),
                 None,
                 cx,

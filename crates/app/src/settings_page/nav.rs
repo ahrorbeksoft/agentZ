@@ -262,7 +262,7 @@ impl SettingsPage {
                     .px_2()
                     .border_b_1()
                     .border_color(colors.border)
-                    .child(self.render_search_box(cx)),
+                    .child(self.render_search_box(window, cx)),
             )
             .child(if is_phone && self.shows_no_results() {
                 // No page beside the list to say it on.

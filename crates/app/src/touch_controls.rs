@@ -5,6 +5,7 @@ use gpui::{App, ClickEvent, Div, ElementId, Entity, SharedString, Stateful, Wind
 use text_input::TextInput;
 use ui::prelude::*;
 
+use crate::controls::{ActionStyle, TOUCH_RADIUS};
 use crate::responsive::TOUCH_TARGET_MIN;
 
 /// A phone list's search field (`top-nav-B`): 16 px text, so iOS doesn't zoom into it, and a
@@ -53,8 +54,8 @@ pub(crate) fn phone_search_field(
         }))
 }
 
-/// A touch target's button: 44 px high, rounded 12, the label centered at 16 px. The primary
-/// action is the accent's fill; the rest are the hover fill's quiet buttons.
+/// A touch target's button: 44 px high, the label centered at 16 px, in the main button's look
+/// or the gray one's, as a sheet's own (`controls::ActionSize::Sheet`).
 pub(crate) fn touch_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -85,32 +86,22 @@ fn touch_button_impl(
     label_selector: Option<String>,
     cx: &App,
 ) -> Stateful<Div> {
-    let colors = cx.theme().colors();
-    let (fill, border, text, semibold) = if primary {
-        (
-            colors.text_accent,
-            colors.text_accent,
-            colors.editor_background,
-            true,
-        )
+    let (look, border) = if primary {
+        let look = ActionStyle::Primary.look(cx);
+        (look, look.border)
     } else {
-        (colors.element_hover, colors.border, colors.text, false)
-    };
-    let active_fill = if primary {
-        colors.text_accent.opacity(0.85)
-    } else {
-        colors.element_active
+        (ActionStyle::Outline.look(cx), cx.theme().colors().border)
     };
     let button = h_flex()
         .id(id)
         .px(px(16.))
-        .rounded(px(12.))
+        .rounded(TOUCH_RADIUS)
         .border_1()
         .border_color(border)
-        .bg(fill)
+        .bg(look.background)
         .justify_center()
         .cursor_pointer()
-        .active(move |style| style.bg(active_fill));
+        .active(move |style| style.bg(look.pressed));
     let button = if wrap {
         button.min_h(px(44.)).h_auto().py(px(10.))
     } else {
@@ -118,9 +109,11 @@ fn touch_button_impl(
     };
     let label_div = div()
         .text_size(px(16.))
-        .text_color(text)
-        .when(semibold, |this| {
-            this.font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(look.text)
+        .font_weight(if primary {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::MEDIUM
         });
     let label_div = if wrap {
         label_div.w_full().min_w_0().text_center()

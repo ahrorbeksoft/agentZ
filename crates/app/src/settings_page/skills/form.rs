@@ -11,7 +11,9 @@ use util::ResultExt as _;
 use super::super::sharing::MachineScope;
 use super::super::{MULTILINE_BODY_KEY_CONTEXT, SettingsPage, new_text_input};
 use super::{SkillsPage, render_error};
-use crate::controls::{ActionButton, ActionStyle, field_frame, field_label, text_field};
+use crate::controls::{
+    ActionButton, ActionStyle, error_line, field_frame, field_label, text_field,
+};
 use crate::shared_settings::{SharedSection, skill_files};
 
 const BODY_MAX_LINES: usize = 24;
@@ -193,9 +195,7 @@ impl SettingsPage {
                 .gap_1()
                 .child(field_label(label))
                 .child(text_field(input, error.is_some(), window, cx))
-                .children(
-                    error.map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-                )
+                .children(error.map(error_line))
         };
         let front_matter = v_flex()
             .gap_2()
@@ -233,10 +233,7 @@ impl SettingsPage {
                             .child(div().flex_1().min_w_0().child(body)),
                     ),
             )
-            .children(
-                form.body_error
-                    .map(|error| Label::new(error).size(LabelSize::Small).color(Color::Error)),
-            )
+            .children(form.body_error.map(error_line))
             .into_any_element();
         let is_saving = form.saving.is_some();
         let footer = h_flex()

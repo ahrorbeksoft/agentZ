@@ -13,6 +13,7 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::controls::error_line;
 use crate::dialog_layout::{
     DialogFrame, dialog_surface, in_sheet, sheet_header, sheet_header_action, sheet_search_field,
 };
@@ -551,12 +552,10 @@ impl Render for AddProjectModal {
                 && !self.input.read(cx).text().is_empty())
             .then(|| "No matching folders".into()),
         };
-        let error = self.error.clone().map(|error| {
-            div()
-                .px_3()
-                .pb_2()
-                .child(Label::new(error).size(LabelSize::Small).color(Color::Error))
-        });
+        let error = self
+            .error
+            .clone()
+            .map(|error| div().px_3().pb_2().child(error_line(error)));
 
         let rows_list = div()
             .id("add-project-rows-scroll")
