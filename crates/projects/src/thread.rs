@@ -7,8 +7,8 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AccountId, ForkPoint, PlannedWorkspace, ProjectId, RemoteThread, Subchat, Task, ThreadCreator,
-    ThreadId, TurnFailure,
+    AccountId, ForkPoint, MovedFrom, PlannedWorkspace, ProjectId, RemoteThread, Subchat, Task,
+    ThreadCreator, ThreadId, ThreadMove, TurnFailure,
 };
 
 /// A thread's title until its first prompt names it.
@@ -204,6 +204,13 @@ pub struct Thread {
     /// started on, and the next message goes to this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_agent: Option<NextAgent>,
+    /// Set while the thread moves to another machine, and once it has: it's then the copy that
+    /// stayed ([`Thread::has_moved`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving_to: Option<ThreadMove>,
+    /// The moves that brought it here from other machines, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<MovedFrom>,
 }
 
 /// An agent on one of its accounts, for a thread to go on with ([`Thread::next_agent`]).

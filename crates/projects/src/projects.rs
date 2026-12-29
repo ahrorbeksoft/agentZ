@@ -13,6 +13,7 @@ mod snapshot;
 mod store;
 mod task;
 mod thread;
+mod thread_move;
 mod turn_failure;
 
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
@@ -26,6 +27,9 @@ pub use task::{
 pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,
     TerminalCommand, Thread, UnsentMention,
+};
+pub use thread_move::{
+    BranchTaken, LeftFolder, MoveId, MoveNote, MoveState, MovedFrom, MovedMachine, ThreadMove,
 };
 pub use turn_failure::TurnFailure;
 

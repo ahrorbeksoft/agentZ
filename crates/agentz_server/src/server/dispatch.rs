@@ -66,6 +66,15 @@ impl Server {
     }
 
     fn handle(&mut self, input: Input) {
+        if let Input::Request {
+            client,
+            id,
+            request,
+        } = &input
+            && let Some(reason) = self.refused_for_move(request)
+        {
+            return self.respond(*client, *id, Err(anyhow!(reason)));
+        }
         match input {
             Input::Connected {
                 client,
@@ -307,6 +316,11 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request: Request::MoveThread(request),
+            } => self.move_thread_request(client, id, request),
+            Input::Request {
+                client,
+                id,
                 request: Request::McpSignIn(request),
             } => self.mcp_sign_in_request(client, id, request),
             Input::Run(then) => then(self),
@@ -394,6 +408,7 @@ impl Server {
                 self.network.client_gone(client);
                 self.relays.client_gone(client);
                 self.app_calls_client_gone(client);
+                self.mover_gone(client);
                 self.stop_unwatched_machine_load();
                 // Nobody is left to see these login sessions.
                 self.login_sessions
@@ -498,6 +513,7 @@ impl Server {
                 Ok(Response::Ok)
             }
             Request::RemoveProject(project_id) => {
+                self.ensure_no_moves_in(project_id)?;
                 let threads = self
                     .projects
                     .threads()
@@ -1152,6 +1168,7 @@ impl Server {
             | Request::Network(_)
             | Request::BrowserFiles(_)
             | Request::AccountSync(_)
+            | Request::MoveThread(_)
             | Request::CompleteSetupLogin { .. }
             | Request::CompleteLoginPage { .. }
             | Request::RunApprovedTool { .. }

@@ -418,12 +418,11 @@ impl Server {
             self.title_after_first_turn(thread_id);
             self.made_skills(thread_id);
         }
-        #[cfg(unix)]
         if paused && let ConnectionId::Thread(thread_id) = connection {
+            self.move_paused(thread_id);
+            #[cfg(unix)]
             self.thread_paused(thread_id);
         }
-        #[cfg(not(unix))]
-        let _ = paused;
 
         // Remembered so clients can name the model of threads that aren't open.
         if let (ConnectionId::Thread(thread_id), Some(model)) = (connection, model) {

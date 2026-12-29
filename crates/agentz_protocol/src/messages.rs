@@ -232,6 +232,8 @@ pub enum Response {
     Network(crate::network::NetworkResponse),
     /// [`Request::AccountSync`]'s answer.
     AccountSync(crate::account_sync::AccountSyncResponse),
+    /// [`Request::MoveThread`]'s answer.
+    MoveThread(crate::thread_move::MoveResponse),
     /// [`Request::BrowserFiles`]'s answer.
     BrowserFiles(crate::browser_files::BrowserFilesResponse),
     /// The skills and commands [`Request::FindSkills`] found in the agents' folders.

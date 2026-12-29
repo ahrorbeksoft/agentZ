@@ -963,6 +963,14 @@ impl Server {
             "a thread is working there; stop it before removing it"
         );
         anyhow::ensure!(
+            !self
+                .projects
+                .threads()
+                .iter()
+                .any(|thread| { thread.is_moving() && thread.workspace.as_deref() == Some(path) }),
+            "a thread there is moving to another machine; wait for it before removing it"
+        );
+        anyhow::ensure!(
             !self.cleanups.removing.contains(path),
             "it's being removed already"
         );

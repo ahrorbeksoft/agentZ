@@ -293,6 +293,9 @@ impl Server {
         if thread.archived_at.is_some() {
             return skip("it's archived");
         }
+        if self.shut_by_move(thread_id).is_some() {
+            return skip("it's moving to another machine, or went on there");
+        }
         if self.projects.is_thread_snoozed(thread_id, now) {
             return skip("it's snoozed");
         }

@@ -219,6 +219,9 @@ impl Server {
                 ));
             }
         };
+        if let Some(reason) = self.shut_by_move(thread_id) {
+            return Err(anyhow!(reason));
+        }
         let thread = self.projects.thread(thread_id).context("no such thread")?;
         let terminal = match key {
             TerminalKey::Thread(_) => Some(

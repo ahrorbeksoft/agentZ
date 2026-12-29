@@ -108,12 +108,17 @@ impl<T: Serialize + Send + 'static> Saver<T> {
     /// Writes the pending state now, and returns once it's written: whether it, or the one
     /// written last with none pending, reached the disk.
     pub fn flush(&self) -> bool {
-        let Some(sender) = &self.sender else {
-            return false;
-        };
+        self.flush_later()()
+    }
+
+    /// As [`Self::flush`], waiting in what it returns, which can go to another thread.
+    pub fn flush_later(&self) -> impl FnOnce() -> bool + Send + use<T> {
         let (done, written) = mpsc::channel();
-        sender.send(SaverMessage::Flush(done)).log_err().is_some()
-            && written.recv().log_err().unwrap_or_default()
+        let is_asked = self
+            .sender
+            .as_ref()
+            .is_some_and(|sender| sender.send(SaverMessage::Flush(done)).log_err().is_some());
+        move || is_asked && written.recv().log_err().unwrap_or_default()
     }
 
     /// Stops saving, dropping what's pending: another process owns the file now.

@@ -193,6 +193,7 @@ impl Server {
             mcp_sign_in_wait_generation: 0,
             follow_ups: HashMap::default(),
             moving_threads: HashMap::default(),
+            moves: Default::default(),
             git_pushes: HashMap::default(),
             pending_session_choices: HashMap::default(),
             pending_tool_calls: Vec::new(),
@@ -336,6 +337,7 @@ impl Server {
         for agent_id in sharing_to_start {
             server.start_account_sharing(&agent_id);
         }
+        server.recover_moves();
         server.sync_exit_routes();
         server.forward(registry_inbox, Input::Registry);
         server.registry_sent = server.registry_snapshot();

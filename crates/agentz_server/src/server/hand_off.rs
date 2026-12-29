@@ -78,12 +78,15 @@ impl Server {
         reply: HandOffReply,
     ) {
         if !stop_running_turns {
-            let running = self.turns_blocking_hand_off();
+            let mut running = self.turns_blocking_hand_off();
+            running.extend(self.threads_on_their_way());
             if !running.is_empty() {
                 reply(self, Ok(Response::TurnsRunning(running)));
                 return;
             }
         }
+        // One the other machine was asked to take waits for its answer in the new server.
+        self.stop_sending("The server was updated.");
         match self.hand_off_sockets(executable) {
             Ok(sockets) => self.start_hand_off(sockets, reply),
             Err(error) => reply(self, Err(error)),

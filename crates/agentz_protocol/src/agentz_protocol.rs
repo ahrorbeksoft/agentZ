@@ -43,6 +43,7 @@ pub mod storage;
 pub mod terminal;
 pub mod terminal_keys;
 pub mod thread;
+pub mod thread_move;
 pub mod title_generation;
 mod tool_calls;
 pub mod usage_stats;

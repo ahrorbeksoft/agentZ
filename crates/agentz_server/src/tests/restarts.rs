@@ -7,7 +7,11 @@ use crate::server::restarts::{CONTINUE_PROMPT, SavedWork, UnfinishedWork};
 use super::*;
 
 /// Stops the server as Restart Server does, and starts another on the same data directory.
-async fn restart(server: TestServer, client: TestClient, command: AgentCommand) -> TestServer {
+pub(super) async fn restart(
+    server: TestServer,
+    client: TestClient,
+    command: AgentCommand,
+) -> TestServer {
     client_shuts_down(&server, client).await;
     TestServer::start_with_agent(server.data_dir, server.project_dir, command)
         .expect("the server starts again")
@@ -22,7 +26,7 @@ async fn client_shuts_down(server: &TestServer, mut client: TestClient) {
 
 /// The mock agent, keeping its conversations in `history` so its sessions load after a
 /// restart.
-fn remembering_mock(history: &tempfile::TempDir) -> Option<AgentCommand> {
+pub(super) fn remembering_mock(history: &tempfile::TempDir) -> Option<AgentCommand> {
     let mut command = mock_agent()?;
     command.args.push(
         history

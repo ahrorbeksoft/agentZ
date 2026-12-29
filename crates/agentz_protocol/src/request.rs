@@ -183,6 +183,9 @@ pub enum Request {
     Network(crate::network::NetworkRequest),
     /// Syncing an account's login to the user's other machines.
     AccountSync(crate::account_sync::AccountSyncRequest),
+    /// Moving a thread to another machine, only from the app
+    /// ([`Response::MoveThread`](crate::Response)).
+    MoveThread(crate::thread_move::MoveRequest),
     /// The web app's picture and Shared's skills, which it keeps on its first machine.
     BrowserFiles(crate::browser_files::BrowserFilesRequest),
     TerminalInput {

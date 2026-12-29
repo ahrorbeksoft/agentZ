@@ -215,7 +215,7 @@ impl Server {
                 None => self.projects.project(thread.project_id).is_some(),
             })
             .filter(|thread| thread.task.is_none())
-            .filter(|thread| thread.archived_at.is_some() == archived)
+            .filter(|thread| thread.archived_at.is_some() == archived && !thread.has_moved())
             .filter(|thread| {
                 title_contains
                     .as_ref()
@@ -384,7 +384,7 @@ impl Server {
     }
 
     pub(super) fn thread_send(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
-        let thread_id = self.target(caller, arguments.thread_id("threadId")?)?;
+        let thread_id = self.target_to_change(caller, arguments.thread_id("threadId")?)?;
         let message = arguments
             .string("message", MAX_PROMPT_CHARS)?
             .ok_or_else(|| invalid("message is required."))?
@@ -557,7 +557,7 @@ impl Server {
     }
 
     pub(super) fn thread_interrupt(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
-        let thread_id = self.target(caller, arguments.thread_id("threadId")?)?;
+        let thread_id = self.target_to_change(caller, arguments.thread_id("threadId")?)?;
         if caller.thread_id == Some(thread_id) {
             return Err(failure(
                 "thread_not_interruptible",
@@ -584,8 +584,8 @@ impl Server {
 
     pub(super) fn thread_update(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         let thread_id = match arguments.thread_id("threadId")? {
-            Some(thread_id) => self.target(caller, Some(thread_id))?,
-            None => self.target(caller, caller.thread_id)?,
+            Some(thread_id) => self.target_to_change(caller, Some(thread_id))?,
+            None => self.target_to_change(caller, caller.thread_id)?,
         };
         match arguments.string("action", 32)? {
             None | Some("rename") => {}
@@ -604,8 +604,8 @@ impl Server {
 
     pub(super) fn thread_organize(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         let thread_id = match arguments.thread_id("threadId")? {
-            Some(thread_id) => self.target(caller, Some(thread_id))?,
-            None => self.target(caller, caller.thread_id)?,
+            Some(thread_id) => self.target_to_change(caller, Some(thread_id))?,
+            None => self.target_to_change(caller, caller.thread_id)?,
         };
         match arguments.string("action", 32)? {
             Some("pin") => self

@@ -168,6 +168,20 @@ impl Queues {
             .unwrap_or_default()
     }
 
+    /// Queues a message for a thread nobody sends it to yet (tests).
+    #[cfg(test)]
+    pub(super) fn push_for_test(&mut self, thread_id: ThreadId, text: &str) {
+        let id = self.alloc_id();
+        let queue = self.queues.entry(thread_id).or_default();
+        queue.messages.push(QueuedMessage {
+            id,
+            prompt: PromptPart::text(text),
+            message_id: None,
+        });
+        queue.queued_at.insert(id, SystemTime::now());
+        self.save();
+    }
+
     fn threads(&self) -> Vec<ThreadId> {
         self.queues
             .iter()
@@ -272,6 +286,9 @@ impl Server {
     /// agent runs, and a task running on another machine don't.
     pub(super) fn ensure_takes_messages(&self, thread_id: ThreadId) -> Result<()> {
         let thread = self.projects.thread(thread_id).context("no such thread")?;
+        if let Some(reason) = self.shut_by_move(thread_id) {
+            anyhow::bail!(reason);
+        }
         if let Some(agent_id) = &thread.agent_id
             && thread.terminal.is_none()
             && thread.runs_on().is_none()
@@ -429,12 +446,12 @@ impl Server {
             };
             // Archived threads take no messages until they're unarchived, and paused ones are
             // handed to the next server. One that lost its conversation sends its first message
-            // only to fail it, for the user's Resend with Context.
-            let is_archived = self
-                .projects
-                .thread(thread_id)
-                .is_some_and(|thread| thread.archived_at.is_some());
-            if is_archived
+            // only to fail it, for the user's Resend with Context. One moving to another machine
+            // takes its queue along.
+            let is_put_away = self.projects.thread(thread_id).is_some_and(|thread| {
+                thread.archived_at.is_some() || thread.is_moving() || thread.has_moved()
+            });
+            if is_put_away
                 || thread.is_paused()
                 || thread.is_working()
                 || *thread.status() != ConnectionStatus::Ready
