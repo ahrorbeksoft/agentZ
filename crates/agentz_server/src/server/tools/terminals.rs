@@ -230,13 +230,18 @@ impl Server {
             .number("timeoutMs")?
             .map_or(DEFAULT_TERMINAL_WAIT, Duration::from_millis)
             .min(MAX_WAIT);
-        let text = self.terminal_text(&key, &source);
-        let matched = pattern.is_some_and(|pattern| text.contains(pattern));
         let exited = self
             .terminals
             .running
             .get(&key)
             .is_none_or(|running| running.terminal.exit().is_some());
+        // Tried again after everything the server takes in, from any thread, so the text is
+        // read only for something.
+        if pattern.is_none() && !exited && !timed_out {
+            return Ok(Step::Wait(timeout));
+        }
+        let text = self.terminal_text(&key, &source);
+        let matched = pattern.is_some_and(|pattern| text.contains(pattern));
         if !matched && !exited && !timed_out {
             return Ok(Step::Wait(timeout));
         }

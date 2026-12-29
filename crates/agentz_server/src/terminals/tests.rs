@@ -8,6 +8,7 @@ use alacritty_terminal::index::{Column, Line, Point as AlacPoint};
 use alacritty_terminal::term::cell::Cell;
 
 use super::pty::process_exists;
+use super::screen::{recent_text, rows_text};
 use super::*;
 
 /// A terminal running `sh`, whose events arrive on a channel.
@@ -116,6 +117,45 @@ fn screen_replays_draw_the_same_screen() {
     processor.advance(&mut term, b"\x1b[?1049l");
     replay.advance(&mut copy, b"\x1b[?1049l");
     assert_eq!(grid_contents(&copy).0, grid_contents(&term).0);
+}
+
+/// The last lines are read without the rest of the scrollback, and are what reading all of it
+/// gives: a wrapped line is one, wide characters stay whole, and blank rows at the end don't
+/// count.
+#[test]
+fn recent_lines_are_the_last_of_all_the_text() {
+    let size = TerminalSize {
+        columns: 7,
+        screen_lines: 5,
+        ..TerminalSize::default()
+    };
+    let config = Config {
+        scrolling_history: 12,
+        ..Config::default()
+    };
+    let mut term = Term::new(config, &size, alacritty_terminal::event::VoidListener);
+    let mut processor: Processor = Processor::new();
+    for output in [
+        "",
+        "one\r\ntwo  \r\n\r\n",
+        "a line that wraps twice\r\nabcdef漢字 ends\r\n\r\n   \r\n",
+        "漢字漢字漢字漢字\r\ntab\tbed\r\n",
+        "one more line, longer than what the history can hold of it all, so its start is gone \
+         by the time that this has ended\r\n",
+        "\x1b[2J\x1b[Hcleared",
+        "\x1b[?1049h\x1b[2;2Hmenu",
+    ] {
+        processor.advance(&mut term, output.as_bytes());
+        let text = rows_text(&term, term.topmost_line(), term.bottommost_line());
+        let all: Vec<&str> = text.lines().collect();
+        for lines in 0..=all.len() + 1 {
+            assert_eq!(
+                recent_text(&term, lines),
+                all[all.len().saturating_sub(lines)..].join("\n"),
+                "{lines} of {all:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

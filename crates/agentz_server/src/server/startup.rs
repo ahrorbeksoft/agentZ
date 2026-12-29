@@ -199,6 +199,7 @@ impl Server {
             pending_prompts: Vec::new(),
             message_ids: Default::default(),
             pending_mention_reads: Vec::new(),
+            mentioned_conversations: HashMap::default(),
             workspace_setups: HashMap::default(),
             branches_to_name: HashMap::default(),
             reading_prompts: Vec::new(),

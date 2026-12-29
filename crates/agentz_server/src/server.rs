@@ -27,6 +27,7 @@ mod git_requests;
 #[cfg(unix)]
 mod hand_off;
 mod instructions;
+mod kept_conversations;
 mod key_logins;
 mod limit_waits;
 mod local_server_scans;
@@ -329,6 +330,9 @@ pub(crate) struct Server {
     /// The ids clients gave the messages each thread took, so one sent again goes once.
     message_ids: message_ids::MessageIds,
     pending_mention_reads: Vec<prompt_requests::PendingMentionRead>,
+    /// The conversations those mention whose agents aren't running, read from disk: `None`
+    /// until one is.
+    mentioned_conversations: HashMap<ThreadId, Option<agentz_protocol::thread::ThreadView>>,
     /// First messages waiting for their thread's new worktree or pasture.
     workspace_setups: HashMap<ThreadId, workspace_setup::SetupRun>,
     /// Threads whose new workspace's branch is renamed after their title once they have one,

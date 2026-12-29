@@ -3242,8 +3242,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (see Chats). Artifacts come first (after a chat's Projects; see Artifacts).
 - **Sending mentions** (`PromptPart`, `agent_thread::MessagePart`): a message goes as its parts
   in order. The server reads a mentioned file (up to 1 MB of text) and takes a mentioned
-  thread's conversation (`thread::mentioned_thread`, the handoff's summary), starting its agent
-  and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
+  thread's conversation (`thread::mentioned_thread`, the handoff's summary), as it's kept when
+  its agent isn't running (`server/kept_conversations.rs`), or for one nothing is kept of,
+  starting its agent and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
   that take embedded context and a link otherwise, a folder is a link, a thread is embedded or
   plain text, and an image (`PromptPart::Image`, by its attachment id, read from the thread's
   store) goes only to agents that take images. The user's message shows each mention as Zed
@@ -5011,7 +5012,8 @@ as picked in `design/chats/`.
   `PromptPart::Conversation`).
 - **agentZ's tools** (`server/tools.rs`'s `CHAT_TOOLS`): reading every project's threads,
   diffs and workspaces, and delegated tasks, terminals and commands in its own folder; nothing
-  that starts or changes a project's thread. On other machines, through the app, only the
+  that starts or changes a project's thread, nor is a chat's agent offered those
+  (`Server::tool_definitions`). On other machines, through the app, only the
   reading ones (`CHAT_RELAYED_TOOLS`, run there as `ToolCaller::RelayedChat`).
 - **The setting** (`AppSettings::chats`, Settings › Threads › Chats, on by default; "Threads
   for general conversation, outside every project. They show among the threads, with Chat in
@@ -5297,7 +5299,9 @@ for `t3_`.
   `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
   (`tools/threads.rs`; a list page stops at 30 KB as the agent reads it, pretty-printed,
   since Claude Code saves a bigger result to a file, and its `nextCursor` is the first thread
-  left out, as t3code's `b62f46778`),
+  left out, as t3code's `b62f46778`; `tools/pages.rs`, also the catalog's agent sessions' and
+  activity's lists'; `_read` and `_wait` take a thread whose agent isn't running from its
+  transcript, without starting it, `server/kept_conversations.rs`),
   `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
   `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question
@@ -5323,7 +5327,8 @@ for `t3_`.
   (scored 100 for an exact name, 3 for a token in the name, 1 in the description,
   case-insensitive as `McpToolExposure.ts`; at most 10 tools and 8,000 bytes, dropping
   trailing schemas) and `agentz_tool_call`, which runs a catalog tool by name; Claude
-  (`claude-acp`) also gets the catalog tools as ordinary MCP tools, and any caller may
+  (`claude-acp`) also gets the catalog tools as ordinary MCP tools (a subthread's and a
+  subchat's only those that read, since they can't change agentZ), and any caller may
   invoke one by name. The catalog covers agents and their sessions, accounts and their
   settings, skills and MCP servers (each with a `scope`: the machine's own or Shared's),
   machines, account sync and HTTPS exits, devices, storage and cleanup, projects,

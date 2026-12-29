@@ -7,24 +7,31 @@ use std::time::Duration;
 use agentz_protocol::ConnectionId;
 use agentz_protocol::agents::{AgentId, InstallState};
 use agentz_protocol::diff::{DiffScope, DiffStatus, FileChange};
-use agentz_protocol::thread::{ConnectionStatus, Entry};
+use agentz_protocol::thread::{ConnectionStatus, Entry, ThreadView};
 use futures::FutureExt as _;
-use projects::{ProjectId, Thread, ThreadCreator};
+use projects::{ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::tasks::read_only_subagent;
 use super::{
-    Arguments, Caller, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT, DEFAULT_PATCH_CHARS,
-    DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT, MAX_BATCH_TASKS,
-    MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS, MAX_PATCH_CHARS,
-    MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step, account_key, failure,
-    fusion, invalid, last_agent_message, plan_status, text_item, truncate,
+    Arguments, Caller, Continuation, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT,
+    DEFAULT_PATCH_CHARS, DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, FollowUp, LOAD_WAIT,
+    MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_LAST_MESSAGE_CHARS,
+    MAX_PATCH_CHARS, MAX_PROMPT_CHARS, MAX_TITLE_CHARS, MAX_WAIT, Outcome, Server, Step,
+    account_key, failure, fusion, invalid, last_agent_message, pages, plan_status, text_item,
+    truncate,
 };
+use crate::server::kept_conversations;
 
-/// The most a `agentz_thread_list` page shows, as t3code's: Claude Code saves an MCP result
-/// over about 25,000 tokens to a file instead of showing it. Bytes, not characters, since CJK
-/// text runs near a token a character.
-const MAX_LIST_RESULT_BYTES: usize = 30_000;
+/// The items `agentz_thread_read` asks for.
+struct AskedItems {
+    activity: bool,
+    /// The one item asked for, whole.
+    position: Option<usize>,
+    start: usize,
+    limit: usize,
+    max_chars: usize,
+}
 
 impl Server {
     pub(super) fn capabilities(&mut self, caller: Caller) -> Outcome {
@@ -228,26 +235,16 @@ impl Server {
             })
             .collect();
         threads.sort_by_key(|thread| std::cmp::Reverse(thread.id));
-        let total = threads.len();
-        let mut page: Vec<Value> = threads
-            .iter()
-            .skip(cursor)
-            .take(limit)
-            .map(|thread| self.thread_summary(caller, thread))
-            .collect();
-        let mut list = json!({
-            "projectId": project_id.map(|project_id| project_id.0),
-            "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
-            "threads": [],
-            // The widest cursor the page can end with, for its size.
-            "nextCursor": total,
-            "total": total,
-        });
-        // A page cut short for size resumes at the first thread left out.
-        page.truncate(rows_within_budget(shown_bytes(&list, 0), &page));
-        let next_cursor = (cursor + page.len() < total).then_some(cursor + page.len());
-        list["threads"] = Value::Array(page);
-        list["nextCursor"] = json!(next_cursor);
+        let list = pages::with_page(
+            json!({
+                "projectId": project_id.map(|project_id| project_id.0),
+                "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
+            }),
+            "threads",
+            &threads,
+            (cursor, limit),
+            |thread| self.thread_summary(caller, thread),
+        );
         Ok(Step::Done(list))
     }
 
@@ -278,52 +275,90 @@ impl Server {
             .unwrap_or(DEFAULT_CHARS_PER_ITEM)
             .clamp(1, MAX_CHARS_PER_ITEM) as usize;
 
-        // The conversation lives with the agent, so a thread that isn't running is started
-        // and read once its session has loaded, as opening it in the app would.
+        let asked = AskedItems {
+            activity,
+            position,
+            start: match position {
+                Some(position) => position,
+                None => after.map_or(0, |after| after as usize + 1),
+            },
+            limit: if position.is_some() { 1 } else { limit },
+            max_chars,
+        };
+
+        let running = self.threads.get(&thread_id);
         if !timed_out {
-            if !self.threads.contains_key(&thread_id) {
-                self.start(thread_id)?;
-                return Ok(Step::Wait(LOAD_WAIT));
-            }
-            if self.threads.get(&thread_id).is_some_and(|thread| {
-                *thread.status() == ConnectionStatus::Connecting
-                    && thread.session_restore().is_none()
-            }) {
+            let is_loading = match running {
+                Some(thread) => kept_conversations::is_loading(thread),
+                // Read as it was kept, or once its agent, started for it, has its session.
+                None => {
+                    if let Some(kept) = self.read_kept_conversation(thread_id) {
+                        return Ok(Step::Then(
+                            async move {
+                                let kept = kept.await;
+                                Box::new(move |server: &mut Server| {
+                                    if let Some(kept) = kept {
+                                        return server.items_page(caller, thread_id, &kept, &asked);
+                                    }
+                                    server.start(thread_id)?;
+                                    Ok(Step::Wait(LOAD_WAIT))
+                                }) as Continuation
+                            }
+                            .boxed(),
+                        ));
+                    }
+                    self.start(thread_id)?;
+                    true
+                }
+            };
+            if is_loading {
                 return Ok(Step::Wait(LOAD_WAIT));
             }
         }
-
-        let thread = self
-            .projects
-            .thread(thread_id)
-            .ok_or_else(|| failure("thread_not_found", "The thread was deleted."))?;
-        let mut detail = self.thread_summary(caller, thread);
-        let Some(agent_thread) = self.threads.get(&thread_id) else {
+        let Some(thread) = self.threads.get(&thread_id) else {
             return Err(failure(
                 "orchestration_error",
                 "The thread's agent stopped.",
             ));
         };
-        let start = match position {
-            Some(position) => {
-                if position >= agent_thread.entries().len() {
-                    return Err(invalid(format!(
-                        "Thread {} has no item at position {position}: it has {}.",
-                        thread_id.0,
-                        agent_thread.entries().len()
-                    )));
-                }
-                position
-            }
-            None => after.map_or(0, |after| after as usize + 1),
-        };
-        let limit = if position.is_some() { 1 } else { limit };
+        self.items_page(caller, thread_id, thread, &asked)
+    }
+
+    /// What `agentz_thread_read` answers: the thread, and a page of its `conversation`.
+    fn items_page(
+        &self,
+        caller: Caller,
+        thread_id: ThreadId,
+        conversation: &ThreadView,
+        asked: &AskedItems,
+    ) -> Outcome {
+        let AskedItems {
+            activity,
+            position,
+            start,
+            limit,
+            max_chars,
+        } = *asked;
+        let thread = self
+            .projects
+            .thread(thread_id)
+            .ok_or_else(|| failure("thread_not_found", "The thread was deleted."))?;
+        let mut detail = self.thread_summary(caller, thread);
+        if let Some(position) = position
+            && position >= conversation.entries().len()
+        {
+            return Err(invalid(format!(
+                "Thread {} has no item at position {position}: it has {}.",
+                thread_id.0,
+                conversation.entries().len()
+            )));
+        }
         let mut items = Vec::new();
         let mut has_more = false;
-        for (position, entry) in agent_thread.entries().iter().enumerate().skip(start) {
+        for (position, entry) in conversation.entries().iter().enumerate().skip(start) {
             let item = match entry {
                 Entry::UserMessage(text) => {
-                    let from = agent_thread.prompt_sender(position);
+                    let from = conversation.prompt_sender(position);
                     let mut item = text_item(position, "user_message", text, max_chars);
                     item["createdBy"] = json!(if from.is_some() { "agent" } else { "user" });
                     if let Some(ThreadCreator::Thread(thread_id)) = from {
@@ -333,7 +368,7 @@ impl Server {
                 }
                 Entry::AgentMessage(text) => text_item(position, "agent_message", text, max_chars),
                 Entry::Plan => {
-                    let plan: Vec<String> = agent_thread
+                    let plan: Vec<String> = conversation
                         .plan()
                         .iter()
                         .map(|item| format!("- [{}] {}", plan_status(&item.status), item.content))
@@ -369,10 +404,13 @@ impl Server {
             items.push(item);
         }
         let next_position = items.last().and_then(|item| item["position"].as_u64());
-        detail["itemCount"] = json!(agent_thread.entries().len());
-        detail["pendingApprovalCount"] = json!(agent_thread.pending_approvals());
-        detail["turnError"] = json!(agent_thread.turn_error().map(|error| error.to_string()));
-        if let ConnectionStatus::Failed(error) = agent_thread.status() {
+        detail["itemCount"] = json!(conversation.entries().len());
+        let running = self.threads.get(&thread_id);
+        let approvals = running.map_or(0, |thread| thread.pending_approvals());
+        detail["pendingApprovalCount"] = json!(approvals);
+        let turn_error = running.and_then(|thread| thread.turn_error());
+        detail["turnError"] = json!(turn_error.map(|error| error.to_string()));
+        if let Some(ConnectionStatus::Failed(error)) = running.map(|thread| thread.status()) {
             detail["error"] = json!(error.to_string());
         }
         Ok(Step::Done(json!({
@@ -530,22 +568,38 @@ impl Server {
             .number("timeoutMs")?
             .map_or(DEFAULT_WAIT, Duration::from_millis)
             .min(MAX_WAIT);
-        let busy = self.is_busy(thread_id);
-        if busy && !timed_out {
+        if self.is_busy(thread_id) && !timed_out {
             return Ok(Step::Wait(timeout));
         }
-        let (last_message, truncated) = self
-            .threads
-            .get(&thread_id)
-            .and_then(|thread| last_agent_message(thread.entries()))
+        if !self.threads.contains_key(&thread_id)
+            && let Some(kept) = self.read_kept_conversation(thread_id)
+        {
+            return Ok(Step::Then(
+                async move {
+                    let kept = kept.await;
+                    Box::new(move |server: &mut Server| {
+                        Ok(Step::Done(server.waited_result(thread_id, kept.as_ref())))
+                    }) as Continuation
+                }
+                .boxed(),
+            ));
+        }
+        let thread = self.threads.get(&thread_id).map(|thread| &**thread);
+        Ok(Step::Done(self.waited_result(thread_id, thread)))
+    }
+
+    /// What `agentz_thread_wait` answers: how the thread stands and the last its agent said.
+    fn waited_result(&self, thread_id: ThreadId, conversation: Option<&ThreadView>) -> Value {
+        let (last_message, truncated) = conversation
+            .and_then(|conversation| last_agent_message(conversation.entries()))
             .map(|message| truncate(message, MAX_LAST_MESSAGE_CHARS))
             .map_or((None, false), |(message, truncated)| {
                 (Some(message), truncated)
             });
-        Ok(Step::Done(json!({
+        json!({
             "threadId": thread_id.0,
             "status": self.thread_status(thread_id),
-            "timedOut": busy,
+            "timedOut": self.is_busy(thread_id),
             "lastAgentMessage": last_message,
             "lastAgentMessageTruncated": truncated,
             "turnError": self
@@ -553,7 +607,7 @@ impl Server {
                 .get(&thread_id)
                 .and_then(|thread| thread.turn_error())
                 .map(|error| error.to_string()),
-        })))
+        })
     }
 
     pub(super) fn thread_interrupt(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
@@ -709,28 +763,4 @@ impl Server {
             .boxed(),
         ))
     }
-}
-
-/// How many leading rows of a thread list page fit [`MAX_LIST_RESULT_BYTES`] with the rest
-/// of the page (`envelope_bytes`). Never none of a page that has rows, so paging moves on.
-fn rows_within_budget(envelope_bytes: usize, rows: &[Value]) -> usize {
-    let mut bytes = envelope_bytes;
-    let mut count = 0;
-    for row in rows {
-        // A row sits two levels down in the page, after a comma and a line break.
-        bytes += shown_bytes(row, 2) + 2;
-        if count > 0 && bytes > MAX_LIST_RESULT_BYTES {
-            break;
-        }
-        count += 1;
-    }
-    count
-}
-
-/// The bytes of `value` as an agent reads it, `depth` levels down in a result:
-/// `mcp_tools::call_result` pretty-prints it, two spaces a level.
-fn shown_bytes(value: &Value, depth: usize) -> usize {
-    let text = serde_json::to_string_pretty(value).unwrap_or_default();
-    let lines = text.matches('\n').count() + 1;
-    text.len() + lines * depth * 2
 }

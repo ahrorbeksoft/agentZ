@@ -304,6 +304,13 @@ pub mod arg {
             .and_then(Value::as_u64)
     }
 
+    /// Where a list's page starts and how many rows it has at most, from `cursor` and `limit`.
+    pub fn page(arguments: &Map<String, Value>) -> (usize, usize) {
+        let limit = opt_int(arguments, "limit").unwrap_or(crate::server::tools::DEFAULT_LIST_LIMIT);
+        let cursor = opt_int(arguments, "cursor").unwrap_or(0);
+        (cursor as usize, limit.clamp(1, 100) as usize)
+    }
+
     pub fn boolean(arguments: &Map<String, Value>, key: &str) -> bool {
         arguments.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
