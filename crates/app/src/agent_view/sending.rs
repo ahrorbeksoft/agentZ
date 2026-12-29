@@ -219,6 +219,11 @@ impl AgentView {
             return;
         }
         self.send_message(cx);
+        // The tap on Send puts a phone's keyboard away, so the box goes back to its one line
+        // with it rather than at the next touch, moving what that touch is on.
+        if self.composer.read(cx).plain_text().trim().is_empty() {
+            self.put_phone_keyboard_away(window, cx);
+        }
     }
 
     /// The key that queued a message, pressed again in the focused, empty composer, steers the

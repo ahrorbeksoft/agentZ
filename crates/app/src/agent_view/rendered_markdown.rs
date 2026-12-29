@@ -12,7 +12,10 @@ use gpui::{
     AbsoluteLength, AnyElement, App, Context, FontWeight, ImageCacheError, ImageSource, ObjectFit,
     Pixels, Point, RenderImage, WeakEntity, Window, point,
 };
-use markdown::{MarkdownElement, MarkdownFont, MarkdownImage, MarkdownStyle};
+use markdown::{
+    CodeBlockRenderer, CopyButtonVisibility, MarkdownElement, MarkdownFont, MarkdownImage,
+    MarkdownStyle, WrapButtonVisibility,
+};
 use text_input::FittedImage;
 use ui::prelude::*;
 
@@ -81,6 +84,15 @@ impl AgentView {
         let markdown = markdown.clone();
         Some(
             MarkdownElement::new(markdown.clone(), style)
+                // A finger can't hover for a code block's Copy, and a long press copies the
+                // whole message.
+                .when(self.is_touch(), |element| {
+                    element.code_block_renderer(CodeBlockRenderer::Default {
+                        copy_button_visibility: CopyButtonVisibility::AlwaysVisible,
+                        wrap_button_visibility: WrapButtonVisibility::Hidden,
+                        border: false,
+                    })
+                })
                 .image_resolver(move |dest_url, _| {
                     Some(match classify_markdown_image(dest_url)? {
                         // A page a tool read is its text: its pictures would each be a request

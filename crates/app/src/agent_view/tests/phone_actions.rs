@@ -45,6 +45,14 @@ fn the_touch_footer_and_sheets_copy(cx: &mut TestAppContext) {
     assert_eq!(more.size.width, px(44.));
     assert_eq!(more.size.height, px(44.));
 
+    // Copy says that it did, for a moment.
+    click("copy-reply-1", cx);
+    assert!(cx.debug_bounds("reply-copied-1").is_some());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("reply-copied-1").is_none());
+
     // More opens the Response sheet with its labelled rows.
     cx.simulate_click(more.center(), gpui::Modifiers::none());
     cx.run_until_parked();

@@ -243,8 +243,14 @@ impl Shell {
                 page
             }
         };
-        // Zed's settings open on their search.
-        window.focus(&page.read(cx).search_focus_handle(cx), cx);
+        // Zed's settings open on their search, but on a phone it would bring the keyboard up
+        // over the pages.
+        let focus = if self.is_phone && crate::responsive::is_touch_device() {
+            page.focus_handle(cx)
+        } else {
+            page.read(cx).search_focus_handle(cx)
+        };
+        window.focus(&focus, cx);
         cx.notify();
     }
 

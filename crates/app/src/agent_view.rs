@@ -423,6 +423,8 @@ pub struct AgentView {
     opened_groups: HashSet<usize>,
     /// Where each opened run's steps are scrolled, by its first step: they scroll past 18 rem.
     group_scrolls: RefCell<HashMap<usize, work_group_steps::StepsScroll>>,
+    /// The reply just copied from a touch layout, while its button says so.
+    copied_reply: Option<(usize, Task<()>)>,
     /// The reply being read aloud, and the speech reading it.
     reading_aloud: Option<(usize, Task<()>)>,
     /// Whether the rows were laid out with the thinking row wanted ([`Self::thinks`]).
@@ -836,6 +838,7 @@ impl AgentView {
             moving_contents: HashMap::default(),
             opened_groups: HashSet::default(),
             group_scrolls: RefCell::default(),
+            copied_reply: None,
             reading_aloud: None,
             laid_out_thinking: false,
             drawn_at_end: true,

@@ -2252,7 +2252,8 @@ touch device), the shell shows its own chrome and the thread view its compact la
   sheets (a dimmed scrim, grabber, title and Done); the thread's ⋯ sheet carries pin, rename,
   regenerate title, review changes, archive and delete. On touch, replies get a footer of
   44 px copy/more buttons and a long press on a bubble or reply opens the message's sheet
-  (copy, edit, resend, fork) instead of the hover bar; a tap on a tool row still toggles it.
+  (copy, edit, resend, fork) instead of the hover bar, and code blocks always show their Copy;
+  a tap on a tool row still toggles it.
   Approvals and questions dock over the composer (`phone_docks.rs`,
   `elicitation_card/phone.rs`) instead of rendering inline twice, and no keyboard hints show
   on touch. Tooltips never arm from a touch or while the mouse is held (`gpui`'s
@@ -3713,7 +3714,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   reads its files first, or it waits for the turn to end), and "Not sent · Retry" with
   Failed's icon when the request failed (refused, or the
   connection lost before the answer) or the server took it but lost it. Retry sends it again
-  with the same id; its text stays until then, also across a reconnect. A queued row shows
+  with the same id; its text stays until then. One the connection dropped with goes again by
+  itself once the server is back (`AgentThread::resend_cut_off`). A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
   "Steering…" for a steered message, already say so. A pending row has no buttons, and the
   queue's keys skip it.
@@ -7188,7 +7190,8 @@ leaves out): what works, how each was tried, and what's left out and why.
   again are GPUI's system wake, which retries every connection at once rather than at the end
   of its backoff, as t3code's reconnects do. Phones cut a hidden page's connections without
   telling it, so one that looks alive then has 3 seconds to answer
-  (`server_client/liveness.rs`), not a route's usual 15 or 30. While nothing happens a browser
+  (`server_client/liveness.rs`), not a route's usual 15 or 30. A message sent that hears
+  nothing for a second asks the same, with 8 seconds. While nothing happens a browser
   pings every 20 seconds and tries better routes every 3 minutes (the app: 5 and 30 seconds),
   for a phone's radio. Going to the background, the page keeps what's typed and its local copy
   at once (`Shell::keep_all_when_hidden`), as a phone may end it there.

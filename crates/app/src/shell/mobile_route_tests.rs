@@ -226,6 +226,13 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     assert!(back(cx));
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
 
+    // The projects open without the search's keyboard over them, and close with Back too.
+    tap(cx, "mobile-project-switcher");
+    assert_eq!(top(cx), BackEntry::Layer(Layer::Menu));
+    assert!(back(cx));
+    shell.update(cx, |shell, _| assert!(!shell.switcher_handle.is_deployed()));
+    assert_eq!(top(cx), BackEntry::Page(Route::Home));
+
     shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
     cx.run_until_parked();
     tap(cx, "mobile-thread-menu");

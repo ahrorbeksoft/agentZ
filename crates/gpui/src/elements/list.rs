@@ -482,7 +482,9 @@ impl ListState {
             return None;
         }
         let scroll_top = state.scroll_top(&state.logical_scroll_top());
-        Some(scroll_top >= scroll_max)
+        // On a display that isn't a whole number of pixels to the point, the rows' heights add
+        // up a little differently each way.
+        Some(scroll_top + px(1.) > scroll_max)
     }
 
     /// Inform the list state that the items in `old_range` have been replaced

@@ -256,6 +256,8 @@ impl Sidebar {
 fn notice_frame(cx: &App) -> Div {
     let colors = cx.theme().colors();
     h_flex()
+        // On a phone it's over the list, whose row it would press too.
+        .occlude()
         .pl_2()
         .rounded_md()
         .border_1()

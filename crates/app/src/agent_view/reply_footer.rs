@@ -1,5 +1,7 @@
 //! A finished reply's footer, as t3code has it: its time, copy, reply and read aloud.
 
+use std::time::Duration;
+
 use agentz_protocol::thread::Entry;
 use gpui::{AnyElement, App, Context, Focusable, Window};
 use text_input::ChipPreview;
@@ -18,6 +20,9 @@ use super::timeline::Row;
 
 /// How much of a reply a Reply chip names.
 const REPLY_CHIP_CHARACTERS: usize = 48;
+
+/// How long a copied reply's button says so, as `CopyButton`'s does.
+const COPIED_SHOWN: Duration = Duration::from_secs(2);
 
 impl AgentView {
     /// Whether the agent's message at `index` has a footer: it's the latest reply, or the last
@@ -204,6 +209,10 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let copy_text = copy_text.to_string();
+        let is_copied = self
+            .copied_reply
+            .as_ref()
+            .is_some_and(|(copied, _)| *copied == index);
         h_flex()
             .debug_selector(move || format!("reply-footer-{index}"))
             .w_full()
@@ -221,14 +230,34 @@ impl AgentView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
+                        let shown = cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(COPIED_SHOWN).await;
+                            this.update(cx, |this, cx| {
+                                this.copied_reply = None;
+                                cx.notify();
+                            })
+                            .ok();
+                        });
+                        this.copied_reply = Some((index, shown));
+                        cx.notify();
                     }))
-                    .child(
+                    .child(if is_copied {
+                        div()
+                            .debug_selector(move || format!("reply-copied-{index}"))
+                            .child(
+                                Icon::new(IconName::Check)
+                                    .size(IconSize::Small)
+                                    .color(Color::Success),
+                            )
+                            .into_any_element()
+                    } else {
                         Icon::new(IconName::Copy)
                             .size(IconSize::Small)
-                            .color(Color::Muted),
-                    ),
+                            .color(Color::Muted)
+                            .into_any_element()
+                    }),
             )
             .child(
                 div()

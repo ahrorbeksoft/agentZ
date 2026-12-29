@@ -121,7 +121,7 @@ impl Shell {
                 stack.push(BackEntry::Layer(Layer::Dialog));
             }
         }
-        if is_menu_focused(window) {
+        if self.switcher_handle.is_deployed() || is_menu_focused(window) {
             stack.push(BackEntry::Layer(Layer::Menu));
         }
         stack
@@ -149,6 +149,9 @@ impl Shell {
     pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stack = self.back_stack(window, cx);
         match stack.last() {
+            Some(BackEntry::Layer(Layer::Menu)) if self.switcher_handle.is_deployed() => {
+                self.switcher_handle.hide(cx);
+            }
             Some(BackEntry::Layer(Layer::Menu)) => {
                 window.dispatch_action(Box::new(menu::Cancel), cx);
             }
