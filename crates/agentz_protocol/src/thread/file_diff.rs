@@ -24,17 +24,7 @@ impl FileDiff {
             return (Vec::new(), new_lines);
         };
         let old_lines: Vec<&str> = old_text.lines().collect();
-        let common_prefix = old_lines
-            .iter()
-            .zip(&new_lines)
-            .take_while(|(old, new)| old == new)
-            .count();
-        let common_suffix = old_lines[common_prefix..]
-            .iter()
-            .rev()
-            .zip(new_lines[common_prefix..].iter().rev())
-            .take_while(|(old, new)| old == new)
-            .count();
+        let (common_prefix, common_suffix) = common_ends(&old_lines, &new_lines);
         (
             old_lines[common_prefix..old_lines.len() - common_suffix].to_vec(),
             new_lines[common_prefix..new_lines.len() - common_suffix].to_vec(),
@@ -42,15 +32,7 @@ impl FileDiff {
     }
 
     /// The changed region with up to `context` unchanged lines on each side, as a diff editor
-    /// would show it.
-    pub fn hunk(&self, context: usize) -> Vec<(DiffLineKind, &str)> {
-        self.numbered_hunk(context)
-            .into_iter()
-            .map(|(kind, _, line)| (kind, line))
-            .collect()
-    }
-
-    /// [`Self::hunk`], with each line's number in the new file when it's known
+    /// would show it, with each line's number in the new file when it's known
     /// ([`Self::start_line`]). Removed lines have none, as in Zed's editor.
     pub fn numbered_hunk(&self, context: usize) -> Vec<(DiffLineKind, Option<u32>, &str)> {
         let number = |index: usize| {
@@ -63,18 +45,7 @@ impl FileDiff {
             .as_deref()
             .map(|text| text.lines().collect())
             .unwrap_or_default();
-        let common_prefix = old_lines
-            .iter()
-            .zip(&new_lines)
-            .take_while(|(old, new)| old == new)
-            .count();
-        let common_suffix = old_lines[common_prefix..]
-            .iter()
-            .rev()
-            .zip(new_lines[common_prefix..].iter().rev())
-            .take_while(|(old, new)| old == new)
-            .count();
-
+        let (common_prefix, common_suffix) = common_ends(&old_lines, &new_lines);
         let mut lines = Vec::new();
         for index in common_prefix.saturating_sub(context)..common_prefix {
             lines.push((DiffLineKind::Context, number(index), new_lines[index]));
@@ -97,6 +68,22 @@ impl FileDiff {
         let (removed, added) = self.changed_lines();
         (added.len(), removed.len())
     }
+}
+
+/// How many lines both start with, and how many of the rest both end with.
+fn common_ends(old_lines: &[&str], new_lines: &[&str]) -> (usize, usize) {
+    let prefix = old_lines
+        .iter()
+        .zip(new_lines)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old_lines[prefix..]
+        .iter()
+        .rev()
+        .zip(new_lines[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    (prefix, suffix)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

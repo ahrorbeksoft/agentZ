@@ -33,13 +33,6 @@ async fn threads_work_in_worktrees_and_pastures() {
     git(repository, &["commit", "-q", "-m", "first"]).await;
 
     let mut client = server.connect().await;
-    assert!(
-        client
-            .welcome
-            .capabilities
-            .iter()
-            .any(|capability| capability == agentz_protocol::CAPABILITY_WORKSPACES)
-    );
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };

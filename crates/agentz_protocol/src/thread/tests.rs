@@ -578,27 +578,25 @@ fn diff_line_counts() {
         path: PathBuf::from("a.rs"),
         old_text: Some("a\nb\nc\nd\n".into()),
         new_text: "a\nB\nB2\nc\nd\n".into(),
-        start_line: None,
+        start_line: Some(10),
     };
     assert_eq!(diff.line_counts(), (2, 1));
     assert_eq!(diff.changed_lines(), (vec!["b"], vec!["B", "B2"]));
     assert_eq!(
-        diff.hunk(1),
+        diff.numbered_hunk(1),
         vec![
-            (DiffLineKind::Context, "a"),
-            (DiffLineKind::Removed, "b"),
-            (DiffLineKind::Added, "B"),
-            (DiffLineKind::Added, "B2"),
-            (DiffLineKind::Context, "c"),
+            (DiffLineKind::Context, Some(10), "a"),
+            (DiffLineKind::Removed, None, "b"),
+            (DiffLineKind::Added, Some(11), "B"),
+            (DiffLineKind::Added, Some(12), "B2"),
+            (DiffLineKind::Context, Some(13), "c"),
         ]
     );
-    diff.start_line = Some(10);
-    assert_eq!(
+    diff.start_line = None;
+    assert!(
         diff.numbered_hunk(1)
-            .into_iter()
-            .map(|(_, number, _)| number)
-            .collect::<Vec<_>>(),
-        vec![Some(10), None, Some(11), Some(12), Some(13)]
+            .iter()
+            .all(|(_, number, _)| number.is_none())
     );
     let created = FileDiff {
         path: PathBuf::from("b.rs"),

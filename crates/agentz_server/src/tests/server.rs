@@ -208,13 +208,6 @@ async fn the_machine_icon_is_chosen_and_kept() {
         return;
     };
     let mut client = server.connect().await;
-    assert!(
-        client
-            .welcome
-            .capabilities
-            .iter()
-            .any(|capability| capability == agentz_protocol::CAPABILITY_MACHINE_ICON)
-    );
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected the session");
     };

@@ -157,7 +157,7 @@ async fn talks_to_a_real_agent_process() {
     // The message's time and the turn's length show in the thread.
     assert!(thread.thread.sent_time(0).is_some());
     assert_eq!(thread.thread.sent_time(1), None);
-    assert!(thread.thread.turn_time(1).is_some());
+    assert!(thread.thread.turn_record(1).is_some());
     assert_eq!(
         thread.thread.last_stop_reason(),
         Some(&acp::StopReason::EndTurn)

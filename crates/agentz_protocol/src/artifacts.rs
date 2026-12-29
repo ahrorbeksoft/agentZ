@@ -733,9 +733,6 @@ pub enum ArtifactRequest {
     /// A project's icon file, the one picked or the favicon found
     /// ([`ListingIcon::file`]): [`ArtifactReply::ProjectIcon`].
     ProjectIcon(ProjectId),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 impl ArtifactRequest {
@@ -749,7 +746,7 @@ impl ArtifactRequest {
             | Self::SetPicks { id, .. }
             | Self::Submit { id, .. }
             | Self::Text { id, .. } => Some(id),
-            Self::List | Self::Search(_) | Self::ProjectIcon(_) | Self::Unknown(_) => None,
+            Self::List | Self::Search(_) | Self::ProjectIcon(_) => None,
         }
     }
 }
@@ -786,9 +783,6 @@ pub enum ArtifactReply {
     /// There's no artifact of that id, as when it was deleted: unlike an error, which may
     /// pass, it won't be there later.
     Gone,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 /// An artifact with what its server knows of where it came from.

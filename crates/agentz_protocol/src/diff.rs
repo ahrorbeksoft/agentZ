@@ -109,9 +109,6 @@ pub enum RestoreAvailability {
     Available,
     /// Why not.
     Unavailable(String),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 impl Default for RestoreAvailability {
@@ -128,9 +125,6 @@ pub enum DiffStatus {
     NotRepository,
     /// No turn has finished yet.
     NoTurns,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

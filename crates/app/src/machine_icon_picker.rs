@@ -1,7 +1,7 @@
 //! The popover a machine row's icon opens: the machine kinds' icons as a grid, with the one
 //! in use selected and the one its server detected named so in its tooltip.
 
-use agentz_protocol::{CAPABILITY_MACHINE_ICON, MachineKind};
+use agentz_protocol::MachineKind;
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     Subscription, Window,
@@ -50,18 +50,10 @@ impl MachineIconPicker {
         }
     }
 
-    /// The server keeps the choice, so it's locked until a server that can is connected.
+    /// The server keeps the choice, so it's locked until that's connected.
     fn lock(&self, cx: &App) -> Option<&'static str> {
         match self.client.as_ref().map(|client| client.read(cx)) {
-            Some(client) if client.is_online() => {
-                if client.has_capability(CAPABILITY_MACHINE_ICON) {
-                    None
-                } else if client.is_outdated() {
-                    Some("Its server is too old to keep an icon. Update it to choose one.")
-                } else {
-                    Some("Its server is too old to keep an icon.")
-                }
-            }
+            Some(client) if client.is_online() => None,
             _ => Some("Connect to this machine to change its icon."),
         }
     }

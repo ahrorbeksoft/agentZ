@@ -114,13 +114,6 @@ async fn terminal_threads_stream_their_screens_to_watchers() {
         return;
     };
     let mut client = server.connect().await;
-    assert!(
-        client
-            .welcome
-            .capabilities
-            .iter()
-            .any(|capability| capability == agentz_protocol::CAPABILITY_TERMINALS)
-    );
     client.ok(Request::SubscribeSession).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = match client

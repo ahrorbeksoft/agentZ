@@ -341,7 +341,6 @@ impl Window {
                 }
                 window
             }
-            UsageRange::Unknown(_) => empty,
         }
     }
 

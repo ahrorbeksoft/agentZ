@@ -23,8 +23,8 @@ use agentz_protocol::storage::{CleanupRules, Storage};
 use agentz_protocol::terminal::TerminalKey;
 use agentz_protocol::title_generation::{TitleGeneration, TitleGenerationState};
 use agentz_protocol::{
-    CAPABILITY_HAND_OFF, CAPABILITY_RELAY, ConnectionId, DirectoryListing, Event, MachineIcon,
-    Peers, RelayToolCall, Request, Response,
+    CAPABILITY_HAND_OFF, ConnectionId, DirectoryListing, Event, MachineIcon, Peers, RelayToolCall,
+    Request, Response,
 };
 use anyhow::{Result, anyhow};
 use collections::HashMap;
@@ -810,7 +810,7 @@ impl ServerClient {
         }
     }
 
-    /// Whether the connected server has the feature. An older server lacks newer ones.
+    /// Whether the connected server has the feature. One can lack what its platform does.
     pub fn has_capability(&self, capability: &str) -> bool {
         #[cfg(test)]
         if self
@@ -884,7 +884,7 @@ impl ServerClient {
 
     /// Tells the server about the other machines, when that's changed.
     pub(crate) fn set_peers(&mut self, peers: Peers, cx: &App) {
-        if !self.has_capability(CAPABILITY_RELAY) || self.peers_sent.as_ref() == Some(&peers) {
+        if self.connection.is_none() || self.peers_sent.as_ref() == Some(&peers) {
             return;
         }
         self.send(Request::SetPeers(peers.clone()), cx);

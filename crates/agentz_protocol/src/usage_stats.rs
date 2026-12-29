@@ -34,9 +34,6 @@ pub enum UsageRange {
     /// The past hours up to now, the current one included: a bucket an hour (24 for Past
     /// 24h).
     Hours(u32),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 /// A machine's answer: its buckets, to be added up with the other machines'.
@@ -93,88 +90,31 @@ pub enum SourceStatus {
     /// Read, but some files couldn't be, for this reason.
     Partial(String),
     Failed(String),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
-/// Whose use a figure is.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Whose use a figure is, in the order the Account breakdown lists them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum UsageAccount {
     /// One of agentZ's accounts on the machine.
     Account(AccountId),
     /// An account removed since, whose history is kept until it's 92 days old.
     Removed(AccountId),
-    /// The agent's own home: its use on its own login, outside agentZ, and agentZ's threads
-    /// from before it kept every login. Never added into agentZ's figures.
-    External,
     /// agentZ's thread titles, written by the agent's CLI on its own login, counted as
     /// agentZ's.
     ThreadTitles,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
+    /// The agent's own home: its use on its own login, outside agentZ, and agentZ's threads
+    /// from before it kept every login. Never added into agentZ's figures.
+    External,
 }
 
 /// Where a figure's session worked.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum UsagePlace {
     /// A project's thread or folder, its worktrees and pastures included, or a chat
     /// ([`ProjectId::CHATS`]) or a thread in no project ([`ProjectId::WORKSPACES`]).
     Project(ProjectId),
     ThreadTitles,
     NotInProject,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
-}
-
-impl UsageAccount {
-    /// Accounts by id, then titles, then External: the order the Account breakdown lists them.
-    fn order(&self) -> (u8, u64, String) {
-        match self {
-            Self::Account(id) => (0, id.0, String::new()),
-            Self::Removed(id) => (1, id.0, String::new()),
-            Self::ThreadTitles => (2, 0, String::new()),
-            Self::External => (3, 0, String::new()),
-            Self::Unknown(value) => (4, 0, value.to_string()),
-        }
-    }
-}
-
-impl Ord for UsageAccount {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.order().cmp(&other.order())
-    }
-}
-
-impl PartialOrd for UsageAccount {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl UsagePlace {
-    fn order(&self) -> (u8, u64, String) {
-        match self {
-            Self::Project(id) => (0, id.0, String::new()),
-            Self::ThreadTitles => (1, 0, String::new()),
-            Self::NotInProject => (2, 0, String::new()),
-            Self::Unknown(value) => (3, 0, value.to_string()),
-        }
-    }
-}
-
-impl Ord for UsagePlace {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.order().cmp(&other.order())
-    }
-}
-
-impl PartialOrd for UsagePlace {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
 }
 
 /// A day, or an hour of one, in the query's time zone.
@@ -294,9 +234,6 @@ pub enum PriceSource {
     LiteLlm,
     /// The copy of them built into the server, before one could be fetched.
     BuiltIn,
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 /// A model's price set by the user ([`crate::Request::SetModelPrice`]).
@@ -311,9 +248,6 @@ pub enum ModelPrice {
     },
     /// Priced as this other model is.
     SameAs(String),
-    /// From a newer version.
-    #[serde(untagged)]
-    Unknown(serde_json::Value),
 }
 
 #[cfg(test)]

@@ -191,7 +191,6 @@ impl Server {
                     data: base64::engine::general_purpose::STANDARD.encode(bytes),
                 })
             }
-            ArtifactRequest::Unknown(_) => Err("the app doesn't know this request".to_string()),
         }
     }
 

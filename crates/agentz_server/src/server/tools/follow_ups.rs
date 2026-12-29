@@ -339,7 +339,7 @@ impl Server {
                             additions: counts.added,
                             deletions: counts.removed,
                         }),
-                        DiffStatus::NotRepository | DiffStatus::Unknown(_) => None,
+                        DiffStatus::NotRepository => None,
                     },
                     Err(error) => {
                         log::warn!("couldn't read task {}'s changes: {error:#}", task.0);

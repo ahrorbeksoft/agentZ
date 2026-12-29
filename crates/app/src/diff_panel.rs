@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use agentz_protocol::diff::{DiffScope, DiffStatus, ThreadDiff};
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
+use agentz_protocol::{Request, Response};
 use collections::{HashMap, HashSet};
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, Focusable, KeyBinding, ListAlignment, ListState,
@@ -212,14 +212,6 @@ impl DiffPanel {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
-        let client_state = client.read(cx);
-        if client_state.connection().is_some()
-            && !client_state.has_capability(CAPABILITY_THREAD_DIFF)
-        {
-            self.error = Some("This agentz-server can't show changes; update it.".into());
-            cx.notify();
-            return;
-        }
         let request = client.read(cx).request(Request::ThreadDiff {
             thread_id: self.thread_id,
             scope: self.scope,
@@ -379,7 +371,6 @@ impl Render for DiffPanel {
                         .into(),
                 ),
                 DiffStatus::NoTurns => Some("No finished turns yet.".into()),
-                DiffStatus::Unknown(_) => Some("This server sent a diff agentZ can't read.".into()),
                 DiffStatus::Ready if diff.files.is_empty() => Some(match self.scope {
                     DiffScope::LatestTurn => "The latest turn changed no files.".into(),
                     DiffScope::Turn(turn) => format!("Turn {turn} changed no files.").into(),

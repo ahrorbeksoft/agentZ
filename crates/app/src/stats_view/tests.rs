@@ -14,7 +14,7 @@ use agentz_protocol::usage_stats::{
     CostByType, ModelPrice, PriceSource, ScanProgress, UsageAccount, UsageBucket, UsagePeriod,
     UsagePlace, UsagePrices, UsageSession, UsageStats, UsageTokens,
 };
-use agentz_protocol::{CAPABILITY_USAGE_STATS, Request, Response};
+use agentz_protocol::{Request, Response};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use projects::{AccountId, ProjectId};
 use ui::prelude::*;
@@ -183,7 +183,6 @@ fn install_machines(
                 let answer = answer.clone();
                 client.update(cx, |client, cx| {
                     client.set_online_for_test(cx);
-                    client.add_capability_for_test(CAPABILITY_USAGE_STATS);
                     client.answer_for_test(move |request| {
                         if machine == MachineId::Local {
                             asked.borrow_mut().push(request.clone());

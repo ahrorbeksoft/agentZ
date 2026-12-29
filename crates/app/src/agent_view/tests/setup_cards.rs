@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 use agentz_protocol::network::{NetworkResponse, PairingOffer};
 use agentz_protocol::thread::{SetupAnswer, SetupCard, SetupKind};
@@ -16,7 +15,6 @@ fn card(id: u64, machine: &str, kind: SetupKind) -> SetupCard {
         after_entry: 1,
         machine: machine.into(),
         because: "Install Codex".into(),
-        raised_at: SystemTime::UNIX_EPOCH,
         kind,
         outcome: None,
     }

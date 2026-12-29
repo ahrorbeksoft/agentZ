@@ -361,13 +361,6 @@ async fn lists_and_imports_an_agents_sessions() {
     else {
         panic!("expected a project");
     };
-    assert!(
-        client
-            .welcome
-            .capabilities
-            .iter()
-            .any(|capability| capability == agentz_protocol::CAPABILITY_IMPORT_SESSIONS)
-    );
 
     let list = async |client: &mut TestClient| match client
         .ok(Request::ListAgentSessions {

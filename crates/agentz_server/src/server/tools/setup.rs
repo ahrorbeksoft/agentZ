@@ -5,7 +5,7 @@
 //! as a task notice, which starts the thread's next turn. A declined action's tool and target
 //! are refused until the thread's next real user message.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use agentz_protocol::thread::{Entry, SetupAnswer, SetupCard, SetupKind, ThreadView};
 use agentz_protocol::{ConnectionId, Response};
@@ -148,7 +148,6 @@ impl Server {
                 .and_then(|thread| latest_user_message(thread))
                 .map(|(_, text)| first_line(&text))
                 .unwrap_or_default(),
-            raised_at: SystemTime::now(),
             kind,
             outcome: None,
         };

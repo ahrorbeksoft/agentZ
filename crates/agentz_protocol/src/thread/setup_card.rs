@@ -2,8 +2,6 @@
 //! catalog tool asked to make, or a sign-in step (`design/agent-control-everything`). Cards
 //! reach the clients with the thread's state, as elicitations do.
 
-use std::time::SystemTime;
-
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::AccountId;
@@ -21,7 +19,6 @@ pub struct SetupCard {
     pub machine: String,
     /// The message of the user's that led to it, its first line.
     pub because: String,
-    pub raised_at: SystemTime,
     pub kind: SetupKind,
     /// What the user chose, folded to a line ("You allowed it", "Not answered", …), `None`
     /// while the card is open.

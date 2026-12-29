@@ -126,8 +126,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
 ### Protocol (`crates/agentz_protocol`)
 
 - Length-prefixed JSON over any byte stream. The handshake carries protocol and server versions,
-  machine id, OS/arch, the build hash, and a capability list. Clients disable only the feature a
-  capability is missing for, never the connection: remote servers outlive client releases.
+  machine id, OS/arch, the build hash, and a list of what not every server of a version can do:
+  `hand_off`, which Windows' can't.
 - **The protocol gate** (`bare.rs`, the server's `connection.rs` and `bare_connection.rs`,
   `agentz_client/src/bare.rs`; t3code's outdated-host path, `design/updates/` topic 9 A):
   `PROTOCOL_VERSION` is raised by hand whenever frames change in a way the other side would
@@ -4879,8 +4879,8 @@ view; the sheet is in Window, sidebar and settings › The Stats sheet). Ported 
 t3code's `apps/server/src/usage/` (readers, scan cache, pricing, aggregation) rather than run
 as `npx ccusage`: every machine's server reads its own disk, with no Node needed there.
 
-- **Request** (`agentz_protocol/src/usage_stats.rs`, `Request::UsageStats`,
-  `CAPABILITY_USAGE_STATS`): the app asks every machine for a range (`UsageRange::Days`
+- **Request** (`agentz_protocol/src/usage_stats.rs`, `Request::UsageStats`):
+  the app asks every machine for a range (`UsageRange::Days`
   `since`–`until` in its time zone, or `Hours(24)` for Past 24h), its IANA time zone, the
   agents whose own homes to read (`external`: every installed agent while Stats' "Include
   work outside agentZ" is on, else none; a server reads every built-in agent's existing
@@ -4972,8 +4972,7 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `model-prices.json`. Unpriced tokens add no cost and are counted apart.
 - **The app** (`app/src/usage_stats.rs`): `UsageStatsStore` asks every machine at once
   (`ServerClient::usage_stats`) and keeps each machine's answer with its state: Asking,
-  Scanning, Answered, Can't be reached, Update required (no `usage_stats` capability) or
-  Failed, for the menu's states and the partial line. `merge` (`usage_stats/merge.rs`) adds
+  Scanning, Answered, Can't be reached or Failed, for the menu's states and the partial line. `merge` (`usage_stats/merge.rs`) adds
   the answers up as the machine and agent menus pick (`StatsFilter`): one machine added twice
   counts once (its sources by `machine-id`), one login's accounts on several machines are one
   Account row (agent, email in lower case and plan, named by the first machine's Rename),

@@ -2,7 +2,7 @@
 //! branches to switch to, and a commit of its changes.
 
 use agentz_protocol::diff::DiffScope;
-use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
+use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Focusable as _, Window, px};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
@@ -32,7 +32,7 @@ impl ThreadInspector {
             return;
         }
         let client = self.client.read(cx);
-        if !client.has_capability(CAPABILITY_THREAD_DIFF) {
+        if client.connection().is_none() {
             return;
         }
         self.base_changes_asked_for = Some(completed_at);

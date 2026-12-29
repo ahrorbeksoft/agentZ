@@ -14,7 +14,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::usage_stats::{
     ModelPrice, ScanProgress, UsageRange, UsageStats, UsageStatsQuery,
 };
-use agentz_protocol::{CAPABILITY_USAGE_STATS, Request, Response};
+use agentz_protocol::{Request, Response};
 use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
@@ -58,8 +58,6 @@ pub enum MachineState {
     Answered,
     /// Not connected: "devbox1 can't be reached; its usage isn't counted."
     CantBeReached,
-    /// Its server is older than Stats.
-    UpdateRequired,
     Failed(SharedString),
 }
 
@@ -146,8 +144,6 @@ impl UsageStatsStore {
                 let client = client.read(cx);
                 if !client.is_online() {
                     MachineState::CantBeReached
-                } else if !client.has_capability(CAPABILITY_USAGE_STATS) {
-                    MachineState::UpdateRequired
                 } else {
                     MachineState::Asking
                 }

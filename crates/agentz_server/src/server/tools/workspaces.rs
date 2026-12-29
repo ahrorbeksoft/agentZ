@@ -292,7 +292,11 @@ impl Server {
                         .await
                         .ok()
                         .flatten();
-                    checkouts.push((kind_name(workspace.kind), workspace.path.clone(), branch.clone()));
+                    checkouts.push((
+                        kind_name(workspace.kind),
+                        workspace.path.clone(),
+                        branch.clone(),
+                    ));
                     listed.push(json!({
                         "kind": kind_name(workspace.kind),
                         "path": workspace.path,
@@ -335,7 +339,7 @@ impl Server {
                     "pastures": match git.pastures {
                         PastureSupport::CopyOnWrite => "copy_on_write",
                         PastureSupport::FullCopy => "full_copy",
-                        PastureSupport::Unsupported(_) | PastureSupport::Unknown(_) => "unsupported",
+                        PastureSupport::Unsupported(_) => "unsupported",
                     },
                 }))
             }

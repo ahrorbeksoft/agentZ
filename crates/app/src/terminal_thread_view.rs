@@ -2,7 +2,6 @@
 
 use std::time::SystemTime;
 
-use agentz_protocol::CAPABILITY_THREAD_DIFF;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyBinding, PromptLevel,
@@ -108,7 +107,7 @@ impl TerminalThreadView {
             return;
         }
         let client = self.client.read(cx);
-        if client.connection().is_none() || !client.has_capability(CAPABILITY_THREAD_DIFF) {
+        if client.connection().is_none() {
             return;
         }
         self.changes_asked_for = Some(completed_at);
