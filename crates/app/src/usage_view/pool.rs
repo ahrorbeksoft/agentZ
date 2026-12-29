@@ -1,7 +1,6 @@
-//! What an agent has left across all its accounts, for the strip atop the Usage sheet
-//! (`design/composer-subthreads` topic 13 C, with the user's "big cards are total
-//! percentage"): each limit window pooled over the accounts that have it, as t3code's
-//! "All N accounts" row pools them (`collectLimitPools`), and the account with most left.
+//! What an agent has left across all its accounts, for its card's header in the Usage sheet
+//! (`design/usage-stats-2` topic 2 A): each limit window pooled over the accounts that have
+//! it, as t3code's "All N accounts" row pools them (`collectLimitPools`).
 
 use std::time::SystemTime;
 
@@ -17,19 +16,8 @@ pub(crate) struct PooledWindow {
     pub(crate) label: String,
     /// What's left of all the accounts' allowance, in whole percent.
     pub(crate) left_percent: u8,
-    /// How many accounts it's pooled over.
-    pub(crate) accounts: usize,
     /// Whether any member account is burning faster than pace.
     pub(crate) fast_pace: bool,
-}
-
-/// The account to send work to: the one whose tightest window has most left.
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MostLeft<'a> {
-    pub(crate) account: usize,
-    /// Its tightest window, what limits it first.
-    pub(crate) window: &'a LimitWindow,
 }
 
 /// What's left of a window at `now`: all of it once it's past its reset, as the window has
@@ -74,38 +62,10 @@ pub(crate) fn pooled_windows(agent: &UsageAgent, now: SystemTime) -> Vec<PooledW
             PooledWindow {
                 label,
                 left_percent: (f64::from(sum) / members.len() as f64).round() as u8,
-                accounts: members.len(),
                 fast_pace,
             }
         })
         .collect()
-}
-
-/// The account with most left in its tightest window, the first of those alike.
-#[cfg(test)]
-pub(crate) fn most_left(agent: &UsageAgent, now: SystemTime) -> Option<MostLeft<'_>> {
-    let mut best: Option<(u8, MostLeft)> = None;
-    for (index, account) in agent.accounts.iter().enumerate() {
-        let Some(tightest) = account
-            .entry
-            .windows
-            .iter()
-            .min_by_key(|window| left_now(window, now))
-        else {
-            continue;
-        };
-        let left = left_now(tightest, now);
-        if best.as_ref().is_none_or(|(most, _)| left > *most) {
-            best = Some((
-                left,
-                MostLeft {
-                    account: index,
-                    window: tightest,
-                },
-            ));
-        }
-    }
-    best.map(|(_, most)| most)
 }
 
 #[cfg(test)]
@@ -171,8 +131,7 @@ mod tests {
     }
 
     /// Each window is pooled over the accounts that report it, a window past its reset
-    /// counting as all left; the account with most left is the one whose tightest window has
-    /// most.
+    /// counting as all left.
     #[test]
     fn windows_pool_over_the_accounts() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
@@ -188,20 +147,14 @@ mod tests {
                     label: "5-hour".into(),
                     // 20, 90 and 100 (reset) left.
                     left_percent: 70,
-                    accounts: 3,
                     fast_pace: false,
                 },
                 PooledWindow {
                     label: "Weekly".into(),
                     left_percent: 57,
-                    accounts: 3,
                     fast_pace: false,
                 },
             ]
         );
-        let most = most_left(&agent, now).expect("an account");
-        // Tightest: 20%, 30% and 80% left.
-        assert_eq!(most.account, 2);
-        assert_eq!(most.window.label, "Weekly");
     }
 }

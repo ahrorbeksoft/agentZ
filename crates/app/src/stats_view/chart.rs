@@ -56,13 +56,14 @@ fn nice_ceiling(peak: f64) -> f64 {
     nice_step * 3.
 }
 
-/// A gridline's figure. Under $10 it keeps its cents; zero renders as "0".
-fn axis_label(metric: StatsMetric, value: f64) -> String {
+/// A gridline's figure, with cents when the gridlines aren't whole dollars apart, so all of them
+/// read alike; zero renders as "0".
+fn axis_label(metric: StatsMetric, value: f64, step: f64) -> String {
     if value <= 0. {
         return "0".to_string();
     }
     match metric {
-        StatsMetric::Cost if value < 10. => format!("${value:.2}"),
+        StatsMetric::Cost if (step - step.round()).abs() > 1e-6 => format!("${value:.2}"),
         StatsMetric::Cost => format!("${value:.0}"),
         StatsMetric::Tokens => format::tokens(value.round() as u64),
     }
@@ -131,28 +132,43 @@ pub(super) fn render_chart(
         } else {
             colors.border
         };
-        div().absolute().left_0().right_0().top(top).child(
-            h_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .w(AXIS_WIDTH)
-                        .flex_none()
-                        .mt(px(-8.))
-                        .flex()
-                        .justify_end()
-                        .child(
-                            Label::new(if ceiling > 0. {
-                                axis_label(metric, ceiling * fraction as f64)
-                            } else {
-                                String::new()
-                            })
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                        ),
-                )
-                .child(div().flex_1().h_px().bg(line_color)),
-        )
+        // The line sits at the figure itself, where the bars end, and its label is centered
+        // on it.
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(top)
+            .child(
+                h_flex()
+                    .absolute()
+                    .left_0()
+                    .top(rems(-0.5))
+                    .h(rems(1.))
+                    .w(AXIS_WIDTH)
+                    .justify_end()
+                    .child(
+                        Label::new(if ceiling > 0. {
+                            axis_label(metric, ceiling * fraction as f64, ceiling / 3.)
+                        } else {
+                            String::new()
+                        })
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                    ),
+            )
+            .child(
+                div()
+                    .when(is_zero, |line| {
+                        line.debug_selector(|| "stats-zero-line".into())
+                    })
+                    .absolute()
+                    .left(AXIS_WIDTH + px(8.))
+                    .right_0()
+                    .top_0()
+                    .h_px()
+                    .bg(line_color),
+            )
     });
 
     let count = bars.len();
@@ -375,12 +391,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn small_costs_keep_their_cents_on_the_axis() {
-        assert_eq!(axis_label(StatsMetric::Cost, 0.), "0");
-        assert_eq!(axis_label(StatsMetric::Cost, 2.48), "$2.48");
-        assert_eq!(axis_label(StatsMetric::Cost, 0.3), "$0.30");
-        assert_eq!(axis_label(StatsMetric::Cost, 42.6), "$43");
-        assert_eq!(axis_label(StatsMetric::Tokens, 98_400_000.), "98.4M");
+    fn the_axis_has_cents_on_every_figure_or_on_none() {
+        let axis = |ceiling: f64| {
+            [1., 2., 3.].map(|line| {
+                let step = ceiling / 3.;
+                axis_label(StatsMetric::Cost, step * line, step)
+            })
+        };
+        assert_eq!(axis(15.), ["$5", "$10", "$15"]);
+        assert_eq!(axis(4.5), ["$1.50", "$3.00", "$4.50"]);
+        assert_eq!(axis(22.5), ["$7.50", "$15.00", "$22.50"]);
+        assert_eq!(axis(0.9), ["$0.30", "$0.60", "$0.90"]);
+        assert_eq!(axis_label(StatsMetric::Cost, 0., 5.), "0");
+        assert_eq!(
+            axis_label(StatsMetric::Tokens, 98_400_000., 98_400_000.),
+            "98.4M"
+        );
     }
 
     #[test]

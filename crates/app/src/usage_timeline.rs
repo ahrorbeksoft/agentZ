@@ -33,6 +33,8 @@ const BAR_HEIGHT: Pixels = px(22.);
 const HOUR: Duration = Duration::from_secs(3600);
 /// A bar narrower than this has no words of its own.
 const NEXT_LABEL_ROOM: Pixels = px(92.);
+/// Between a bar too short for its words and the words beside it.
+const LABEL_GAP: Pixels = px(10.);
 
 /// The axis, "resets …" and the idle lane: 11 px, as the usage popover's small text, where
 /// they were 10 (`design/usage-3` topic 1 A).
@@ -567,6 +569,11 @@ impl UsageTimeline<'_> {
             .iter()
             .find(|bar| bar.current)
             .is_some_and(|bar| visible_width(bar) < room);
+        // Where the words beside the current bar end, which no outline is drawn across.
+        let words_end = bars
+            .iter()
+            .find(|bar| bar.current && label_beside)
+            .map(|bar| track_width * span.fraction(bar.to).min(1.) + LABEL_GAP + room);
         let (bar_top, bar_height) = (BAR_TOP, BAR_HEIGHT);
         let mut track = div().relative().flex_1().min_w_0().h(LANE_HEIGHT).child(
             h_flex()
@@ -623,6 +630,13 @@ impl UsageTimeline<'_> {
         for (index, bar) in bars.iter().enumerate() {
             let left = span.fraction(bar.from);
             let width = (span.fraction(bar.to) - left).max(0.);
+            if !bar.current
+                && words_end.is_some_and(|words_end| {
+                    is_under_words(track_width * left, track_width * (left + width), words_end)
+                })
+            {
+                continue;
+            }
             let element = div()
                 .absolute()
                 .top(bar_top)
@@ -644,7 +658,8 @@ impl UsageTimeline<'_> {
                 // Fill the visible bar proportionally with % left so it matches the meters above
                 // and never clips off-screen (`design/usage-stats-2` topic 4 A).
                 let fill = f32::from(left_pct) / 100.;
-                let label_color = if is_resetting(window, now) {
+                // Inside the bar the words are on its own tint, too close to its color to read.
+                let label_color = if is_resetting(window, now) || !label_beside {
                     Color::Default
                 } else {
                     tone.text_color()
@@ -705,7 +720,7 @@ impl UsageTimeline<'_> {
                             .top(bar_top)
                             .h(bar_height)
                             .left(relative(end))
-                            .ml(px(10.))
+                            .ml(LABEL_GAP)
                             .flex()
                             .items_center()
                             .child(
@@ -835,6 +850,12 @@ impl UsageTimeline<'_> {
             .on_click(move |_, window, cx| on_open(&account_key, window, cx))
             .into_any_element()
     }
+}
+
+/// Whether a window to come would be drawn across the words beside the current one, which end at
+/// `words_end`. One long enough to hold them and its own words is drawn around them.
+fn is_under_words(left: Pixels, right: Pixels, words_end: Pixels) -> bool {
+    left < words_end && right < words_end + NEXT_LABEL_ROOM
 }
 
 /// The account's limit resets, if the first expires within the view.
@@ -1023,6 +1044,17 @@ mod tests {
         assert!(drawn.last().is_some_and(|bar| bar.from < span.end));
 
         assert!(bars(&window("Weekly", 0., None, 168), &span).is_empty());
+    }
+
+    /// In the 5-hour view the words beside a short bar run over the windows that follow it; a
+    /// week's, longer than the words, stays.
+    #[test]
+    fn windows_under_the_words_beside_the_bar_are_not_drawn() {
+        let words_end = px(300.);
+        assert!(is_under_words(px(100.), px(140.), words_end));
+        assert!(is_under_words(px(290.), px(330.), words_end));
+        assert!(!is_under_words(px(300.), px(340.), words_end));
+        assert!(!is_under_words(px(100.), px(480.), words_end));
     }
 
     #[test]

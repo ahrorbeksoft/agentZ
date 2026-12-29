@@ -7,9 +7,10 @@
 
 use agentz_protocol::usage_stats::ModelPrice;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, Focusable as _, KeyBinding, MouseButton, Task, Window,
+    AnyElement, Context, Entity, FocusHandle, Focusable as _, KeyBinding, MouseButton,
+    Subscription, Task, Window,
 };
-use text_input::TextInput;
+use text_input::{TextInput, TextInputEvent};
 use ui::{ContextMenu, DropdownMenu, DropdownStyle, Tooltip, prelude::*};
 use util::ResultExt as _;
 
@@ -26,7 +27,10 @@ use crate::usage_stats::MergedStats;
 const KEY_CONTEXT: &str = "StatsDetails";
 
 pub(super) fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT))]);
+    cx.bind_keys([
+        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
+    ]);
 }
 
 pub(super) struct Details {
@@ -42,6 +46,8 @@ pub(super) struct PriceForm {
     same_as: Option<String>,
     error: Option<SharedString>,
     saving: Option<Task<()>>,
+    /// A price typed takes the place of "Priced as …".
+    _typing: Vec<Subscription>,
 }
 
 const PRICE_LABELS: [&str; 4] = ["Input", "Output", "Cache read", "Cache write"];
@@ -147,6 +153,16 @@ impl StatsView {
             Some(ModelPrice::SameAs(model)) => same_as = Some(model),
             _ => {}
         }
+        let typing = inputs
+            .iter()
+            .map(|input| {
+                cx.subscribe(input, |view, _, event, cx| {
+                    if matches!(event, TextInputEvent::Changed) {
+                        view.set_same_as(None, cx);
+                    }
+                })
+            })
+            .collect();
         window.focus(&inputs[0].focus_handle(cx), cx);
         if let Some(details) = &mut self.body.details {
             details.price = Some(PriceForm {
@@ -154,6 +170,7 @@ impl StatsView {
                 same_as,
                 error: None,
                 saving: None,
+                _typing: typing,
             });
         }
         cx.notify();
@@ -172,22 +189,55 @@ impl StatsView {
         }
     }
 
-    /// Sends the price to every machine whose figures have the model, then asks again.
-    fn save_price(&mut self, cx: &mut Context<Self>) {
+    /// Save, or Enter in a field: sets the price the form says, or says what it lacks.
+    fn save_price(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self
+            .body
+            .details
+            .as_mut()
+            .and_then(|details| details.price.as_mut())
+            .filter(|form| form.saving.is_none())
+        else {
+            return;
+        };
+        match form.price(cx) {
+            Ok(price) => self.send_price(Some(price), window, cx),
+            Err(error) => {
+                form.error = Some(error.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Closes the form. The dialog takes the focus back, or Escape and the app's shortcuts
+    /// would have nothing to go to once the field that had it is gone.
+    fn close_price_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(details) = &mut self.body.details
+            && details.price.is_some()
+        {
+            if details.focus_handle.contains_focused(window, cx) {
+                window.focus(&details.focus_handle, cx);
+            }
+            details.price = None;
+            cx.notify();
+        }
+    }
+
+    /// Sends the price, or `None` to take the one set away, to every machine whose figures have
+    /// the model, then asks again.
+    fn send_price(
+        &mut self,
+        price: Option<ModelPrice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(details) = &mut self.body.details else {
             return;
         };
         let (Some(model), Some(form)) = (details.line.model.clone(), details.price.as_mut()) else {
             return;
         };
-        let price = match form.price(cx) {
-            Ok(price) => price,
-            Err(error) => {
-                form.error = Some(error.into());
-                cx.notify();
-                return;
-            }
-        };
+        let doing = if price.is_some() { "set" } else { "remove" };
         let machines = Machines::global(cx).read(cx);
         let requests: Vec<_> = details
             .line
@@ -198,19 +248,21 @@ impl StatsView {
                 let client = client.read(cx);
                 Some((
                     client.label().clone(),
-                    client.set_model_price(model.model.clone(), Some(price.clone())),
+                    client.set_model_price(model.model.clone(), price.clone()),
                 ))
             })
             .collect();
         form.error = None;
-        form.saving = Some(cx.spawn(async move |this, cx| {
+        form.saving = Some(cx.spawn_in(window, async move |this, cx| {
             let mut failed = None;
             for (machine, request) in requests {
                 if let Err(error) = request.await {
-                    failed = Some(format!("Couldn't set the price on {machine}: {error:#}"));
+                    failed = Some(format!(
+                        "Couldn't {doing} the price on {machine}: {error:#}"
+                    ));
                 }
             }
-            this.update(cx, |view, cx| {
+            this.update_in(cx, |view, window, cx| {
                 if let Some(form) = view
                     .body
                     .details
@@ -220,11 +272,7 @@ impl StatsView {
                     form.saving = None;
                     match failed {
                         Some(error) => form.error = Some(error.into()),
-                        None => {
-                            if let Some(details) = &mut view.body.details {
-                                details.price = None;
-                            }
-                        }
+                        None => view.close_price_form(window, cx),
                     }
                 }
                 view.body
@@ -250,7 +298,7 @@ impl StatsView {
         let names = Names::new(merged, cx);
         let line = &lines(filters.breakdown, merged, &names, cx)
             .into_iter()
-            .find(|line| line.name == details.line.name && line.kind == details.line.kind)
+            .find(|line| line.key == details.line.key)
             .unwrap_or_else(|| details.line.clone());
         let figures = &line.figures;
         let unpriced = figures.cost_usd == 0. && figures.unpriced_tokens > 0;
@@ -298,6 +346,11 @@ impl StatsView {
             .on_action(
                 cx.listener(|view, _: &menu::Cancel, window, cx| view.close_details(window, cx)),
             )
+            .when(details.price.is_some(), |card| {
+                card.on_action(
+                    cx.listener(|view, _: &menu::Confirm, window, cx| view.save_price(window, cx)),
+                )
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(580.))
             .max_w_full()
@@ -330,7 +383,9 @@ impl StatsView {
             )
             .child(
                 h_flex()
-                    .gap(px(30.))
+                    .flex_wrap()
+                    .gap_x(px(30.))
+                    .gap_y_2()
                     .child(render_figure(
                         "Cost",
                         if unpriced {
@@ -491,16 +546,28 @@ impl StatsView {
             .child(
                 h_flex()
                     .gap_2()
-                    .justify_end()
+                    .when(self.set_price(line, cx).is_some(), |buttons| {
+                        // Back to the published price, or to none for a model without one.
+                        buttons.child(
+                            div().debug_selector(|| "stats-price-remove".into()).child(
+                                Button::new("stats-price-remove", "Remove Price")
+                                    .label_size(LabelSize::Small)
+                                    .disabled(form.saving.is_some())
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.send_price(None, window, cx)
+                                    })),
+                            ),
+                        )
+                    })
+                    .child(div().flex_1())
                     .child(
-                        Button::new("stats-price-cancel", "Cancel")
-                            .label_size(LabelSize::Small)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if let Some(details) = &mut view.body.details {
-                                    details.price = None;
-                                }
-                                cx.notify();
-                            })),
+                        div().debug_selector(|| "stats-price-cancel".into()).child(
+                            Button::new("stats-price-cancel", "Cancel")
+                                .label_size(LabelSize::Small)
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.close_price_form(window, cx)
+                                })),
+                        ),
                     )
                     .child(
                         div().debug_selector(|| "stats-price-save".into()).child(
@@ -508,7 +575,9 @@ impl StatsView {
                                 .style(ButtonStyle::Filled)
                                 .label_size(LabelSize::Small)
                                 .disabled(form.saving.is_some())
-                                .on_click(cx.listener(|view, _, _, cx| view.save_price(cx))),
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.save_price(window, cx)),
+                                ),
                         ),
                     ),
             )
