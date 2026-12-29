@@ -469,7 +469,8 @@ impl AgentThread {
     }
 
     /// Drops the messages the thread shows now, and marks as not sent those the server took
-    /// but lost (its agent stopped before taking it in).
+    /// but lost (its agent stopped before taking it in). One whose answer never came, which the
+    /// server holds after all, waits to be read rather than to be sent again.
     fn drop_landed(&mut self) {
         let state = &self.view.state;
         // Until the thread's window is in, what it shows isn't the server's yet.
@@ -495,7 +496,7 @@ impl AgentThread {
                 .iter()
                 .any(|mark| mark.id == id && mark.entry.is_none())
         };
-        let mut lost = Vec::new();
+        let mut settled = Vec::new();
         let mut messages = std::mem::take(&mut self.local.messages);
         messages.retain(|message| {
             if !live {
@@ -504,15 +505,21 @@ impl AgentThread {
             if shown(message.id) || (message.restored && self.shows_since(message)) {
                 return false;
             }
-            if message.state == PendingState::Delivered && !held(message.id) {
-                lost.push(message.id);
+            match (message.state, held(message.id)) {
+                (PendingState::Delivered, false) => {
+                    settled.push((message.id, PendingState::Failed));
+                }
+                (PendingState::Failed, true) => {
+                    settled.push((message.id, PendingState::Delivered));
+                }
+                _ => {}
             }
             true
         });
         self.local.messages = messages;
-        for id in lost {
+        for (id, state) in settled {
             if let Some(message) = self.pending_mut(id) {
-                message.state = PendingState::Failed;
+                message.state = state;
             }
         }
     }

@@ -35,7 +35,6 @@ use crate::server_client::ServerClient;
 use crate::settings_page::ADD_ACCOUNT_DIALOG_WIDTH;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
-/// The mock's (`web-app-B`).
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
 

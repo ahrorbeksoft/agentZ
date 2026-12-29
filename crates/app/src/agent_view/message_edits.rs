@@ -66,6 +66,18 @@ impl AgentView {
             && !thread.is_task_notice(index)
     }
 
+    /// What the pencil of the message at `index` is called, where it offers one: a message that
+    /// didn't get through goes back in the composer, with nothing after it to give way.
+    pub(super) fn edit_label(&self, index: usize, cx: &App) -> Option<&'static str> {
+        self.can_edit_message(index, cx).then(|| {
+            if self.thread.read(cx).pending_at(index).is_some() {
+                "Edit"
+            } else {
+                "Edit from Here"
+            }
+        })
+    }
+
     /// Puts the message at `index` in the composer to edit, keeping what was typed for a
     /// cancel, and asks which files changed since it.
     pub(super) fn edit_message(

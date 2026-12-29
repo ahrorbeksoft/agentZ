@@ -181,6 +181,42 @@ fn a_held_message_reads_not_read_yet(cx: &mut TestAppContext) {
     assert!(!shown("message-delivery-not-read-2", cx));
 }
 
+/// The connection dropped before the server's answer, and back, the server holds the message:
+/// it's sent, so it isn't offered to send again, nor to take back, until the server loses it.
+#[gpui::test]
+fn a_message_held_after_all_reads_not_read_yet(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(before(), cx);
+        // Not connected: it fails at once.
+        thread.send(PromptPart::text("Read the file"), cx);
+    });
+    cx.run_until_parked();
+    let read = |cx: &mut VisualTestContext| {
+        let can_edit = view.read_with(cx, |view, cx| view.can_edit_message(2, cx));
+        let delivery = thread.read_with(cx, |thread, _| thread.delivery(2));
+        (delivery, can_edit)
+    };
+    assert_eq!(read(cx), (Some(Delivery::NotSent), true));
+
+    let id = thread.read_with(cx, |thread, _| thread.pending_at(2).expect("shown here"));
+    let held = MessageMark {
+        id,
+        entry: None,
+        read: false,
+    };
+    thread.update(cx, |thread, cx| {
+        thread.apply_update(server_update(before(), vec![held], Vec::new()), cx)
+    });
+    assert_eq!(read(cx), (Some(Delivery::NotRead), false));
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.message_marks.clear(), cx);
+        thread.set_entries_for_test(before(), cx);
+    });
+    assert_eq!(read(cx), (Some(Delivery::NotSent), true));
+}
+
 /// A message that didn't get through says so, keeps its text, and Retry sends it again with
 /// the same id, so the server takes it once.
 #[gpui::test]

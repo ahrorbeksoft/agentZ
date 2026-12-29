@@ -2,14 +2,16 @@ mod browser;
 
 use std::collections::BTreeMap;
 
+use agentz_client::routes::RouteKind;
+
 use crate::app_settings::{AppSettings, MachineProfile, ThemeMode};
 
 use super::crypto::{
     DEFAULT_KDF_ITERATIONS, decrypt_vault, derive_keys, encrypt_vault, random_salt_b64,
 };
 use super::vault::{
-    SyncCategories, SyncedDesktopToken, SyncedMachines, SyncedPreferences, VaultPayload,
-    apply_vault_to_settings, capture_local_vault, machine_sync_key, merge_vaults,
+    NOT_READ_WHOLE, SyncCategories, SyncedDesktopToken, SyncedMachines, SyncedPreferences,
+    VaultPayload, apply_vault_to_settings, capture_local_vault, machine_sync_key, merge_vaults,
     needs_first_sync_choice, newest_tokens,
 };
 
@@ -196,6 +198,63 @@ fn merge_vaults_unions_machines_respects_tombstones_and_picks_newest_preferences
     assert!(captured_labels.contains(&"devbox1"));
     assert!(captured_labels.contains(&"proton"));
     assert!(!captured_machines.removed.contains_key("id:mid-devbox"));
+}
+
+/// Settings that couldn't be read whole have defaults where they weren't: the account keeps
+/// its own preferences and routes over them, and still gets a machine only they have.
+#[test]
+fn settings_not_read_whole_never_replace_the_accounts() {
+    let machine = |label: &str, route_order| MachineProfile {
+        id: 1,
+        label: label.into(),
+        target: label.into(),
+        machine_id: Some(format!("mid-{label}")),
+        enabled: true,
+        route_order,
+        ..MachineProfile::default()
+    };
+    let routes = Some(vec![RouteKind::Relay, RouteKind::Ssh]);
+    let vault = |settings: &AppSettings, now| {
+        let categories = SyncCategories::default();
+        capture_local_vault(
+            settings,
+            &categories,
+            None,
+            &BTreeMap::new(),
+            None,
+            None,
+            now,
+        )
+    };
+    let remote = vault(
+        &AppSettings {
+            theme_mode: ThemeMode::Dark,
+            machines: vec![machine("devbox1", routes.clone())],
+            ..AppSettings::default()
+        },
+        100,
+    );
+    let mut unread = AppSettings {
+        theme_mode: ThemeMode::Light,
+        machines: vec![machine("devbox1", None), machine("proton", None)],
+        ..AppSettings::default()
+    };
+    unread.machines[1].id = 2;
+
+    let merged = merge_vaults(&vault(&unread, NOT_READ_WHOLE), &remote, None);
+    let route_orders: BTreeMap<String, _> = merged
+        .machines
+        .expect("the machines")
+        .profiles
+        .into_iter()
+        .map(|profile| (profile.label, profile.route_order))
+        .collect();
+    assert_eq!(
+        route_orders,
+        BTreeMap::from([("devbox1".into(), routes), ("proton".into(), None)])
+    );
+    assert_eq!(merged.preferences, remote.preferences);
+    assert_eq!(merged.shared_setup, remote.shared_setup);
 }
 
 /// A machine that gives a device a new token revokes the old: a device still holding the old

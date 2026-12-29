@@ -82,20 +82,14 @@ impl AgentView {
                 }))
                 .into_any_element(),
             );
-            if self.can_edit_message(entry, cx) {
+            if let Some(label) = self.edit_label(entry, cx) {
                 rows.push(
-                    sheet_action(
-                        "message-action-edit",
-                        IconName::Pencil,
-                        "Edit from Here",
-                        false,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                        this.close_phone_sheet(cx);
-                        this.edit_message(entry, window, cx);
-                    }))
-                    .into_any_element(),
+                    sheet_action("message-action-edit", IconName::Pencil, label, false, cx)
+                        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                            this.close_phone_sheet(cx);
+                            this.edit_message(entry, window, cx);
+                        }))
+                        .into_any_element(),
                 );
             }
         } else {

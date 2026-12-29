@@ -17,7 +17,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
-use super::rows::render_loading_row;
+use super::rows::{render_empty_row, render_loading_row};
 use super::{
     AccountView, AgentPanel, ContentRow, SettingsPage, account_entry, render_row, render_section,
     skills, with_offers,
@@ -623,9 +623,7 @@ impl SettingsPage {
             pieces.push(
                 div()
                     .debug_selector(|| "models-no-match".into())
-                    .px_4()
-                    .py_3()
-                    .child(Label::new("No models match.").color(Color::Muted))
+                    .child(render_empty_row("No models match."))
                     .into_any_element(),
             );
         }

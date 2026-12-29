@@ -13,6 +13,9 @@ use crate::machines::MachineId;
 /// How often, and how many times at most, it's checked that the app has landed in its draft.
 const LANDING_CHECK: Duration = Duration::from_millis(100);
 const LANDING_CHECKS: usize = 20;
+/// How many of the values left out of a file are named: a field another version of agentZ
+/// changed can be in every item of a long list, and the prompt has to fit the window.
+const PARTS_NAMED: usize = 5;
 
 /// What's still to tell, and the prompt open now.
 #[derive(Default)]
@@ -109,10 +112,15 @@ fn prompt_text(machine: Option<&str>, files: &[UnreadableFile]) -> (String, Stri
                     format!("agentZ went on without {}: {reason}.", name(file))
                 }
                 Unreadable::Parts(parts) => {
+                    let named = &parts[..parts.len().min(PARTS_NAMED)];
+                    let more = match parts.len() - named.len() {
+                        0 => String::new(),
+                        more => format!(" and {more} more"),
+                    };
                     format!(
-                        "agentZ left this out of {}: {}.",
+                        "agentZ left this out of {}: {}{more}.",
                         name(file),
-                        parts.join(", ")
+                        named.join(", ")
                     )
                 }
             };
@@ -141,6 +149,22 @@ mod tests {
             kept_as: Some(format!("/data/{name}.unreadable").into()),
             what,
         }
+    }
+
+    /// However much of a file couldn't be read, the prompt says where the file is.
+    #[test]
+    fn a_long_list_of_values_is_cut_short() {
+        let parts = |count: usize| {
+            let parts = (0..count).map(|index| format!("env.V{index}")).collect();
+            prompt_text(None, &[file("settings.json", Unreadable::Parts(parts))]).1
+        };
+        assert!(parts(5).starts_with(
+            "agentZ left this out of settings.json: env.V0, env.V1, env.V2, env.V3, env.V4. The"
+        ));
+        assert!(parts(150).starts_with(
+            "agentZ left this out of settings.json: env.V0, env.V1, env.V2, env.V3, env.V4 and \
+             145 more. The"
+        ));
     }
 
     /// Two at once show one after the other, neither lost under the other.

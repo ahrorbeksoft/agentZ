@@ -21,9 +21,9 @@ use super::crypto::{
     encrypt_vault, random_salt_b64,
 };
 use super::vault::{
-    SyncCategories, SyncedAgentDefaults, SyncedMachines, VaultPayload, apply_vault_to_settings,
-    apply_vault_tokens, capture_local_vault, is_self_machine, machine_sync_key, merge_vaults,
-    needs_first_sync_choice,
+    NOT_READ_WHOLE, SyncCategories, SyncedAgentDefaults, SyncedMachines, VaultPayload,
+    apply_vault_to_settings, apply_vault_tokens, capture_local_vault, is_self_machine,
+    machine_sync_key, merge_vaults, needs_first_sync_choice,
 };
 
 mod browser;
@@ -1042,7 +1042,11 @@ impl UserAccountStore {
             &removed,
             self.last_remote_vault.as_ref(),
             local_id.as_deref(),
-            if has_defaults_for_unread { 0 } else { now },
+            if has_defaults_for_unread {
+                NOT_READ_WHOLE
+            } else {
+                now
+            },
         )
     }
 

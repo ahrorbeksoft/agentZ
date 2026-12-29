@@ -378,6 +378,11 @@ pub(crate) fn apply_vault_tokens(_: &VaultPayload, _: &SyncCategories) {
     }
 }
 
+/// When settings that couldn't be read whole were changed, as [`capture_local_vault`] is told:
+/// before anything of the account's, whose routes and preferences the defaults standing in for
+/// the unread ones never replace.
+pub(crate) const NOT_READ_WHOLE: i64 = 0;
+
 /// Captures a local vault snapshot for upload (preserving any untouched remote tokens from the
 /// opposite platform and this desktop machine's own remote profile so other devices keep it).
 pub(crate) fn capture_local_vault(
@@ -478,7 +483,9 @@ pub(crate) fn merge_vaults(
     base: Option<&VaultPayload>,
 ) -> VaultPayload {
     let mut machines = merge_machines(local.machines.as_ref(), remote.machines.as_ref());
-    if let (Some(merged), Some(local)) = (&mut machines, &local.machines) {
+    if let (Some(merged), Some(local)) = (&mut machines, &local.machines)
+        && local.updated_at != NOT_READ_WHOLE
+    {
         keep_route_edits(merged, local, base.and_then(|base| base.machines.as_ref()));
     }
     VaultPayload {
@@ -577,7 +584,8 @@ fn merge_machines(
     }
 
     let mut by_key: BTreeMap<String, MachineProfile> = BTreeMap::new();
-    let local_newer = local.updated_at >= remote.updated_at;
+    // What local adds to the account's, never the other way round, when it wasn't read whole.
+    let local_newer = local.updated_at >= remote.updated_at || local.updated_at == NOT_READ_WHOLE;
     let (first, second) = if local_newer {
         (remote, local)
     } else {
