@@ -30,11 +30,6 @@ the thread again, and the dictation stays with the one that's gone: the micropho
 for it, and Send in the new composer sends only the words heard until then. Found by a review on
 December 27, 2026.
 
-### With ACP v2 on, prompt suggestions do nothing with Claude Agent
-
-`ask_for_v2` (`agent_thread/src/acp_v2/initialize.rs`) doesn't pass on `session.promptSuggestions`,
-which v2's schema has and Claude Agent 0.120.1 reads. Found by reading on December 27, 2026.
-
 ### Windows: Claude Code may run without agentZ's proxy
 
 The proxy that steers Claude and refuses dangerous deletes looks for a CLI named `claude`, with no
