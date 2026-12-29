@@ -358,30 +358,7 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
 /// Writes a file only the user can read, replacing it whole, so an agent reading it never
 /// sees half of it.
 fn write_private(path: &Path, contents: &str) -> Result<()> {
-    let folder = path.parent().context("a file has a folder")?;
-    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let name = path
-        .file_name()
-        .context("a file has a name")?
-        .to_string_lossy();
-    let temporary = folder.join(format!(".{name}.agentz-sync"));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options
-        .open(&temporary)
-        .with_context(|| format!("writing {}", temporary.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("writing {}", temporary.display()))?;
-    }
-    std::io::Write::write_all(&mut file, contents.as_bytes())
-        .with_context(|| format!("writing {}", temporary.display()))?;
-    drop(file);
-    std::fs::rename(&temporary, path).with_context(|| format!("writing {}", path.display()))
+    crate::network::write_private(path, contents.as_bytes())
 }
 
 #[cfg(test)]

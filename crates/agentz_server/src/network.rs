@@ -1,5 +1,6 @@
-//! Network access (design/network-access, step 1 of its plan): a listener, off by default and
-//! switched per machine in Settings › Sharing, on one port (7400 or the next free one).
+//! Network access (design/network-access, step 1 of its plan): a listener on one port (7400 or
+//! the next free one), always on outside tests; Settings › Sharing switches only the Agent
+//! HTTPS exit and Cloud Relay.
 //!
 //! - **This network** listens on the machine's addresses ([`addresses`]), TLS only, with the
 //!   server's own key ([`identity`]), which an app pins when it pairs.
@@ -29,6 +30,7 @@ mod exit;
 mod exit_machines;
 mod identity;
 mod listener;
+mod loopback_peer;
 mod pages_proxy;
 mod pairing;
 mod relay;
@@ -152,8 +154,11 @@ struct State {
     listening: Vec<Listening>,
     /// Tailscale here, as `tailscale status` last said.
     tailscale: tailscale::TailscaleState,
-    /// The Bonjour announcement, with the port it names, while This network listens.
-    announcement: Option<(u16, agentz_client::bonjour::Registration)>,
+    /// The Bonjour announcement, with the port and addresses it names, while This network
+    /// listens.
+    announcement: Option<((u16, Vec<Ipv4Addr>), agentz_client::bonjour::Registration)>,
+    /// Whether the last try at announcing failed, which is logged once.
+    announcement_failed: bool,
     /// Tests treat connections on 127.0.0.1 as come over Tailscale.
     #[cfg(test)]
     loopback_is_tailnet: bool,
@@ -225,6 +230,7 @@ impl Network {
                     listening: Vec::new(),
                     tailscale: tailscale::TailscaleState::default(),
                     announcement: None,
+                    announcement_failed: false,
                     #[cfg(test)]
                     loopback_is_tailnet: false,
                     error: None,
@@ -543,10 +549,10 @@ impl Network {
     fn pairing_address(&self, browsers: bool, tailscale: bool) -> Result<String> {
         let state = self.inner.state.lock();
         let Some(listening) = state.listening.first() else {
-            bail!(
-                "Network access is off here. Turn on This network, Tailscale or Browsers in \
-                 Settings › Sharing first."
-            );
+            match &state.error {
+                Some(error) => bail!("This machine isn't listening for devices: {error}"),
+                None => bail!("This machine isn't listening for devices yet."),
+            }
         };
         let port = listening.address.port();
         let switches = state.settings.switches;
@@ -936,14 +942,13 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write as _;
     let folder = path.parent().context("a file in a folder")?;
     std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)
-        .with_context(|| format!("writing in {}", folder.display()))?;
-    file.write_all(bytes)
-        .with_context(|| format!("writing {}", path.display()))?;
-    // NamedTempFile is made readable by its owner alone.
-    file.persist(path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    Ok(())
+    // A name of its own, as two may be written at once.
+    let temporary = tempfile::Builder::new()
+        .prefix(".agentz-")
+        .tempfile_in(folder)
+        .with_context(|| format!("writing in {}", folder.display()))?
+        .into_temp_path();
+    projects::write_durably(path, &temporary, |file| file.write_all(bytes))
 }
 
 /// [`now`], for tests writing what a server finds as it starts.

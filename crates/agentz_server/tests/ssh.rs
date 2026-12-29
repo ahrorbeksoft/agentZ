@@ -13,7 +13,8 @@ use agentz_client::ssh::{Connected, RemotePlatform, Ssh};
 use agentz_protocol::agents::{AgentId, InstallState, RegistrySnapshot};
 use agentz_protocol::{ClientKind, Event, Request, Response};
 
-const VERSION: &str = "0.0.0-test";
+/// Newer than the binary these install, which answers `--version` with its own.
+const VERSION: &str = "99.0.0-test";
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Skips ssh's options and runs the command with `sh -c`, as sshd hands it to the user's
@@ -76,9 +77,14 @@ async fn connect_as<ServerBinary: Future<Output = anyhow::Result<PathBuf>>>(
         ..
     } = tokio::time::timeout(
         TIMEOUT,
-        agentz_client::ssh::connect(ssh, version, server_binary, ClientKind::App, |update| {
-            progress.lock().expect("not poisoned").push(update)
-        }),
+        agentz_client::ssh::connect(
+            ssh,
+            version,
+            server_binary,
+            ClientKind::App,
+            |update| progress.lock().expect("not poisoned").push(update),
+            Vec::new(),
+        ),
     )
     .await
     .expect("in time")
@@ -248,6 +254,7 @@ async fn connects_installs_and_reconnects_over_ssh() {
         server_binary,
         ClientKind::App,
         |_| {},
+        Vec::new(),
     )
     .await
     .err()
@@ -256,11 +263,17 @@ async fn connects_installs_and_reconnects_over_ssh() {
     assert!(!error.needs_attention);
 
     let locked = Ssh::with_program(program, "locked").expect("valid target");
-    let error =
-        agentz_client::ssh::connect(&locked, VERSION, server_binary, ClientKind::App, |_| {})
-            .await
-            .err()
-            .expect("fails");
+    let error = agentz_client::ssh::connect(
+        &locked,
+        VERSION,
+        server_binary,
+        ClientKind::App,
+        |_| {},
+        Vec::new(),
+    )
+    .await
+    .err()
+    .expect("fails");
     assert!(error.needs_attention, "{error:?}");
     assert!(error.hint.is_some());
 }
@@ -279,13 +292,13 @@ async fn hands_off_to_a_newer_version() {
     let program = fake_ssh(scratch.path(), &home, data_dir.path());
     let ssh = Ssh::with_program(program, "devbox").expect("valid target");
 
-    let connected = connect_as(&ssh, "0.1.0", server_binary).await;
+    let connected = connect_as(&ssh, "99.1.0", server_binary).await;
     let old_pid = connected.connection.welcome().pid;
     drop(connected.connection);
 
     let newer = newer_server(scratch.path());
     let newer_binary = |_: RemotePlatform| std::future::ready(Ok(newer.clone()));
-    let connected = connect_as(&ssh, "0.2.0", newer_binary).await;
+    let connected = connect_as(&ssh, "99.2.0", newer_binary).await;
     assert!(connected.is_outdated);
     assert_eq!(connected.connection.welcome().pid, old_pid);
     let response = connected
@@ -303,10 +316,37 @@ async fn hands_off_to_a_newer_version() {
         .expect("in time")
         .expect("drains the events");
 
-    let connected = connect_as(&ssh, "0.2.0", newer_binary).await;
+    let connected = connect_as(&ssh, "99.2.0", newer_binary).await;
     assert!(!connected.is_outdated);
     assert!(!connected.uploaded);
     assert_ne!(connected.connection.welcome().pid, old_pid);
+    shut_down(connected).await;
+}
+
+/// An app older than the server installed on the machine leaves it there: it was updated from
+/// another computer, or by `agentz-server update --latest`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_app_leaves_a_newer_server_installed() {
+    let scratch = tempfile::tempdir().expect("temp dir");
+    let home = scratch.path().join("home");
+    std::fs::create_dir(&home).expect("home");
+    let data_dir = tempfile::Builder::new()
+        .prefix("azssh")
+        .tempdir_in("/tmp")
+        .expect("data dir");
+    let program = fake_ssh(scratch.path(), &home, data_dir.path());
+    let ssh = Ssh::with_program(program, "devbox").expect("valid target");
+
+    let connected = connect(&ssh, server_binary).await;
+    assert!(connected.uploaded);
+    let build = connected.connection.welcome().build.clone();
+    shut_down(connected).await;
+
+    let other = newer_server(scratch.path());
+    let others_binary = |_: RemotePlatform| std::future::ready(Ok(other.clone()));
+    let connected = connect_as(&ssh, "0.0.1", others_binary).await;
+    assert!(!connected.uploaded);
+    assert_eq!(connected.connection.welcome().build, build);
     shut_down(connected).await;
 }
 
@@ -343,6 +383,7 @@ async fn connects_to_a_real_machine() {
                 },
                 ClientKind::App,
                 |_| {},
+                Vec::new(),
             ),
         )
         .await

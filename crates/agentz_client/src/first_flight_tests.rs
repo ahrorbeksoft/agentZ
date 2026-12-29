@@ -182,3 +182,43 @@ async fn a_server_that_hung_up_on_the_first_requests_is_asked_again() {
     assert!(mismatch.server_is_older());
     assert_eq!(connections.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
+
+/// A connection dropped without closing it ends at the server too, rather than at its next
+/// event, and what was sent just before still arrives.
+#[tokio::test]
+async fn a_dropped_connection_ends_after_what_was_sent() {
+    let (client_stream, server_stream) = tokio::io::duplex(1 << 16);
+    let server = tokio::spawn(async move {
+        let (mut reader, mut writer) = tokio::io::split(server_stream);
+        let hello: Option<ClientHello> = read_message(&mut reader).await.expect("reads");
+        assert!(hello.is_some());
+        write_message(&mut writer, &welcome())
+            .await
+            .expect("writes");
+        let mut received = Vec::new();
+        while let Some(ClientMessage::Request { request, .. }) =
+            read_message(&mut reader).await.expect("reads")
+        {
+            received.push(request);
+        }
+        received
+    });
+    let started = Connection::start(
+        &tokio::runtime::Handle::current(),
+        client_stream,
+        Handshake::new(
+            ClientKind::App,
+            "0.0.0-test".into(),
+            Duration::from_secs(10),
+        ),
+    )
+    .await
+    .expect("connects");
+    drop(started.connection.request(Request::Ping));
+    drop(started);
+    let received = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the connection ends")
+        .expect("the server's side");
+    assert_eq!(received, [Request::Ping]);
+}
