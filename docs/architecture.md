@@ -6529,7 +6529,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   upstream with ahead and behind (or, tracking nothing, the commits no remote has), uncommitted
   files and lines, stashes, and when it last fetched (`FETCH_HEAD`'s time), with
   `GIT_OPTIONAL_LOCKS=0` and no fetch (`projects::CopyStatus`, sent as
-  `ProjectsSnapshot::copy_statuses`). New Thread's machine picker lists each copy on one line
+  `ProjectsSnapshot::copy_statuses`). One `git status` answers most of it, stashes too from git
+  2.35 on; the lines take a `git diff` only when a tracked file changed. New Thread's machine picker lists each copy on one line
   (`project_copies::render_copy_row`, picked in `design/subthreads-machines/`): its machine's
   icon and name, then at the right only what sets it apart from the first copy, in the
   warning color ("↓2 · 3 files"), or "Offline". Hovering a row shows Zed's aside beside the

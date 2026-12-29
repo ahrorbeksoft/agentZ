@@ -229,7 +229,11 @@ impl SearchedTranscript {
                     SearchedEntry::AgentMessage(text) => (false, text),
                     _ => return None,
                 };
-                let folded = (!text.is_ascii()).then(|| fold_search_text(&text));
+                // Most replies hold a dash or a curly quote, which folding leaves alone, and
+                // the finder ignores ASCII case by itself.
+                let folded = (!text.is_ascii())
+                    .then(|| fold_search_text(&text))
+                    .filter(|folded| !folded.eq_ignore_ascii_case(&text));
                 Some(IndexedMessage {
                     entry,
                     from_user,
