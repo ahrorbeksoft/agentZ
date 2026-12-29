@@ -760,3 +760,73 @@ async fn a_sidekick_pick_keeps_the_sessions_effort() {
         })
         .await;
 }
+
+/// The Speed a task ran on, started from `parent`.
+async fn speed_of_task(client: &mut TestClient, parent: ThreadId, arguments: Value) -> String {
+    let done = delegate(client, parent, arguments).await;
+    assert_eq!(done["status"], json!("completed"), "{done}");
+    let task = ThreadId(done["taskId"].as_u64().expect("a task id"));
+    client.wait_until_ready(task).await;
+    speed_of(client, task).expect("the model has speeds")
+}
+
+fn speed_of(client: &TestClient, thread: ThreadId) -> Option<String> {
+    client
+        .thread(ConnectionId::Thread(thread))
+        .config_options()
+        .iter()
+        .find(|option| &*option.id.0 == "speed")
+        .and_then(|option| match &option.kind {
+            acp::SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+            _ => None,
+        })
+}
+
+/// A task takes the speed of the thread that starts it, not the one last picked in some other
+/// thread; on another model it starts at the agent's own. A speed set in Settings comes first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_takes_its_threads_speed() {
+    let Some((_server, mut client, standard)) = devin_server(models_fixture()).await else {
+        return;
+    };
+    let project_id = client
+        .project_thread(standard)
+        .map(|thread| thread.project_id)
+        .expect("the thread");
+    let fast = client.create_thread_in(project_id).await;
+    client.wait_until_ready(fast).await;
+    client
+        .ok(Request::SetConfigOption {
+            connection: ConnectionId::Thread(fast),
+            config_id: acp::SessionConfigId::new("speed"),
+            value: acp::SessionConfigOptionValue::value_id("ultrafast".to_string()),
+        })
+        .await;
+    client
+        .wait_until(|client| speed_of(client, fast).as_deref() == Some("ultrafast"))
+        .await;
+
+    let hello = json!({"task": "hello"});
+    let speed = speed_of_task(&mut client, standard, hello.clone()).await;
+    assert_eq!(speed, "standard");
+    let speed = speed_of_task(&mut client, fast, hello.clone()).await;
+    assert_eq!(speed, "ultrafast");
+    let another_model = json!({"task": "hello", "model": "swe-2-flash-medium"});
+    let speed = speed_of_task(&mut client, fast, another_model).await;
+    assert_eq!(speed, "standard");
+
+    client
+        .ok(Request::UpdateAgentSettings {
+            agent_id: AgentId::new("mock"),
+            account: Some(AccountId(1)),
+            change: AgentSettingsChange::SetDefaultConfigOption {
+                config_id: "speed".into(),
+                value: Some(acp::SessionConfigOptionValue::value_id(
+                    "ultrafast".to_string(),
+                )),
+            },
+        })
+        .await;
+    let speed = speed_of_task(&mut client, standard, hello).await;
+    assert_eq!(speed, "ultrafast");
+}

@@ -381,6 +381,7 @@ async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
     client.ok(Request::SubscribeSession).await;
     let connection = ConnectionId::Thread(thread);
     client.subscribe_thread(connection).await;
+    client.ok(Request::ArchiveThread(thread)).await;
     let refused = client
         .request(Request::Prompt {
             connection,
@@ -389,6 +390,17 @@ async fn a_pasture_on_a_drive_that_isnt_connected_is_kept() {
         })
         .await
         .expect_err("its folder is away");
+    client.ok(Request::SubscribeSession).await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    assert!(
+        client
+            .project_thread(thread)
+            .is_some_and(|thread| thread.archived_at.is_some()),
+        "a message refused brings nothing back"
+    );
     assert!(
         refused.message.contains("on a drive that isn't connected"),
         "{}",

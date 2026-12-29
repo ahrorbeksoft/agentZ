@@ -11,6 +11,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use serde::Deserialize;
 
 use super::login_checks::{account_command, run_with_account_env};
+use super::quota::hours_name;
 use super::readers::{Read, format_number};
 use super::{
     AgentDescription, HistoryFiles, HistoryFormat, LoggedIn, LoginCheck, LoginSync, Reader,
@@ -282,6 +283,8 @@ struct UsageCredits {
     monthly_limit: Option<f64>,
     used_credits: Option<f64>,
     currency: Option<String>,
+    /// Why they're off: "org_level_disabled".
+    disabled_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -328,7 +331,7 @@ fn account_status(status: AuthStatus, usage: Usage) -> AccountStatus {
     let windows = match limits {
         Some(limits) => {
             let windows = [
-                ("Session".to_string(), SESSION_LENGTH, limits.five_hour),
+                (hours_name(SESSION_LENGTH), SESSION_LENGTH, limits.five_hour),
                 ("Weekly".to_string(), WEEK_LENGTH, limits.seven_day),
             ]
             .into_iter()
@@ -375,6 +378,12 @@ fn usage_credits(subscription: &str, credits: &UsageCredits) -> Option<ExtraUsag
     if !is_personal_plan(subscription) && !matches!(subscription, "team" | "enterprise") {
         return None;
     }
+    if !credits.is_enabled {
+        return usage_credits_off(
+            is_personal_plan(subscription),
+            credits.disabled_reason.as_deref().and_then(why_off),
+        );
+    }
     let currency = credits.currency.as_deref().unwrap_or("USD");
     let amount = |minor: f64| {
         if has_no_smaller_unit(currency) {
@@ -410,8 +419,7 @@ pub(super) fn usage_credits_line(
     currency: &str,
 ) -> Option<ExtraUsage> {
     let summary = match (is_enabled, monthly_limit, used) {
-        (false, _, _) if is_personal => "Off".to_string(),
-        (false, _, _) => return None,
+        (false, _, _) => return usage_credits_off(is_personal, None),
         (true, None, _) if is_personal => "Unlimited".to_string(),
         (true, None, Some(used)) => format!("{} spent", format_money(used, currency)),
         // Claude Code's `/usage` has the limit reset at the start of each month.
@@ -425,7 +433,42 @@ pub(super) fn usage_credits_line(
     Some(ExtraUsage {
         label: "Usage credits".into(),
         summary,
+        note: None,
     })
+}
+
+/// The line of usage credits that are off, and why where that's known. A team's is shown
+/// only when something turned them off, not where they were never set up.
+pub(super) fn usage_credits_off(is_personal: bool, why: Option<String>) -> Option<ExtraUsage> {
+    if !is_personal && why.as_deref().is_none_or(|why| why == NOT_SET_UP) {
+        return None;
+    }
+    Some(ExtraUsage {
+        label: "Usage credits".into(),
+        summary: "Off".into(),
+        note: why,
+    })
+}
+
+const NOT_SET_UP: &str = "Extra usage is not set up";
+
+/// Why usage credits are off, by Claude Code's reason for it, in Claude Agent's words, which
+/// its quota has (`OVERAGE_UNAVAILABLE` in its `quota-status.js`). `None` for one it doesn't
+/// explain either.
+fn why_off(reason: &str) -> Option<String> {
+    let why = match reason {
+        "overage_not_provisioned" => NOT_SET_UP,
+        "org_level_disabled" | "org_service_level_disabled" => "Disabled by your organization",
+        "org_level_disabled_until" => "Temporarily disabled by your organization",
+        "seat_tier_level_disabled" => "Disabled for your seat tier",
+        "member_level_disabled" => "Disabled for your account",
+        "seat_tier_zero_credit_limit" => "Zero credit limit for your seat tier",
+        "group_zero_credit_limit" => "Zero credit limit for your group",
+        "member_zero_credit_limit" => "Zero credit limit for your account",
+        "no_limits_configured" => "No extra usage limits configured",
+        _ => return None,
+    };
+    Some(why.into())
 }
 
 /// Currencies whose smallest amount is a whole one: Claude Code's "cents" of them are too.
@@ -505,7 +548,7 @@ mod tests {
             [
                 // Not started: nothing used, and no reset.
                 LimitWindow {
-                    label: "Session".into(),
+                    label: "5-hour".into(),
                     used_percent: 0.,
                     resets_at: None,
                     length: Some(SESSION_LENGTH),
@@ -543,7 +586,7 @@ mod tests {
         assert_eq!(
             windows,
             [
-                ("Session", 100., true),
+                ("5-hour", 100., true),
                 ("Weekly", 67., true),
                 ("Weekly · Fable", 12., true),
             ]
@@ -592,6 +635,7 @@ mod tests {
             Some(ExtraUsage {
                 label: "Usage credits".into(),
                 summary: "Off".into(),
+                note: None,
             })
         );
         let on = |limit: serde_json::Value, used: serde_json::Value, currency: &str| {
@@ -626,6 +670,22 @@ mod tests {
         let off = serde_json::json!({"is_enabled": false, "monthly_limit": null,
             "used_credits": null, "utilization": null});
         assert_eq!(summary("team", off.clone()), None);
+        // Unless their organization turned them off, as the agent says too.
+        let disabled = fixture_usage(|usage| {
+            usage["subscription_type"] = "team".into();
+            usage["rate_limits"]["extra_usage"] = off.clone();
+            usage["rate_limits"]["extra_usage"]["disabled_reason"] = "org_level_disabled".into();
+        });
+        let mut team = status();
+        team.subscription_type = None;
+        assert_eq!(
+            account_status(team, usage_response(disabled.as_bytes()).expect("usage")).extra_usage,
+            Some(ExtraUsage {
+                label: "Usage credits".into(),
+                summary: "Off".into(),
+                note: Some("Disabled by your organization".into()),
+            })
+        );
         assert_eq!(summary("free", off), None);
         assert_eq!(summary("max", serde_json::Value::Null), None);
     }

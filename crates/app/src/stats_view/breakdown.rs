@@ -94,7 +94,7 @@ pub(super) fn lines(
                 ),
             ),
             AccountKey::Removed { agent, .. } => of_agent(agent, Some("Removed account".into())),
-            AccountKey::ThreadTitles(agent) => of_agent(agent, Some("Thread titles".into())),
+            AccountKey::ThreadTitles(agent) => of_agent(agent, Some("Titles and dictation".into())),
             AccountKey::External(agent) => of_agent(agent, Some("Outside agentZ".into())),
         }),
         StatsBreakdown::Machine => split(&merged.machines, |row| {
@@ -110,7 +110,7 @@ pub(super) fn lines(
                 ProjectKey::Gone { .. } => ("Removed project".into(), IconName::Folder),
                 ProjectKey::Chats => ("Chats".into(), IconName::Chat),
                 ProjectKey::Workspaces => ("Workspaces".into(), IconName::Screen),
-                ProjectKey::ThreadTitles => ("Thread titles".into(), IconName::Hash),
+                ProjectKey::ThreadTitles => ("Titles and dictation".into(), IconName::Hash),
                 ProjectKey::NotInProject => ("Not in a project".into(), IconName::Folder),
             };
             plain(name, Some(icon), "Project")

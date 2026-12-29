@@ -48,8 +48,8 @@ pub(super) struct ReplacedMessages {
 }
 
 impl AgentView {
-    /// Whether the message at `index` offers Edit from Here: one of the user's own, between
-    /// turns, where Fork is offered (not in a subthread or subchat).
+    /// Whether the message at `index` offers Edit from Here: one of the user's own, or one of
+    /// theirs an agent rewrote, between turns, where Fork is offered (not in a subthread or subchat).
     pub(super) fn can_edit_message(&self, index: usize, cx: &App) -> bool {
         let thread = self.thread.read(cx);
         self.can_fork(cx)
@@ -58,9 +58,7 @@ impl AgentView {
             && self.client.read(cx).is_online()
             && !thread.is_working()
             && thread.pending_at(index).is_none()
-            && matches!(thread.entries().get(index), Some(Entry::UserMessage(_)))
-            && thread.prompt_sender(index).is_none()
-            && !thread.is_task_notice(index)
+            && thread.is_users_to_edit(index)
     }
 
     /// Puts the message at `index` in the composer to edit, keeping what was typed for a
@@ -421,7 +419,11 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mark = *self.thread.read(cx).edit_mark(index)?;
+        let mark = *self
+            .thread
+            .read(cx)
+            .edit_mark(index)
+            .filter(|mark| mark.has_divider())?;
         let replaced = self.replaced_messages.get(&mark.made_at);
         let border = cx.theme().colors().border;
         let line = || div().flex_1().min_w_4().h_px().bg(border);

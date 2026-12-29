@@ -18,7 +18,12 @@ use crate::machine_kind;
 use super::{Client, ClientId, Input, Server};
 
 impl Server {
-    pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
+    /// Runs the server until it stops. Its clients' connections end as what this returns is
+    /// dropped, not before.
+    pub(crate) async fn run(
+        mut self,
+        mut inbox: mpsc::UnboundedReceiver<Input>,
+    ) -> impl Send + 'static {
         while let Some(input) = inbox.next().await {
             self.handle(input);
             // Take whatever else has arrived, so a burst of agent output is sent as one update.
@@ -44,6 +49,8 @@ impl Server {
             self.restarts.flush();
         }
         log::info!("shutting down");
+        // The inbox too: a client whose request finds it gone hangs up.
+        (std::mem::take(&mut self.clients), inbox)
     }
 
     pub(super) fn forward<T: Send + 'static>(
@@ -357,6 +364,16 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request:
+                    Request::AnswerSecretRequest {
+                        connection,
+                        request,
+                        answer,
+                    },
+            } => self.take_secret_answer(client, id, connection, request, answer),
+            Input::Request {
+                client,
+                id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
             Input::Request {
@@ -579,6 +596,11 @@ impl Server {
                 self.projects.snooze_thread(thread_id, until)?;
                 Ok(Response::Ok)
             }
+            Request::KeepSnoozed(thread_id) => {
+                self.existing_thread(thread_id)?;
+                self.projects.keep_snoozed(thread_id);
+                Ok(Response::Ok)
+            }
             Request::WakeThread(thread_id) => {
                 self.existing_thread(thread_id)?;
                 self.projects.wake_thread(thread_id);
@@ -743,11 +765,9 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
-            Request::AnswerSecretRequest {
-                connection,
-                request,
-                answer,
-            } => self.answer_secret_request(connection, request, answer),
+            Request::AnswerSecretRequest { .. } => {
+                Err(anyhow!("answering a secret is handled separately"))
+            }
             Request::SaveMessageSecret { connection, value } => {
                 self.save_message_secret(connection, &value)
             }

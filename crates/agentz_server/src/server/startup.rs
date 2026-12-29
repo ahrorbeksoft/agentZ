@@ -212,6 +212,7 @@ impl Server {
             activities,
             secret_files,
             secret_calls: HashMap::default(),
+            saving_secrets: Default::default(),
             relays: tools::Relays::default(),
             projects_revision_sent: projects.revision(),
             projects_sent: projects.client_snapshot(),

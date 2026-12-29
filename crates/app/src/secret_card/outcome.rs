@@ -1,6 +1,7 @@
 //! What stays of a secret request once it's answered (design/secrets, topic 5 B): the line
 //! under its tool call's row ("Asked for GitHub token"), saying how it ended and, while its
-//! file is kept, until when, with Delete Now on hover.
+//! file is kept, until when, with Delete Now on hover. A secret kept in a setting says which;
+//! it's changed there.
 
 use std::time::SystemTime;
 
@@ -29,6 +30,18 @@ pub fn render_secret_outcome(
                 format_moment(*deleted_at, now)
             ),
             true,
+        ),
+        SecretStatus::Set => {
+            let words = match &request.setting {
+                Some(setting) => format!("You saved it · kept in {}", setting.kept_in),
+                None => "You saved it".to_string(),
+            };
+            (AnswerMark::Yes, words, false)
+        }
+        SecretStatus::Cancelled if request.lost_its_setting() => (
+            AnswerMark::Ended,
+            "Not saved · what it was for has changed".into(),
+            false,
         ),
         SecretStatus::Declined => (AnswerMark::No, "You declined".into(), false),
         SecretStatus::Cancelled => (AnswerMark::Ended, "Request ended".into(), false),

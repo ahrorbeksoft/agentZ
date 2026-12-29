@@ -68,18 +68,26 @@ impl SavedSetups {
 impl SetupRun {
     /// The server that made the workspace is gone, and what it ran with it.
     fn interrupted_by_restart(&mut self) {
+        // What failed or was stopped says why, and noted what it left.
         if self.setup.is_failed() {
             return;
         }
+        // The copy counts as done while its commands run, but there's no workspace without them.
+        let is_copied =
+            self.setup.steps.iter().any(|step| {
+                step.kind == SetupStepKind::CheckOut && step.state == SetupStepState::Done
+            });
+        if is_copied && self.made.is_none() {
+            self.setup.undo_copy();
+            self.checkout_interrupted = true;
+        }
+        self.checkout_interrupted |= self.setup.is_copying();
         if let Some(step) = self
             .setup
             .steps
             .iter_mut()
             .find(|step| step.state != SetupStepState::Done)
         {
-            if step.kind == SetupStepKind::CheckOut && step.state == SetupStepState::Running {
-                self.checkout_interrupted = true;
-            }
             step.state = SetupStepState::Failed;
         }
         self.setup.error = Some(format!(

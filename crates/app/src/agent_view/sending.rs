@@ -256,12 +256,12 @@ impl AgentView {
 
     pub(crate) fn send_message(&mut self, cx: &mut Context<Self>) {
         // While the machine switches routes, Send waits for it (`design/connections`, 6 A).
-        if !self.is_archived && self.client.read(cx).is_switching() {
+        if self.client.read(cx).is_switching() {
             self.send_when_connected = true;
             cx.notify();
             return;
         }
-        if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
+        if !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }
         // As Zed waits for its mentions to load: the message goes once its files are there.
@@ -356,7 +356,7 @@ impl AgentView {
 
     /// Sends the agent's own compact command, as typing `/compact` does.
     pub(super) fn compact_context(&mut self, cx: &mut Context<Self>) {
-        if self.is_archived || !self.client.read(cx).is_online() || self.needs_login(cx) {
+        if !self.client.read(cx).is_online() || self.needs_login(cx) {
             return;
         }
         self.send_prompt(PromptPart::text("/compact"), cx);

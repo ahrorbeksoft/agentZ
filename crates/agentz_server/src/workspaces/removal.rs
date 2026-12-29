@@ -124,6 +124,7 @@ pub(crate) async fn is_whole_or_cleared(
     repo: &Path,
     workspace: &Workspace,
     was: &CheckedOut,
+    has_commands: bool,
 ) -> Result<bool> {
     let path = &workspace.path;
     if path.exists() {
@@ -137,6 +138,8 @@ pub(crate) async fn is_whole_or_cleared(
                 path.join(index.trim()).exists()
             }
             // The copy goes to what was checked out once it's whole.
+            // Not when setup commands were to run in it: whether they did isn't known.
+            WorkspaceKind::Pasture if has_commands => false,
             WorkspaceKind::Pasture => {
                 let now = CheckedOut::of(path).await;
                 if was.is_detached {

@@ -170,8 +170,13 @@ impl AgentThread {
         };
         let id = message.id;
         let prompt = message.prompt.clone();
+        let queued = message.queued;
         let message_id = Some(id);
-        let request = if message.queued {
+        if let ConnectionId::Thread(thread_id) = connection {
+            let store = self.client.read(cx).projects().clone();
+            store.update(cx, |store, cx| store.sending_message(thread_id, cx));
+        }
+        let request = if queued {
             Request::QueueMessage {
                 connection,
                 prompt,

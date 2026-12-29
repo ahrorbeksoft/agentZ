@@ -19,7 +19,6 @@ use super::{
     SessionNotice, SessionRestore, SetupCard, TextEdit, TextsEdit, ThreadState, ThreadView,
     ToolCall, TurnModelChange, TurnTime,
 };
-use crate::agents::AgentCommand;
 use projects::ThreadCreator;
 
 /// What changed in a [`ThreadView`], from [`ThreadView::changes_since`].
@@ -230,7 +229,6 @@ state_changes! {
     list Notices notices: SessionNotice,
     list SetupCards setup_cards: SetupCard,
     value PromptSuggestion prompt_suggestion: Option<SharedString>,
-    value Command command: Option<AgentCommand>,
     value Cwd cwd: PathBuf,
     value Usage usage: Option<ContextUsage>,
     value Cost cost: Option<acp::Cost>,

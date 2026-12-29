@@ -604,7 +604,10 @@ impl Network {
 
     pub(crate) fn create_pairing(&self, browsers: bool, tailscale: bool) -> Result<PairingOffer> {
         let address = self.pairing_address(browsers, tailscale)?;
-        let offer = self.inner.state.lock().offers.create(&address, now())?;
+        let mut offer = self.inner.state.lock().offers.create(&address, now())?;
+        if browsers {
+            offer.only_here = self.status().tailscale.not_serving().map(str::to_string);
+        }
         let network = self.clone();
         self.inner.runtime.spawn(async move {
             tokio::time::sleep(Duration::from_millis(PAIRING_LIFETIME_MS)).await;

@@ -34,7 +34,7 @@ use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{AddProject, NewThread, OpenSettings};
 
 mod account_menu;
-mod artifact_pages;
+pub(crate) mod artifact_pages;
 mod attention;
 mod back_stack;
 #[cfg(target_family = "wasm")]

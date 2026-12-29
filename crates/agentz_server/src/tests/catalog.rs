@@ -8,6 +8,7 @@ use super::*;
 mod activity;
 mod always_allowed;
 mod app_calls;
+mod asked_secrets;
 mod interactive;
 mod mappings;
 mod reverts;
@@ -774,4 +775,98 @@ async fn a_card_quotes_the_user_and_not_an_agents_edit() {
     wait_for_card(&mut client, connection).await;
     let cards = &client.thread(connection).state.setup_cards;
     assert_eq!(cards.last().expect("the card").because, "hello");
+}
+
+/// The user can edit their message again after an agent did, and it's theirs then; one an
+/// agent sent stays as sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_user_edits_a_message_an_agent_edited() {
+    let Some(server) = catalog_server() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let editor = client.create_thread(&server).await;
+    let edited = client.create_thread(&server).await;
+    client.wait_until_ready(edited).await;
+    client.prompt_and_wait(edited, "hello").await;
+    let connection = ConnectionId::Thread(edited);
+    let mut asking = server.connect().await;
+    let mut change = async |tool: &str, arguments: serde_json::Value, last: &str| {
+        let caller = tool_token(&server, editor).await;
+        let result = asking.call_tool(caller, tool, arguments).await;
+        assert!(!result.is_error, "{}", result.value);
+        client
+            .wait_until(|client| {
+                let thread = client.thread(connection);
+                client
+                    .user_messages(edited)
+                    .last()
+                    .is_some_and(|text| text == last)
+                    && !thread.is_working()
+            })
+            .await;
+    };
+    change(
+        "agentz_thread_edit",
+        json!({"threadId": edited.0, "entry": 0, "prompt": "by the agent"}),
+        "by the agent",
+    )
+    .await;
+    change(
+        "agentz_thread_send",
+        json!({"threadId": edited.0, "message": "sent by the agent"}),
+        "sent by the agent",
+    )
+    .await;
+    // In a fork the message is as much theirs, and the one an agent sent as little.
+    let end = client.thread(connection).entries().len();
+    let Response::ThreadCreated(fork) = client
+        .ok(Request::ForkThread {
+            thread_id: edited,
+            entry: end - 1,
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
+    let forked = ConnectionId::Thread(fork);
+    client.subscribe_thread(forked).await;
+    client
+        .wait_until(|client| client.user_messages(fork).len() == 2)
+        .await;
+    let edit_in = |thread_id, entry, text: &str| Request::EditMessage {
+        thread_id,
+        entry,
+        prompt: PromptPart::text(text),
+        put_files_back: false,
+    };
+    let edit = |entry, text: &str| edit_in(edited, entry, text);
+    let sent = client
+        .thread(connection)
+        .entries()
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::UserMessage(_)))
+        .expect("the sent message");
+    let refused = client.request(edit(sent, "no")).await;
+    assert!(refused.is_err(), "{refused:?}");
+
+    let refused = client.request(edit_in(fork, sent, "no")).await;
+    assert!(refused.is_err(), "{refused:?}");
+    client.ok(edit_in(fork, 0, "mine in the fork")).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(fork) == ["mine in the fork"]
+                && !client.thread(forked).is_working()
+                && client.thread(forked).prompt_sender(0).is_none()
+        })
+        .await;
+
+    client.ok(edit(0, "mine again")).await;
+    client
+        .wait_until(|client| {
+            client.user_messages(edited) == ["mine again"]
+                && !client.thread(connection).is_working()
+                && client.thread(connection).prompt_sender(0).is_none()
+        })
+        .await;
 }

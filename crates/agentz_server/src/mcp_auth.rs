@@ -31,9 +31,8 @@ pub(crate) use discovery::{
     require_https_or_loopback,
 };
 pub(crate) use flow::{
-    CallbackAnswer, CallbackRequest, OAuthCallback, OAuthRefusal, PENDING_TTL, PkceChallenge,
-    build_authorization_url, failure_page, generate_pkce_challenge, oauth_state,
-    start_callback_listener, success_page,
+    CallbackRequest, CallbackSite, OAuthCallback, OAuthRefusal, PENDING_TTL, PkceChallenge,
+    build_authorization_url, generate_pkce_challenge, oauth_state, start_callback_listener,
 };
 #[cfg(test)]
 pub(crate) use registration::RegistrationVia;
