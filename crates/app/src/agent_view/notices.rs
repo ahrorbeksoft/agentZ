@@ -695,15 +695,28 @@ fn without_full_stop(text: &str) -> &str {
 /// kept in the machine's local copy shows while the app first connects, which reads as
 /// connecting, not offline (`server_client/local_copy.rs`).
 pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
+    let text = unreachable_text(label, status);
+    match status {
+        MachineStatus::NeedsUpdate { .. } | MachineStatus::Attention { .. } => text,
+        MachineStatus::Connecting => {
+            format!("{text} New messages can be sent once it's connected.")
+        }
+        MachineStatus::Reconnecting(_) | MachineStatus::Online => {
+            format!("{text} New messages can be sent once it reconnects.")
+        }
+    }
+}
+
+/// Why nothing of the machine's can be opened now.
+pub(crate) fn unreachable_text(label: &str, status: &MachineStatus) -> String {
     match status {
         MachineStatus::NeedsUpdate { server_version } => format!(
             "Update {label} to open. Its server runs agentZ {server_version}, too old for this \
              app. Update it in Settings › Machines."
         ),
-        MachineStatus::Reconnecting(error) => format!(
-            "{label} is offline: {}. New messages can be sent once it reconnects.",
-            without_full_stop(error)
-        ),
+        MachineStatus::Reconnecting(error) => {
+            format!("{label} is offline: {}.", without_full_stop(error))
+        }
         // Retrying won't help until something is done, which the hint says.
         MachineStatus::Attention { error, hint } => {
             let offline = format!("{label} is offline: {}.", without_full_stop(error));
@@ -712,12 +725,8 @@ pub(super) fn offline_text(label: &str, status: &MachineStatus) -> String {
                 None => offline,
             }
         }
-        MachineStatus::Connecting => {
-            format!("Connecting to {label}… New messages can be sent once it's connected.")
-        }
-        MachineStatus::Online => {
-            format!("{label} is offline. New messages can be sent once it reconnects.")
-        }
+        MachineStatus::Connecting => format!("Connecting to {label}…"),
+        MachineStatus::Online => format!("{label} is offline."),
     }
 }
 

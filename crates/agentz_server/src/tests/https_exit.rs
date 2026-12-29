@@ -20,6 +20,7 @@ const EXIT_ON: NetworkSettings = NetworkSettings {
     browsers: false,
     trust_tailscale: true,
     https_exit: true,
+    connected_apps: true,
 };
 
 async fn network(client: &mut TestClient, request: NetworkRequest) -> NetworkResponse {

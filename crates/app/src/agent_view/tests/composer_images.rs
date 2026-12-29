@@ -503,3 +503,24 @@ fn copying_from_the_composer_keeps_its_images(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(prompt(cx), written);
 }
+
+/// Add Image takes a picture agents don't as a file, as Files does, rather than nothing. A
+/// picker that's closed attaches nothing and shows no error.
+#[gpui::test]
+fn a_picked_picture_of_another_kind_is_attached_as_a_file(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    accept_images(&view, cx);
+    view.update_in(cx, |view, window, cx| view.pick_images(window, cx));
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(view.composer.read(cx).chips().is_empty());
+        assert!(view.attachment_error.is_none());
+    });
+
+    view.update_in(cx, |view, window, cx| view.pick_images(window, cx));
+    cx.simulate_path_prompt_response(|_| Some(vec!["/tmp/photo.heic".into()]));
+    cx.run_until_parked();
+    let prompt = view.read_with(cx, |view, cx| view.composer_prompt(cx));
+    assert!(prompt.contains(&PromptPart::Path("/tmp/photo.heic".into())));
+}

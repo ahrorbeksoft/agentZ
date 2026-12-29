@@ -227,6 +227,7 @@ fn an_edit_leaves_a_divider_that_opens_to_what_it_replaced(cx: &mut TestAppConte
                     entry: 2,
                     messages: 2,
                     made_at,
+                    by_agent: false,
                 }]
             },
             cx,

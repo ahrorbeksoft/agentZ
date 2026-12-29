@@ -488,48 +488,18 @@ impl AgentThread {
     /// writes them.
     fn markdown_of(&self, prompt: &[PromptPart], cx: &gpui::App) -> String {
         let projects = self.client.read(cx).projects().read(cx);
-        let text: String = prompt
-            .iter()
-            .map(|part| match part {
-                PromptPart::Text(text) => text.clone(),
-                PromptPart::Path(path) => {
-                    let name = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.display().to_string());
-                    format!("[@{name}]({})", file_uri(path))
-                }
-                PromptPart::Thread(thread_id) => {
-                    let title = projects
-                        .thread(*thread_id)
-                        .map(|thread| thread.title.clone())
-                        .unwrap_or_default();
-                    format!("[@{title}](agentz://thread/{})", thread_id.0)
-                }
-                PromptPart::Image(id) => id.markdown_link(),
-                PromptPart::Conversation { uri, title, .. } => format!("[@{title}]({uri})"),
-                PromptPart::Secret { name, path } => {
-                    format!("[@{name}]({})", agentz_protocol::secret_uri(name, path))
-                }
-            })
-            .collect();
-        agentz_protocol::thread::trim_message_text(&text).to_string()
+        agentz_protocol::prompt_markdown(
+            prompt,
+            |thread_id| {
+                projects
+                    .thread(thread_id)
+                    .map(|thread| thread.title.clone())
+                    .unwrap_or_default()
+            },
+            // The machine's folders aren't this app's to look at.
+            |_| false,
+        )
     }
-}
-
-/// As the server writes a mention's path (`agent_thread`'s `file_uri`): percent-encoded.
-#[cfg(not(target_family = "wasm"))]
-fn file_uri(path: &std::path::Path) -> String {
-    url::Url::from_file_path(path)
-        .map_or_else(|()| format!("file://{}", path.display()), String::from)
-}
-
-/// A browser has no file paths of its own; the machine's path is parsed as a URL, which
-/// percent-encodes it the same way but for a `#` or `?` in it.
-#[cfg(target_family = "wasm")]
-fn file_uri(path: &std::path::Path) -> String {
-    let uri = format!("file://{}", path.display());
-    url::Url::parse(&uri).map_or(uri, String::from)
 }
 
 /// An id for a message, unique among every client's: random.

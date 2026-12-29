@@ -329,7 +329,7 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
         setup
             .steps
             .iter()
-            .map(|step| setup_step_label(&setup, step.kind, step.state))
+            .map(|step| setup_step_label(&setup, &step.kind, step.state))
             .collect::<Vec<_>>(),
         ["Fetch main from origin", "Check out"]
     );
@@ -343,6 +343,12 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread").is_none());
     assert!(cx.debug_bounds("workspace-setup").is_some());
     assert!(cx.debug_bounds("workspace-setup-retry").is_none());
+    click_on("stop-generation", cx);
+    assert!(
+        sent(&client, cx).contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(
+            ThreadId(1)
+        )))
+    );
 
     let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
     cx.update(|window, cx| window.focus(&focus, cx));
@@ -366,9 +372,98 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click_on("workspace-setup-retry", cx);
     click_on("workspace-setup-use-local", cx);
+    assert!(cx.debug_bounds("stop-generation").is_none());
     let sent = sent(&client, cx);
     assert!(sent.contains(&Request::RetryWorkspaceSetup(ThreadId(1))));
     assert!(sent.contains(&Request::UseLocal(ThreadId(1))));
+}
+
+/// The project's own setup commands are steps of the card, each named. One longer than the card
+/// stays on its line, whole in its tooltip.
+#[gpui::test]
+fn a_new_pastures_setup_commands_are_steps_of_its_card(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let mut setup = WorkspaceSetup::new(
+        WorkspaceKind::Pasture,
+        "main".into(),
+        "Fix the login".into(),
+        false,
+    );
+    setup.set_commands(vec![
+        "npm ci".into(),
+        format!(
+            "npm run build --\n  {}",
+            "--workspace=packages/web ".repeat(8)
+        ),
+    ]);
+    setup.steps[0].state = SetupStepState::Done;
+    setup.steps[1].state = SetupStepState::Running;
+    let labels: Vec<String> = setup
+        .steps
+        .iter()
+        .take(2)
+        .map(|step| setup_step_label(&setup, &step.kind, step.state))
+        .collect();
+    assert_eq!(labels, ["Copied the project", "Running npm ci"]);
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx)
+    });
+    cx.run_until_parked();
+
+    let card = cx.debug_bounds("workspace-setup").expect("the card");
+    let short = cx
+        .debug_bounds("workspace-setup-step-label-1")
+        .expect("the first command's name");
+    let long = cx
+        .debug_bounds("workspace-setup-step-label-2")
+        .expect("the second command's name");
+    assert!(short.size.width > px(0.));
+    assert!(long.right() <= card.right());
+    assert_eq!(long.size.height, short.size.height);
+
+    assert!(cx.debug_bounds("workspace-setup-command").is_none());
+    cx.simulate_mouse_move(long.center(), None, gpui::Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workspace-setup-command").is_some());
+}
+
+/// A message waiting for its worktree is drawn as its entry will be, mentions as links and in
+/// Markdown, and the entry goes on with that Markdown, so nothing moves as it takes its place.
+#[gpui::test]
+fn a_waiting_message_becomes_its_entry_unchanged(cx: &mut TestAppContext) {
+    let (view, cx) = open(1, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let message = "Fix [@login.rs](file:///tmp/demo/login.rs):\n\n- **first** this\n- then that";
+    let setup = WorkspaceSetup::new(
+        WorkspaceKind::Worktree,
+        "main".into(),
+        message.into(),
+        false,
+    );
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = Some(setup), cx)
+    });
+    cx.run_until_parked();
+    let markdown = |view: &AgentView| view.markdowns.get(&(0, 0)).cloned();
+    let waiting = view
+        .read_with(cx, |view, _| markdown(view))
+        .expect("the message's Markdown");
+    waiting.read_with(cx, |waiting, _| {
+        assert_eq!(waiting.source().to_string(), message)
+    });
+    let bubble = cx.debug_bounds("user-bubble-0").expect("its bubble");
+
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.workspace_setup = None, cx);
+        thread.set_entries_for_test(vec![Entry::UserMessage(message.into())], cx);
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| markdown(view)) == Some(waiting));
+    let entry = cx.debug_bounds("user-bubble-0").expect("the entry's");
+    assert_eq!(entry.size, bubble.size);
+    assert_eq!(entry.origin.x, bubble.origin.x);
 }
 
 /// A worktree a cleanup removed is made again on its branch before the message goes: an
@@ -386,7 +481,7 @@ fn a_removed_worktree_is_made_again_before_the_message(cx: &mut TestAppContext) 
     );
     setup.steps[0].state = SetupStepState::Running;
     assert_eq!(
-        setup_step_label(&setup, setup.steps[0].kind, SetupStepState::Running),
+        setup_step_label(&setup, &setup.steps[0].kind, SetupStepState::Running),
         "Checking out agentz/fix-login"
     );
     thread.update(cx, |thread, cx| {

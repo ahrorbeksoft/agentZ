@@ -514,7 +514,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
 }
 
 /// A chat works in a folder of its own, made with its first message and removed with the
-/// chat. Its agent reads every project's threads, and starts or changes none.
+/// chat. Its agent reads every project's threads.
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_work_in_their_own_folder_and_read_every_project() {
     let Some(server) = TestServer::start() else {
@@ -587,8 +587,8 @@ async fn chats_work_in_their_own_folder_and_read_every_project() {
     let denied = client
         .tool_failure(
             ToolCaller::Thread(chat),
-            "agentz_thread_send",
-            json!({"threadId": thread.0, "message": "hi"}),
+            "agentz_thread_interrupt",
+            json!({"threadId": thread.0}),
         )
         .await;
     assert_eq!(denied, "capability_denied");

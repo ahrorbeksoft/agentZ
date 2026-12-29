@@ -5,7 +5,6 @@
 use std::future::Future;
 use std::path::PathBuf;
 
-use agentz_protocol::agents::AgentId;
 use agentz_protocol::{
     AgentSettingsChange, ConnectionId, ErrorResponse, Request, Response, ServerMessage,
 };
@@ -16,7 +15,7 @@ use futures::channel::mpsc;
 
 use crate::machine_kind;
 
-use super::{Client, ClientId, Input, Server, tools};
+use super::{Client, ClientId, Input, Server};
 
 impl Server {
     pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
@@ -40,6 +39,7 @@ impl Server {
             self.attachment_writer.flush();
             self.accounts.flush_saves();
             self.queues.flush_saves();
+            self.saved_workspace_setups.flush();
             self.artifacts.flush_writes();
             self.restarts.flush();
         }
@@ -357,6 +357,16 @@ impl Server {
             Input::Request {
                 client,
                 id,
+                request:
+                    Request::AnswerSecretRequest {
+                        connection,
+                        request,
+                        answer,
+                    },
+            } => self.take_secret_answer(client, id, connection, request, answer),
+            Input::Request {
+                client,
+                id,
                 request: Request::RepoSkills { action },
             } => self.repo_skill_request(client, id, action),
             Input::Request {
@@ -512,6 +522,7 @@ impl Server {
                     .map(|thread| thread.id)
                     .collect::<Vec<_>>();
                 for thread_id in &threads {
+                    self.drop_workspace_setup(*thread_id);
                     self.queues.remove(*thread_id);
                     self.message_ids.forget_thread(*thread_id);
                 }
@@ -663,7 +674,9 @@ impl Server {
                 let is_stopped = match connection {
                     ConnectionId::Thread(thread_id) => {
                         self.stop_requested(thread_id);
-                        self.stop_subagent(thread_id) || self.stop_waiting_task(thread_id)
+                        self.stop_workspace_setup(thread_id)
+                            || self.stop_subagent(thread_id)
+                            || self.stop_waiting_task(thread_id)
                     }
                     ConnectionId::LoginSession(_) => false,
                 };
@@ -678,6 +691,7 @@ impl Server {
             Request::CancelWithSubthreads(connection) => {
                 if let ConnectionId::Thread(thread_id) = connection {
                     self.cancel_subthreads(thread_id);
+                    self.stop_workspace_setup(thread_id);
                     self.close_stopped_turns_secrets(thread_id);
                 }
                 self.update_thread(connection, |thread| thread.cancel())?;
@@ -715,34 +729,7 @@ impl Server {
                 config_id,
                 value,
             } => {
-                let agent_id = match connection {
-                    ConnectionId::Thread(thread_id) => self
-                        .projects
-                        .thread(thread_id)
-                        .and_then(|thread| thread.agent_id.clone())
-                        .map(AgentId::new),
-                    ConnectionId::LoginSession(login_session_id) => self
-                        .login_sessions
-                        .get(&login_session_id)
-                        .map(|session| session.agent_id.clone()),
-                };
-                let grammar = agent_id
-                    .and_then(|agent_id| self.account_description(&agent_id))
-                    .map(|description| description.model_grammar)
-                    .unwrap_or_default();
-                self.update_thread(connection, |thread| {
-                    // A pick between two pairings of one lead keeps the session's effort.
-                    if tools::fusion_sidekick_pick(
-                        grammar,
-                        thread.config_options(),
-                        &config_id,
-                        &value,
-                    ) {
-                        thread.set_fusion_sidekick(config_id, value)
-                    } else {
-                        thread.set_config_option(config_id, value)
-                    }
-                })?;
+                self.choose_config_option(connection, config_id, value, false)?;
                 Ok(Response::Ok)
             }
             Request::SetMode {
@@ -771,11 +758,9 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
-            Request::AnswerSecretRequest {
-                connection,
-                request,
-                answer,
-            } => self.answer_secret_request(connection, request, answer),
+            Request::AnswerSecretRequest { .. } => {
+                Err(anyhow!("answering a secret is handled separately"))
+            }
             Request::SaveMessageSecret { connection, value } => {
                 self.save_message_secret(connection, &value)
             }

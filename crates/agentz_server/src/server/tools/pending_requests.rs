@@ -17,7 +17,18 @@ impl Server {
                 .thread_id
                 .ok_or_else(|| invalid("threadId is required."))?,
         };
-        // A task on another machine asks there.
+        // A task on another machine asks there, where an app's call doesn't go.
+        if caller.app.is_some()
+            && self
+                .projects
+                .thread(thread_id)
+                .is_some_and(|thread| thread.runs_on().is_some())
+        {
+            return Err(invalid(format!(
+                "Thread {} is a task that runs on another machine; ask there.",
+                thread_id.0
+            )));
+        }
         if let Some(outcome) = self.pending_request_elsewhere(thread_id, arguments) {
             return outcome;
         }

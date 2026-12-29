@@ -1,16 +1,18 @@
-//! Tests of the terminal view: the app's font size keys in it, links, and the find bar.
+//! Tests of the terminal view: the app's keys in it, links, the find bar, the menu a right click
+//! opens, and what the server hears of the theme and a restart.
 use agentz_protocol::terminal::{
     TerminalFrame, TerminalInput, TerminalKey, TerminalLine, TerminalLink, TerminalMatches,
-    TerminalPoint, TerminalRun, TerminalSelection, TerminalStyle,
+    TerminalModes, TerminalPoint, TerminalRun, TerminalSelection, TerminalStyle,
 };
 use agentz_protocol::{Request, Response};
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    ClipboardItem, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext,
+};
 use projects::ThreadId;
 
 use super::*;
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
-use crate::terminal_element;
 
 /// A terminal inside the shell's key context, where the app's font size keys are bound.
 struct InShell {
@@ -45,8 +47,9 @@ fn the_text_size_keys_size_terminals_in_step(cx: &mut TestAppContext) {
     view.update_in(cx, |view, window, cx| {
         window.focus(&view.focus_handle(cx), cx)
     });
-    let size =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| f32::from(terminal_element::font_size(cx)));
+    let size = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| f32::from(crate::text_size::terminal_font_size(cx)))
+    };
     assert_eq!(size(cx), 12.);
     cx.simulate_keystrokes(crate::platform_keys("cmd-=", "ctrl-="));
     assert_eq!(size(cx), 13.);
@@ -240,7 +243,9 @@ fn cmd_f_finds_in_the_terminal_and_enter_steps_through_the_matches(cx: &mut Test
     });
     cx.run_until_parked();
     let count = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| view.find_bar.as_ref().map(FindBar::count))
+        view.read_with(cx, |view, cx| {
+            view.find_bar.as_ref().map(|bar| bar.count(cx))
+        })
     };
     let shown = |cx: &mut VisualTestContext| {
         client.read_with(cx, |client, _| {
@@ -265,7 +270,7 @@ fn cmd_f_finds_in_the_terminal_and_enter_steps_through_the_matches(cx: &mut Test
     cx.simulate_keystrokes(crate::platform_keys("cmd-f", "ctrl-shift-f"));
     cx.run_until_parked();
     assert!(cx.debug_bounds("terminal-find").is_some());
-    assert_eq!(count(cx), Some("0/0".into()));
+    assert_eq!(count(cx), Some(String::new()));
 
     // Typing searches, and shows the match nearest the prompt, as the fifth of five.
     cx.simulate_input("x");
@@ -320,4 +325,280 @@ fn cmd_f_finds_in_the_terminal_and_enter_steps_through_the_matches(cx: &mut Test
     });
     // The selected match is the one shown.
     assert_eq!(count(cx), Some("4/5".into()));
+}
+
+/// A focused terminal in the shell's key context, and what the server got for it.
+fn open_in_shell(
+    frame: TerminalFrame,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ServerClient>,
+    Entity<TerminalView>,
+    &mut VisualTestContext,
+) {
+    let (client, terminal) = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, _| {
+            client.answer_for_test(move |request| match request {
+                Request::SubscribeTerminal(_) => Some(Response::TerminalFrame(frame.clone())),
+                Request::TerminalSelectionText(_) => Some(Response::Message("npm test".into())),
+                _ => None,
+            })
+        });
+        let terminal = Terminal::shared(&client, TerminalKey::Drawer(ThreadId(1)), cx);
+        (client, terminal)
+    });
+    let (host, cx) = cx.add_window_view(|_, cx| InShell {
+        terminal: cx.new(|cx| TerminalView::new(terminal, TerminalMode::Scrollable, cx)),
+    });
+    let view = host.read_with(cx, |host, _| host.terminal.clone());
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
+    cx.run_until_parked();
+    (client, view, cx)
+}
+
+fn inputs(client: &Entity<ServerClient>, cx: &mut VisualTestContext) -> Vec<TerminalInput> {
+    client.read_with(cx, |client, _| {
+        client
+            .sent_for_test()
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::TerminalInput { input, .. } => Some(input),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+fn right_click(view: &Entity<TerminalView>, modifiers: Modifiers, cx: &mut VisualTestContext) {
+    let position = view.read_with(cx, |view, _| {
+        view.grid.expect("the grid is drawn").bounds.bounds.center()
+    });
+    cx.simulate_event(MouseDownEvent {
+        position,
+        modifiers,
+        button: MouseButton::Right,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.run_until_parked();
+}
+
+fn choose(entry: &'static str, cx: &mut VisualTestContext) {
+    let entry = cx.debug_bounds(entry).expect("the menu has it");
+    cx.simulate_click(entry.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// A right click opens the menu, whose entries do what their keys do, and what can't be done
+/// does nothing: Copy without a selection, Paste with nothing to paste.
+#[gpui::test]
+fn a_right_click_opens_the_menu(cx: &mut TestAppContext) {
+    let frame = TerminalFrame {
+        full: true,
+        columns: 40,
+        screen_lines: 4,
+        ..TerminalFrame::default()
+    };
+    let (client, view, cx) = open_in_shell(frame.clone(), cx);
+    let is_open = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.menu.is_some());
+    let has_focus = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, _| view.focus_handle.is_focused(window))
+    };
+    let pasted = |cx: &mut VisualTestContext| {
+        let inputs = inputs(&client, cx).into_iter();
+        inputs
+            .filter(|input| matches!(input, TerminalInput::Paste(text) if text == "ls"))
+            .count()
+    };
+
+    right_click(&view, Modifiers::none(), cx);
+    assert!(is_open(cx));
+    choose("MENU_ITEM-Copy", cx);
+    choose("MENU_ITEM-Paste", cx);
+    assert!(is_open(cx), "neither can be done");
+    cx.simulate_keystrokes("escape");
+    assert!(!is_open(cx));
+    assert!(has_focus(cx));
+
+    cx.write_to_clipboard(ClipboardItem::new_string("ls".into()));
+    right_click(&view, Modifiers::none(), cx);
+    choose("MENU_ITEM-Paste", cx);
+    assert!(!is_open(cx));
+    assert!(has_focus(cx));
+    assert_eq!(pasted(cx), 1);
+
+    for (entry, input) in [
+        ("MENU_ITEM-Select All", TerminalInput::SelectAll),
+        ("MENU_ITEM-Clear", TerminalInput::Clear),
+    ] {
+        right_click(&view, Modifiers::none(), cx);
+        choose(entry, cx);
+        assert!(inputs(&client, cx).contains(&input), "{entry}");
+    }
+
+    let point = |column| TerminalPoint { line: 0, column };
+    let terminal = view.read_with(cx, |view, _| view.terminal.clone());
+    terminal.update(cx, |terminal, cx| {
+        let selection = Some(TerminalSelection {
+            start: point(0),
+            end: point(7),
+            is_block: false,
+        });
+        terminal.apply_frame(TerminalFrame { selection, ..frame }, cx)
+    });
+    right_click(&view, Modifiers::none(), cx);
+    choose("MENU_ITEM-Copy", cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("npm test"));
+}
+
+/// While the program takes the mouse a right click is its own; with Shift the menu opens and
+/// the program hears nothing.
+#[gpui::test]
+fn a_program_with_the_mouse_gets_the_right_click(cx: &mut TestAppContext) {
+    let frame = TerminalFrame {
+        full: true,
+        columns: 40,
+        screen_lines: 4,
+        modes: TerminalModes(TerminalModes::MOUSE_REPORT_CLICK.0 | TerminalModes::SGR_MOUSE.0),
+        ..TerminalFrame::default()
+    };
+    let (client, view, cx) = open_in_shell(frame, cx);
+    let reports = |cx: &mut VisualTestContext| {
+        let inputs = inputs(&client, cx).into_iter();
+        inputs
+            .filter(|input| matches!(input, TerminalInput::Bytes(_)))
+            .count()
+    };
+    right_click(&view, Modifiers::none(), cx);
+    view.read_with(cx, |view, _| assert!(view.menu.is_none()));
+    assert_eq!(reports(cx), 1);
+    right_click(&view, Modifiers::shift(), cx);
+    view.read_with(cx, |view, _| assert!(view.menu.is_some()));
+    assert_eq!(reports(cx), 1);
+}
+
+/// On a touch screen a long press opens the menu, also over a program that takes the mouse, and
+/// what it does leaves the focus, and so the software keyboard, as it was.
+#[gpui::test]
+fn a_long_press_opens_the_menu(cx: &mut TestAppContext) {
+    let frame = TerminalFrame {
+        full: true,
+        columns: 40,
+        screen_lines: 4,
+        modes: TerminalModes(TerminalModes::MOUSE_REPORT_CLICK.0 | TerminalModes::SGR_MOUSE.0),
+        ..TerminalFrame::default()
+    };
+    let (client, view, cx) = open_in_shell(frame, cx);
+    cx.update(|window, cx| window.blur(cx));
+    cx.simulate_resize(gpui::size(px(390.), px(800.)));
+    cx.run_until_parked();
+    cx.write_to_clipboard(ClipboardItem::new_string("ls".into()));
+    let position = view.read_with(cx, |view, _| {
+        view.grid.expect("the grid is drawn").bounds.bounds.center()
+    });
+    let touch = |phase: gpui::TouchPhase, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+        cx.run_until_parked();
+    };
+    touch(gpui::TouchPhase::Started, cx);
+    let duration = gpui::GestureTuning::default().long_press_duration;
+    cx.executor()
+        .advance_clock(duration + std::time::Duration::from_millis(1));
+    cx.run_until_parked();
+    touch(gpui::TouchPhase::Ended, cx);
+    choose("MENU_ITEM-Paste", cx);
+    view.update_in(cx, |view, window, _| {
+        assert!(view.menu.is_none());
+        assert!(!view.focus_handle.is_focused(window));
+    });
+    let inputs = inputs(&client, cx);
+    assert!(inputs.contains(&TerminalInput::Paste("ls".into())));
+    let reported = |input: &TerminalInput| matches!(input, TerminalInput::Bytes(_));
+    assert!(!inputs.iter().any(reported), "the program hears nothing");
+}
+
+/// Off a Mac Ctrl-Q is the shell's while a terminal has the keys, though it quits the app
+/// everywhere else.
+#[gpui::test]
+#[cfg(not(target_os = "macos"))]
+fn ctrl_q_goes_to_the_shell(cx: &mut TestAppContext) {
+    let (client, _, cx) = open_in_shell(TerminalFrame::default(), cx);
+    cx.simulate_keystrokes("ctrl-q");
+    assert!(inputs(&client, cx).contains(&TerminalInput::Bytes(vec![0x11])));
+}
+
+/// The server answers a program's questions about colors from what it was last sent, so a new
+/// theme is sent at once, and the same one set again isn't.
+#[gpui::test]
+fn a_new_theme_reaches_the_server(cx: &mut TestAppContext) {
+    let (client, _, cx) = open_in_shell(TerminalFrame::default(), cx);
+    let palettes = |cx: &mut VisualTestContext| {
+        let inputs = inputs(&client, cx).into_iter();
+        inputs
+            .filter(|input| matches!(input, TerminalInput::Palette(_)))
+            .count()
+    };
+    assert_eq!(palettes(cx), 1);
+    let set_background = |background: gpui::Hsla, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let mut theme = (**cx.theme()).clone();
+            theme.styles.colors.terminal_background = background;
+            theme::GlobalTheme::update_theme(cx, std::sync::Arc::new(theme));
+        });
+        cx.run_until_parked();
+    };
+    set_background(gpui::red(), cx);
+    assert_eq!(palettes(cx), 2);
+    set_background(gpui::red(), cx);
+    assert_eq!(palettes(cx), 2);
+}
+
+/// A shell that couldn't start shows once Restart started it: until then the app isn't among
+/// those the server streams it to. One that still can't start says why.
+#[gpui::test]
+fn restart_shows_a_shell_that_could_not_start(cx: &mut TestAppContext) {
+    let works = std::rc::Rc::new(std::cell::Cell::new(false));
+    let terminal = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, _| {
+            let works = works.clone();
+            client.answer_for_test(move |request| {
+                works.get().then(|| match request {
+                    Request::SubscribeTerminal(_) => {
+                        Response::TerminalFrame(TerminalFrame::default())
+                    }
+                    _ => Response::Ok,
+                })
+            })
+        });
+        Terminal::shared(&client, TerminalKey::Drawer(ThreadId(1)), cx)
+    });
+    let state = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        terminal.read_with(cx, |terminal, _| {
+            (terminal.frame().is_some(), terminal.error().is_some())
+        })
+    };
+    assert_eq!(state(cx), (false, true));
+    terminal.update(cx, |terminal, cx| terminal.restart(cx));
+    assert_eq!(state(cx), (false, true));
+    works.set(true);
+    terminal.update(cx, |terminal, cx| terminal.restart(cx));
+    assert_eq!(state(cx), (true, false));
+    // A finished one's folder went: the reason shows over its last screen.
+    works.set(false);
+    terminal.update(cx, |terminal, cx| terminal.restart(cx));
+    assert_eq!(state(cx), (true, true));
 }

@@ -9,17 +9,38 @@
 //! A thread has one view, in the main area or in a tab of the side panel: it moves between
 //! them, so what's typed in it, a dictation into it and where it's scrolled go along.
 
+use collections::HashSet;
 use gpui::{Context, Window};
+use projects::ThreadId;
 
 use super::{Shell, ThreadView};
 use crate::dictation::session::DictationSession;
 use crate::machines::ThreadKey;
+use crate::panel_layouts::PanelLayouts;
 
 /// How many threads besides the open one keep their views. Each holds its conversation and
 /// parsed markdown, and the server sends it every change.
 pub(super) const KEPT_THREADS: usize = 8;
 
 impl Shell {
+    /// Lets go of the panels' widths and tabs of threads that were deleted while the app didn't
+    /// have them open. Once for each machine, as its list first arrives: one deleted later is
+    /// seen as it goes, if it's open.
+    pub(super) fn forget_deleted_threads(&mut self, cx: &mut Context<Self>) {
+        for client in self.machines.read(cx).clients().to_vec() {
+            let client = client.read(cx);
+            let machine = client.machine();
+            let store = client.projects().read(cx);
+            if self.pruned_layouts.contains(&machine) || !store.has_snapshot() {
+                continue;
+            }
+            self.pruned_layouts.insert(machine);
+            let threads: HashSet<ThreadId> =
+                store.threads().iter().map(|thread| thread.id).collect();
+            PanelLayouts::forget_deleted(machine, |thread| threads.contains(&thread), cx);
+        }
+    }
+
     /// Shows `active`, keeps the threads opened before it, most recent first, up to
     /// [`KEPT_THREADS`], and closes the rest. Terminal threads stay open, and so do the
     /// thread a dictation types into (its view is the session's target) and one with a secret

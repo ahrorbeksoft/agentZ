@@ -69,11 +69,15 @@ pub fn save_server(
         .filter(|(other, _)| Some(*other) != index)
         .map(|(_, other)| other.name.as_str());
     server.validate(others).map_err(|error| anyhow!(error))?;
+    // Kept only once it's written: one that couldn't be isn't given to sessions either.
+    let mut changed = servers.clone();
     match index {
-        Some(index) => servers[index] = server,
-        None => servers.push(server),
+        Some(index) => changed[index] = server,
+        None => changed.push(server),
     }
-    save(data_dir, servers)
+    save(data_dir, &changed)?;
+    *servers = changed;
+    Ok(())
 }
 
 pub fn delete_server(data_dir: &Path, servers: &mut Vec<McpServer>, name: &str) -> Result<()> {

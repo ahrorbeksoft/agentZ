@@ -323,13 +323,15 @@ mod tests {
         assert_eq!(rows("ab\né", 0., cx), ["a", "b", "é"]);
     }
 
-    /// One line of a few megabytes, as a minified script is, wraps at once.
+    /// One line of a few megabytes, as a minified script is, wraps at once. The limit is far
+    /// over what a busy machine takes, and far under looking at the whole line for each row,
+    /// some hundred billion characters.
     #[gpui::test]
     fn a_huge_line_wraps(cx: &mut TestAppContext) {
         let line = "abc,def(ghi);".repeat(200_000);
         let started = std::time::Instant::now();
         let rows = rows(&line, 80., cx);
         assert_eq!(rows.concat(), line);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
     }
 }

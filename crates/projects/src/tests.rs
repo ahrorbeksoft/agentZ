@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use super::*;
 use crate::monogram::monogram_color_index;
-use crate::saving::SAVE_DEBOUNCE;
 
 #[test]
 fn durable_writes_replace_the_file_or_leave_it() {
@@ -509,17 +508,14 @@ fn saves_after_changes_pause() {
 fn save_now_writes_without_waiting_for_debounce() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("urgent.json");
-    let saver = Saver::new(path.clone(), "urgent-saver-test");
+    // Waiting for the debounce, it would be written in an hour.
+    let saver = Saver::with_debounce(
+        path.clone(),
+        "urgent-saver-test",
+        Duration::from_secs(60 * 60),
+    );
     saver.save_now(42u32);
-    // Landing only after `flush` or SAVE_DEBOUNCE would prove nothing, so the write has half
-    // the debounce to appear by itself. Windows' file syncs can take longer than that under
-    // Defender, so there this checks the write without timing the debounce away.
-    let slack = if cfg!(windows) {
-        SAVE_DEBOUNCE * 3
-    } else {
-        SAVE_DEBOUNCE / 2
-    };
-    let deadline = std::time::Instant::now() + slack;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         if read_state::<u32>(&path).expect("readable") == Some(42) {
             return;
