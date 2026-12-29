@@ -374,7 +374,7 @@ fn a_login_goes_on_when_its_port_cant_be_forwarded(cx: &mut gpui::TestAppContext
 }
 
 /// Check Again answers, though the login is as it was: that it checks, then what it found,
-/// for a moment.
+/// for a moment. Pressed with Enter, it leaves the keys in the card.
 #[gpui::test]
 fn check_again_says_what_it_found(cx: &mut gpui::TestAppContext) {
     use crate::machines::MachineId;
@@ -394,17 +394,30 @@ fn check_again_says_what_it_found(cx: &mut gpui::TestAppContext) {
                     state.authenticating = None;
                     state.login_page = None;
                     state.status = ConnectionStatus::AuthRequired;
+                    state.auth_methods = vec![acp::AuthMethod::Terminal(
+                        acp::AuthMethodTerminal::new("terminal", "Log in in a terminal"),
+                    )];
                 },
                 cx,
             )
         });
-        login.check_again(cx);
     });
+    cx.run_until_parked();
+    login.update_in(cx, |login, window, cx| {
+        window.focus(&login.focus_handle, cx);
+    });
+    cx.run_until_parked();
+    // Past the one way to log in.
+    cx.simulate_keystrokes("tab tab enter");
     let check = |cx: &mut gpui::VisualTestContext| login.read_with(cx, |login, _| login.check);
     assert!(check(cx) == Some(LoginCheck::Checking));
     cx.executor().advance_clock(CHECK_SHOWS_FOR);
     cx.run_until_parked();
     assert!(check(cx) == Some(LoginCheck::StillLoggedOut));
+    let has_keys = login.update_in(cx, |login, window, cx| {
+        login.focus_handle.contains_focused(window, cx)
+    });
+    assert!(has_keys);
     cx.executor().advance_clock(CHECK_RESULT_SHOWS_FOR);
     cx.run_until_parked();
     assert!(check(cx).is_none());

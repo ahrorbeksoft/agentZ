@@ -332,9 +332,13 @@ impl AgentLogin {
 
     /// Opens the session again, for a login made in another way (the agent's own CLI). The
     /// server only answers that it asks, so the thread's status says what came of it.
-    fn check_again(&mut self, cx: &mut Context<Self>) {
+    fn check_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.check == Some(LoginCheck::Checking) {
             return;
+        }
+        // What was pressed goes while it checks, so the keys stay with the login.
+        if self.focus_handle.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
         }
         self.check = Some(LoginCheck::Checking);
         cx.notify();

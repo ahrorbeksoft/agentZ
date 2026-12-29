@@ -132,9 +132,9 @@ impl AgentLogin {
                             .size(LabelSize::Small)
                             .color(Color::Accent),
                     ),
-                move |_, cx| {
+                move |window, cx| {
                     login
-                        .update(cx, |login, cx| login.check_again(cx))
+                        .update(cx, |login, cx| login.check_again(window, cx))
                         .log_err();
                 },
                 cx,
