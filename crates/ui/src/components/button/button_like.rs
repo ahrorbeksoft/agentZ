@@ -530,6 +530,14 @@ impl ButtonLike {
         self
     }
 
+    /// Words in a button, tall enough for a finger, unless its height was chosen.
+    pub(super) fn touch_tall(mut self, cx: &App) -> Self {
+        if has_touch_sizes(cx) && self.size != ButtonSize::None && self.height.is_none() {
+            self.height = Some(TOUCH_BUTTON_SIZE.into());
+        }
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             base: div(),

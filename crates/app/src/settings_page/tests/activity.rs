@@ -157,7 +157,7 @@ fn a_long_log_draws_only_the_changes_in_view(cx: &mut TestAppContext) {
     let always_allow = "always-allow-agentz_workspace_remove";
     page.update_in(cx, |page, window, cx| {
         page.search_input
-            .update(cx, |input, cx| input.set_text("what changed", cx));
+            .update(cx, |input, cx| input.set_text("what agents did", cx));
         page.update_search(window, cx);
         page.select(Section::Activity, window, cx);
     });

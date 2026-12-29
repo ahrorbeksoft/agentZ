@@ -13,7 +13,7 @@ use ui::rems_from_px;
 use ui::{ContextMenu, DropdownMenu, DropdownStyle, ToggleButtonSimple, Tooltip, prelude::*};
 
 use crate::app_settings::AppSettingsStore;
-use crate::controls::choice_switch;
+use crate::controls::{choice_switch, wide_choice_switch};
 use crate::machines::{MachineId, Machines};
 use crate::responsive::is_phone;
 use crate::server_client::MachineStatus;
@@ -283,21 +283,26 @@ fn render_tick_row(
 
 /// `Limits | Activity & Cost` tab switch shared by the Usage and Stats sheets
 /// (`design/app-redesign` topic 6 B).
+/// On a phone, `fills`, across the whole header and tall enough for a finger.
 pub(crate) fn render_usage_stats_tabs(
     is_stats: bool,
+    fills: bool,
     on_limits: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     on_stats: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let tabs = [
+        ToggleButtonSimple::new("Limits", on_limits),
+        ToggleButtonSimple::new("Activity & Cost", on_stats),
+    ];
+    let id = "usage-sheet-tabs";
+    let picked = usize::from(is_stats);
     div()
         .debug_selector(|| "usage-sheet-tabs".into())
-        .child(choice_switch(
-            "usage-sheet-tabs",
-            [
-                ToggleButtonSimple::new("Limits", on_limits),
-                ToggleButtonSimple::new("Activity & Cost", on_stats),
-            ],
-            usize::from(is_stats),
-        ))
+        .child(if fills {
+            wide_choice_switch(id, tabs, picked, true)
+        } else {
+            choice_switch(id, tabs, picked)
+        })
         .into_any_element()
 }
 
@@ -326,7 +331,7 @@ pub(crate) fn render_sheet_header(
     if crate::responsive::has_phone_chrome(window) {
         return render_phone_header(
             machines,
-            render_usage_stats_tabs(is_stats, on_limits, on_stats),
+            render_usage_stats_tabs(is_stats, true, on_limits, on_stats),
             on_close,
             cx,
         );
@@ -353,7 +358,9 @@ pub(crate) fn render_sheet_header(
     render_header_bar(
         "usage",
         breadcrumb,
-        vec![render_usage_stats_tabs(is_stats, on_limits, on_stats)],
+        vec![render_usage_stats_tabs(
+            is_stats, false, on_limits, on_stats,
+        )],
         close,
         cx,
     )

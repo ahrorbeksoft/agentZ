@@ -133,7 +133,8 @@ impl UsageView {
             )
             .child(
                 v_flex()
-                    .min_w_0()
+                    // Room for "2 accounts" on a line, whatever the pools beside it take.
+                    .min_w(rems(5.5))
                     .gap_0p5()
                     .child(render_section_title(agent.name.clone()))
                     .child(render_row_description(if count == 1 {

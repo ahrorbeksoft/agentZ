@@ -201,8 +201,12 @@ impl DiffPanel {
                             .debug_selector(|| "diff-header-undo-revert".into())
                             .child(
                                 Button::new("diff-header-undo-revert-button", undo_label)
-                                    .label_size(LabelSize::XSmall)
-                                    .size(ButtonSize::Compact)
+                                    .label_size(if is_touch {
+                                        LabelSize::Default
+                                    } else {
+                                        LabelSize::XSmall
+                                    })
+                                    .when(!is_touch, |button| button.size(ButtonSize::Compact))
                                     .style(ButtonStyle::Outlined)
                                     .disabled(self.loading)
                                     .tooltip(Tooltip::text("Undo Revert"))

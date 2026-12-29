@@ -4,7 +4,7 @@
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use gpui::{AnyElement, App, Context, Focusable as _, Window, px};
-use ui::{Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*, utils::has_touch_sizes};
 use util::ResultExt as _;
 
 use super::{
@@ -77,8 +77,9 @@ impl ThreadInspector {
         });
     }
 
-    /// The changes are asked for again: after a commit or a switch of branch.
-    fn reload_base_changes(&mut self, cx: &mut Context<Self>) {
+    /// The changes are asked for again: after a commit or a switch of branch, and as a phone
+    /// opens its details, since when a revert may have taken some back.
+    pub(crate) fn reload_base_changes(&mut self, cx: &mut Context<Self>) {
         self.base_changes_asked_for = None;
         self.load_base_changes(cx);
     }
@@ -356,6 +357,7 @@ impl ThreadInspector {
                 div()
                     .px_1()
                     .py_0p5()
+                    .when(has_touch_sizes(cx), |field| field.px_2().py_2())
                     .rounded_sm()
                     .border_1()
                     .border_color(colors.border)

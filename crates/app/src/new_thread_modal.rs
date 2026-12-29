@@ -8,7 +8,10 @@ use gpui::{
     KeyBinding, ScrollHandle, Subscription, Window,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*};
+use ui::{
+    HighlightedLabel, ListItem, ListItemSpacing, WithScrollbar as _, prelude::*,
+    utils::has_touch_sizes,
+};
 
 use crate::controls::{nothing_listed, picker_note};
 use crate::dialog_layout::{
@@ -166,7 +169,8 @@ impl NewThreadModal {
         let item = ListItem::new(("new-thread-project", index))
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
-            .toggle_state(index == self.selected_index)
+            // The keyboard's place in the list, which fingers have none of.
+            .toggle_state(index == self.selected_index && !has_touch_sizes(cx))
             .when(sheet, |item| item.height(px(44.)))
             // As wide as the projects' icons, so the names start at one place.
             .start_slot(
@@ -234,7 +238,8 @@ impl NewThreadModal {
         ListItem::new(("new-thread-project", index))
             .inset(true)
             .spacing(ListItemSpacing::Sparse)
-            .toggle_state(index == self.selected_index)
+            // The keyboard's place in the list, which fingers have none of.
+            .toggle_state(index == self.selected_index && !has_touch_sizes(cx))
             .when(sheet, |item| item.height(px(44.)))
             .disabled(is_offline)
             .start_slot(render_project_icon(machine, project, px(14.), cx))
