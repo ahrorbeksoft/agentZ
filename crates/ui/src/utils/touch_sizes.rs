@@ -1,4 +1,7 @@
-use gpui::{App, Global, Pixels, px};
+use gpui::{
+    AnyElement, App, Global, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    Styled as _, Window, anchored, black, div, point, px,
+};
 
 /// The height a finger needs of what it presses, as Apple's guidelines have it.
 pub const TOUCH_HEIGHT: Pixels = px(44.);
@@ -29,4 +32,23 @@ pub fn touch_rem_size(rem_size: Pixels, cx: &App) -> Pixels {
     } else {
         rem_size
     }
+}
+
+/// What an open menu lays over the window under itself where fingers work it, as phones do: a
+/// tap outside the menu closes it and presses nothing else.
+pub fn touch_menu_backdrop(window: &Window, cx: &App) -> Option<AnyElement> {
+    const DIM: f32 = 0.2;
+    has_touch_sizes(cx).then(|| {
+        let size = window.viewport_size();
+        anchored()
+            .position(point(px(0.), px(0.)))
+            .child(
+                div()
+                    .w(size.width)
+                    .h(size.height)
+                    .occlude()
+                    .bg(black().opacity(DIM)),
+            )
+            .into_any_element()
+    })
 }

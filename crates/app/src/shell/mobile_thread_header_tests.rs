@@ -144,7 +144,7 @@ fn the_attention_banner_waits_under_the_header(cx: &mut TestAppContext) {
     let banner = cx
         .debug_bounds("mobile-attention-banner")
         .expect("another thread's approval waits under the header");
-    assert_eq!(banner.size.height, px(40.));
+    assert_eq!(banner.size.height, px(44.));
     let header = cx
         .debug_bounds("mobile-thread-header")
         .expect("the thread header is shown");

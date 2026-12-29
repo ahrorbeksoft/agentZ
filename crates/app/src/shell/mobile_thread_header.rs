@@ -256,7 +256,11 @@ impl Shell {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (key, status, text) = self.other_waiting_thread(cx)?;
+        let waiting = self.other_waiting_thread(cx)?;
+        let needs = waiting.needs();
+        let WaitingThread {
+            key, status, title, ..
+        } = waiting;
         let colors = cx.theme().colors();
         let color = status.color().color(cx);
         Some(
@@ -264,7 +268,7 @@ impl Shell {
                 .id("mobile-attention-banner")
                 .debug_selector(|| "mobile-attention-banner".into())
                 .w_full()
-                .min_h(px(40.))
+                .min_h(TOUCH_TARGET_MIN)
                 .px(px(14.))
                 .gap(px(8.))
                 .items_center()
@@ -277,13 +281,14 @@ impl Shell {
                 }))
                 .child(render_status_icon(status))
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_size(rems_from_px(13_f32))
+                        .gap(px(5.))
+                        .text_size(rems_from_px(14_f32))
                         .text_color(colors.text)
-                        .child(text),
+                        .child(div().min_w_0().truncate().child(title))
+                        .child(div().flex_none().text_color(colors.text_muted).child(needs)),
                 )
                 .child(
                     Icon::new(IconName::ChevronRight)
@@ -294,12 +299,12 @@ impl Shell {
         )
     }
 
-    /// Another thread than the open one that needs approval or input, for the
-    /// slim banner under the mobile header (`design/mobile-view`, topic 11 A): "{agent name}
-    /// on {machine label} needs approval" / "… needs input".
-    fn other_waiting_thread(&self, cx: &App) -> Option<(ThreadKey, ThreadStatus, SharedString)> {
+    /// The other threads that wait for the user, for the slim banner under the phone's header:
+    /// the one to open, an approval before a question, and how many wait beside it.
+    fn other_waiting_thread(&self, cx: &App) -> Option<WaitingThread> {
         let machines = self.machines.read(cx);
-        let mut best: Option<(ThreadKey, ThreadStatus, SharedString)> = None;
+        let mut first: Option<WaitingThread> = None;
+        let mut waiting = 0;
         for (machine, thread) in machines.active_threads(cx) {
             let key = ThreadKey {
                 machine,
@@ -308,35 +313,54 @@ impl Shell {
             if self.active_thread == Some(key) {
                 continue;
             }
-            let Some(status) = machines
+            let status = machines
                 .projects(machine, cx)
-                .and_then(|store| store.read(cx).thread_status(thread.id))
+                .and_then(|store| store.read(cx).thread_status(thread.id));
+            let Some(status @ (ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)) =
+                status
             else {
                 continue;
             };
-            if !matches!(
-                status,
-                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-            ) {
-                continue;
-            }
-            let verb = match status {
-                ThreadStatus::PendingApproval => "needs approval",
-                _ => "needs input",
-            };
-            let agent = self
-                .who_runs_in(machine, &thread, cx)
-                .unwrap_or_else(|| "Agent".into());
-            let machine_label = machines.label(machine, cx);
-            let text: SharedString = format!("{agent} on {machine_label} {verb}").into();
+            waiting += 1;
             let is_more_urgent = status == ThreadStatus::PendingApproval;
-            if best.is_none() || is_more_urgent {
-                best = Some((key, status, text));
-                if is_more_urgent {
-                    break;
-                }
+            if first
+                .as_ref()
+                .is_none_or(|first| is_more_urgent && first.status != status)
+            {
+                first = Some(WaitingThread {
+                    key,
+                    status,
+                    title: thread.title.clone().into(),
+                    others: 0,
+                });
             }
         }
-        best
+        first.map(|first| WaitingThread {
+            others: waiting - 1,
+            ..first
+        })
+    }
+}
+
+/// The thread the banner of a phone's header opens.
+struct WaitingThread {
+    key: ThreadKey,
+    status: ThreadStatus,
+    title: SharedString,
+    /// How many more threads wait for the user.
+    others: usize,
+}
+
+impl WaitingThread {
+    /// What it waits for, and how many others wait too: "needs approval, 2 more waiting".
+    fn needs(&self) -> String {
+        let needs = match self.status {
+            ThreadStatus::PendingApproval => "needs approval",
+            _ => "needs input",
+        };
+        match self.others {
+            0 => needs.into(),
+            others => format!("{needs}, {others} more"),
+        }
     }
 }

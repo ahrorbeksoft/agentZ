@@ -116,7 +116,7 @@ impl Sidebar {
                     )
                 },
             ))
-            .children(self.render_card_menu())
+            .children(self.render_card_menu(window, cx))
             .children(self.render_phone_thread_menu(window, cx))
             .into_any_element()
     }
