@@ -263,3 +263,23 @@ fn what_the_server_says_goes_to_its_field() {
     );
     assert_eq!(told(429, "Too many sign-in attempts.", SignIn).0, None);
 }
+
+/// The first sync's question counts machines only where there are any: with none on either side
+/// it's asked for the settings.
+#[test]
+fn the_first_sync_says_what_differs() {
+    let says = |local_machines, cloud_machines| {
+        setups_differ(&PendingFirstSync {
+            local_machines,
+            cloud_machines,
+        })
+    };
+    assert_eq!(
+        says(0, 0),
+        "This device and your account have different settings."
+    );
+    assert_eq!(
+        says(0, 1),
+        "This device has no machines, and your account has 1 machine."
+    );
+}

@@ -19,7 +19,7 @@ use crate::settings_page::rows::row_button;
 use crate::status_marks::render_failed_icon;
 use crate::times::format_ago;
 use crate::user_account::{DeviceSession, SyncStatus, UserAccountStore, sign_out_or_confirm};
-use crate::user_account_modal::UserAccountModalMode;
+use crate::user_account_modal::{UserAccountModalMode, setups_differ};
 
 impl SettingsPage {
     pub(super) fn render_user_account(
@@ -94,10 +94,8 @@ impl SettingsPage {
         // replaces, which can't be undone.
         if let SyncStatus::NeedsFirstSyncChoice(pending) = &status {
             let description = format!(
-                "This device has {} and your account has {}. Nothing syncs until you choose how \
-                 to combine them.",
-                machine_count(pending.local_machines),
-                machine_count(pending.cloud_machines)
+                "{} Nothing syncs until you choose how to combine them.",
+                setups_differ(pending)
             );
             sections.push(render_section(
                 "Action required",
@@ -370,13 +368,6 @@ pub(crate) fn sync_status_short(status: &SyncStatus, last_synced: Option<i64>) -
             Some(at) => format!("Synced {}", unix_seconds_ago(at)),
             None => "Ready to sync".into(),
         },
-    }
-}
-
-fn machine_count(count: usize) -> String {
-    match count {
-        1 => "1 machine".into(),
-        count => format!("{count} machines"),
     }
 }
 
