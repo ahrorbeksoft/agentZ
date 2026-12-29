@@ -7414,9 +7414,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `crates/app/src/connect_app_modal.rs`, `user_account/store/connected_apps.rs`,
   `settings_page/{user_account,network_access}/connected_apps.rs`): Claude Code, Codex,
   claude.ai, ChatGPT and any MCP client with OAuth use the tools agentZ's own agents have, on
-  all the account's machines, through one address, `https://agent.1lc.uz/mcp`. Off, with every
-  path of it 404 and nothing of it in the app, until the Worker has `CONNECTED_APPS`, set with
-  `wrangler secret put`: a deploy removes a plain variable the configuration doesn't name.
+  all the account's machines, through one address, `https://agent.1lc.uz/mcp`. The Worker's
+  variable `CONNECTED_APPS` (`site/web/wrangler.jsonc`) turns it on: without it every path of it
+  answers 404, and the app shows nothing of it.
   - *Letting an app in* (OAuth 2.1 with PKCE, dynamic registration, `iss`): the app opens the
     account's own page (`/oauth/authorize`), which names where access goes, asks for one of the
     levels in `apps_levels.ts` (Read only, Full access; none picked to start with) and always
