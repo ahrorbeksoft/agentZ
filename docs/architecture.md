@@ -2123,7 +2123,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   else from its base; if a remote can't be asked, making it fails, to be retried. It's noted as removed
   before its folder goes, so a server that stops meanwhile still makes it again. Meanwhile the
   thread's activity row says so ("Checking out agentz/fix-login…", "Copying the project…"),
-  and a failure shows its step and error with Retry and no Use Local. One removed by hand or by
+  and a failure shows its step and error, and one the user stopped that they did, with Retry and no
+  Use Local. One removed by hand or by
   an agent is forgotten instead, so there's nothing to make again: a thread that worked there
   shows its conversation and says its folder is gone, and takes no messages
   (`Server::folder_is_gone`). With the deleted rule
@@ -6261,7 +6262,11 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   Markdown) and a card of steps with their times; then the thread moves there and the agent
   gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
   (`Request::RetryWorkspaceSetup`, from that step) and Use Local (`Request::UseLocal`, the
-  message goes to the folder the draft is in). The waiting messages are saved as each step
+  message goes to the folder the draft is in). The composer's Stop stops it too
+  (`Request::Cancel`, `Server::stop_workspace_setup`): the card says "You stopped it" with the
+  same two, and the step that runs isn't ended halfway but goes on to its end, which Retry
+  waits for. A workspace made and then not used, after Use Local, stays its project's, where it
+  can be removed. The waiting messages are saved as each step
   starts and ends (`server/workspace_setup/saved.rs`), as nothing else has them: after a
   handoff, a restart or a crash the setup shows as failed, never going on by itself, and Retry
   goes on from what was finished. A handoff starts no further step, and one the agent can't be
