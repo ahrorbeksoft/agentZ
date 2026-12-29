@@ -1904,8 +1904,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     (`Server::wait_for_mcp_sign_in`): the call waits on a card at the conversation's end (Not
     Now, Sign In), answers once signed in (at once when it is already), or without it after Not
     Now or 50 seconds (`waiting_for_user`), and a later sign-in messages the agent. A second ask
-    while a card waits raises no other, and after Not Now it's refused until the user's next
-    message.
+    while a card waits raises no other, one after that moves the card down, as a thread shows
+    one unanswered card for a server, and after Not Now it's refused until the user's next
+    message. A call whose agent is gone (the turn was stopped) ends unheard: only the sign-in
+    itself starts a turn then.
   - *`${NAME}`*: a local server's variables and a remote one's headers may name the machine's
     environment (the server's login shell's), filled when a session starts; a row names what
     isn't set ("GITHUB_TOKEN isn't set on proton.").

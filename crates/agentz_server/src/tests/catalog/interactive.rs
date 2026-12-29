@@ -333,10 +333,36 @@ async fn an_mcp_sign_in_waits_on_the_threads_card() {
             server.set_setup_times(Duration::from_millis(50), Duration::from_secs(60))
         })
         .await;
-    let timed_out = client
-        .call_tool(caller.clone(), TOOL, json!({"name": "other"}))
+    // Asked again then, the thread's one card for it moves down.
+    for _ in 0..2 {
+        let timed_out = client
+            .call_tool(caller.clone(), TOOL, json!({"name": "other"}))
+            .await;
+        assert_eq!(timed_out.value["status"], json!("waiting_for_user"));
+    }
+    assert_eq!(cards(&client, connection, "other").len(), 1);
+
+    // A call whose agent is gone, as when the user stops the turn, ends unheard: that nobody
+    // signed in starts no turn.
+    server
+        .handle
+        .on_server(|server| {
+            server.set_setup_times(Duration::from_millis(500), Duration::from_secs(60))
+        })
         .await;
-    assert_eq!(timed_out.value["status"], json!("waiting_for_user"));
+    let mut stopped = connect(&server).await;
+    call_started(&mut stopped, caller.clone(), TOOL, json!({"name": "other"})).await;
+    client
+        .wait_until(|client| cards(client, connection, "other")[0].waiting)
+        .await;
+    drop(stopped);
+    client
+        .wait_until(|client| !cards(client, connection, "other")[0].waiting)
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    client.subscribe_thread(connection).await;
+    assert!(client.thread(connection).entries().is_empty());
+    assert!(!client.thread(connection).is_working());
 
     // Signed in: at once.
     sign_in_now(&mut client, "other").await;

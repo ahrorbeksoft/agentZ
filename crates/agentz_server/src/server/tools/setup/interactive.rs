@@ -1,8 +1,9 @@
 //! The cards that are their own yes (`Tier::Card`, `design/agent-control-everything` topics
 //! 2, 3 and 5): signing an account in here and pairing a device. Signing in to an MCP server
-//! asks on that sign-in's own card (`mcp_cards.rs`). The card stays up while the user does its step; a failed step keeps it with Try
-//! again, and the agent hears only success or a no (Not Now, Deny, Cancel), which refuses
-//! the same ask until the user's next message, as a Confirm's no does.
+//! asks on that sign-in's own card (`mcp_cards.rs`). The card stays up while the user does its
+//! step; a failed step keeps it with Try again, and the agent hears only success or a no (Not
+//! Now, Deny, Cancel), which refuses the same ask until the user's next message, as a
+//! Confirm's no does.
 //!
 //! A login card's Sign In opens a login session the card owns (no client does, so it
 //! outlives the app that clicked), which every app shows as the Login round's card by
@@ -138,6 +139,14 @@ impl Server {
             return Some(Err(failure("orchestration_error", format!("{error:#}"))));
         }
         self.spawn_then(answered, move |server, answered| {
+            let is_signed_in = answered
+                .as_ref()
+                .is_ok_and(|answer| answer["signedIn"] == json!(true));
+            // Its caller is gone (the user stopped the turn): that nobody signed in is no
+            // reason to start another.
+            if !is_signed_in && !server.clients.contains_key(&client) {
+                return;
+            }
             let result = answered.map_err(|_| {
                 failure(
                     "orchestration_error",
