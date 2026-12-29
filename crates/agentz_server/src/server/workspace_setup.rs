@@ -6,6 +6,8 @@
 //! A workspace a cleanup removed (workspace_cleanup.rs) is made again the same way with its
 //! thread's next message, at its folder and on its branch, and the agent goes on in its
 //! session there. Until then the thread shows its conversation without an agent.
+//!
+//! The waiting messages are saved (`workspace_setup/saved.rs`), so they outlive the server too.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -15,18 +17,24 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread::ThreadAgent;
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
-use agentz_protocol::{ConnectionId, PromptPart, Response};
+use agentz_protocol::{ConnectionId, PromptPart, Response, prompt_markdown};
 use anyhow::{Context as _, Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use projects::{PlannedWorkspace, ThreadId, Workspace};
+use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use super::Server;
 use crate::continuations;
 use crate::workspaces::{self, NewWorkspace};
 
+mod saved;
+
+pub(super) use saved::SavedSetups;
+
 /// A first message waiting for its thread's workspace.
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SetupRun {
     /// The folder the draft is in, which the workspace is made from.
     folder: PathBuf,
@@ -36,9 +44,16 @@ pub(super) struct SetupRun {
     /// The repository to make it in and what its branch starts from, once known.
     resolved: Option<(PathBuf, String)>,
     made: Option<Workspace>,
+    #[serde(skip, default = "Instant::now")]
     step_started: Instant,
     /// A removed workspace to make again, with the commit it was at.
     remake: Option<(Workspace, Option<String>)>,
+    /// A server stopped in the middle of the checkout, which may have left part of it.
+    #[serde(default)]
+    checkout_interrupted: bool,
+    /// Something is being done for it, and goes on with it once that ended.
+    #[serde(skip)]
+    is_busy: bool,
 }
 
 impl Server {
@@ -79,18 +94,20 @@ impl Server {
         prompt: Vec<PromptPart>,
         message_id: Option<u64>,
     ) -> Result<()> {
+        self.refuse_during_hand_off()?;
         let folder = self
             .projects
             .thread_folder(thread_id)
             .context("no such thread")?;
-        let message = prompt_text(&prompt);
         let mut setup = WorkspaceSetup::new(
             plan.kind,
             plan.base.clone().unwrap_or_default(),
-            message.clone(),
+            self.shown_message(&prompt),
             workspaces::has_submodules(&folder),
         );
         setup.message_id = message_id;
+        // Named after what was typed, not after the links in it.
+        let title = prompt_text(&prompt);
         self.workspace_setups.insert(
             thread_id,
             SetupRun {
@@ -102,11 +119,14 @@ impl Server {
                 made: None,
                 step_started: Instant::now(),
                 remake: None,
+                checkout_interrupted: false,
+                is_busy: false,
             },
         );
-        if !message.is_empty() {
+        self.save_workspace_setups();
+        if !title.is_empty() {
             self.projects
-                .rename_thread(thread_id, super::thread_title_from_prompt(&message));
+                .rename_thread(thread_id, super::thread_title_from_prompt(&title));
         }
         self.projects.set_draft(thread_id, false);
         self.draft_due.remove(&thread_id);
@@ -181,6 +201,7 @@ impl Server {
         if !self.workspace_is_gone(thread_id) {
             return Ok(Some(prompt));
         }
+        self.refuse_during_hand_off()?;
         let workspace = self
             .projects
             .thread_workspace(thread_id)
@@ -218,7 +239,7 @@ impl Server {
         let mut setup = WorkspaceSetup::remake(
             workspace.kind,
             branch,
-            prompt_text(&prompt),
+            self.shown_message(&prompt),
             workspaces::has_submodules(&repo),
         );
         setup.message_id = message_id;
@@ -238,8 +259,11 @@ impl Server {
                 made: None,
                 step_started: Instant::now(),
                 remake: Some((workspace, head)),
+                checkout_interrupted: false,
+                is_busy: false,
             },
         );
+        self.save_workspace_setups();
         self.projects.set_thread_working(thread_id, true);
         self.advance_workspace_setup(thread_id);
         Ok(None)
@@ -247,6 +271,7 @@ impl Server {
 
     /// [`agentz_protocol::Request::RetryWorkspaceSetup`]: from the step that failed.
     pub(super) fn retry_workspace_setup(&mut self, thread_id: ThreadId) -> Result<Response> {
+        self.refuse_during_hand_off()?;
         let run = self
             .workspace_setups
             .get_mut(&thread_id)
@@ -266,6 +291,7 @@ impl Server {
     /// [`agentz_protocol::Request::UseLocal`]: the message goes to the agent where the draft
     /// was.
     pub(super) fn use_local(&mut self, thread_id: ThreadId) -> Result<Response> {
+        self.refuse_during_hand_off()?;
         let run = self
             .workspace_setups
             .get(&thread_id)
@@ -285,13 +311,72 @@ impl Server {
         if !self.threads.contains_key(&thread_id) {
             self.projects.forget_thread_session(thread_id);
         }
+        if let Err(error) = self.send_setup_message(thread_id, &run) {
+            self.projects
+                .set_planned_workspace(thread_id, Some(run.plan.clone()));
+            self.put_back_workspace_setup(thread_id, run, &error);
+            return Err(error);
+        }
+        Ok(Response::Ok)
+    }
+
+    /// Sends the message to the thread's agent, now that the thread is where it works.
+    fn send_setup_message(&mut self, thread_id: ThreadId, run: &SetupRun) -> Result<()> {
         let connection = ConnectionId::Thread(thread_id);
-        self.update_thread(connection, |thread| thread.set_workspace_setup(None))?;
-        self.prompt(connection, run.prompt, None, run.setup.message_id)
+        self.prompt(connection, run.prompt.clone(), None, run.setup.message_id)?;
+        self.save_workspace_setups();
+        // Its workspace went meanwhile, and is made again with the message.
+        if self.workspace_setups.contains_key(&thread_id) {
+            return Ok(());
+        }
+        // What it mentions is still being read, and it's an entry only after: until then
+        // it would show nowhere.
+        let setup = self
+            .has_waiting_prompt(thread_id)
+            .then(|| run.setup.clone());
+        self.update_thread(connection, |thread| thread.set_workspace_setup(setup))
+            .log_err();
+        Ok(())
+    }
+
+    /// Keeps a message the agent couldn't be sent, for Retry.
+    fn put_back_workspace_setup(
+        &mut self,
+        thread_id: ThreadId,
+        mut run: SetupRun,
+        error: &anyhow::Error,
+    ) {
+        log::warn!(
+            "couldn't send thread {}'s first message: {error:#}",
+            thread_id.0
+        );
+        run.setup.error = Some(format!("{error:#}"));
+        self.workspace_setups.insert(thread_id, run);
+        self.workspace_setup_stopped(thread_id);
+    }
+
+    fn workspace_setup_stopped(&mut self, thread_id: ThreadId) {
+        self.save_workspace_setups();
+        self.projects.set_thread_working(thread_id, false);
+        self.show_workspace_setup(thread_id);
+    }
+
+    /// Goes on with the setups a handoff held, as it failed.
+    #[cfg(unix)]
+    pub(super) fn resume_workspace_setups(&mut self) {
+        let threads: Vec<ThreadId> = self.workspace_setups.keys().copied().collect();
+        for thread_id in threads {
+            self.show_workspace_setup(thread_id);
+            self.advance_workspace_setup(thread_id);
+        }
     }
 
     /// Runs the next step, or starts the agent in the workspace once they're all done.
     fn advance_workspace_setup(&mut self, thread_id: ThreadId) {
+        // What starts now would end with this server, or be done by the next one as well.
+        if self.handing_off || self.stopping {
+            return;
+        }
         let data_dir = self.data_dir.clone();
         let in_workspaces = self
             .projects
@@ -300,12 +385,13 @@ impl Server {
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
-        if run.setup.is_failed() {
+        if run.setup.is_failed() || run.is_busy {
             return;
         }
         let Some((repo, base)) = run.resolved.clone() else {
             let folder = run.folder.clone();
             let base = run.plan.base.clone();
+            run.is_busy = true;
             self.spawn_then(
                 async move {
                     let (main_checkout, base) =
@@ -318,6 +404,7 @@ impl Server {
                     let Some(run) = server.workspace_setups.get_mut(&thread_id) else {
                         return;
                     };
+                    run.is_busy = false;
                     match resolved {
                         Ok((repo, base)) => {
                             run.setup.base = base.clone();
@@ -342,6 +429,7 @@ impl Server {
         step.state = SetupStepState::Running;
         let kind = step.kind;
         run.step_started = Instant::now();
+        run.is_busy = true;
         let work: BoxFuture<'static, Result<Option<Workspace>>> = match kind {
             SetupStepKind::Fetch => {
                 let folder = run.folder.clone();
@@ -354,9 +442,12 @@ impl Server {
             }
             SetupStepKind::CheckOut if run.remake.is_some() => {
                 let remake = run.remake.clone();
+                let interrupted = run.checkout_interrupted;
                 async move {
                     let (workspace, head) = remake.context("nothing to make again")?;
-                    workspaces::recreate(&repo, &workspace, head.as_deref()).await?;
+                    if !interrupted || !workspaces::is_whole_or_cleared(&repo, &workspace).await? {
+                        workspaces::recreate(&repo, &workspace, head.as_deref()).await?;
+                    }
                     Ok(Some(workspace))
                 }
                 .boxed()
@@ -386,6 +477,7 @@ impl Server {
                 .boxed()
             }
         };
+        self.save_workspace_setups();
         self.show_workspace_setup(thread_id);
         self.spawn_then(work, move |server, result| {
             server.workspace_setup_step_ended(thread_id, index, result)
@@ -405,12 +497,14 @@ impl Server {
                     run.made = Some(workspace);
                 }
                 self.keep_unused_workspace(run);
+                self.save_workspace_setups();
             }
             return;
         }
         let Some(run) = self.workspace_setups.get_mut(&thread_id) else {
             return;
         };
+        run.is_busy = false;
         match result {
             Ok(made) => {
                 if let Some(step) = run.setup.steps.get_mut(index) {
@@ -420,6 +514,8 @@ impl Server {
                 if made.is_some() {
                     run.made = made;
                 }
+                // At once, so a finished checkout isn't made twice.
+                self.save_workspace_setups();
                 self.advance_workspace_setup(thread_id);
             }
             Err(error) => self.workspace_setup_failed(thread_id, index, error),
@@ -436,6 +532,7 @@ impl Server {
         });
         if !is_running && let Some(run) = self.workspace_setups.remove(&thread_id) {
             self.keep_unused_workspace(run);
+            self.save_workspace_setups();
         }
     }
 
@@ -461,8 +558,7 @@ impl Server {
             step.state = SetupStepState::Failed;
         }
         run.setup.error = Some(format!("{error:#}"));
-        self.projects.set_thread_working(thread_id, false);
-        self.show_workspace_setup(thread_id);
+        self.workspace_setup_stopped(thread_id);
     }
 
     /// Moves the thread into its new workspace, and sends its message to an agent started
@@ -471,31 +567,25 @@ impl Server {
         let Some(run) = self.workspace_setups.remove(&thread_id) else {
             return;
         };
-        if let Some((workspace, _)) = run.remake {
+        if let Some((workspace, _)) = &run.remake {
             self.forget_removed_workspace(&workspace.path);
             // The agent starts there now, and goes on in its session.
             self.stop_agent(thread_id);
-            self.prompt(
-                ConnectionId::Thread(thread_id),
-                run.prompt,
-                None,
-                run.setup.message_id,
-            )
-            .log_err();
+            if let Err(error) = self.send_setup_message(thread_id, &run) {
+                self.put_back_workspace_setup(thread_id, run, &error);
+            }
             return;
         }
-        let (Some((repo, _)), Some(workspace)) = (run.resolved, run.made) else {
-            log::error!(
-                "thread {}'s workspace setup ended without a workspace",
-                thread_id.0
-            );
-            return;
+        let (Some((repo, _)), Some(workspace)) = (run.resolved.clone(), run.made.clone()) else {
+            let error = anyhow!("the setup ended without a workspace");
+            return self.put_back_workspace_setup(thread_id, run, &error);
         };
         let Some(thread) = self.projects.thread(thread_id) else {
-            return;
+            return self.save_workspace_setups();
         };
         let project_id = thread.project_id;
         let in_workspaces = thread.in_workspaces();
+        let draft_workspace = thread.workspace.clone();
         let path = if in_workspaces {
             self.adopt_repository_workspace(&repo, workspace)
         } else {
@@ -504,7 +594,8 @@ impl Server {
         self.projects
             .set_thread_workspace(thread_id, Some(path.clone()));
         if in_workspaces {
-            self.projects.set_started_in(thread_id, Some(run.folder));
+            self.projects
+                .set_started_in(thread_id, Some(run.folder.clone()));
         }
         self.projects.set_planned_workspace(thread_id, None);
         if run.plan.branch.is_none() {
@@ -516,13 +607,19 @@ impl Server {
         self.mcp_proxy.remove_thread(thread_id);
         // Its session was opened in the old folder, and never had a message.
         self.projects.forget_thread_session(thread_id);
-        self.prompt(
-            ConnectionId::Thread(thread_id),
-            run.prompt,
-            None,
-            run.setup.message_id,
-        )
-        .log_err();
+        if let Err(error) = self.send_setup_message(thread_id, &run) {
+            // Back where the draft was, for Use Local; Retry moves it here again.
+            self.projects
+                .set_thread_workspace(thread_id, draft_workspace);
+            if in_workspaces {
+                self.projects.set_started_in(thread_id, None);
+            }
+            self.projects
+                .set_planned_workspace(thread_id, Some(run.plan.clone()));
+            self.branches_to_name.remove(&thread_id);
+            self.stop_agent(thread_id);
+            self.put_back_workspace_setup(thread_id, run, &error);
+        }
     }
 
     /// Puts the setup in the thread's state, which its clients get.
@@ -596,6 +693,29 @@ impl Server {
         );
     }
 
+    /// A message as its thread shows it, before its agent has it.
+    fn shown_message(&self, prompt: &[PromptPart]) -> String {
+        prompt_markdown(
+            prompt,
+            |thread_id| {
+                self.projects
+                    .thread(thread_id)
+                    .map(|thread| thread.title.clone())
+                    .unwrap_or_default()
+            },
+            |path| path.is_dir(),
+        )
+    }
+
+    /// The new server has read the setups already, and wouldn't know what starts now.
+    fn refuse_during_hand_off(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.handing_off,
+            "agentZ is updating its server; try again in a moment"
+        );
+        Ok(())
+    }
+
     /// A message sent while the first one waits for the workspace.
     pub(super) fn refuse_during_setup(&self, thread_id: ThreadId) -> Result<()> {
         match self.workspace_setups.get(&thread_id) {
@@ -612,7 +732,7 @@ impl Server {
     }
 }
 
-/// A message's text, shown as the user's while it waits.
+/// A message's text alone, which names the thread.
 fn prompt_text(prompt: &[PromptPart]) -> String {
     prompt
         .iter()

@@ -40,6 +40,7 @@ impl Server {
             self.attachment_writer.flush();
             self.accounts.flush_saves();
             self.queues.flush_saves();
+            self.saved_workspace_setups.flush();
             self.artifacts.flush_writes();
             self.restarts.flush();
         }
@@ -506,6 +507,7 @@ impl Server {
                     .map(|thread| thread.id)
                     .collect::<Vec<_>>();
                 for thread_id in &threads {
+                    self.drop_workspace_setup(*thread_id);
                     self.queues.remove(*thread_id);
                     self.message_ids.forget_thread(*thread_id);
                 }

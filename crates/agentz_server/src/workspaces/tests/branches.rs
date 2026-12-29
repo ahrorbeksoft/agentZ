@@ -13,6 +13,11 @@ fn branches_are_named_after_titles_as_t3code_names_them() {
         branch_for_title("  \"Quoted\" title / API  "),
         "agentz/quoted-title-/-api"
     );
+    // Agents and macOS write curly quotes.
+    assert_eq!(
+        branch_for_title("Don’t retry “twice”"),
+        "agentz/dont-retry-twice"
+    );
     assert_eq!(branch_for_title("Émoji 🚀 time"), "agentz/moji-time");
     assert_eq!(branch_for_title("…"), "agentz/update");
     let long = branch_for_title(&"word ".repeat(30));

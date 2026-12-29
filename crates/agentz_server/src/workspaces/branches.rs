@@ -91,7 +91,7 @@ pub(crate) fn branch_for_title(title: &str) -> String {
         .trim()
         .to_lowercase()
         .chars()
-        .filter(|character| !"'\"`".contains(*character))
+        .filter(|character| !"'\"`‘’“”".contains(*character))
         .collect();
     let unquoted =
         unquoted.trim_matches(|character: char| is_edge(character) || character.is_whitespace());

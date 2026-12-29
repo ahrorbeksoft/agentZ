@@ -59,7 +59,7 @@ pub use messages::{
 };
 pub use prompts::{
     DirectoryEntry, DirectoryListing, FileEntry, FileListing, FileStatus, GitFileStatus,
-    PromptPart, is_secret_name, parse_secret_uri, secret_reference, secret_uri,
+    PromptPart, is_secret_name, parse_secret_uri, prompt_markdown, secret_reference, secret_uri,
 };
 pub use request::{AgentSettingsChange, FilesOf, Request};
 pub use tool_calls::{
