@@ -34,7 +34,8 @@ use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
 
 const KEY_CONTEXT: &str = "McpSignInDialog";
-const DIALOG_WIDTH: Pixels = px(480.);
+/// The mock's (`web-app-B`).
+const DIALOG_WIDTH: Pixels = px(470.);
 /// No attempt outlives the server's own expiry, so the dialog doesn't watch longer.
 const WATCH: Duration = Duration::from_secs(11 * 60);
 
