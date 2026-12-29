@@ -14,18 +14,6 @@ fn files_show_as_pictures_and_pages_or_download() {
 }
 
 #[test]
-fn only_a_plain_picture_name_is_served() {
-    let backgrounds = Path::new("/data/backgrounds");
-    assert_eq!(
-        picture_file(backgrounds, "17-soft.jpg"),
-        Some(backgrounds.join("17-soft.jpg"))
-    );
-    for name in ["", "..", ".hidden", "../state.json", "a/b.jpg", "a\\b.jpg"] {
-        assert_eq!(picture_file(backgrounds, name), None, "{name}");
-    }
-}
-
-#[test]
 fn markdown_escapes_raw_html() {
     let html =
         markdown_html("# Title\n\n<script>alert(1)</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");

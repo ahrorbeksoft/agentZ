@@ -60,14 +60,10 @@ pub(super) fn push_page_theme(machines: &Entity<Machines>, cx: &mut App) {
 }
 
 /// The app's theme as the pages' CSS variables (`design/artifacts`, topic 10): the shell's
-/// colors, under the names a page's CSS uses. With a picture behind the window, the pages show
-/// it too, under the same see-through colors (`design/appearance`).
+/// colors, under the names a page's CSS uses.
 pub(crate) fn page_theme(cx: &App) -> PageTheme {
     let theme = cx.theme();
     let colors = theme.colors();
-    let solid_background = colors.editor_background;
-    let tint = gpui::transparent_black();
-    let elevated = colors.panel_background;
     let css = |color: Hsla| {
         let rgb = color.to_rgb();
         if color.a >= 1.0 {
@@ -97,10 +93,11 @@ pub(crate) fn page_theme(cx: &App) -> PageTheme {
             ("--muted".to_string(), css(colors.text_muted)),
             ("--border".to_string(), css(colors.border)),
             ("--accent".to_string(), css(colors.text_accent)),
-            ("--accent-foreground".to_string(), css(solid_background)),
-            ("--solid-background".to_string(), css(solid_background)),
-            ("--elevated".to_string(), css(elevated)),
-            ("--tint".to_string(), css(tint)),
+            (
+                "--accent-foreground".to_string(),
+                css(colors.editor_background),
+            ),
+            ("--elevated".to_string(), css(colors.panel_background)),
             ("--hover".to_string(), css(colors.ghost_element_hover)),
             ("--selected".to_string(), css(colors.element_selected)),
             ("--placeholder".to_string(), css(colors.text_placeholder)),
@@ -118,7 +115,6 @@ pub(crate) fn page_theme(cx: &App) -> PageTheme {
                 "ui-monospace, Menlo, Consolas, monospace".to_string(),
             ),
         ],
-        picture: None,
         chats: Machines::chats_enabled(cx),
     }
 }

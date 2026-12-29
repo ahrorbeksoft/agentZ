@@ -48,10 +48,9 @@ pub(super) async fn page_request(
     (status, body)
 }
 
-/// The picture behind the app's window is served to agentZ's own pages, and only the one the
-/// theme names, with the token.
+/// agentZ's own pages take the app's theme, whichever page is asked for next.
 #[tokio::test(flavor = "multi_thread")]
-async fn pages_show_the_picture_behind_the_window() {
+async fn pages_take_the_apps_theme() {
     use agentz_protocol::artifacts::PageTheme;
 
     let Some(server) = TestServer::start() else {
@@ -63,36 +62,16 @@ async fn pages_show_the_picture_behind_the_window() {
     };
     let pages = session.artifacts.pages.clone().expect("a pages server");
     let (address, token) = (pages.address.as_str(), &pages.token);
-    let backgrounds = server.data_dir.path().join("backgrounds");
-    std::fs::create_dir_all(&backgrounds).expect("backgrounds");
-    std::fs::write(backgrounds.join("17-soft.jpg"), "picture").expect("picture");
-    std::fs::write(backgrounds.join("16.jpg"), "an older picture").expect("picture");
-
-    let (_, home) = page_request(address, "GET", &format!("/?t={token}"), "").await;
-    assert!(!home.contains("--picture:url"), "no picture yet");
-
     client
         .ok(Request::SetPageTheme(PageTheme {
             dark: true,
-            variables: vec![("--tint".into(), "#1e1f22e0".into())],
-            picture: Some("17-soft.jpg".into()),
+            variables: vec![("--background".into(), "#1a1206".into())],
             chats: true,
         }))
         .await;
-    let link = format!("/background/17-soft.jpg?t={token}");
     let (_, home) = page_request(address, "GET", &format!("/?t={token}"), "").await;
-    assert!(
-        home.contains(&format!("--picture:url(\"{link}\")")),
-        "{home}"
-    );
-    assert_eq!(
-        page_request(address, "GET", &link, "").await,
-        (200, "picture".to_string())
-    );
-    let without_token = page_request(address, "GET", "/background/17-soft.jpg", "").await;
-    assert_eq!(without_token.0, 403);
-    let other = page_request(address, "GET", &format!("/background/16.jpg?t={token}"), "").await;
-    assert_eq!(other.0, 404);
+    let theme = ":root{color-scheme:dark;--background:#1a1206;}";
+    assert!(home.contains(theme), "{home}");
 }
 
 /// The artifacts page shows a project's icon as the app's sidebar does: its favicon, from its
