@@ -64,7 +64,7 @@ mod storage_reads;
 mod subagents;
 mod subthread_limit;
 mod terminal_requests;
-mod terminal_shells;
+pub(crate) mod terminal_shells;
 mod thread_changes;
 mod thread_copies;
 mod thread_frames;

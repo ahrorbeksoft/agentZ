@@ -2011,11 +2011,14 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   a project. Under the rules, "Last run 2h ago. 2.0 GB recovered." and a fold, "Last run:
   2 removed, 2 kept", list each workspace looked at with its thread, the reason ("Archived for
   9 days", "Has uncommitted changes (3 files)"), Removed, Kept or Failed (in red) and its size,
-  50 at most, then "N more results.". A removed workspace stays its project's with the commit
-  it was at, and the thread's next message makes it again (`Server::remake_workspace`,
-  `WorkspaceSetup::remake`, `workspaces::recreate`): a worktree on its branch, a pasture as a
-  new copy put on it, at that commit if the project has it or can fetch it from a remote, or else
-  at its base; if a remote can't be asked, making it fails, to be retried. It's noted as removed
+  50 at most, then "N more results.". A kept one's size is as last measured, by Storage or an
+  earlier run, rather than walked again every hour. A removed workspace stays its project's with
+  the commit and branch it was at (`workspaces::CheckedOut`), and the thread's next message makes
+  it again (`Server::remake_workspace`, `WorkspaceSetup::remake`, `workspaces::recreate`): a
+  worktree on that branch, which its agent may have switched to, a pasture as a new copy put on
+  it, and on no branch if it was on none or another checkout has the branch by then. A branch
+  that's gone starts from that commit if the project has it or can fetch it from a remote, or
+  else from its base; if a remote can't be asked, making it fails, to be retried. It's noted as removed
   before its folder goes, so a server that stops meanwhile still makes it again. Meanwhile the
   thread's activity row says so ("Checking out agentz/fix-login…", "Copying the project…"),
   and a failure shows its step and error with Retry and no Use Local. One removed by hand or by
@@ -5997,13 +6000,16 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
 
 t3code's workspace model, herdr's folder layout and safe removal, cow's pastures.
 
-- A thread works in its project's checkout, a **worktree** (`git worktree add -b agentz/<id>`,
-  submodules recursive), or a **pasture**: cow's `create` (`clonefile(2)` on macOS skipping build
-  folders, `cp --reflink` or a full copy on Linux, a block clone on a Dev Drive or a full copy
-  without build folders on Windows (Windows, above), git fixes, runtime-file cleanup, `.cow.json`
-  `post_clone`, rollback on failure), then switched to its base, leaving out uncommitted
-  changes that don't fit it. A base a branch and a tag both name starts from the branch
-  (`refs/heads/<base>`; git would take the tag).
+- A thread works in its project's checkout, a **worktree** (`git branch agentz/<id>`, then
+  `git worktree add`, submodules recursive; a failed one takes its branch with it, so the same
+  name can be tried again), or a **pasture**: cow's `create` (a copy without build folders:
+  `clonefile(2)` on macOS, `cp --reflink=auto` on Linux, a block clone on a Dev Drive or a full
+  copy on Windows (Windows, above), git fixes, runtime-file cleanup, `.cow.json` `post_clone`,
+  whose failed command's last lines are the error, rollback on failure), then switched to its base, leaving out uncommitted
+  changes that don't fit it. A `post-checkout` hook that fails (git-lfs's without git-lfs)
+  fails neither, as the files are there by then; the log has what it said. A base a branch and
+  a tag both name starts from the branch (`refs/heads/<base>`; git would take the tag), and
+  Sync takes it so too.
 - `workspaces.rs` makes them (pastures in `workspaces/pastures.rs`, branches in
   `workspaces/branches.rs`) and `workspaces/sync.rs` syncs them; `server/workspace_requests.rs` handles the
   requests. Paths are canonicalized (`/private/tmp`).
@@ -6028,8 +6034,13 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   thread's title once it has one (`workspaces::branch_for_title`, t3code's), unless the name
   is taken. Existing branches are worked on only in the worktree that has them, and agents'
   threads (`create_threads`) get theirs at once.
-- **Pastures** sync from the project (temporary remote, rebase or merge, abort on conflict) and
-  bring their branch back (cow's `sync` and `extract`).
+- **Pastures** sync from the project (a fetch from its folder, rebase or merge, abort on
+  conflict) and bring their branch back (cow's `sync` and `extract`). A sync is refused while a
+  rebase, merge or the like is paused there, which its abort would end.
+- **Fetches** (`workspaces/branches.rs`) run once more when another fetch moved the same ref,
+  as when several threads start from origin's branch at once, or the connection dropped (t3code's
+  `isRefLockFailure`, `isHttpTransferFailure` and `isSshConnectionDrop`), both tries within two
+  minutes.
 - **What removing loses** (`workspaces/losses.rs`, t3code's `storageCleanup.ts` and its
   `PAUSED_OPERATION_STATES`): a git operation paused halfway (a rebase, merge, cherry-pick,
   revert or bisect), which can leave the status clean and nothing at `HEAD` to push; changed and

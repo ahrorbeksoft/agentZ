@@ -23,8 +23,10 @@ use crate::git::git;
 const BUILD_ARTIFACT_DIRS: &[&str] = &["target", ".build", "DerivedData", ".turbo"];
 /// Runtime files a cloned project would otherwise appear to have open (cow).
 const RUNTIME_FILE_EXTENSIONS: &[&str] = &["pid", "sock", "socket"];
-/// Paths given to one git command at a time, well within the system's argument limit.
+/// Paths given to one command at a time, well within the system's argument limit.
 const PATHS_PER_COMMAND: usize = 200;
+/// How much of what a failed command printed is shown.
+const ERROR_LINES: usize = 10;
 
 pub(super) async fn create_pasture(
     repo: &Path,
@@ -33,7 +35,7 @@ pub(super) async fn create_pasture(
     base: &str,
 ) -> Result<()> {
     copy_project(repo, path).await?;
-    switch_copy(path, branch, base, false).await?;
+    switch_copy(path, Switch::New(branch), base).await?;
     finish_pasture(repo, path).await
 }
 
@@ -80,17 +82,40 @@ pub(super) async fn finish_pasture(repo: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Puts a pasture's copy on a new branch from `base`, or with `reset` on `branch` at `base`
-/// whether the copy has the branch or not. git carries the copy's uncommitted changes over
-/// when they fit the base; the ones to files the base changes are left out, as are untracked
-/// files where the base has files, so the switch goes through.
-pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bool) -> Result<()> {
+/// How a pasture's copy goes to its base.
+#[derive(Clone, Copy)]
+pub(super) enum Switch<'a> {
+    /// On a new branch.
+    New(&'a str),
+    /// On the branch, whether the copy has it or not.
+    Reset(&'a str),
+    /// On no branch.
+    Detach,
+}
+
+/// Puts a pasture's copy at `base`. git carries the copy's uncommitted changes over when they
+/// fit the base; the ones to files the base changes are left out, as are untracked files where
+/// the base has files, so the switch goes through.
+pub(super) async fn switch_copy(path: &Path, to: Switch<'_>, base: &str) -> Result<()> {
     let base = &super::qualify_branch(path, base).await;
-    let create = if reset { "-B" } else { "-b" };
-    let switch = ["checkout", "-q", "--no-track", create, branch, base];
+    let mut switch = vec!["checkout", "-q"];
+    match to {
+        Switch::New(branch) => switch.extend(["--no-track", "-b", branch]),
+        Switch::Reset(branch) => switch.extend(["--no-track", "-B", branch]),
+        Switch::Detach => switch.push("--detach"),
+    }
+    switch.push(base);
     let Err(error) = git(path, &switch, &[]).await else {
         return Ok(());
     };
+    // git runs the user's `post-checkout` hook once it has switched, and fails if that does.
+    if has_switched(path, to, base).await {
+        log::warn!(
+            "{} was switched, but not all went well: {error:#}",
+            path.display()
+        );
+        return Ok(());
+    }
     let differing = git(
         path,
         &["diff", "--name-only", "--no-renames", "-z", "HEAD", base],
@@ -127,6 +152,30 @@ pub(super) async fn switch_copy(path: &Path, branch: &str, base: &str, reset: bo
     }
     git(path, &switch, &[]).await?;
     Ok(())
+}
+
+async fn has_switched(path: &Path, to: Switch<'_>, base: &str) -> bool {
+    let is_on_it = match to {
+        Switch::New(branch) | Switch::Reset(branch) => super::current_branch(path)
+            .await
+            .is_ok_and(|current| current.as_deref() == Some(branch)),
+        Switch::Detach => super::current_branch(path)
+            .await
+            .is_ok_and(|current| current.is_none()),
+    };
+    if !is_on_it {
+        return false;
+    }
+    let commits = git(
+        path,
+        &["rev-parse", "HEAD", &format!("{base}^{{commit}}")],
+        &[],
+    )
+    .await;
+    commits.is_ok_and(|commits| {
+        let mut commits = commits.lines();
+        commits.next() == commits.next()
+    })
 }
 
 /// Whether a folder at a pasture's top is build output: a real folder, not a link to one.
@@ -191,33 +240,51 @@ mod windows_copy;
 #[cfg(windows)]
 use windows_copy::clone_folder;
 
-/// A reflink copy on btrfs or xfs, or else a full copy (cow on Linux).
+/// A copy of everything at the top but the build output, its blocks shared where the file
+/// system can (btrfs, xfs) and copied where it can't (cow on Linux).
+#[cfg(target_os = "linux")]
+fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
+    std::fs::create_dir(destination)
+        .with_context(|| format!("creating {}", destination.display()))?;
+    let mut entries = Vec::new();
+    for entry in
+        std::fs::read_dir(source).with_context(|| format!("reading {}", source.display()))?
+    {
+        let entry = entry?;
+        if !is_build_output(&entry.file_name(), entry.file_type()?) {
+            entries.push(entry.path());
+        }
+    }
+    for entries in entries.chunks(PATHS_PER_COMMAND) {
+        let copied = copy_into(destination, &["--reflink=auto", "-RP"], entries);
+        // A `cp` that doesn't know the option, as a minimal system's, copies nothing.
+        if copied.is_err() && std::fs::read_dir(destination)?.next().is_none() {
+            copy_into(destination, &["-RP"], entries)?;
+        } else {
+            copied?;
+        }
+    }
+    let permissions = std::fs::metadata(source)?.permissions();
+    std::fs::set_permissions(destination, permissions)?;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[allow(clippy::disallowed_methods, reason = "runs on a blocking thread")]
-fn clone_folder(source: &Path, destination: &Path) -> Result<()> {
-    use std::process::Command;
-
-    let status = Command::new("cp")
-        .arg("--reflink=always")
-        .arg("-R")
-        .arg(source)
+fn copy_into(destination: &Path, options: &[&str], entries: &[PathBuf]) -> Result<()> {
+    let output = std::process::Command::new("cp")
+        .args(options)
+        .arg("--")
+        .args(entries)
         .arg(destination)
-        .stderr(std::process::Stdio::null())
-        .status();
-    if status.is_ok_and(|status| status.success()) {
-        return Ok(());
-    }
-    log::warn!("{} has no reflinks; copying it in full", source.display());
-    if destination.exists() {
-        std::fs::remove_dir_all(destination)?;
-    }
-    let status = Command::new("cp")
-        .arg("-R")
-        .arg(source)
-        .arg(destination)
-        .status()
+        .stdin(std::process::Stdio::null())
+        .output()
         .context("running cp")?;
-    anyhow::ensure!(status.success(), "copying {} failed", source.display());
+    anyhow::ensure!(
+        output.status.success(),
+        "copying the project failed: {}",
+        last_lines(&String::from_utf8_lossy(&output.stderr))
+    );
     Ok(())
 }
 
@@ -293,17 +360,59 @@ async fn run_cow_config(path: &Path, config: &Path) -> Result<()> {
         }
     }
     for command in &post_clone.run {
-        let status = tokio::process::Command::new("sh")
-            .arg("-c")
-            .arg(command)
-            .current_dir(path)
-            .stdin(std::process::Stdio::null())
-            .status()
+        let output = child_process::output(shell(command).current_dir(path))
             .await
             .with_context(|| format!("running `{command}`"))?;
-        anyhow::ensure!(status.success(), "`{command}` failed after cloning");
+        if !output.status.success() {
+            // The folder goes with the failure, so this is all there'll be to go by.
+            let (printed, errors) = (
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            let said = last_lines(if errors.trim().is_empty() {
+                &printed
+            } else {
+                &errors
+            });
+            anyhow::bail!("`{command}` failed after cloning: {said}");
+        }
     }
     Ok(())
+}
+
+/// What runs a `.cow.json` command, which is written for `sh`.
+#[cfg(not(windows))]
+fn shell(command: &str) -> tokio::process::Command {
+    let mut shell = tokio::process::Command::new("sh");
+    shell.arg("-c").arg(command);
+    shell
+}
+
+/// What runs a `.cow.json` command, which is written for `sh`: Git Bash, or the command prompt
+/// without it.
+#[cfg(windows)]
+fn shell(command: &str) -> tokio::process::Command {
+    let mut shell = match crate::server::terminal_shells::git_bash() {
+        Some(bash) => {
+            let mut shell = tokio::process::Command::new(bash);
+            shell.arg("-c").arg(command);
+            shell
+        }
+        None => {
+            let mut shell = tokio::process::Command::new("cmd.exe");
+            // `cmd` reads the rest of its line as it's written.
+            shell.arg("/C").raw_arg(command);
+            shell
+        }
+    };
+    child_process::without_window(&mut shell);
+    shell
+}
+
+/// The end of what a command printed, where it says why it failed.
+fn last_lines(output: &str) -> String {
+    let lines: Vec<&str> = output.trim().lines().collect();
+    lines[lines.len().saturating_sub(ERROR_LINES)..].join("\n")
 }
 
 /// The paths under `root` matching a glob such as `apps/*/dist`, one component at a time so
