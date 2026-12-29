@@ -48,18 +48,16 @@ impl Server {
             .and_then(Value::as_str)
             .map(shown_words)
             .filter(|prompt| !prompt.is_empty());
+        // The copies share it: whichever is first answers.
         let is_answered = Arc::new(AtomicBool::new(false));
-        let answer = {
-            let is_answered = is_answered.clone();
-            move |server: &mut Server, check: MoveCheck| {
-                if is_answered.swap(true, Ordering::Relaxed) {
-                    return;
-                }
-                let result = server.raise_move_card(thread_id, machine, prompt, check);
-                let (client, id) = waiting;
-                server.send_tool_result(client, id, tool_result(result));
-                server.send_changes();
+        let answer = move |server: &mut Server, check: MoveCheck| {
+            if is_answered.swap(true, Ordering::Relaxed) {
+                return;
             }
+            let result = server.raise_move_card(thread_id, machine, prompt, check);
+            let (client, id) = waiting;
+            server.send_tool_result(client, id, tool_result(result));
+            server.send_changes();
         };
         self.spawn_then(tokio::time::sleep(CHECK_WAIT), {
             let answer = answer.clone();

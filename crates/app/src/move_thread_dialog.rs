@@ -99,7 +99,11 @@ impl MoveThreadDialog {
 impl Render for MoveThreadDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let form = self.form.read(cx);
-        let (label, can_move) = (form.confirm_label(cx), form.can_move(cx));
+        let (mut label, can_move) = (form.confirm_label(cx), form.can_move(cx));
+        // A machine's name may not fit in half a phone's width. It's picked above.
+        if crate::responsive::is_phone(window) && label.starts_with("Move to ") {
+            label = "Move".into();
+        }
         let reason = form.reason(cx);
         dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)

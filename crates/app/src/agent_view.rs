@@ -612,6 +612,8 @@ pub struct AgentView {
     synced_moves: Vec<usize>,
     /// What wasn't sent as the thread left for another machine, while it's on its way.
     sent_unsent: Option<Option<String>>,
+    /// Told as the machines' threads change, while words typed here wait for the thread there.
+    _words_wait: Option<Subscription>,
     /// Why a switch to another agent or account, a fork or its merge back, or the limit
     /// notice's Continue at the reset, Snooze Until Reset or Use Reset,
     /// didn't work.
@@ -997,6 +999,7 @@ impl AgentView {
             synced_fork_rows: Vec::new(),
             synced_moves: Vec::new(),
             sent_unsent: None,
+            _words_wait: None,
             continue_error: None,
             forking: None,
             creating_subchat: None,

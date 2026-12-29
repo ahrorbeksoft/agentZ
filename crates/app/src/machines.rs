@@ -202,6 +202,9 @@ pub enum MachinesEvent {
     Undoable(ThreadKey, ThreadUndo),
     /// The user changed something of a machine that isn't connected, which was left as it was.
     Refused(MachineId),
+    /// The thread is about to be packed for another machine: what's typed in it goes along
+    /// once it's saved.
+    MovesNow(ThreadKey),
     /// A thread this app moved goes on on the other machine.
     ThreadMoved { from: ThreadKey, to: ThreadKey },
     /// A page asks agentZ to show its thread.
@@ -578,6 +581,7 @@ impl Machines {
                     this.settle_moves(cx);
                     this.tell_arrivals(cx);
                     this.tell_waiting_moves();
+                    this.stop_moves_of_gone_threads(cx);
                     cx.notify()
                 }),
                 cx.subscribe(&client, move |this, client, event, cx| match event {

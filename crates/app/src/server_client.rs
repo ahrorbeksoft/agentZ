@@ -1052,6 +1052,12 @@ impl ServerClient {
         self.holds_unanswered_for_test = true;
     }
 
+    /// Fails them again, as a connection that dropped does.
+    #[cfg(test)]
+    pub fn fail_unanswered_for_test(&mut self) {
+        self.holds_unanswered_for_test = false;
+    }
+
     /// Answers after `time` from now on.
     #[cfg(test)]
     pub fn answer_after_for_test(&mut self, time: std::time::Duration, cx: &App) {

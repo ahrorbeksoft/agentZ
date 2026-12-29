@@ -366,3 +366,94 @@ fn words_typed_meanwhile_go_after_it(cx: &mut TestAppContext) {
     change(&mac, vec![went()], cx);
     assert_eq!(texts(cx), expected);
 }
+
+/// The thread was packed in the middle of what's typed, and the other machine's list has it only
+/// later: the whole takes the place of what went, rather than following it.
+#[gpui::test]
+fn words_that_go_on_from_what_went_take_its_place(cx: &mut TestAppContext) {
+    let (mac, devbox) = machines(thread(5), None, cx);
+    let (view, _events, cx) = open_with_events(&mac, 5, cx);
+    let mut sending = thread(5);
+    sending.unsent_text = Some("Then dep".into());
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("Then deploy it", cx))
+    });
+    change(
+        &mac,
+        vec![moving(sending, 1, "devbox", MoveState::Sending)],
+        cx,
+    );
+    change(&mac, vec![went()], cx);
+    let texts = |cx: &VisualTestContext| {
+        devbox.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .into_iter()
+                .filter_map(|request| match request {
+                    Request::SetUnsentText { text, .. } => text,
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    assert!(texts(cx).is_empty());
+    let mut there = moved_from(thread(20), 1, "mac", 5);
+    there.unsent_text = Some("Then dep".into());
+    change(&devbox, vec![there], cx);
+    assert_eq!(texts(cx), ["Then deploy it"]);
+}
+
+/// Words that come after the thread was opened there show, or the next key would replace them.
+/// What the user typed there meanwhile stays.
+#[gpui::test]
+fn words_that_come_later_show_in_the_open_thread(cx: &mut TestAppContext) {
+    let mut there = moved_from(thread(20), 1, "mac", 5);
+    there.unsent_text = Some("Then dep".into());
+    let (_mac, devbox) = machines(went(), Some(there.clone()), cx);
+    let (view, _events, cx) = open_with_events(&devbox, 20, cx);
+    let typed = |cx: &VisualTestContext| {
+        view.read_with(cx, |view, cx| view.composer.read(cx).text().to_string())
+    };
+    there.unsent_text = Some("Then deploy it".into());
+    change(&devbox, vec![there.clone()], cx);
+    assert_eq!(typed(cx), "Then deploy it");
+
+    view.update(cx, |view, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("Something else", cx))
+    });
+    there.unsent_text = Some("Then deploy it now".into());
+    change(&devbox, vec![there], cx);
+    assert_eq!(typed(cx), "Something else");
+}
+
+/// The copy that stayed takes nothing, so what would change it isn't offered: its queue only
+/// shows, and its replies aren't forked.
+#[gpui::test]
+fn a_copy_offers_no_changes(cx: &mut TestAppContext) {
+    let (mac, _devbox) = machines(thread(5), Some(moved_from(thread(20), 1, "mac", 5)), cx);
+    let (view, _events, cx) = open_with_events(&mac, 5, cx);
+    let conversation = view.read_with(cx, |view, _| view.thread.clone());
+    conversation.update(cx, |thread, cx| {
+        thread.set_queued_messages_for_test(
+            vec![agentz_protocol::thread::QueuedMessage {
+                id: 1,
+                prompt: PromptPart::text("Then deploy"),
+                message_id: None,
+            }],
+            false,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let offers = |cx: &mut VisualTestContext| {
+        (
+            cx.debug_bounds("ICON-Trash").is_some(),
+            view.read_with(cx, |view, cx| view.can_fork(cx)),
+        )
+    };
+    assert_eq!(offers(cx), (true, true));
+    change(&mac, vec![went()], cx);
+    assert_eq!(offers(cx), (false, false));
+}

@@ -153,7 +153,7 @@ async fn artifacts_go_along_under_their_ids() {
     else {
         panic!("expected the design: {read:?}");
     };
-    assert_eq!(read.topics, [picks.clone()]);
+    assert_eq!(read.topics, std::slice::from_ref(&picks));
     assert_eq!(listing.artifact.thread_id, Some(moved));
     assert_eq!(listing.artifact.project_id, Some(there.project_id));
     let next = there

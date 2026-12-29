@@ -233,7 +233,8 @@ impl Sidebar {
         let store = self.store(machine, cx)?;
         let store = store.read(cx);
         let thread = store.thread(key.thread)?.clone();
-        let is_archived = thread.archived_at.is_some();
+        let is_left = machines.is_what_is_left(key, cx);
+        let is_archived = thread.archived_at.is_some() || is_left;
         // A terminal and a draft have no conversation to title them by.
         let titles_client = (!is_terminal && !thread.is_draft)
             .then(|| machines.client(machine, cx))
@@ -258,10 +259,11 @@ impl Sidebar {
             is_chat: thread.is_chat(),
             is_terminal,
             is_archived,
+            is_left,
             is_offline: machines.shows_offline(machine, cx),
             // `None` for the threads that aren't pinned: shells, agent CLIs and Workspaces
             // threads.
-            is_pinned: thread.can_pin().then(|| thread.is_pinned()),
+            is_pinned: (thread.can_pin() && !is_left).then(|| thread.is_pinned()),
             is_pasture,
             titles_client,
             snooze: (!is_archived && !is_terminal)
@@ -455,6 +457,8 @@ struct MenuState {
     is_chat: bool,
     is_terminal: bool,
     is_archived: bool,
+    /// What's left of a thread that moved and was deleted there: to read, or to delete.
+    is_left: bool,
     is_offline: bool,
     is_pinned: Option<bool>,
     is_pasture: bool,
@@ -558,22 +562,24 @@ impl MenuState {
             None => menu,
         };
         let menu = menu
-            .item(archive_entry(
-                is_archived,
-                is_offline,
-                on_sidebar(sidebar, move |sidebar, _, cx| {
-                    let Some(store) = sidebar.store(key.machine, cx) else {
-                        return;
-                    };
-                    store.update(cx, |store, cx| {
-                        if is_archived {
-                            store.unarchive_thread(key.thread, cx)
-                        } else {
-                            store.archive_thread(key.thread, cx)
-                        }
-                    })
-                }),
-            ))
+            .when(!self.is_left, |menu| {
+                menu.item(archive_entry(
+                    is_archived,
+                    is_offline,
+                    on_sidebar(sidebar, move |sidebar, _, cx| {
+                        let Some(store) = sidebar.store(key.machine, cx) else {
+                            return;
+                        };
+                        store.update(cx, |store, cx| {
+                            if is_archived {
+                                store.unarchive_thread(key.thread, cx)
+                            } else {
+                                store.archive_thread(key.thread, cx)
+                            }
+                        })
+                    }),
+                ))
+            })
             // Which threads were seen is this app's own to say, whatever its machine does.
             .when(self.can_mark_unread, |menu| {
                 menu.item(change_entry(

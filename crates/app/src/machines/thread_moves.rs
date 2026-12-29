@@ -11,7 +11,7 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::thread_move::{MoveId, MoveRequest, MoveState, MovedMachine, Release};
 use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow, bail};
-use collections::HashMap;
+use collections::{HashMap, HashSet};
 use futures::channel::oneshot;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, SharedString, Task, WeakEntity};
 use projects::{ProjectId, Thread};
@@ -101,6 +101,8 @@ pub(super) struct ThreadMoves {
     failed: HashMap<ThreadKey, FailedMove>,
     /// The moves whose answer is asked for, by their id.
     settling: HashMap<MoveId, Task<()>>,
+    /// This app's own moves whose answer was lost: the thread opens there once it's known.
+    unanswered: HashSet<MoveId>,
     /// Threads this app moved that aren't in the other machine's list yet: from, to.
     arrived: Vec<(ThreadKey, ThreadKey)>,
     /// Told as a machine's threads change, for the moves that wait for a turn to end.
@@ -194,6 +196,10 @@ impl Machines {
     ) -> Task<Result<()>> {
         let id = thread_move::new_move_id();
         let request = (|| {
+            // Its yes would wait for a move nobody makes.
+            if self.running_move(new.key).is_some() {
+                bail!("the thread is moving already");
+            }
             let to = self
                 .moved_machine(new.to, cx)
                 .context("the machine isn't connected")?;
@@ -267,6 +273,7 @@ impl Machines {
                         Ok(None) => None,
                         // The thread waits, shut, and the answer is asked for again.
                         Ok(Some(MoveOutcome::Unknown)) => {
+                            this.thread_moves.unanswered.insert(failed_id.clone());
                             this.settle_moves(cx);
                             None
                         }
@@ -438,6 +445,27 @@ impl Machines {
         .detach();
     }
 
+    /// Stops this app's moves of threads that were archived or deleted before they were packed,
+    /// as while their project is cloned there.
+    pub(super) fn stop_moves_of_gone_threads(&mut self, cx: &mut Context<Self>) {
+        let gone: Vec<ThreadKey> = self
+            .thread_moves
+            .running
+            .iter()
+            .filter(|(key, running)| {
+                matches!(running.progress, MoveProgress::Cloning(_))
+                    && self
+                        .thread(**key, cx)
+                        .is_none_or(|thread| thread.archived_at.is_some())
+                    && self.is_online(key.machine, cx)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in gone {
+            self.cancel_move(key, cx);
+        }
+    }
+
     /// Ends the thread's move in one of the ways the user has: Keep It Here, Go On Here, or
     /// having seen why it failed.
     pub(crate) fn release_move(&mut self, key: ThreadKey, why: Release, cx: &mut Context<Self>) {
@@ -489,11 +517,13 @@ impl Machines {
                     && target.read(cx).is_online()
                     && !is_asked
                 {
-                    waiting.push((client.clone(), target, moving.id.clone(), changed.clone()));
+                    let there = target.read(cx).machine();
+                    let ends = (client.clone(), target);
+                    waiting.push((key, there, ends, moving.id.clone(), changed.clone()));
                 }
             }
         }
-        for (source, target, id, changed) in waiting {
+        for (from, there, (source, target), id, changed) in waiting {
             let task = cx.spawn({
                 let id = id.clone();
                 async move |this, cx| {
@@ -507,8 +537,21 @@ impl Machines {
                         if let Some(task) = this.thread_moves.settling.remove(&id) {
                             task.detach();
                         }
-                        if outcome == MoveOutcome::Unknown {
-                            this.settle_moves(cx);
+                        match outcome {
+                            MoveOutcome::Unknown => this.settle_moves(cx),
+                            MoveOutcome::Moved(thread) => {
+                                if this.thread_moves.unanswered.remove(&id) {
+                                    let to = ThreadKey {
+                                        machine: there,
+                                        thread,
+                                    };
+                                    this.thread_moves.arrived.push((from, to));
+                                    this.tell_arrivals(cx);
+                                }
+                            }
+                            MoveOutcome::Stayed(_) => {
+                                this.thread_moves.unanswered.remove(&id);
+                            }
                         }
                     })
                     .ok();
@@ -525,15 +568,23 @@ impl Machines {
         for client in &self.clients {
             let client = client.read(cx);
             for thread in client.projects().read(cx).threads() {
-                let Some(moving) = thread.moving_to.as_ref().filter(|_| thread.has_moved()) else {
+                let Some(moving) = &thread.moving_to else {
                     continue;
                 };
+                let has_moved = thread.has_moved();
+                if !has_moved && !thread.is_moving() {
+                    continue;
+                }
                 let key = ThreadKey {
                     machine: client.machine(),
                     thread: thread.id,
                 };
                 let place = if self.thread_with_move(&moving.id, cx).is_some() {
                     CopyPlace::Nowhere
+                } else if !has_moved {
+                    // On its way, it's still the only one. Where it's there already, its
+                    // machine hasn't heard so yet.
+                    continue;
                 } else {
                     match self.with_machine_id(&moving.machine.id, cx) {
                         None => CopyPlace::Itself,
@@ -560,6 +611,13 @@ impl Machines {
             }
         }
         places
+    }
+
+    /// The thread is the copy of one that moved and was deleted there since. It's listed as
+    /// archived, whatever it was when it went.
+    pub(crate) fn is_what_is_left(&self, key: ThreadKey, cx: &App) -> bool {
+        self.thread(key, cx).is_some_and(Thread::has_moved)
+            && self.moved_copies(cx).get(&key) == Some(&CopyPlace::Archived)
     }
 
     /// The thread the move brought, or one that went on from it.
@@ -724,6 +782,9 @@ async fn run(
         this.set_move_progress(new.key, MoveProgress::Packing, cx)
     })
     .log_err();
+    // On the same connection as what follows, so what's typed is saved before it's packed.
+    this.update(cx, |_, cx| cx.emit(MachinesEvent::MovesNow(new.key)))
+        .log_err();
     let (source, target) = (machine(source, cx), machine(target, cx));
     let check = thread_move::check(&source, new.key.thread).await?;
     if let Some(refusal) = check.refusal.or(check.working) {

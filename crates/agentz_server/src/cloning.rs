@@ -196,7 +196,10 @@ mod tests {
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = [0; 4096];
-                stream.read(&mut request).await.ok();
+                // What was asked doesn't matter.
+                if stream.read(&mut request).await.is_err() {
+                    continue;
+                }
                 stream
                     .write_all(
                         b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\

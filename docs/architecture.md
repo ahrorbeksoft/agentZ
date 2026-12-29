@@ -7245,13 +7245,21 @@ and taken only from apps.
   (`machines/move_places.rs`), and what Check says stays and stops. `Machines::move_thread` runs it,
   in this app only, so it must stay open; a thread is `Moving` in every list meanwhile, from the
   clone on (`ProjectStore::set_local_move`), and the bar in the composer's place says how far it is
-  (`agent_view/moves.rs`). It opens there if it was on screen, once that machine's list has it.
+  (`agent_view/moves.rs`). It opens there if it was on screen, once that machine's list has it,
+  also when the answer was lost and is heard later. Archived or deleted while its project is
+  cloned, it doesn't go.
 - **One card a thread**: `Machines::moved_copies` says where the copy that stayed is listed, for
   every list, search and count: nowhere while the thread it became is known, that machine offline
   or not; in Archived once that one was deleted; as a thread when the app doesn't have the machine.
   The "Moved" line (`Row::Moved`) leads to it, and it leads back, or goes on here once the user
-  confirmed that there may be two. Words typed in another app's composer meanwhile are added to
-  what isn't sent there (`send_words_after`).
+  confirmed that there may be two. A copy that stayed keeps its queue to read, but nothing that
+  would change it is offered (`AgentView::is_shut_by_move`), and one listed in Archived because the
+  thread was deleted there has no Unarchive, only Go On Here (`Machines::is_what_is_left`).
+- **What's typed goes along**: the composer is saved right before Check and Pack
+  (`MachinesEvent::MovesNow`). Words typed in another app's composer meanwhile are added to what
+  isn't sent there, or take its place when they go on from it (`send_words_after`), waiting for that
+  machine's list to have the thread. An open composer nobody typed in since takes them over
+  (`follow_discarded_unsent_text`).
 - **Couldn't move**: a notice says why, with Try Again, and the thread is failed in the list
   (`TurnFailure::CouldNotMove`). What was queued may be meant for the other machine, so it waits
   until the user closes the notice, writes or sends it now. A failure before the thread's machine
@@ -7275,7 +7283,7 @@ and taken only from apps.
   until the error is gone.
 - **Tests**: `tests/thread_moves/` moves threads between two servers with the mock agent and breaks
   the move at each step in four ways; `crates/agentz_server/tests/thread_moves.rs` kills a real
-  server in the middle of an import. The app's run with clients that answer as servers do
+  server in the middle of an import, and updates each of them in the middle of a move. The app's run with clients that answer as servers do
   (`machines/thread_moves/test_support.rs`).
 
 ### Network access

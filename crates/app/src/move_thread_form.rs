@@ -453,7 +453,11 @@ impl MoveThreadForm {
         };
         let detail = match (&place.unusable, &place.uses_agent, &place.project) {
             (Some(why), ..) => Some((None, why.clone())),
-            (None, _, ProjectThere::ToClone(_)) => Some((None, "Not there yet".into())),
+            (None, None, ProjectThere::ToClone(_)) => Some((None, "Not there yet".into())),
+            (None, Some((agent_id, name)), ProjectThere::ToClone(_)) => Some((
+                Some(agent_id.clone()),
+                format!("Uses {name} · Not there yet").into(),
+            )),
             (None, Some((agent_id, name)), _) => {
                 Some((Some(agent_id.clone()), format!("Uses {name}").into()))
             }

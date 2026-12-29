@@ -8,7 +8,8 @@ use agentz_protocol::Request;
 use agentz_protocol::thread_move::{
     BranchTaken, MoveNote, MoveRequest, MoveState, MovedFrom, MovedMachine, Release, ThreadMove,
 };
-use gpui::{AnyElement, App, ClickEvent, Context, Entity, Window};
+use gpui::{AnyElement, App, ClickEvent, Context, Entity, Focusable as _, Window};
+use projects::UnsentMention;
 use ui::{Severity, Tooltip, prelude::*};
 use util::ResultExt as _;
 
@@ -20,6 +21,7 @@ use crate::server_client::ServerClient;
 
 use super::composer_notices::{ComposerNotice, composer_place_bar_with, notice_button};
 use super::divider_line::{divider_icon, divider_label, divider_line, divider_words};
+use super::drafts::UnsentDraft;
 use super::{AgentView, AgentViewEvent};
 
 /// The most files a notice names.
@@ -36,6 +38,15 @@ impl AgentView {
     pub(super) fn can_move_to_another_machine(&self, cx: &App) -> bool {
         Machines::try_global(cx)
             .is_some_and(|machines| machines.read(cx).offers_move(self.key(cx), cx) == Some(true))
+    }
+
+    /// It's on its way to another machine, or went there: it takes nothing any more, so what
+    /// would change it isn't offered.
+    pub(super) fn is_shut_by_move(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .thread(self.thread_id)
+            .is_some_and(|thread| thread.is_moving() || thread.has_moved())
     }
 
     fn moving_to<'a>(&self, cx: &'a App) -> Option<&'a ThreadMove> {
@@ -66,9 +77,11 @@ impl AgentView {
                 bar.child(bar_button(
                     "move-cancel",
                     "Cancel",
-                    cx.listener(move |_, _, _, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         Machines::global(cx)
-                            .update(cx, |machines, cx| machines.cancel_move(key, cx))
+                            .update(cx, |machines, cx| machines.cancel_move(key, cx));
+                        // The button goes, and the composer is back in its place.
+                        window.focus(&this.composer.focus_handle(cx), cx);
                     }),
                 ))
             }));
@@ -93,7 +106,9 @@ impl AgentView {
             }
             MoveState::Moved { .. } => {
                 let goes_on = machines.thread_with_move(&moving.id, cx);
-                let words = if there.is_some() && is_offline {
+                let words = if self.was_deleted_there(cx) {
+                    format!("This thread moved to {label}, and was deleted there.")
+                } else if there.is_some() && is_offline {
                     format!("This thread moved to {label}, which is offline.")
                 } else {
                     format!("This thread moved to {label}.")
@@ -117,6 +132,12 @@ impl AgentView {
         }
     }
 
+    /// The thread the copy here went on as is gone.
+    fn was_deleted_there(&self, cx: &App) -> bool {
+        Machines::try_global(cx)
+            .is_some_and(|machines| machines.read(cx).is_what_is_left(self.key(cx), cx))
+    }
+
     /// Asks first: the other machine may have the thread too.
     fn confirms_release(
         &self,
@@ -129,16 +150,21 @@ impl AgentView {
             Release::KeptHere => ("Keep it here?", "Keep It Here"),
             _ => ("Go on here?", "Go On Here"),
         };
+        let message: SharedString = match self.was_deleted_there(cx) {
+            true => format!(
+                "It was deleted on {machine}. It goes on here from where it left, without what \
+                 happened there."
+            ),
+            false => format!("It may also go on on {machine}. The two won't know of each other."),
+        }
+        .into();
         let view = cx.weak_entity();
         move |_, _, cx| {
             let why = why.clone();
             let request = AgentViewEvent::Confirm(ConfirmRequest {
                 icon: IconName::ArrowRightLeft,
                 title: title.into(),
-                message: format!(
-                    "It may also go on on {machine}. The two won't know of each other."
-                )
-                .into(),
+                message: message.clone(),
                 detail: None,
                 confirm_label: label.into(),
                 cancel_label: "Cancel".into(),
@@ -353,21 +379,14 @@ impl AgentView {
             .gap_1()
             .child(divider_icon(from_icon))
             .map(|from| match copy {
-                Some(copy) => {
-                    let group = SharedString::from(format!("moved-from-{index}"));
-                    from.group(group.clone())
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .group_hover(group, |style| style.underline())
-                                .child(divider_label(from_label.clone()).truncate()),
-                        )
-                        .tooltip(Tooltip::text(format!("Open the copy on {from_label}")))
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(AgentViewEvent::OpenThreadOn(copy))
-                        }))
-                }
+                Some(copy) => from
+                    .cursor_pointer()
+                    .hover(|style| style.underline())
+                    .child(divider_label(from_label.clone()).truncate())
+                    .tooltip(Tooltip::text(format!("Open the copy on {from_label}")))
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(AgentViewEvent::OpenThreadOn(copy))),
+                    ),
                 None => from.child(divider_label(from_label).truncate()),
             });
         let words = divider_words(IconName::ArrowRightLeft, "Moved")
@@ -422,51 +441,78 @@ impl AgentView {
             }
             return;
         }
-        let has_moved = thread.has_moved();
         // Only the view that saw it go: what's in another's composer is from before.
-        let Some(sent) = self.sent_unsent.take() else {
+        let Some(sent) = self.sent_unsent.clone() else {
             return;
         };
-        if has_moved {
-            self.send_words_after(sent, cx);
+        if thread.has_moved() && !self.send_words_after(sent, cx) {
+            // The other machine's list doesn't have the thread yet.
+            if self._words_wait.is_none() {
+                self._words_wait = Machines::try_global(cx)
+                    .map(|machines| cx.observe(&machines, |this, _, cx| this.sync_moves(cx)));
+            }
+            return;
         }
+        self.sent_unsent = None;
+        self._words_wait = None;
     }
 
-    /// Adds what was typed here while the thread went to what isn't sent there.
-    fn send_words_after(&mut self, sent: Option<String>, cx: &mut Context<Self>) {
-        let typed = self.typed_draft(cx).text;
-        let Some(typed) =
-            typed.filter(|typed| !typed.trim().is_empty() && Some(typed) != sent.as_ref())
-        else {
-            return;
-        };
+    /// Adds what was typed here while the thread went to what isn't sent there. False while
+    /// the thread there isn't known here, and the words stay with the copy.
+    fn send_words_after(&mut self, sent: Option<String>, cx: &mut Context<Self>) -> bool {
+        let typed = self.typed_draft(cx);
+        if typed.text.is_none() || typed.text == sent {
+            return true;
+        }
         let Some(id) = self.moving_to(cx).map(|moving| moving.id.clone()) else {
-            return;
+            return true;
         };
         let machines = Machines::global(cx);
         let there = machines.read(cx).thread_with_move(&id, cx).and_then(|key| {
             let store = machines.read(cx).projects(key.machine, cx)?;
             Some((store, key.thread))
         });
-        // Without that machine here, the words stay with the copy.
         let Some((store, thread_id)) = there else {
-            return;
+            return false;
         };
         let store = store.read(cx);
-        let mut text = store
+        let there = store
             .thread(thread_id)
-            .and_then(|thread| thread.unsent_text.clone())
+            .map(|thread| UnsentDraft {
+                text: thread.unsent_text.clone(),
+                mentions: thread.unsent_mentions.clone(),
+            })
             .unwrap_or_default();
-        if !text.is_empty() {
-            text.push_str("\n\n");
+        if let Some(UnsentDraft { text, mentions }) = with_words_after(there, typed) {
+            store.set_unsent_text(thread_id, text, mentions, cx);
         }
-        text.push_str(&typed);
-        let mentions = store
-            .thread(thread_id)
-            .map(|thread| thread.unsent_mentions.clone())
-            .unwrap_or_default();
-        store.set_unsent_text(thread_id, Some(text), mentions, cx);
+        true
     }
+}
+
+/// What isn't sent there with the words typed here after it; `None` when it has them. Words that
+/// only go on from what's there take its place, as it was sent in the middle of them.
+fn with_words_after(there: UnsentDraft, typed: UnsentDraft) -> Option<UnsentDraft> {
+    let words = typed.text.as_deref()?;
+    let had = there.text.as_deref().unwrap_or_default();
+    if had.starts_with(words) {
+        return None;
+    }
+    if words.starts_with(had) {
+        return Some(typed);
+    }
+    let mut text = format!("{had}\n\n");
+    let start = text.len();
+    text.push_str(words);
+    let mut mentions = there.mentions;
+    mentions.extend(typed.mentions.into_iter().map(|mention| UnsentMention {
+        range: mention.range.start + start..mention.range.end + start,
+        ..mention
+    }));
+    Some(UnsentDraft {
+        text: Some(text),
+        mentions,
+    })
 }
 
 /// The copy that stayed of the thread where it came from, if that machine is connected.

@@ -492,7 +492,10 @@ impl Render for AgentView {
             .is_some_and(|thread| {
                 // One started with its first message, whose session is still opening, has
                 // a conversation, which would replace the new thread screen a moment later.
-                (thread.session_id.is_none() && !self.is_opening_at_work(cx))
+                // So does one that moved here, whose session is made with its next message.
+                (thread.session_id.is_none()
+                    && thread.moves.is_empty()
+                    && !self.is_opening_at_work(cx))
                     || (thread.is_draft && thread.forked_from.is_none())
             });
         let is_new_thread = !has_rows

@@ -29,8 +29,6 @@ impl Shell {
         let dialog = cx.new(|cx| MoveThreadDialog::new(thread, picks, is_chat, window, cx));
         let moves = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| match event {
             MoveThreadDialogEvent::Move(new) => {
-                // What's typed and not sent goes along.
-                this.save_unsent_text_of(new.key, cx);
                 let new = new.clone();
                 this.machines
                     .update(cx, |machines, cx| machines.move_thread(new, cx));
@@ -42,7 +40,8 @@ impl Shell {
         self.open_overlay(OverlayKind::MoveThread, dialog, None, window, cx);
     }
 
-    fn save_unsent_text_of(&self, thread: ThreadKey, cx: &mut Context<Self>) {
+    /// Saves what's typed in the thread at once, before it's packed for another machine.
+    pub(super) fn save_unsent_text_of(&self, thread: ThreadKey, cx: &mut Context<Self>) {
         let views = self
             .open_threads
             .get(&thread)

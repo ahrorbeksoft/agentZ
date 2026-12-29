@@ -535,7 +535,7 @@ async fn a_move_asked_for_folds_as_the_server_is_updated() {
     let cards = async |connection: &Connection| {
         let thread = ConnectionId::Thread(thread_id);
         match ask(connection, Request::SubscribeThread(thread)).await {
-            Response::Thread(window) => window.into_view().state.setup_cards.clone(),
+            Response::Thread(window) => window.into_view().state.setup_cards,
             response => panic!("expected the thread: {response:?}"),
         }
     };

@@ -520,6 +520,7 @@ impl Shell {
                     MachinesEvent::Undoable(..)
                     | MachinesEvent::Refused(_)
                     | MachinesEvent::TitleFailed(_) => {}
+                    MachinesEvent::MovesNow(thread) => this.save_unsent_text_of(*thread, cx),
                     MachinesEvent::ThreadMoved { from, to } => {
                         this.follow_moved_thread(*from, *to, window, cx)
                     }
