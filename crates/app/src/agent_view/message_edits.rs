@@ -153,7 +153,8 @@ impl AgentView {
     }
 
     /// Gives the composer back a message that didn't get through, before what's typed there:
-    /// it leaves the conversation, where it would otherwise wait to be sent for good.
+    /// it leaves the conversation, where it would otherwise wait to be sent for good. While a
+    /// sent message is being edited, it waits behind that with what was typed before.
     pub(super) fn take_back_unsent(
         &mut self,
         id: u64,
@@ -163,15 +164,14 @@ impl AgentView {
         let taken = self
             .thread
             .update(cx, |thread, cx| thread.take_back_unsent(id, cx));
-        let Some(mut prompt) = taken else {
+        let Some(prompt) = taken else {
             return;
         };
-        let draft = self.composer_prompt(cx);
-        if !draft.is_empty() {
-            prompt.push(PromptPart::Text("\n\n".into()));
-            prompt.extend(draft);
-        }
-        self.restore_prompt(&prompt, cx);
+        let taken = ComposerDraft {
+            prompt,
+            ..Default::default()
+        };
+        self.put_back_before(taken, cx);
         window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
     }
