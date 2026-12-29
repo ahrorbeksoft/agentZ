@@ -4659,8 +4659,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`accounts/devin.rs`) is `ModelGrammar::Devin`, whose
   `fusion-<lead>-sidekick-<sidekick>` model values pair a lead with the fixed model and
   effort that does its reading, editing and running (`agentz_protocol::models::devin`,
-  `design/devin-fusion`); every other agent's is `Plain`. Removing an account stops its agents, then deletes its folder; its threads
-  stay but fail to start.
+  `design/devin-fusion`); every other agent's is `Plain`. Removing an account ends its
+  agents, their turns in progress failing with "The account was removed.", then deletes its
+  folder; its threads stay but fail to start, and its drafts go to the account for new
+  threads. A new thread whose agent has no account yet says so over the composer, with Add
+  Account… (`AgentView::waits_for_account`), in place of the server's reason.
   Each account has its own `AgentSettings` (environment, defaults, the options it last
   offered, its login, the effort lists each of its models was seen offering
   (`model_efforts`), and the fusion sidekicks its threads chose (`fusion_sidekicks` — the
@@ -4774,7 +4777,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   direct otherwise, so checking one never asks to open the exit.
 - **Logging out** (`confirm_dialog.rs`, t3code's dialogs): Log Out on the agent's page or in a
   thread's "…" menu first asks in a dialog in the shell's modal layer, since it stops every
-  thread that shares the login. Uninstall asks in the same dialog.
+  thread on the account: once the agent is logged out, their turns in progress fail with "The
+  account was logged out." and those open ask to log in again
+  (`Server::end_logged_out_threads`). Uninstall asks in the same dialog.
 - **Closing sessions** (`AgentThread::{stop_agent, close_session}`, as Zed closes a thread's
   session): an agent that advertises `sessionCapabilities.close` gets `session/close` before it
   stops (Reload Agent, the thread going away) or its session is dropped (logged out), waiting

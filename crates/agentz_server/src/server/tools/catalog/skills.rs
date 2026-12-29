@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value, json};
 
-use agentz_protocol::accounts::AgentAccount;
+use agentz_protocol::accounts::{AccountId, AgentAccount};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::{McpServer, McpServerEdit, McpTransportEdit, mcp_summary};
 use agentz_protocol::setup::{AppCall, SharedCall};
@@ -204,13 +204,43 @@ fn skill_delete(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
     Ok(action)
 }
 
+/// The accounts keeping something off: the one named, or every one of the agent's.
+fn kept_off_accounts(
+    server: &Server,
+    agent_id: &AgentId,
+    arguments: &Map<String, Value>,
+) -> Result<Vec<AgentAccount>, Failure> {
+    let accounts = server.accounts.get(agent_id);
+    let ids: Vec<AccountId> = match arg::account(arguments, "account")? {
+        Some(id) if accounts.account(id).is_some() => vec![id],
+        Some(id) => return Err(invalid(format!("{agent_id} has no account {id}."))),
+        None if accounts.accounts.is_empty() => {
+            return Err(invalid(format!("{agent_id} has no accounts.")));
+        }
+        None => accounts.accounts.iter().map(|account| account.id).collect(),
+    };
+    let on = |id| AgentAccount {
+        agent_id: agent_id.clone(),
+        account: Some(id),
+    };
+    Ok(ids.into_iter().map(on).collect())
+}
+
+/// Adds the accounts to those keeping something off, or takes them out.
+fn change_kept_off(kept_off: &mut Vec<AgentAccount>, accounts: Vec<AgentAccount>, keeps: bool) {
+    kept_off.retain(|kept| !accounts.contains(kept));
+    if keeps {
+        kept_off.extend(accounts);
+    }
+}
+
 fn skill_keep_off(
     server: &Server,
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let name = arg::text(arguments, "name");
     let agent_id = AgentId::new(arg::text(arguments, "agentId"));
-    let on = !arg::boolean(arguments, "keptOff");
+    let keeps = arg::boolean(arguments, "keptOff");
     let account = arg::account(arguments, "account")?;
     if shared(arguments) {
         return Err(invalid(
@@ -221,16 +251,8 @@ fn skill_keep_off(
         return Err(invalid(format!("There's no skill {name}.")));
     };
     let mut kept_off = skill.kept_off.clone();
-    let entry = AgentAccount {
-        agent_id: agent_id.clone(),
-        account,
-    };
-    if on {
-        kept_off.retain(|kept| kept != &entry);
-    } else if !kept_off.contains(&entry) {
-        kept_off.push(entry);
-    }
-    let keeps = !on;
+    let accounts = kept_off_accounts(server, &agent_id, arguments)?;
+    change_kept_off(&mut kept_off, accounts, keeps);
     Ok(bare(
         format!(
             "{} the skill \"{name}\" on {agent_id}",
@@ -449,17 +471,8 @@ fn mcp_server_keep_off(
         return Err(invalid(format!("There's no MCP server {name}.")));
     };
     let mut kept_off = server_entry.kept_off;
-    let entry = AgentAccount {
-        agent_id: agent_id.clone(),
-        account,
-    };
-    if keeps {
-        if !kept_off.contains(&entry) {
-            kept_off.push(entry);
-        }
-    } else {
-        kept_off.retain(|kept| kept != &entry);
-    }
+    let accounts = kept_off_accounts(server, &agent_id, arguments)?;
+    change_kept_off(&mut kept_off, accounts, keeps);
     Ok(bare(
         format!(
             "{} the MCP server {name} on {agent_id}",

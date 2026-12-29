@@ -154,8 +154,16 @@ fn account(required: bool) -> Value {
         "description": if required {
             "The account's number, as agentz_account_list gives it."
         } else {
-            "The account's number; omit it for the agent's own defaults."
+            "The account's number; omit it for the agent's account for new threads."
         },
+    })
+}
+
+/// An account a tool can do without, `omitted` saying what it does then.
+fn account_or(omitted: &str) -> Value {
+    json!({
+        "type": "integer",
+        "description": format!("The account's number; omit it for {omitted}."),
     })
 }
 
@@ -288,7 +296,10 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "agentz_account_refresh_usage",
             Tier::Runs,
             "Fetch an account's usage again, or every account's when account is omitted.",
-            json!({"agentId": agent_id(), "account": account(false)}),
+            json!({
+                "agentId": agent_id(),
+                "account": account_or("every account of the agent"),
+            }),
             &["agentId"],
         ),
         tool(
@@ -315,10 +326,10 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_account_defaults",
             Tier::Runs,
-            "Set one default config option of an agent or account; a null value unsets it.",
+            "Set one default config option of an account, or of those using what the agent's accounts share; a null value unsets it.",
             json!({
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("what the agent's accounts share"),
                 "configId": text(),
                 "value": any(),
                 "scope": scope(),
@@ -331,18 +342,17 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Set an account's own model preferences; null follows the pickers' again.",
             json!({
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account(true),
                 "models": {
                     "type": "object",
                     "properties": {
                         "hidden": string_array(),
                         "order": string_array(),
                     },
-                    "description": "The models hidden from pickers and their order. Null follows Shared's.",
+                    "description": "The models hidden from pickers and their order. Null follows the pickers'.",
                 },
-                "scope": scope(),
             }),
-            &["agentId", "models"],
+            &["agentId", "account", "models"],
         ),
         tool(
             "agentz_account_env",
@@ -350,7 +360,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             "Set the environment an agent's sessions start with: `add` sets or replaces entries, `remove` takes them away. Secret-named entries and values that look like keys are refused.",
             json!({
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("what the agent's accounts share"),
                 "add": string_map(),
                 "remove": string_array(),
                 "scope": scope(),
@@ -449,7 +459,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "name": text(),
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("every account the agent has now"),
                 "keptOff": boolean(),
             }),
             &["name", "agentId", "keptOff"],
@@ -507,7 +517,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             json!({
                 "name": text(),
                 "agentId": agent_id(),
-                "account": account(false),
+                "account": account_or("every account the agent has now"),
                 "keptOff": boolean(),
             }),
             &["name", "agentId", "keptOff"],
