@@ -1004,6 +1004,7 @@ pub struct App {
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
+    pub(crate) system_reduce_motion_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
     pub(crate) thermal_state_observers: SingleSubscriberSet<Handler>,
     pub(crate) display_observers: SingleSubscriberSet<DisplayHandler>,
@@ -1161,6 +1162,7 @@ impl App {
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
                 text_scale_factor_observers: SingleSubscriberSet::new(),
+                system_reduce_motion_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
                 thermal_state_observers: SingleSubscriberSet::new(),
                 display_observers: SingleSubscriberSet::new(),
@@ -1225,6 +1227,18 @@ impl App {
                 if let Some(app) = app.upgrade() {
                     let cx = &mut app.borrow_mut();
                     cx.text_scale_factor_observers
+                        .clone()
+                        .retain(move |callback| (callback)(cx));
+                }
+            }
+        }));
+
+        platform.on_reduce_motion_change(Box::new({
+            let app = Rc::downgrade(&app);
+            move || {
+                if let Some(app) = app.upgrade() {
+                    let cx = &mut app.borrow_mut();
+                    cx.system_reduce_motion_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));
                 }
@@ -1461,6 +1475,18 @@ impl App {
         }))
     }
 
+    /// Invokes a handler when [`App::system_reduce_motion`] changes
+    pub fn on_system_reduce_motion_change<F>(&self, mut callback: F) -> Subscription
+    where
+        F: 'static + FnMut(&mut App),
+    {
+        self.system_reduce_motion_observers
+            .insert(Box::new(move |cx| {
+                callback(cx);
+                true
+            }))
+    }
+
     /// Gracefully quit the application via the platform's standard routine.
     pub fn quit(&self) {
         self.platform.quit();
@@ -1528,11 +1554,18 @@ impl App {
         self.reduce_motion
     }
 
+    /// Returns whether the system's own setting asks for reduced motion. It changes nothing
+    /// by itself: an app that follows it passes it to [`App::set_reduce_motion`].
+    pub fn system_reduce_motion(&self) -> bool {
+        self.platform.reduce_motion()
+    }
+
     /// Sets whether non-essential animations (e.g. loading spinners) should be
     /// rendered in a static state instead of animating.
     pub fn set_reduce_motion(&mut self, reduce_motion: bool) {
         if self.reduce_motion != reduce_motion {
             self.reduce_motion = reduce_motion;
+            self.platform.set_reduce_motion(reduce_motion);
             self.refresh_windows();
         }
     }

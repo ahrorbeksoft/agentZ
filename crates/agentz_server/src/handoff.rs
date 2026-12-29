@@ -81,6 +81,9 @@ pub(crate) struct HandedOffThread {
     /// The credential its agent's remote MCP servers relay under (`mcp_proxy`).
     #[serde(default)]
     pub mcp_token: Option<String>,
+    /// The sessions those servers opened under it, which the agent goes on using.
+    #[serde(default)]
+    pub mcp_routes: Vec<crate::mcp_proxy::HandedOffRoute>,
 }
 
 /// An agent's stdin, stdout and stderr.

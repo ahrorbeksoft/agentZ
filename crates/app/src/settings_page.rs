@@ -254,7 +254,7 @@ pub struct SettingsPage {
     /// While the editor's text is being set to the scope's own, so it saves nothing back.
     instructions_setting: bool,
     /// The open project copy's skills, as its Skills section lists them.
-    project_skills: Vec<agentz_protocol::skills::ProjectSkill>,
+    project_skills: agentz_protocol::skills::ProjectSkills,
     /// Which copy `project_skills` is for, `None` while they're being asked for.
     project_skills_for: Option<ProjectKey>,
     /// Storage shows Shared's cleanup rules rather than `agents_machine`.
@@ -287,6 +287,8 @@ pub struct SettingsPage {
     skill_error: Option<SharedString>,
     /// Add from Folder…, from picking the folder until the server has the skill.
     adding_skill: Option<Task<()>>,
+    /// The machines' skills whose Update is running, so a second click doesn't ask for it again.
+    updating_skills: HashSet<(MachineId, String)>,
     mcp_servers_page: mcp_servers::McpServersPage,
     /// Why deleting or switching an MCP server failed.
     mcp_server_error: Option<SharedString>,
@@ -451,7 +453,7 @@ impl SettingsPage {
             instructions_pending: Vec::new(),
             instructions_rev: 0,
             instructions_setting: false,
-            project_skills: Vec::new(),
+            project_skills: Default::default(),
             project_skills_for: None,
             storage_shared: false,
             dictation_key_capture: false,
@@ -471,6 +473,7 @@ impl SettingsPage {
             skills_page: skills::SkillsPage::List,
             skill_error: None,
             adding_skill: None,
+            updating_skills: Default::default(),
             mcp_servers_page: mcp_servers::McpServersPage::List,
             mcp_server_error: None,
             storage_page: storage::StoragePage::default(),

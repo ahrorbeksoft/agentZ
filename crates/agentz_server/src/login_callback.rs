@@ -8,6 +8,7 @@
 //! ([`agentz_protocol::Request::CompleteSetupLogin`]) and the login panel
 //! ([`agentz_protocol::Request::CompleteLoginPage`]) both take it.
 
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
@@ -57,8 +58,13 @@ fn is_loopback(url: &Url) -> bool {
 /// One plain GET to the listener on this machine, never through a proxy: success is any
 /// answer below 400.
 pub(crate) async fn replay(port: u16, path: String) -> anyhow::Result<()> {
+    // `localhost` is both loopbacks, and an agent listens on whichever its system names first.
+    let addresses = [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ];
     let exchange = async move {
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        let mut stream = tokio::net::TcpStream::connect(&addresses[..])
             .await
             .context("the login stopped waiting for the browser")?;
         let request =
@@ -166,5 +172,26 @@ mod tests {
         assert!(format!("{refused:#}").contains("400"), "{refused:#}");
         let requests = answers.await.expect("the listener ran");
         assert!(requests[0].starts_with("GET /callback?code=a HTTP/1.1\r\n"));
+    }
+
+    #[tokio::test]
+    async fn replays_to_a_listener_on_ipv6s_localhost_alone() {
+        let Ok(listener) = tokio::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await else {
+            eprintln!("skipping: no IPv6 here");
+            return;
+        };
+        let port = listener.local_addr().expect("address").port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let read = stream.read(&mut [0; 1024]).await.expect("read");
+            assert!(read > 0, "the callback's request");
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .expect("answer");
+        });
+        replay(port, "/callback?code=a".into())
+            .await
+            .expect("the listener took it");
     }
 }

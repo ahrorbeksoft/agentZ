@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentSession, AgentSessions};
-use agentz_protocol::skills::ProjectSkill;
+use agentz_protocol::skills::ProjectSkills;
 use agentz_protocol::terminal::TerminalCommand;
 use agentz_protocol::workspace::{ProjectGit, WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{Request, Response};
@@ -382,7 +382,7 @@ impl ProjectStore {
         &mut self,
         id: ProjectId,
         cx: &mut Context<Self>,
-    ) -> Task<Result<Vec<ProjectSkill>>> {
+    ) -> Task<Result<ProjectSkills>> {
         self.request(
             Request::ProjectSkills(id),
             |response| match response {

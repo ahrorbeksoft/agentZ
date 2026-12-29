@@ -21,6 +21,7 @@ use agentz_protocol::skills::ProjectSkill;
 use anyhow::{Context as _, Result};
 use projects::write_durably;
 
+use crate::folder_links;
 use crate::skills::found::{check_directory, skill_at};
 
 /// The block marking agentZ's entries in `info/exclude`, followed by a tag each checkout's
@@ -193,6 +194,15 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
     target.join(to)
 }
 
+/// The relative `path` as `info/exclude` keeps it, with `/` between its names on Windows too:
+/// in git's patterns a `\` only escapes the character after it.
+fn with_slashes(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// `checkout`'s own tag on its block in `info/exclude`: the file is shared with the
 /// repository's worktrees, so each checkout owns a block of its own.
 fn tag(checkout: &Path) -> String {
@@ -318,8 +328,8 @@ fn remove_block(text: &str, tag: &str) -> String {
     out
 }
 
-/// `link` is the link the record made: under plain directories only, a symlink still
-/// pointing where it was made to.
+/// `link` is the link the record made: under plain directories only, one still leading where
+/// it was made to.
 fn is_recorded(checkout: &Path, record: &Recorded) -> bool {
     let link = checkout.join(&record.path);
     let Some(parent) = link.parent() else {
@@ -328,28 +338,7 @@ fn is_recorded(checkout: &Path, record: &Recorded) -> bool {
     if check_directory(checkout, parent).is_err() {
         return false;
     }
-    std::fs::read_link(&link)
-        .ok()
-        .is_some_and(|target| target == record.target)
-}
-
-/// `target` linked at `link`, where the platform can.
-#[cfg(unix)]
-fn make_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-#[cfg(windows)]
-fn make_link(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn make_link(_target: &Path, _link: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "links aren't supported",
-    ))
+    folder_links::leads_to(&link, &record.target)
 }
 
 /// `text` into `exclude` in one rename: a temporary file of its own name, never a fixed
@@ -435,7 +424,7 @@ pub(crate) fn sync(
         // while it is still exactly the link that was made, under real folders.
         if is_recorded(checkout, &record) {
             let link = checkout.join(&record.path);
-            std::fs::remove_file(&link).with_context(|| format!("removing {}", link.display()))?;
+            folder_links::remove(&link)?;
         }
     }
     // Every parent checked before the first link is made, so a linked folder fails the
@@ -463,12 +452,12 @@ pub(crate) fn sync(
         }
         let parent = link.parent().context("missing folder")?;
         if let Err(error) = std::fs::create_dir_all(parent)
-            .and_then(|()| make_link(target, &link))
-            .with_context(|| format!("linking {}", link.display()))
+            .with_context(|| format!("creating {}", parent.display()))
+            .and_then(|()| folder_links::make(target, &link))
         {
             for created in &created {
-                if let Err(removing) = std::fs::remove_file(created) {
-                    log::warn!("taking back {}: {removing}", created.display());
+                if let Err(removing) = folder_links::remove(created) {
+                    log::warn!("taking back a link: {removing:#}");
                 }
             }
             return Err(error);
@@ -488,8 +477,8 @@ pub(crate) fn sync(
         for record in &kept {
             rewritten.push_str(&format!(
                 "{TARGET}{}\n/{prefix}{}\n",
-                record.target.display(),
-                record.path.display()
+                with_slashes(&record.target),
+                with_slashes(&record.path)
             ));
         }
         rewritten.push_str(&format!("{MARK_END} {tag}\n"));

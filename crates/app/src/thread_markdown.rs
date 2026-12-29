@@ -10,7 +10,9 @@ use agentz_protocol::{Request, Response};
 #[cfg(not(target_family = "wasm"))]
 use anyhow::Context as _;
 use anyhow::{Result, bail};
-use gpui::{App, AsyncApp, ClipboardItem, Entity};
+#[cfg(not(target_family = "wasm"))]
+use gpui::ClipboardItem;
+use gpui::{App, Entity};
 use projects::ThreadId;
 use ui::{ContextMenu, ContextMenuEntry, prelude::*};
 #[cfg(not(target_family = "wasm"))]
@@ -52,22 +54,28 @@ pub(crate) fn with_markdown_items(
 }
 
 /// The thread's conversation as Markdown, from its machine's server.
-async fn read_markdown(
+fn read_markdown(
     client: &Entity<ServerClient>,
     thread: ThreadId,
-    cx: &AsyncApp,
-) -> Result<String> {
-    let response = cx.update(|cx| client.read(cx).request(Request::ThreadMarkdown(thread)));
-    match response.await? {
-        Response::ThreadMarkdown(markdown) => Ok(markdown),
-        response => bail!("expected the thread's Markdown, got {response:?}"),
+    cx: &App,
+) -> impl Future<Output = Result<String>> + use<> {
+    let response = client.read(cx).request(Request::ThreadMarkdown(thread));
+    async move {
+        match response.await? {
+            Response::ThreadMarkdown(markdown) => Ok(markdown),
+            response => bail!("expected the thread's Markdown, got {response:?}"),
+        }
     }
 }
 
 pub(crate) fn copy_as_markdown(client: &Entity<ServerClient>, thread: ThreadId, cx: &mut App) {
-    let client = client.clone();
+    let markdown = read_markdown(client, thread, cx);
+    // Safari takes a copy only as its click is handled, before the server's answer.
+    #[cfg(target_family = "wasm")]
+    gpui_web::write_text_when_ready(markdown);
+    #[cfg(not(target_family = "wasm"))]
     cx.spawn(async move |cx| {
-        let markdown = read_markdown(&client, thread, cx).await?;
+        let markdown = markdown.await?;
         cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(markdown)));
         anyhow::Ok(())
     })
@@ -83,12 +91,12 @@ pub(crate) fn open_as_markdown(
     title: SharedString,
     cx: &mut App,
 ) {
-    let client = client.clone();
+    let markdown = read_markdown(client, thread, cx);
     // A browser has no files of its own: it shows the Markdown in a tab.
     #[cfg(target_family = "wasm")]
     {
-        cx.spawn(async move |cx| {
-            let markdown = read_markdown(&client, thread, cx).await?;
+        cx.spawn(async move |_| {
+            let markdown = markdown.await?;
             let path = markdown_path(Path::new(""), &title, thread);
             let name = path
                 .file_name()
@@ -100,7 +108,7 @@ pub(crate) fn open_as_markdown(
     }
     #[cfg(not(target_family = "wasm"))]
     cx.spawn(async move |cx| {
-        let markdown = read_markdown(&client, thread, cx).await?;
+        let markdown = markdown.await?;
         let path = markdown_path(&std::env::temp_dir(), &title, thread);
         let write_path = path.clone();
         cx.background_spawn(async move {
