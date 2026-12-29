@@ -22,6 +22,7 @@ impl Clones {
             sent,
             bundle: &self.bundle(),
             title_branch: TITLE_BRANCH,
+            not_again: &[],
             back: Some(back),
             checkpoints: &|folder| Checkpoints::new(folder, THERE, THREAD_THERE),
             note_undo: &|noted| {

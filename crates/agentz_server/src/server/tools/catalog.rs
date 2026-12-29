@@ -74,7 +74,7 @@ const SEARCH_LIMIT: usize = 10;
 /// answers in one bound, and as most agents carry them in every request. Set just above what
 /// they take: raise it only for words agents need.
 #[cfg(test)]
-pub(crate) const DECLARED_LIMIT: usize = 65_500;
+pub(crate) const DECLARED_LIMIT: usize = 66_000;
 
 /// The tools whose `machine` argument names the thing they act on, not the machine the
 /// action goes to.

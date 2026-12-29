@@ -570,6 +570,13 @@ fn it_fits_a_phone(cx: &mut TestAppContext) {
     let mut window = open(390., cx);
     window.click("mobile-thread-menu");
     window.click("thread-menu-move");
+    // The sheet rises into its place.
+    window
+        .cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    window.cx.update(|window, _| window.refresh());
+    window.cx.run_until_parked();
     let row = window
         .cx
         .debug_bounds("move-machine-devbox")

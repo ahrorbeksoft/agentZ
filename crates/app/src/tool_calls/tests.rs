@@ -809,7 +809,7 @@ fn agentzs_tools_say_what_came_of_them() {
 fn a_running_tool_says_what_its_doing() {
     let sentence = |tool: OwnTool, output: Option<&Value>, state| {
         let sentence = tool.sentence(&json!({}), output, state, &|_| None, &|_| None);
-        let subject = sentence.subject.map(|subject| subject.text.to_string());
+        let subject = sentence.subject.map(|subject| subject.text);
         (sentence.verb, subject)
     };
     for tool in OwnTool::ALL {

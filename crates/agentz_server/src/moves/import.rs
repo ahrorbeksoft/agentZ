@@ -68,6 +68,25 @@ fn undo_path(incoming: &Path) -> PathBuf {
     incoming.join("undo.json")
 }
 
+fn cut_short_path(incoming: &Path) -> PathBuf {
+    incoming.join("cut-short.json")
+}
+
+/// Keeps the folder an import that was cut short had begun from being used for the next try.
+pub(crate) fn note_cut_short(incoming: &Path, undo: &ImportUndo) -> Result<()> {
+    let Some(folder) = undo.work.as_ref().and_then(WorkUndo::folder) else {
+        return Ok(());
+    };
+    let mut folders = cut_short(incoming)?;
+    folders.push(folder.to_path_buf());
+    projects::write_state(&cut_short_path(incoming), &folders)
+}
+
+/// The folders earlier tries had begun when their server died.
+fn cut_short(incoming: &Path) -> Result<Vec<PathBuf>> {
+    Ok(projects::read_state(&cut_short_path(incoming))?.unwrap_or_default())
+}
+
 /// What an import that was cut short had made.
 pub(crate) fn unfinished(incoming: &Path) -> Result<Option<ImportUndo>> {
     projects::read_state(&undo_path(incoming))
@@ -195,6 +214,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
         note(import, noted, |noted| noted.work = Some(work))
     };
     let work_file = packed_path(&import.incoming, 1);
+    let not_again = cut_short(&import.incoming)?;
     let mut notes = Vec::new();
     let mut workspace = None;
     let mut went_back = false;
@@ -210,6 +230,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
                 sent,
                 bundle: &work_file,
                 title_branch: &title_branch,
+                not_again: &not_again,
                 back: back.as_ref(),
                 checkpoints: &checkpoints,
                 note_undo: &note_undo,
@@ -244,6 +265,7 @@ async fn make(import: &Import, noted: &Mutex<ImportUndo>) -> Result<Imported> {
                         sent,
                         bundle: &work_file,
                         title_branch: &title_branch,
+                        not_again: &not_again,
                         back: None,
                         checkpoints: &checkpoints,
                         note_undo: &|_| Ok(()),

@@ -509,7 +509,9 @@ async fn a_server_that_asks_for_no_sign_in_says_so() {
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = public.accept().await {
             let mut request = [0; 4096];
-            stream.read(&mut request).await.expect("reads");
+            if stream.read(&mut request).await.expect("reads") == 0 {
+                continue;
+            }
             let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
             stream.write_all(answer).await.expect("answers");
         }

@@ -7425,6 +7425,8 @@ and taken only from apps.
   and the copy's files beside what arrived, and a failure puts both back.
 - **An import that fails or is cut short**: each thing is noted in `undo.json` before it's made, and
   undone by it, at the next start after a crash too, before any new thread could open with its files.
+  After a server that died, the next try takes another folder name (`cut-short.json`): the dead
+  server's git may still run, and git deletes the folder of its name as it fails.
 - **Clone and Move** (`cloning.rs`, `Request::CloneProject`): for a machine without the project, a
   clone made beside its folder and renamed once it's whole, then added. git is never asked for a
   login: one it needs fails with git's words. A login in the URL stays where it is
