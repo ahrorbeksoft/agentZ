@@ -587,7 +587,13 @@ fn a_scope_picked_during_a_revert_waits_for_it(cx: &mut gpui::TestAppContext) {
             })
             .collect::<Vec<DiffScope>>()
     };
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _drawn = cx.update(|_, cx| {
+        let drawn = drawn.clone();
+        cx.observe(&panel, move |_, _| drawn.set(true))
+    });
     panel.update(cx, |panel, cx| panel.set_scope(DiffScope::All, cx));
+    assert!(drawn.get(), "its header names the scope at once");
     assert_eq!(
         loads(cx),
         [DiffScope::LatestTurn],

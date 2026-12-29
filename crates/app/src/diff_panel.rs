@@ -231,6 +231,8 @@ impl DiffPanel {
         }
         if self.is_reverting {
             self.load_after_revert = true;
+            // Another scope can have been picked, whose name the header shows meanwhile.
+            cx.notify();
             return;
         }
         let request = client.read(cx).request(Request::ThreadDiff {

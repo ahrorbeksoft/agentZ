@@ -4076,8 +4076,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   messages sent before these marks have none, so they offer no box. They go back once the agent
   has agreed to rewind, or before the new session, and again as they were if a turn started
   meanwhile and the edit can't be made. When they can't go back once the agent has, the composer
-  keeps the text and says so, and sending it goes on from there without them. While a subthread works in the folder it's refused, as
-  Revert is.
+  keeps the text and says so, and sending it goes on from there without them. While a subthread
+  works in the folder it's refused, as Revert is.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
   `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
   `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside

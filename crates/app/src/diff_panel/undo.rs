@@ -232,6 +232,8 @@ impl DiffPanel {
         }
     }
 
+    /// The toast in the diff panel's bottom centre: "Reverted the latest turn · 1 file", with
+    /// Undo and a close button.
     pub(super) fn render_undo_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notice = self.undo_notice.as_ref()?;
         let colors = cx.theme().colors();
