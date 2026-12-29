@@ -78,6 +78,7 @@ mod setup_card;
 mod shared_settings;
 #[cfg(not(target_family = "wasm"))]
 mod shared_ssh;
+mod sheet_drag;
 mod sheet_header;
 mod shell;
 mod shortcut_sheet;

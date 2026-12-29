@@ -2,12 +2,14 @@
 //! t3code's): Esc, Tab, the arrows and the signs shells are full of, with Ctrl for the next key
 //! typed. Paste and the keyboard's own key stay at the end while the rest scrolls.
 
-use gpui::{AnyElement, App, Context, Focusable as _, SharedString, Stateful, Window, div};
+use gpui::{
+    AnyElement, App, Context, Focusable as _, MouseButton, SharedString, Stateful, Window, div,
+};
 use ui::utils::has_touch_sizes;
 use ui::{prelude::*, rems_from_px};
 
 use super::{Paste, TerminalView};
-use crate::responsive::TOUCH_TARGET_MIN;
+use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
 use agentz_protocol::terminal_keys::Keystroke as TerminalKeystroke;
 
 /// What a key of the bar does.
@@ -46,6 +48,8 @@ impl TerminalView {
         let border = cx.theme().colors().border;
         let background = cx.theme().colors().panel_background;
         let is_ctrl_held = self.is_ctrl_held;
+        // Over the home bar, while no keyboard covers it.
+        let bottom = SafeAreaInsets::current().bottom;
         let ctrl = key("terminal-key-ctrl", "Control", is_ctrl_held, cx)
             .child("ctrl")
             .on_click(cx.listener(|this, _, _, cx| {
@@ -68,7 +72,8 @@ impl TerminalView {
                 .debug_selector(|| "terminal-key-bar".into())
                 .flex_none()
                 .w_full()
-                .h(TOUCH_TARGET_MIN)
+                .h(TOUCH_TARGET_MIN + bottom)
+                .pb(bottom)
                 .border_t_1()
                 .border_color(border)
                 .bg(background)
@@ -183,6 +188,8 @@ fn key(
         .debug_selector(move || format!("terminal-key-{name}"))
         .role(gpui::Role::Button)
         .aria_label(name)
+        // The terminal keeps the focus, and with it the keyboard.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .flex_none()
         .min_w(TOUCH_TARGET_MIN)
         .h_full()

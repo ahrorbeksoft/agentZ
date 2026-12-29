@@ -335,8 +335,10 @@ impl AgentView {
             dock.px(px(10.))
                 .pt(px(8.))
                 .pb(px(8.) + insets.bottom)
-                .border_t_1()
-                .border_color(colors.border)
+                // What waits for the user has the line over itself.
+                .when(!self.has_phone_dock(cx), |dock| {
+                    dock.border_t_1().border_color(colors.border)
+                })
                 .bg(colors.editor_background)
         } else {
             dock.px(px(16.)).pb(px(12.) + insets.bottom)

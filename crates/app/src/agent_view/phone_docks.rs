@@ -5,9 +5,10 @@
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::ToolCall;
-use gpui::{AnyElement, Context, Entity, SharedString, Window, px};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, px};
 use ui::prelude::*;
 
+use crate::elicitation_card::ElicitationCard;
 use crate::project_store::ThreadStatus;
 use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
@@ -20,21 +21,19 @@ use super::tool_call::{command_text, is_plan};
 use super::{AgentView, MAX_CONTENT_WIDTH};
 
 impl AgentView {
-    /// The dock over the composer's place: the approval card first, then every waiting
-    /// conversation-scoped question card. `None` when nothing waits — the composer is drawn
-    /// instead. The composer's `notices` are a card at its top, which takes them.
-    pub(super) fn render_phone_dock(
-        &mut self,
-        notices: &mut Vec<ComposerNotice>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if !self.is_phone() {
-            return None;
-        }
-        let permission = self.first_permission_request(cx);
-        let cards: Vec<AnyElement> = self
-            .elicitation_cards
+    /// Whether something on a phone's dock waits for the user.
+    pub(super) fn has_phone_dock(&self, cx: &App) -> bool {
+        self.is_phone()
+            && (self.first_permission_request(cx).is_some()
+                || self.waiting_dock_cards(cx).next().is_some())
+    }
+
+    /// The questions the dock has, this thread's and its subthreads'.
+    fn waiting_dock_cards<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a Entity<ElicitationCard>> {
+        self.elicitation_cards
             .iter()
             .filter(|card| {
                 let card = card.read(cx);
@@ -45,11 +44,76 @@ impl AgentView {
                     .values()
                     .flat_map(|asking| asking.waiting_questions(cx)),
             )
-            .map(|card| card.clone().into_any_element())
-            .collect();
-        if permission.is_none() && cards.is_empty() {
+    }
+
+    /// While a message is written instead of an answer, what still waits as one line over the
+    /// composer: a tap puts the keyboard away and brings the dock back.
+    pub(super) fn render_phone_dock_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.phone_composer_open || !self.has_phone_dock(cx) {
             return None;
         }
+        let status = if self.first_permission_request(cx).is_some() {
+            ThreadStatus::PendingApproval
+        } else {
+            ThreadStatus::AwaitingInput
+        };
+        let color = status.color().color(cx);
+        Some(
+            h_flex()
+                .id("phone-dock-line")
+                .debug_selector(|| "phone-dock-line".into())
+                .w_full()
+                .flex_none()
+                .h(px(44.))
+                .px(px(14.))
+                .gap(px(8.))
+                .border_t_1()
+                .border_color(color.opacity(0.35))
+                .bg(color.opacity(0.12))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.put_phone_keyboard_away(window, cx);
+                    this.phone_composer_open = false;
+                    cx.notify();
+                }))
+                .child(render_status_icon(status))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(rems_from_px(14_f32))
+                        .child(format!("{} is waiting for you", self.agent_name(cx))),
+                )
+                .child(
+                    Icon::new(IconName::ChevronUp)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The dock over the composer: the approval card first, then every waiting
+    /// conversation-scoped question card. `None` when nothing waits, or while a message is
+    /// written instead. The composer rests under it, so the turn can still be stopped or
+    /// told something else; with `is_last` the thread takes no messages and the dock ends the
+    /// page. The composer's `notices` are a card at its top, which takes them.
+    pub(super) fn render_phone_dock(
+        &mut self,
+        notices: &mut Vec<ComposerNotice>,
+        is_last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.has_phone_dock(cx) || (self.phone_composer_open && !is_last) {
+            return None;
+        }
+        let permission = self.first_permission_request(cx);
+        let cards: Vec<AnyElement> = self
+            .waiting_dock_cards(cx)
+            .map(|card| card.clone().into_any_element())
+            .collect();
         let approval = permission.and_then(|(thread, tool_call_id)| {
             self.render_phone_approval(&thread, &tool_call_id, window, cx)
         });
@@ -63,11 +127,11 @@ impl AgentView {
                 .w_full()
                 .px(px(10.))
                 .pt(px(8.))
-                .pb(px(8.) + insets.bottom)
+                .when(is_last, |dock| dock.pb(px(8.) + insets.bottom))
                 .border_t_1()
                 .border_color(colors.border)
                 .bg(colors.editor_background)
-                .max_h(self.view_height * 0.7)
+                .max_h(self.view_height * 0.65)
                 .overflow_y_scroll()
                 .child(
                     v_flex()

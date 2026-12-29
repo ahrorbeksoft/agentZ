@@ -11,9 +11,12 @@ use ui::prelude::*;
 
 use super::agent_picker::PickerFor;
 use super::{AgentView, composer::ComposerStyle};
+use crate::sheet_drag;
 
 mod add;
+mod details;
 mod message_actions;
+mod snooze;
 mod thread_menu;
 mod thread_settings;
 
@@ -26,6 +29,11 @@ pub(crate) enum PhoneSheet {
     Add,
     /// The thread's own menu (what the desktop's toolbar buttons and title menu offer).
     ThreadMenu,
+    /// The thread's panel: where it works, its branch, commit and push, its subthreads,
+    /// servers and terminals, its files, its context and its account's limits.
+    Details,
+    /// Until when to snooze the thread.
+    Snooze,
     /// A message's actions, opened by its long press or the reply footer's More.
     MessageActions {
         entry: usize,
@@ -40,6 +48,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         self.phone_sheet = Some(sheet);
+        self.phone_sheets_opened += 1;
         self.phone_sheet_scroll = ScrollHandle::new();
         window.dismiss_virtual_keyboard();
         cx.notify();
@@ -50,6 +59,10 @@ impl AgentView {
     }
 
     pub(crate) fn close_phone_sheet(&mut self, cx: &mut Context<Self>) {
+        // Its Files opens from its row again, not in the panel's place the next time.
+        if matches!(self.phone_sheet, Some(PhoneSheet::Details)) {
+            self.leave_files();
+        }
         self.phone_sheet = None;
         cx.notify();
     }
@@ -89,6 +102,9 @@ impl AgentView {
             PhoneSheet::ThreadSettings { .. } => ("Thread settings", true),
             PhoneSheet::Add => ("Add", false),
             PhoneSheet::ThreadMenu => ("Thread", false),
+            PhoneSheet::Details if self.shown_file_explorer().is_some() => ("Files", true),
+            PhoneSheet::Details => ("Thread details", true),
+            PhoneSheet::Snooze => ("Snooze until", false),
             PhoneSheet::MessageActions { entry } => {
                 if self.message_actions_title(entry, cx) == "Message" {
                     ("Message", false)
@@ -103,6 +119,8 @@ impl AgentView {
                 .into_any_element(),
             PhoneSheet::Add => self.render_add_sheet(cx).into_any_element(),
             PhoneSheet::ThreadMenu => self.render_thread_menu_sheet(cx).into_any_element(),
+            PhoneSheet::Details => self.render_details_sheet(window, cx),
+            PhoneSheet::Snooze => self.render_snooze_sheet(cx).into_any_element(),
             PhoneSheet::MessageActions { entry } => self
                 .render_message_actions_sheet(entry, cx)
                 .into_any_element(),
@@ -114,7 +132,7 @@ impl AgentView {
         let panel = v_flex()
             .debug_selector(|| "phone-sheet".into())
             .w_full()
-            .max_h(viewport.height * 0.8)
+            .max_h(viewport.height * 0.85)
             .bg(panel_background)
             .rounded_tl(px(18.))
             .rounded_tr(px(18.))
@@ -186,6 +204,7 @@ impl AgentView {
                     .child(content),
             )
             .child(div().h(px(16.).max(insets.bottom)).flex_none());
+        let view = cx.entity().downgrade();
         let scrim = div()
             .id("phone-sheet-scrim")
             .debug_selector(|| "phone-sheet-scrim".into())
@@ -197,7 +216,28 @@ impl AgentView {
             .flex_col()
             .justify_end()
             .on_mouse_down(gpui::MouseButton::Left, close)
-            .child(panel);
+            .child(sheet_drag::render_draggable(
+                ("phone-sheet-rise", self.phone_sheets_opened),
+                panel,
+                self.phone_sheet_drag.offset(),
+                false,
+                move |event, top, window, cx| {
+                    view.update(cx, |view, cx| {
+                        let is_at_top = view.phone_sheet_scroll.offset().y >= px(0.);
+                        sheet_drag::drag(
+                            view,
+                            |view| &mut view.phone_sheet_drag,
+                            |view, _, cx| view.close_phone_sheet(cx),
+                            top,
+                            is_at_top,
+                            event,
+                            window,
+                            cx,
+                        )
+                    })
+                    .ok();
+                },
+            ));
         Some(
             deferred(
                 anchored()

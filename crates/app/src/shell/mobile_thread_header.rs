@@ -103,7 +103,8 @@ impl Shell {
             }
             (Some(_), _) => {}
             (None, view) => {
-                if key.is_some_and(|key| self.has_changes(key, cx)) {
+                let is_draft = thread.as_ref().is_some_and(|thread| thread.is_draft);
+                if !is_draft && key.is_some_and(|key| self.has_changes(key, cx)) {
                     buttons.push(
                         icon_button("mobile-changes", "Review Changes", IconName::Diff)
                             .on_click(cx.listener(|this, _, window, cx| {

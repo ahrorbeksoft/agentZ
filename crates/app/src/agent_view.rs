@@ -249,6 +249,8 @@ pub enum AgentViewEvent {
     OpenThread(ThreadId),
     /// Show a thread on another machine: the parent of a task delegated from there.
     OpenThreadOn(ThreadKey),
+    /// Ask until when to snooze the thread.
+    CustomSnooze(ThreadKey),
     /// The details card's changes: show the diff panel against the base branch.
     OpenChangesAgainstBase,
     /// Ask before a destructive action, in the shell's modal layer.
@@ -332,6 +334,9 @@ pub struct AgentView {
     phone_sheet: Option<phone_sheet::PhoneSheet>,
     /// Where the open sheet's content is scrolled.
     phone_sheet_scroll: ScrollHandle,
+    phone_sheet_drag: crate::sheet_drag::SheetDrag,
+    /// Counts the sheets opened, so each rises.
+    phone_sheets_opened: u64,
     /// Kept hidden by the shell, to show again at once (`keeping.rs`).
     is_kept: bool,
     /// Whether the shell shows this thread's changes beside it.
@@ -790,6 +795,8 @@ impl AgentView {
             phone_composer_open: false,
             phone_sheet: None,
             phone_sheet_scroll: ScrollHandle::new(),
+            phone_sheet_drag: Default::default(),
+            phone_sheets_opened: 0,
             is_kept: false,
             is_diff_open: false,
             is_diff_against_base: false,

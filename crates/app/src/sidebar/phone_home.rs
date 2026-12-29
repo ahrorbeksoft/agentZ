@@ -32,6 +32,9 @@ const NEW_BUTTON_ROOM: gpui::Pixels = px(88.);
 const ROW_HEIGHT: gpui::Pixels = px(68.);
 const SHELF_ROW_HEIGHT: gpui::Pixels = px(52.);
 
+/// The corners of the row a long press raises.
+pub(super) const RAISED_ROW_RADIUS: gpui::Pixels = px(12.);
+
 /// What a row needs beyond the thread itself, gathered once so the row draws the same whether
 /// it sits in a section or in the search results.
 #[derive(Clone)]
@@ -746,6 +749,7 @@ impl Sidebar {
             .gap_3()
             .items_center()
             .bg(background)
+            .when(raised, |this| this.rounded(RAISED_ROW_RADIUS))
             .when(!raised, |this| {
                 this.border_b_1().border_color(colors.border)
             })

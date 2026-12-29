@@ -35,6 +35,7 @@ impl AgentView {
                 .drawer_terminals(self.thread_id)
                 .next()
                 .is_none();
+        self.phone_sheet = None;
         self.is_drawer_open = true;
         self.ensure_drawer(cx).update(cx, |drawer, cx| {
             if starts_first {

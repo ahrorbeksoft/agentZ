@@ -333,6 +333,8 @@ pub struct Shell {
     phone_file: Option<mobile_layers::PhoneFile>,
     /// Phone left-edge swipe back from a pushed thread (`design/mobile-view`, topic 14 A).
     edge_swipe: EdgeSwipe,
+    /// A phone's dialog dragged down.
+    modal_drag: crate::sheet_drag::SheetDrag,
     /// Whether the overlay sidebar drawer is open where it can't sit inline: a touch tablet
     /// held upright, or a narrow desktop window.
     tablet_drawer_open: bool,
@@ -628,6 +630,7 @@ impl Shell {
             mobile_showing_thread: false,
             phone_file: None,
             edge_swipe: EdgeSwipe::default(),
+            modal_drag: Default::default(),
             tablet_drawer_open: false,
             _subscriptions: subscriptions,
         }

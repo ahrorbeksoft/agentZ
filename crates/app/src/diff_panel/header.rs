@@ -3,13 +3,14 @@
 
 use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
 use gpui::{AnyElement, App, Context, Window};
+use ui::utils::has_touch_sizes;
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
 use super::DiffPanel;
 use super::rows::line_stat;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::quick_loading::ask_again_button;
-use crate::responsive::is_touch_layout;
+use crate::responsive::{TOUCH_TARGET_MIN, is_touch_layout};
 use crate::times::format_moment;
 
 impl DiffPanel {
@@ -57,6 +58,11 @@ impl DiffPanel {
             .trigger(
                 Button::new("diff-scope", self.scope_label(cx))
                     .label_size(LabelSize::Small)
+                    .when(has_touch_sizes(cx), |button| {
+                        button
+                            .size(ButtonSize::Large)
+                            .label_size(LabelSize::Default)
+                    })
                     .style(ButtonStyle::Filled)
                     .end_icon(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)),
             )
@@ -135,7 +141,11 @@ impl DiffPanel {
             !files.is_empty() && files.iter().all(|file| self.collapsed.contains(&file.path))
         });
         h_flex()
-            .h(TOOLBAR_HEIGHT)
+            .h(if is_touch {
+                TOUCH_TARGET_MIN + px(4.)
+            } else {
+                TOOLBAR_HEIGHT
+            })
             .flex_none()
             .px_2()
             .gap_1()
@@ -230,6 +240,20 @@ impl DiffPanel {
                                     (false, "This server can't restore files.".into())
                                 }
                             };
+                            // Without a tooltip to say what an arrow does, words do.
+                            if is_touch {
+                                return this.child(
+                                    div().debug_selector(|| "diff-restore".into()).child(
+                                        Button::new("diff-restore-button", "Revert")
+                                            .size(ButtonSize::Large)
+                                            .style(ButtonStyle::Filled)
+                                            .disabled(!available || self.loading)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.restore(window, cx)
+                                            })),
+                                    ),
+                                );
+                            }
                             this.child(
                                 div().debug_selector(|| "diff-restore".into()).child(
                                     IconButton::new("diff-restore-button", IconName::Undo)

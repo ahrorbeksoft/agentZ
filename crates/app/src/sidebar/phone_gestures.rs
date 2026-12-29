@@ -12,7 +12,7 @@ use ui::prelude::*;
 use ui::utils::calculate_contrast_ratio;
 use ui::{ContextMenu, rems_from_px};
 
-use super::phone_home::PhoneRow;
+use super::phone_home::{PhoneRow, RAISED_ROW_RADIUS};
 use super::snoozing::SnoozeItem;
 use super::{Sidebar, SidebarEvent};
 use crate::machines::ThreadKey;
@@ -502,7 +502,7 @@ impl Sidebar {
                                         .debug_selector(|| "phone-raised-row".into())
                                         .w(card_bounds.size.width)
                                         .h(card_bounds.size.height)
-                                        .rounded(px(12.))
+                                        .rounded(RAISED_ROW_RADIUS)
                                         .bg(colors.elevated_surface_background)
                                         .overflow_hidden()
                                         .child(self.render_phone_row_content(row, true, cx)),

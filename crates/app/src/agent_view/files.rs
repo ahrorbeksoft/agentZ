@@ -68,6 +68,11 @@ impl AgentView {
         self.show_files(window, cx);
     }
 
+    /// Gives the panel back from the explorer.
+    pub(super) fn leave_files(&mut self) {
+        self.file_explorer.is_shown = false;
+    }
+
     /// Gives the panel to the explorer, listing the folder again, with its field focused.
     pub(super) fn show_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let explorer = self.fresh_file_explorer(window, cx);

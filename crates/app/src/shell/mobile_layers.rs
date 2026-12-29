@@ -85,6 +85,7 @@ impl Shell {
                 viewer.go_to_line(line as usize, cx);
             }
         });
+        self.close_phone_sheet(cx);
         window.dismiss_virtual_keyboard();
         self.phone_file = Some(PhoneFile {
             host,
@@ -98,6 +99,22 @@ impl Shell {
         if self.phone_file.take().is_some() {
             self.focus_main(window, cx);
             cx.notify();
+        }
+    }
+
+    /// Whether a message is being written in the open thread, over the keyboard.
+    pub(super) fn is_mobile_typing(&self, cx: &App) -> bool {
+        self.active_agent_view()
+            .is_some_and(|view| view.read(cx).is_phone_composer_open())
+    }
+
+    /// Closes the open thread's sheet, for what was picked in it to show.
+    pub(super) fn close_phone_sheet(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self
+            .active_agent_view()
+            .filter(|view| view.read(cx).has_phone_sheet())
+        {
+            view.update(cx, |view, cx| view.close_phone_sheet(cx));
         }
     }
 

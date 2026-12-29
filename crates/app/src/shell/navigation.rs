@@ -334,6 +334,7 @@ impl Shell {
         self.drop_settings(cx);
         self.usage_sheet = None;
         self.sheet_previous_focus = None;
+        self.close_phone_sheet(cx);
         self.mobile_showing_thread = true;
         self.phone_file = None;
         self.tablet_drawer_open = false;
@@ -498,6 +499,9 @@ impl Shell {
                     cx,
                 ),
                 AgentViewEvent::OpenThreadOn(other) => this.open_thread(*other, window, cx),
+                AgentViewEvent::CustomSnooze(thread) => {
+                    this.open_custom_snooze(vec![*thread], window, cx)
+                }
                 AgentViewEvent::OpenInPanel(other) => {
                     this.open_in_panel(PanelTab::thread(*other), window, cx)
                 }

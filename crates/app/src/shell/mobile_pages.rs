@@ -107,6 +107,7 @@ impl Shell {
         main_background: Hsla,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let covers_thread = layer.is_some();
         let header = self.render_mobile_thread_header(layer.as_ref(), cx);
         let content = match layer {
             Some(MobileLayer::File(viewer)) => div()
@@ -136,7 +137,12 @@ impl Shell {
                     .into_any_element()
             }
         };
-        let banner = self.render_mobile_attention_banner(cx);
+        // What covers a thread, or a message being written, has the page to itself.
+        let banner = if covers_thread || self.is_mobile_typing(cx) {
+            None
+        } else {
+            self.render_mobile_attention_banner(cx)
+        };
         self.render_mobile_page(header, banner, content)
     }
 

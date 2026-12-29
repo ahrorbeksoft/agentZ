@@ -242,9 +242,18 @@ impl AgentView {
                             // says why in its place; the others' conversations run to the
                             // bottom. On a phone a waiting request takes the bar's place,
                             // as t3code's pending-approval panel takes the composer's.
-                            if let Some(dock) = self.render_phone_dock(&mut notices, window, cx) {
-                                return this.child(dock);
+                            // Its composer rests under it, where it has one.
+                            let has_composer = !is_read_only
+                                && !self.is_archived
+                                && !self.client.read(cx).shows_offline();
+                            if let Some(dock) =
+                                self.render_phone_dock(&mut notices, !has_composer, window, cx)
+                            {
+                                return this.child(dock).when(has_composer, |this| {
+                                    this.child(self.render_thread_composer(notices, window, cx))
+                                });
                             }
+                            let this = this.children(self.render_phone_dock_line(cx));
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
                             } else if self.is_archived {

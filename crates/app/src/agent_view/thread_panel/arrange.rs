@@ -101,7 +101,7 @@ impl Render for DraggedBlockView {
 
 /// The panel's blocks, drawn: those above, those at its foot, and whether any takes the room
 /// left.
-pub(super) struct ArrangedBlocks {
+pub(in crate::agent_view) struct ArrangedBlocks {
     pub body: Vec<AnyElement>,
     pub foot: Vec<AnyElement>,
     pub fills: bool,
@@ -109,7 +109,7 @@ pub(super) struct ArrangedBlocks {
 
 impl AgentView {
     /// Draws the blocks the user shows, in their parts and order.
-    pub(super) fn arrange_panel_blocks(
+    pub(in crate::agent_view) fn arrange_panel_blocks(
         &self,
         inputs: &BlockInputs,
         window: &mut Window,

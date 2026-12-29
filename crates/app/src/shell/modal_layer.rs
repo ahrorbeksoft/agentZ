@@ -12,6 +12,7 @@ use crate::dialog_layout::{
     render_phone_dialog,
 };
 use crate::responsive::SafeAreaInsets;
+use crate::sheet_drag;
 use crate::window_decorations::{self, RoundedTopCorners as _};
 
 /// The modal on screen, how it shows on a phone, and whether it is centered on desktop
@@ -79,6 +80,7 @@ impl Shell {
         let is_phone = crate::responsive::is_phone(window);
         let insets = SafeAreaInsets::current();
         let view = shown.view;
+        let view_id = view.entity_id();
         Some(
             div()
                 .id("modal-backdrop")
@@ -139,7 +141,35 @@ impl Shell {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .map(|container| {
                             if is_phone {
-                                container.child(render_phone_dialog(shown.phone, view, window, cx))
+                                let dialog = render_phone_dialog(shown.phone, view, window, cx);
+                                if shown.phone == PhoneDialog::Card {
+                                    return container.child(dialog);
+                                }
+                                let id = view_id;
+                                let shell = cx.entity().downgrade();
+                                container.child(sheet_drag::render_draggable(
+                                    ("modal-sheet-rise", id),
+                                    dialog,
+                                    self.modal_drag.offset(),
+                                    shown.phone == PhoneDialog::FullSheet,
+                                    move |event, top, window, cx| {
+                                        shell
+                                            .update(cx, |shell, cx| {
+                                                sheet_drag::drag(
+                                                    shell,
+                                                    |shell| &mut shell.modal_drag,
+                                                    Self::dismiss_modal,
+                                                    top,
+                                                    // What it lists scrolls by itself.
+                                                    false,
+                                                    event,
+                                                    window,
+                                                    cx,
+                                                )
+                                            })
+                                            .ok();
+                                    },
+                                ))
                             } else {
                                 container.child(view)
                             }

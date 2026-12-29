@@ -11,6 +11,7 @@ use super::nav::{PAGES, ProjectPage, is_listed, settings_nav_id};
 use super::{Section, SettingsPage, SettingsPageEvent};
 use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
 use crate::project_info::render_project_icon;
+use crate::responsive::SafeAreaInsets;
 use crate::theme_colors::words_on_tint;
 use crate::user_account::UserAccountStore;
 
@@ -143,7 +144,7 @@ impl SettingsPage {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.nav_scroll)
-                            .pb_4()
+                            .pb(px(16.) + SafeAreaInsets::current().bottom)
                             .children(groups),
                     )
                     .vertical_scrollbar_for(&self.nav_scroll, window, cx)

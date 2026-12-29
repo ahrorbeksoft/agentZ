@@ -145,6 +145,8 @@ impl Shell {
             .debug_selector(|| "mobile-new-button".into())
             .role(gpui::Role::Button)
             .aria_label("New Thread")
+            // A tap on it isn't one on the row under it.
+            .occlude()
             .absolute()
             .right(px(16.))
             .bottom(px(16.) + insets.bottom)

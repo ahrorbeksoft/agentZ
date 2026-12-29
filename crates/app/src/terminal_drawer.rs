@@ -411,27 +411,28 @@ impl TerminalDrawer {
                             .tooltip(Tooltip::text("New Terminal"))
                             .on_click(cx.listener(|this, _, _, cx| this.new_terminal(cx))),
                     )
-                    .child(
-                        IconButton::new(
-                            "drawer-full-screen",
-                            if self.is_full_screen {
-                                IconName::Minimize
+                    // A phone's fill its page already.
+                    .when(!has_touch_sizes(cx), |buttons| {
+                        buttons.child(
+                            IconButton::new(
+                                "drawer-full-screen",
+                                if self.is_full_screen {
+                                    IconName::Minimize
+                                } else {
+                                    IconName::Maximize
+                                },
+                            )
+                            .icon_size(IconSize::XSmall)
+                            .tooltip(Tooltip::text(if self.is_full_screen {
+                                "Exit Full Screen"
                             } else {
-                                IconName::Maximize
-                            },
-                        )
-                        .icon_size(IconSize::XSmall)
-                        .tooltip(Tooltip::text(if self.is_full_screen {
-                            "Exit Full Screen"
-                        } else {
-                            "Full Screen"
-                        }))
-                        .on_click(
-                            cx.listener(|_, _, _, cx| {
+                                "Full Screen"
+                            }))
+                            .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(TerminalDrawerEvent::ToggleFullScreen)
-                            }),
-                        ),
-                    ),
+                            })),
+                        )
+                    }),
             )
     }
 }

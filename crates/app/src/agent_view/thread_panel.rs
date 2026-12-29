@@ -3,7 +3,7 @@
 //! agent's options. `blocks` lists the blocks; `arrange` lays them out, drags them and hides
 //! them; `usage` draws the account's usage at the foot.
 
-mod arrange;
+pub(super) mod arrange;
 pub(crate) mod blocks;
 mod context;
 mod machine_load;
@@ -188,7 +188,7 @@ impl AgentView {
 
     /// Where the thread works: its machine with the folder's Reveal, or a new thread's
     /// machine and checkout pickers.
-    fn render_machine_block(
+    pub(super) fn render_machine_block(
         &self,
         inputs: &BlockInputs,
         _: &mut Window,
@@ -214,7 +214,7 @@ impl AgentView {
     }
 
     /// The branch, or a new thread's branch picker (a planned worktree's "From").
-    fn render_branch_block(
+    pub(super) fn render_branch_block(
         &self,
         inputs: &BlockInputs,
         _: &mut Window,

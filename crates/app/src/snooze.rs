@@ -161,17 +161,7 @@ pub fn snooze_menu(
     // At the time the menu opens, so "In 1 hour" is from then.
     let now = crate::clock::now();
     if let Some(resets_at) = limit_reset {
-        menu = add_preset(
-            menu,
-            threads.clone(),
-            SnoozePreset {
-                id: "limit-reset",
-                label: "Until the limit resets",
-                when: format_moment(resets_at, now),
-                until: resets_at,
-            },
-        )
-        .separator();
+        menu = add_preset(menu, threads.clone(), limit_reset_preset(resets_at, now)).separator();
     }
     for preset in snooze_presets(now) {
         menu = add_preset(menu, threads.clone(), preset);
@@ -185,6 +175,16 @@ pub fn snooze_menu(
         },
         on_custom,
     )
+}
+
+/// The preset for when the thread's used-up limit resets, which goes first.
+pub fn limit_reset_preset(resets_at: SystemTime, now: SystemTime) -> SnoozePreset {
+    SnoozePreset {
+        id: "limit-reset",
+        label: "Until the limit resets",
+        when: format_moment(resets_at, now),
+        until: resets_at,
+    }
 }
 
 fn add_preset(menu: ContextMenu, threads: Rc<[ThreadKey]>, preset: SnoozePreset) -> ContextMenu {
