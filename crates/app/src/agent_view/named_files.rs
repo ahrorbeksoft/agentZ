@@ -98,8 +98,12 @@ impl AgentView {
         }
     }
 
-    fn ask_for_named_files(&mut self, cx: &mut Context<Self>) {
-        if self.named_files.waiting.is_empty() || self.named_files.asking.is_some() {
+    /// Asks for what's waiting, once the machine is there to answer.
+    pub(super) fn ask_for_named_files(&mut self, cx: &mut Context<Self>) {
+        if self.named_files.waiting.is_empty()
+            || self.named_files.asking.is_some()
+            || !self.client.read(cx).is_online()
+        {
             return;
         }
         self.named_files.asking = Some(cx.spawn(async move |this, cx| {
@@ -120,9 +124,23 @@ impl AgentView {
                     log::error!("unexpected answer to which files are there: {response:?}");
                     Vec::new()
                 }
-                // Asked again after the next turn, as those that aren't there are.
+                // Asked again after the next turn, as those that aren't there are, or once the
+                // machine is back.
                 Err(error) => {
                     log::warn!("couldn't ask which files are there: {error:#}");
+                    let is_gone = this
+                        .update(cx, |this, cx| {
+                            let is_gone = !this.client.read(cx).is_online();
+                            if is_gone {
+                                this.named_files.asking = None;
+                                this.named_files.waiting.extend(paths.iter().cloned());
+                            }
+                            is_gone
+                        })
+                        .unwrap_or(true);
+                    if is_gone {
+                        return;
+                    }
                     Vec::new()
                 }
             };

@@ -66,6 +66,11 @@ pub(crate) fn take_recognizer_for_test(cx: &mut App) -> Arc<dyn Recognizer> {
     cx.remove_global::<TestRecognizer>().0
 }
 
+/// Whether a picked language is on its way.
+pub(crate) fn is_downloading(cx: &App) -> bool {
+    DictationModels::global(cx).is_some_and(|models| !models.read(cx).downloads.is_empty())
+}
+
 /// What a dictation would recognize with now; `None` until a needed pack is downloaded.
 pub(crate) fn recognizer(cx: &App) -> Option<Arc<dyn Recognizer>> {
     #[cfg(test)]
@@ -336,6 +341,10 @@ impl DictationModels {
         if !unwanted.is_empty() {
             self.backend.remove(unwanted, cx);
         }
+        // What came with downloads that are over isn't part of the next ones.
+        if self.downloads.is_empty() {
+            self.just_installed.clear();
+        }
 
         for file in wanted {
             if self.is_installed(file)
@@ -535,5 +544,22 @@ mod tests {
             models.downloaded(&pack.file, Ok(()), cx);
         });
         assert_eq!(bar(cx), (pack.file.size, total));
+
+        // Unpicked, and another picked later: its bar starts empty.
+        let other = &PACKS[1];
+        models.update(cx, |models, cx| {
+            for file in SHARED {
+                models.downloaded(file, Ok(()), cx);
+            }
+            models.selected = Vec::new();
+            models.reconcile(cx);
+            assert!(models.just_installed.is_empty());
+            models.selected = vec![other.id.to_string()];
+            models.reconcile(cx);
+            assert!(matches!(
+                models.status(other),
+                PackStatus::Downloading { done: 0, .. }
+            ));
+        });
     }
 }

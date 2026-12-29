@@ -169,3 +169,33 @@ fn a_file_in_backticks_opens_once_it_is_there(cx: &mut TestAppContext) {
     assert!(opened[0].0.ends_with("src/lib/pay.ts"));
     assert_eq!(opened[0].1, Some(8));
 }
+
+/// A thread drawn before its machine is there asks once it is, with no turn to wait for.
+#[gpui::test]
+fn files_in_backticks_wait_for_their_machine(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    let asked = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.run_until_parked();
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter(|request| matches!(request, Request::ExistingFiles(_)))
+                .count()
+        })
+    };
+    client.update(cx, |client, cx| {
+        client.set_status_for_test(crate::server_client::MachineStatus::Connecting, cx)
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::AgentMessage("See `src/pay.ts`.".into())], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(asked(cx), 0);
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(asked(cx), 1);
+}

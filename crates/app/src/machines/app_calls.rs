@@ -92,22 +92,7 @@ impl Machines {
     ) {
         match call {
             MachineCall::List => {
-                let settings = AppSettingsStore::global(cx).read(cx).settings().clone();
-                let machines: Vec<Value> = settings
-                    .machines
-                    .iter()
-                    .map(|profile| {
-                        let machine = MachineId::Remote(profile.id);
-                        json!({
-                            "id": profile.id,
-                            "name": profile.display_label(),
-                            "label": profile.label,
-                            "target": ssh_target_public(&profile.target),
-                            "enabled": profile.enabled,
-                            "online": self.client(machine, cx).is_some_and(|client| client.read(cx).is_online()),
-                        })
-                    })
-                    .collect();
+                let machines = self.listed_machines(cx);
                 answer(source, call_id, Ok(json!({"machines": machines})), cx);
             }
             MachineCall::Add {
@@ -732,6 +717,26 @@ impl Machines {
         });
     }
 
+    /// The saved machines, those switched off too, by the names calls take.
+    fn listed_machines(&self, cx: &App) -> Vec<Value> {
+        let settings = AppSettingsStore::global(cx).read(cx).settings();
+        settings
+            .machines
+            .iter()
+            .map(|profile| {
+                let client = self.client(MachineId::Remote(profile.id), cx);
+                json!({
+                    "id": profile.id,
+                    "name": profile.display_label(),
+                    "label": profile.label,
+                    "target": ssh_target_public(&profile.target),
+                    "enabled": profile.enabled,
+                    "online": client.is_some_and(|client| client.read(cx).is_online()),
+                })
+            })
+            .collect()
+    }
+
     /// The machine `name` calls by its label — a [`MachineCall`]'s subject.
     fn client_named(&self, name: &str, cx: &App) -> Result<Entity<ServerClient>> {
         let machine = self
@@ -899,6 +904,7 @@ mod tests {
             assert_eq!(machines.profile_id_named("devbox", cx).ok(), Some(devbox));
             assert!(machines.profile_id_named("This Mac", cx).is_err());
             assert!(machines.profile_id_named("nothing", cx).is_err());
+            assert_eq!(machines.listed_machines(cx)[0]["name"], json!("devbox"));
         });
     }
 

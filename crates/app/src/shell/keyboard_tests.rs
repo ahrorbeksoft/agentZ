@@ -283,12 +283,40 @@ fn a_login_stays_with_its_thread(cx: &mut TestAppContext) {
     shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
     cx.run_until_parked();
     assert!(is_shown("login-dialog", cx));
+    shell.update_in(cx, |shell, window, cx| {
+        let login = shell.shown_modal(cx).expect("the login");
+        assert!(login.focus_handle.is_focused(window), "it has the keys");
+    });
 
     client
         .read_with(cx, |client, _| client.projects().clone())
         .update(cx, |store, cx| store.delete_thread(key.thread, cx));
     cx.run_until_parked();
     assert!(!is_shown("login-dialog", cx) && cancelled(cx));
+}
+
+/// Two questions that open by themselves are asked one after the other.
+#[gpui::test]
+fn a_question_waits_for_the_one_before_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx);
+    let agreed = Rc::new(Cell::new(0));
+    shell.update_in(cx, |shell, window, cx| {
+        for answer in [1, 10] {
+            let agreed = agreed.clone();
+            let request =
+                ConfirmRequest::restart_after_failed_handoff("It runs.", "No", move |_, _| {
+                    agreed.set(agreed.get() + answer)
+                });
+            shell.ask_in_turn(request, window, cx);
+        }
+    });
+    cx.run_until_parked();
+    click("confirm-dialog-confirm", cx);
+    assert_eq!(agreed.get(), 1);
+    assert!(is_shown("confirm-dialog", cx));
+    click("confirm-dialog-confirm", cx);
+    assert_eq!(agreed.get(), 11);
+    assert!(!is_shown("confirm-dialog", cx));
 }
 
 /// New Thread says why it couldn't make one.

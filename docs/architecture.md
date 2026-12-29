@@ -552,7 +552,8 @@ for the server's designated requirement, so it survives updates as the app's doe
   it, and otherwise shows Update's restart. Each restart carries what's typed in every
   composer (`updates/carried-drafts.json`), since a composer's text reaches its machine only
   while it's connected: the next launch opens those composers with it and gives each
-  machine its threads' once it connects (`Request::SetUnsentText`). Update Server's tooltip
+  machine its threads' once it says what it has (`Request::SetUnsentText`), unless the thread
+  is gone or has other text since. What a machine that stays away would get is kept a week. Update Server's tooltip
   on another machine, and the Update dialog when a server downloads its update, say its
   installed app updates too.
 - **One Update for the app, its servers, and its agents** (`updates/plan.rs`, `run.rs`,
@@ -866,7 +867,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   login, then the overlay, one of `OverlayKind`'s dialogs and pickers. A question shows in place
   of whatever is open and gives it back. One that opens by itself (`opens_by_itself`: a server
   that couldn't hand over, or whose turns an update would stop) isn't answered by Enter, which
-  may be meant for what the user was typing in. A press on the dimmed app closes the modal, but
+  may be meant for what the user was typing in, and waits for the one before it
+  (`Shell::ask_in_turn`). A press on the dimmed app closes the modal, but
   not a dialog with something typed in it (`Overlay::holds_draft`) nor a login under way, whose
   way back from the browser is a press on this window. Focus that's lost with what had it, a
   menu's item or a field that closed, goes to the open dialog or the main area
@@ -1182,7 +1184,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   title, over the thread's messages within t3code's budget (`title_generation::thread_context`,
   from its transcript when its agent isn't running). The new title replaces even the user's
   own. The entry reads "Regenerating Title…", disabled, till the server answers
-  (`ServerClient::regenerate_title`).
+  (`ServerClient::regenerate_title`); a failure says why for a moment in the notice at the
+  sidebar's foot (`Sidebar::show_refusal`).
 - **A thread as Markdown** (`thread_markdown.rs`, `agentz_protocol::thread::thread_markdown`,
   `agentz_server`'s `server/thread_markdown.rs`; Zed's Open Thread as Markdown and
   `AcpThread::to_markdown`; design round `design/next-ideas/`, 8 A): Copy as Markdown and Open
@@ -1463,12 +1466,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   project's Project Settings, Install an Agent…). × at the right of the page's header
   (`close-settings`),
   Escape (`CloseSettings` in the page's key context, `SettingsPage::escape`: back from a form
-  first, then out of a search) and a press on the dimmed app close it. A form left before it's
+  first, then out of a search) and a press on the dimmed app close it; a press on the title
+  bar doesn't, so its tabs and status still work. A form left before it's
   saved (a skill, an MCP server, a custom agent) keeps what was typed until the app closes and
   shows it as the same form next opens (`kept_forms.rs`); its Cancel throws it away. In the
   sections list and its search ↑ and ↓ go through the pages and Enter into the open one, and
-  Page Up and Page Down scroll it; a press on the title bar doesn't, so its tabs and status still
-  work. Focus goes to the search as it opens, as in Zed, and back to what had it as it
+  Page Up and Page Down scroll it. Focus goes to the search as it opens, as in Zed, and back to what had it as it
   closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
@@ -4659,6 +4662,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and Open, the browser to finish in, its terminal, the key's field, or why it failed with
   Retry. Under a line, Back goes to the ways and Log In sends a key; only a dialog has Cancel,
   which closes it (`login_foot`). `LoginLayout::Card` is an empty thread's login, in its middle,
+  where Tab goes from the message box and Escape back,
   `LoginLayout::Dialog` the body of Add Account's dialog and of a thread's, and
   `LoginLayout::Rows` an account's card on the agent's page, whose own head says the step.
   After a message, the thread shows only a notice over the composer, "<agent> needs a login to
@@ -5643,7 +5647,8 @@ for `t3_`.
   `Event::AppCall` (`tools/app_calls.rs`, `app_calls` on the server): the app answers
   `Request::AppCallResult`, only the client the call went to may, and a 10-second wait
   or a disconnected app fails the call as "agentZ isn't open on any of your devices;
-  this setting is kept by the app." App settings split into `GetSetting`/`SetSetting`
+  this setting is kept by the app." What reaches another machine or a server's update waits
+  60 seconds, then says the app is still at it. App settings split into `GetSetting`/`SetSetting`
   (`{key, value}`); Shared reads split into `ListSkills`/`ListMcpServers`/
   `GetTitleGeneration`/`GetCleanupRules`, and every read projects only the public
   shape (`mcp_servers.rs::mcp_summary`: env and header names, an endpoint's host,

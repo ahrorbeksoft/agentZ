@@ -260,7 +260,7 @@ mod tests {
         ));
         let (usual, others) = by_use(None, &[key.clone(), method("browser")]).expect("the methods");
         assert_eq!(usual.id().0.as_ref(), "browser");
-        assert_eq!(others, [key.clone()]);
+        assert_eq!(others, std::slice::from_ref(&key));
         let (usual, _) = by_use(None, &[key]).expect("the only one");
         assert_eq!(usual.id().0.as_ref(), "key");
     }

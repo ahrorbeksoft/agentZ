@@ -295,7 +295,13 @@ impl Sidebar {
                     MachinesEvent::Undoable(thread, undo) => {
                         this.offer_undo(*thread, undo.clone(), cx)
                     }
-                    MachinesEvent::Refused(machine) => this.show_refusal(*machine, cx),
+                    MachinesEvent::Refused(machine) => {
+                        let machine = this.machines.read(cx).label(*machine, cx);
+                        this.show_refusal(format!("{machine} is offline, so nothing changed"), cx)
+                    }
+                    MachinesEvent::TitleFailed(reason) => {
+                        this.show_refusal(format!("Couldn't title the thread: {reason}"), cx)
+                    }
                     _ => {}
                 },
             ),

@@ -411,8 +411,8 @@ fn step_text(step: UpdateStep) -> String {
     }
 }
 
-/// Asks in the window, whose shell shows the question once any other dialog lets it, and
-/// waits for the answer.
+/// Asks in the window, whose shell shows the question once no other one is open, and waits for
+/// the answer.
 async fn ask(
     this: &WeakEntity<Updates>,
     (request, answer): (ConfirmRequest, impl Future<Output = bool>),

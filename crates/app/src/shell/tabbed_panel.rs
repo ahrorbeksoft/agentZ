@@ -412,6 +412,14 @@ impl Shell {
         {
             self.mark_shown_threads_viewed(window, cx);
         }
+        // A login that comes back with its thread takes the keys from the message box under it.
+        let login_is_back = self
+            .login_dialog
+            .as_ref()
+            .is_some_and(|(thread, ..)| !before.contains(thread) && self.shown_login().is_some());
+        if login_is_back && let Some(shown) = self.shown_modal(cx) {
+            window.focus(&shown.focus_handle, cx);
+        }
         let is_covered = self.is_thread_covered(cx);
         let was_covered = std::mem::replace(&mut self.was_thread_covered, is_covered);
         // The thread may have had the focus as it was covered, which shows once it's no longer

@@ -2,6 +2,8 @@
 //! app marked "restarts last" and each server with its versions, the machines skipped with
 //! why, and what t3code can't say: nothing stops, unless a server restarts.
 
+use std::collections::HashSet;
+
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, KeyBinding, Subscription,
     Window,
@@ -15,7 +17,7 @@ use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_line, dialog_surface, dialog_title,
     footer_button, footer_note,
 };
-use crate::machines::Machines;
+use crate::machines::{MachineId, Machines};
 use crate::server_client::VERSION;
 
 const KEY_CONTEXT: &str = "UpdateDialog";
@@ -41,6 +43,8 @@ struct Row {
 pub(crate) struct UpdateDialog {
     focus_handle: FocusHandle,
     plan: UpdatePlan,
+    /// The machines it lists something of, those away for now too.
+    listed: HashSet<MachineId>,
     shows_skipped: bool,
     _subscriptions: [Subscription; 2],
 }
@@ -67,6 +71,7 @@ impl UpdateDialog {
         ];
         Self {
             focus_handle,
+            listed: plan.machines().collect(),
             plan,
             shows_skipped: false,
             _subscriptions: subscriptions,
@@ -74,9 +79,16 @@ impl UpdateDialog {
     }
 
     /// Lists what's left to update, and goes once that's nothing: updated elsewhere meanwhile.
+    /// A machine whose connection drops for a moment is waited for.
     fn follow_plan(&mut self, cx: &mut Context<Self>) {
         self.plan = UpdatePlan::new(Updates::global(cx).read(cx), cx);
-        if !self.plan.can_update() && self.plan.web_reload.is_none() {
+        self.listed.extend(self.plan.machines());
+        let machines = Machines::global(cx).read(cx);
+        self.listed.retain(|machine| {
+            !machines.is_online(*machine, cx)
+                || self.plan.machines().any(|listed| listed == *machine)
+        });
+        if !self.plan.can_update() && self.plan.web_reload.is_none() && self.listed.is_empty() {
             cx.emit(DismissEvent);
         }
         cx.notify();

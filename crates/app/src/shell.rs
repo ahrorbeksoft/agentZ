@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::machines::{MachineId, Machines, MachinesEvent, ProjectKey, Scope, ThreadKey};
@@ -16,7 +17,7 @@ use crate::agent_login::LoginDialog;
 use crate::agent_view::AgentView;
 use crate::app_settings::{AppSettingsStore, is_sidebar_hidden};
 use crate::artifacts_list::ArtifactsList;
-use crate::confirm_dialog::ConfirmDialog;
+use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::diagnostics;
 use crate::diff_panel::{DiffPanel, UndoRevert};
 use crate::edge_swipe::EdgeSwipe;
@@ -275,6 +276,8 @@ pub struct Shell {
     artifact_to_select: Rc<Cell<Option<(MachineId, ArtifactId)>>>,
     /// A question, which shows in place of whatever else is open and gives it back.
     confirm_dialog: Option<(Entity<ConfirmDialog>, Subscription)>,
+    /// Questions that opened by themselves while another was on screen.
+    waiting_questions: VecDeque<ConfirmRequest>,
     /// What had focus in the dialog a question shows in place of.
     focus_under_confirm: Option<FocusHandle>,
     /// An agent's account dialog, over Settings.
@@ -489,7 +492,9 @@ impl Shell {
                         this.open_draft_after_archiving(*thread, window, cx)
                     }
                     // The sidebar offers to undo it, or says it was refused.
-                    MachinesEvent::Undoable(..) | MachinesEvent::Refused(_) => {}
+                    MachinesEvent::Undoable(..)
+                    | MachinesEvent::Refused(_)
+                    | MachinesEvent::TitleFailed(_) => {}
                     // A page asked for its thread, as clicking a notification does.
                     MachinesEvent::ShowThread(thread) => {
                         window.activate_window();
@@ -499,16 +504,6 @@ impl Shell {
                         if this.thread(*thread, cx).is_some() {
                             this.show_own_thread(cx);
                         }
-                    }
-                    MachinesEvent::TitleFailed(reason) => {
-                        // Its one answer changes nothing, so nobody waits for it.
-                        drop(window.prompt(
-                            gpui::PromptLevel::Critical,
-                            "Couldn't title the thread",
-                            Some(reason),
-                            &["OK"],
-                            cx,
-                        ))
                     }
                     MachinesEvent::ArtifactPublished(machine, artifact) => {
                         this.open_published_artifact(*machine, artifact, window, cx)
@@ -620,6 +615,7 @@ impl Shell {
             artifacts_handle: PopoverMenuHandle::default(),
             artifact_to_select: Rc::default(),
             confirm_dialog: None,
+            waiting_questions: VecDeque::new(),
             focus_under_confirm: None,
             account_dialog: None,
             mcp_sign_in: None,

@@ -136,7 +136,7 @@ mod platform {
                 Aad::empty(),
                 &mut buf,
             )
-            .map_err(|_| anyhow!("couldn't decrypt vault (wrong password or corrupted data)"))?;
+            .map_err(|_| super::WrongPassword)?;
         Ok(plaintext.to_vec())
     }
 }
@@ -283,9 +283,21 @@ mod platform {
                 .map_err(js_error)?,
         )
         .await
-        .map_err(|_| anyhow!("couldn't decrypt vault (wrong password or corrupted data)"))?;
+        .map_err(|_| super::WrongPassword)?;
         Ok(Uint8Array::new(&decrypted).to_vec())
     }
 }
+
+/// The vault doesn't open with the key: made from another password, or the vault is damaged.
+#[derive(Debug)]
+pub(crate) struct WrongPassword;
+
+impl std::fmt::Display for WrongPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("couldn't decrypt vault (wrong password or corrupted data)")
+    }
+}
+
+impl std::error::Error for WrongPassword {}
 
 pub(crate) use platform::{decrypt_vault, derive_keys, encrypt_vault, random_salt_b64};

@@ -36,7 +36,8 @@ use crate::terminal_view::TerminalView;
 use crate::thread_entity::AgentThread;
 
 const KEY_CONTEXT: &str = "AgentLoginForm";
-const DIALOG_KEY_CONTEXT: &str = "LoginDialog";
+/// Where Escape closes a login, or leaves an empty thread's.
+pub(crate) const DIALOG_KEY_CONTEXT: &str = "LoginDialog";
 /// Room for a login command's prompts, a URL and a pasted code.
 const LOGIN_TERMINAL_HEIGHT: Pixels = px(240.);
 /// A thread's login card and the login's dialogs.

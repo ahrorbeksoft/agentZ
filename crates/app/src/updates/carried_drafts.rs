@@ -30,6 +30,10 @@ pub(crate) struct CarriedDraft {
     pub(crate) text: String,
     #[serde(default)]
     pub(crate) mentions: Vec<UnsentMention>,
+    /// What the machine had for the thread then: with something else there since, typed or
+    /// sent from another device, this isn't put over it.
+    #[serde(default)]
+    pub(crate) machine_had: Option<String>,
     /// When it was carried, in seconds since the epoch: one its machine hasn't come back for in
     /// a week is let go.
     #[serde(default = "now")]
@@ -152,7 +156,7 @@ pub(crate) fn take(updates_dir: &Path) -> Vec<CarriedDraft> {
 }
 
 /// Puts the carried drafts back: composers opening their threads start with them, and each
-/// machine is given its threads' once it's connected, as typing there would have.
+/// machine is given its threads' once it says what it has, as typing there would have.
 pub(crate) fn restore(
     drafts: Vec<CarriedDraft>,
     #[cfg(not(target_family = "wasm"))] updates_dir: PathBuf,
@@ -165,11 +169,11 @@ pub(crate) fn restore(
     if let Some(machines) = Machines::try_global(cx) {
         for client in machines.read(cx).clients().to_vec() {
             watches.push(cx.observe(&client, |client, cx| {
-                if client.read(cx).is_online() {
+                if client.read(cx).is_session_loaded() {
                     hand_over(client.read(cx).machine(), cx);
                 }
             }));
-            if client.read(cx).is_online() {
+            if client.read(cx).is_session_loaded() {
                 let machine = client.read(cx).machine();
                 cx.defer(move |cx| hand_over(machine, cx));
             }
@@ -216,7 +220,18 @@ fn hand_over(machine: MachineId, cx: &mut App) {
                 Some(draft) => draft,
                 None => continue,
             },
-            None => draft,
+            None => {
+                let store = store.read(cx);
+                let is_newest = store.thread(ThreadId(draft.thread)).is_some_and(|thread| {
+                    let has = thread.unsent_text.as_deref().unwrap_or_default();
+                    has == draft.machine_had.as_deref().unwrap_or_default()
+                });
+                if !is_newest {
+                    log::info!("a carried draft went: its thread is gone or has newer text");
+                    continue;
+                }
+                draft
+            }
         };
         store.read(cx).set_unsent_text(
             ThreadId(draft.thread),

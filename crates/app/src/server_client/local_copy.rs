@@ -24,9 +24,7 @@ use std::time::Duration;
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
-#[cfg(not(target_family = "wasm"))]
-use gpui::AppContext as _;
-use gpui::{App, AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 

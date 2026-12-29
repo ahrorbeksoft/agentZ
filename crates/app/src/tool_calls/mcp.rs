@@ -495,7 +495,8 @@ fn says_401(line: &str) -> bool {
             .unwrap_or_default();
         before.is_empty()
             || before.ends_with('(')
-            || word.starts_with("http")
+            || word == "http"
+            || word.starts_with("http/")
             || ["status", "code", "error", "returned"]
                 .iter()
                 .any(|said| word.ends_with(said))
@@ -699,6 +700,10 @@ mod tests {
             ("Request failed with status code 401", "not signed in"),
             ("HTTP 401", "not signed in"),
             ("Issue #1401 not found", "Issue #1401 not found"),
+            (
+                "https://a.dev/issues/401 not found",
+                "https://a.dev/issues/401 not found",
+            ),
             ("No issue has the number 401", "No issue has the number 401"),
             ("Request 8f401a2 failed", "Request 8f401a2 failed"),
         ] {

@@ -58,7 +58,8 @@ fn media_in(entries: &[Entry], folder: Option<&Path>) -> Vec<ThreadMedia> {
             None => known.place == found.place,
         });
         match known {
-            Some(known) => known.entry = entry,
+            // As it was shown last: a file read again may have changed.
+            Some(known) => *known = ThreadMedia { entry, ..found },
             None => media.push(ThreadMedia { entry, ..found }),
         }
     };
@@ -211,5 +212,21 @@ mod tests {
         assert_eq!(media[0].place, MediaPlace::Attachment(attached));
         // The file as the message shows it, not as it was when a tool first read it.
         assert_eq!(media[1].entry, 2);
+    }
+
+    /// A picture read again after it changed is the new one.
+    #[test]
+    fn a_picture_read_again_is_the_new_one() {
+        let read = |bytes: &[u8]| {
+            Entry::ToolCall(ToolCall {
+                locations: vec!["/demo/shot.png".into()],
+                images: vec![AttachmentId::for_image(bytes, "image/png").expect("an id")],
+                ..tool_call()
+            })
+        };
+        let media = media_in(&[read(b"before"), read(b"after")], Some(Path::new("/demo")));
+        let after = AttachmentId::for_image(b"after", "image/png").expect("an id");
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].place, MediaPlace::Attachment(after));
     }
 }

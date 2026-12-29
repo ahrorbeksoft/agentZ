@@ -91,6 +91,9 @@ impl Shell {
                 Some(under) => window.focus(&focus.unwrap_or(under.focus_handle), cx),
                 None => self.focus_main(window, cx),
             }
+            if let Some(next) = self.waiting_questions.pop_front() {
+                self.open_confirm_dialog(next, window, cx);
+            }
             cx.notify();
             return;
         }
@@ -506,9 +509,27 @@ impl Shell {
                 return;
             }
             let modal = cx.new(|cx| MachineModal::new(profile, window, cx));
-            self.open_overlay(OverlayKind::Machine, modal.clone(), None, window, cx)
-                .keep_draft(modal, MachineModal::holds_draft);
+            self.show_machine_modal(modal, window, cx);
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn show_machine_modal(
+        &mut self,
+        modal: Entity<MachineModal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asks = cx.subscribe_in(
+            &modal,
+            window,
+            |this, _, request: &ConfirmRequest, window, cx| {
+                this.open_confirm_dialog(request.clone(), window, cx)
+            },
+        );
+        let overlay = self.open_overlay(OverlayKind::Machine, modal.clone(), None, window, cx);
+        overlay._subscriptions.push(asks);
+        overlay.keep_draft(modal, MachineModal::holds_draft);
     }
 
     /// The web app's Add Machine, filled in from a pairing link when it's given one.
@@ -560,8 +581,22 @@ impl Shell {
                 return;
             }
             let modal = cx.new(|cx| MachineModal::for_found(found, window, cx));
-            self.open_overlay(OverlayKind::Machine, modal.clone(), None, window, cx)
-                .keep_draft(modal, MachineModal::holds_draft);
+            self.show_machine_modal(modal, window, cx);
+        }
+    }
+
+    /// A question that opens by itself waits for the one on screen, which would otherwise go
+    /// unanswered.
+    pub(super) fn ask_in_turn(
+        &mut self,
+        request: ConfirmRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.confirm_dialog.is_some() {
+            self.waiting_questions.push_back(request);
+        } else {
+            self.open_confirm_dialog(request, window, cx);
         }
     }
 

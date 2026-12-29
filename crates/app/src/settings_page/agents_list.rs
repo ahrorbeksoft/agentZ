@@ -178,7 +178,7 @@ impl SettingsPage {
                             })
                             .log_err();
                     })
-                    .entry("Add custom agent", None, move |window, cx| {
+                    .entry("Add Custom Agent", None, move |window, cx| {
                         page.update(cx, |page, cx| page.open_custom_agent_form(None, window, cx))
                             .log_err();
                     })

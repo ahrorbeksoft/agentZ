@@ -317,8 +317,11 @@ impl DictationSession {
             // audio waits, and the notice keeps its Retry.
             if session.can_retry() && models::recognizer(cx).is_none() {
                 if let DictationPhase::Error { message, .. } = &mut session.phase {
-                    *message =
-                        "The language is still downloading. Try again once it's here.".into();
+                    *message = if models::is_downloading(cx) {
+                        "The language is still downloading. Try again once it's here.".into()
+                    } else {
+                        "The language isn't on this device. Get it in Settings › Dictation.".into()
+                    };
                 }
                 cx.notify();
                 return;

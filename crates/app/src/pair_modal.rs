@@ -38,6 +38,8 @@ pub fn init(cx: &mut App) {
 pub struct PairModal {
     address_input: Entity<TextInput>,
     code_input: Entity<TextInput>,
+    /// The address and code filled in by a link or a found server, which nobody typed.
+    filled: [String; 2],
     error: Option<SharedString>,
     pairing: Option<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
@@ -74,6 +76,7 @@ impl PairModal {
         Self {
             address_input,
             code_input,
+            filled: Default::default(),
             error: None,
             pairing: None,
             _subscriptions: subscriptions,
@@ -81,7 +84,8 @@ impl PairModal {
     }
 
     /// The dialog with a pairing link's address and secret filled in.
-    pub fn with_pairing(self, found: pairing::Pairing, cx: &mut Context<Self>) -> Self {
+    pub fn with_pairing(mut self, found: pairing::Pairing, cx: &mut Context<Self>) -> Self {
+        self.filled = [found.address.clone(), found.code.clone()];
         self.address_input
             .update(cx, |input, cx| input.set_text(found.address, cx));
         self.code_input
@@ -91,6 +95,7 @@ impl PairModal {
 
     /// A found server's name in the address, and the code next.
     fn pick_found(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.filled = [address.clone(), String::new()];
         self.address_input
             .update(cx, |input, cx| input.set_text(address, cx));
         window.focus(&self.code_input.focus_handle(cx), cx);
@@ -178,8 +183,12 @@ impl PairModal {
     /// Whether something typed in it would be lost with it.
     pub(crate) fn holds_draft(&self, cx: &App) -> bool {
         [&self.address_input, &self.code_input]
-            .iter()
-            .any(|input| !input.read(cx).text().is_empty())
+            .into_iter()
+            .zip(&self.filled)
+            .any(|(input, filled)| {
+                let text = input.read(cx).text();
+                !text.is_empty() && text != filled.as_str()
+            })
     }
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {

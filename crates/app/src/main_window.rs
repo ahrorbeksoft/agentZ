@@ -109,7 +109,14 @@ pub(crate) fn remember_place(window: &Window, cx: &mut App) {
         .and_then(|display| display.uuid().ok())
         .map(|display| display.to_string());
     if let Some(display) = display {
-        PanelLayouts::set_window(WindowPlace::new(bounds, display), cx);
+        let mut place = WindowPlace::new(bounds, display);
+        // X11 gives a full-screen window as one of the screen's size, which isn't the size it
+        // goes back to.
+        if window.is_fullscreen() && place.state != WindowState::FullScreen {
+            place = PanelLayouts::window(cx).unwrap_or(place);
+            place.state = WindowState::FullScreen;
+        }
+        PanelLayouts::set_window(place, cx);
     }
 }
 

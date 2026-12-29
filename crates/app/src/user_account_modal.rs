@@ -14,7 +14,9 @@ use crate::controls::{ActionButton, ActionSize, ActionStyle, error_line, field_l
 use crate::dialog_layout::{
     DialogFrame, SHEET_TITLE_SIZE, dialog_body, dialog_input, dialog_surface, in_sheet,
 };
-use crate::user_account::{ApiError, FirstSyncChoice, PendingFirstSync, UserAccountStore};
+use crate::user_account::{
+    ApiError, FirstSyncChoice, PendingFirstSync, UserAccountStore, WrongPassword,
+};
 
 const KEY_CONTEXT: &str = "UserAccountModal";
 
@@ -58,6 +60,11 @@ impl Mistake {
 
     /// What the account server or the way there said, under the field it's about.
     fn of(error: &anyhow::Error, mode: UserAccountModalMode) -> Self {
+        let not_current =
+            || Self::in_field(Field::CurrentPassword, "That isn't your current password.");
+        if mode == UserAccountModalMode::ChangePassword && error.is::<WrongPassword>() {
+            return not_current();
+        }
         let Some(answer) = error.downcast_ref::<ApiError>() else {
             return Self {
                 field: None,
@@ -73,12 +80,14 @@ impl Mistake {
             UserAccountModalMode::ChangePassword
                 if is_refused && said.contains("password is incorrect") =>
             {
-                Self::in_field(Field::CurrentPassword, "That isn't your current password.")
+                not_current()
             }
             UserAccountModalMode::CreateAccount if said.contains("invite code") => {
                 Self::in_field(Field::InviteCode, answer.message.clone())
             }
-            UserAccountModalMode::CreateAccount if said.contains("username") => {
+            UserAccountModalMode::SignIn | UserAccountModalMode::CreateAccount
+                if said.contains("username") =>
+            {
                 Self::in_field(Field::Username, answer.message.clone())
             }
             _ => Self {
@@ -99,6 +108,8 @@ pub struct UserAccountModal {
     mistake: Option<Mistake>,
     submitting: Option<Task<()>>,
     first_sync: Option<PendingFirstSync>,
+    /// The card's own, for the first sync's question, which has no field.
+    focus_handle: FocusHandle,
     /// Whether signing in offers Remember me: on the web only (the user's decision of
     /// December 16, 2026); the desktop app always stays signed in.
     offers_remember: bool,
@@ -112,6 +123,9 @@ impl EventEmitter<DismissEvent> for UserAccountModal {}
 
 impl Focusable for UserAccountModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.first_sync.is_some() {
+            return self.focus_handle.clone();
+        }
         match self.mode {
             UserAccountModalMode::ChangePassword => self.current_password_input.focus_handle(cx),
             UserAccountModalMode::SignIn => self.username_input.focus_handle(cx),
@@ -146,19 +160,7 @@ impl UserAccountModal {
         })
         .into();
 
-        match mode {
-            UserAccountModalMode::ChangePassword => {
-                window.focus(&current_password_input.focus_handle(cx), cx);
-            }
-            UserAccountModalMode::SignIn => {
-                window.focus(&username_input.focus_handle(cx), cx);
-            }
-            UserAccountModalMode::CreateAccount => {
-                window.focus(&invite_code_input.focus_handle(cx), cx);
-            }
-        }
-
-        Self {
+        let this = Self {
             mode,
             invite_code_input,
             username_input,
@@ -171,10 +173,13 @@ impl UserAccountModal {
             first_sync: UserAccountStore::try_global(cx)
                 .filter(|_| mode == UserAccountModalMode::SignIn)
                 .and_then(|store| store.read(cx).pending_first_sync().cloned()),
+            focus_handle: cx.focus_handle(),
             offers_remember: cfg!(target_family = "wasm"),
             remember: false,
             _subscriptions: subscriptions,
-        }
+        };
+        window.focus(&this.focus_handle(cx), cx);
+        this
     }
 
     /// What signing in asks the account to do: the desktop app always remembers it.
@@ -227,6 +232,10 @@ impl UserAccountModal {
 
     /// Whether something typed in it would be lost with it.
     pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        // Signed in, the fields are done with.
+        if self.first_sync.is_some() {
+            return false;
+        }
         [
             &self.invite_code_input,
             &self.username_input,
@@ -352,6 +361,7 @@ impl UserAccountModal {
                     Ok(true) => {
                         this.first_sync = UserAccountStore::try_global(cx)
                             .and_then(|store| store.read(cx).pending_first_sync().cloned());
+                        window.focus(&this.focus_handle(cx), cx);
                         cx.notify();
                     }
                     Ok(false) => cx.emit(DismissEvent),
@@ -634,6 +644,7 @@ impl UserAccountModal {
     fn render_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         dialog_surface(DialogFrame::Card, rems_from_px(360_f32), window, cx)
             .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
             .debug_selector(|| "user-account-modal".into())
             .group(CARD_GROUP)
             .relative()
@@ -819,6 +830,12 @@ mod tests {
                 "Wrong username or password.".to_string()
             )
         );
+        assert_eq!(
+            told(400, "Enter a valid username.", SignIn).0,
+            Some(Field::Username)
+        );
+        let refused = Mistake::of(&WrongPassword.into(), ChangePassword);
+        assert_eq!(refused.field, Some(Field::CurrentPassword));
         assert_eq!(
             told(409, "That username is already taken.", CreateAccount).0,
             Some(Field::Username)

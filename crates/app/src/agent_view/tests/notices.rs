@@ -601,7 +601,15 @@ fn an_empty_threads_login_is_a_card(cx: &mut TestAppContext) {
         "folded until it's asked for"
     );
 
-    click("login-other-ways", cx);
+    // Tab goes from the message box to the card's button and on, and Escape back.
+    let composer = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&composer, cx));
+    cx.simulate_keystrokes("tab tab");
+    crate::form_fields::press_focused(cx);
+    assert!(cx.debug_bounds("login-method-key").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, _| assert!(composer.is_focused(window)));
+
     click("login-method-key", cx);
     assert!(
         cx.debug_bounds("login-method-login").is_none(),

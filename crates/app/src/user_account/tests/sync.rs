@@ -14,7 +14,7 @@ use crate::app_settings::{AppSettings, AppSettingsStore, MachineProfile, ThemeMo
 use crate::machines::MachineId;
 use crate::server_client::ServerClient;
 use crate::user_account::fake::FakeAccount;
-use crate::user_account::{FirstSyncChoice, SyncStatus, UserAccountStore};
+use crate::user_account::{FirstSyncChoice, SyncStatus, UserAccountStore, WrongPassword};
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 
 const PASSWORD: &str = "supersecret123";
@@ -150,11 +150,20 @@ async fn the_dialog_asks_how_to_combine_until_its_answered(
     mac: &mut TestAppContext,
     laptop: &mut TestAppContext,
 ) {
-    fn press(selector: &'static str, cx: &mut TestAppContext) {
+    fn open(cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        use gpui::AppContext as _;
+
         let (_, cx) = cx.add_window_view(|window, cx| {
-            UserAccountModal::new(UserAccountModalMode::SignIn, window, cx)
+            let modal =
+                cx.new(|cx| UserAccountModal::new(UserAccountModalMode::SignIn, window, cx));
+            crate::form_fields::ScopeForTest(modal.into())
         });
         cx.run_until_parked();
+        cx
+    }
+
+    fn press(selector: &'static str, cx: &mut TestAppContext) {
+        let cx = open(cx);
         let choice = cx.debug_bounds(selector).expect("the choice is shown");
         cx.simulate_click(choice.center(), gpui::Modifiers::none());
         cx.run_until_parked();
@@ -177,7 +186,10 @@ async fn the_dialog_asks_how_to_combine_until_its_answered(
     laptop_store.read_with(laptop, |store, _| assert!(store.has_pending_first_sync()));
     assert_eq!(account.lock().vault_writes, writes);
 
-    press("first-sync-push-local", laptop);
+    // The keyboard goes from the first choice to the last.
+    let dialog = open(laptop);
+    dialog.simulate_keystrokes("tab tab tab");
+    crate::form_fields::press_focused(dialog);
     laptop_store.read_with(laptop, |store, _| assert!(!store.has_pending_first_sync()));
     a_minute_later(laptop);
     a_minute_later(mac);
@@ -524,7 +536,8 @@ async fn a_new_password_takes_along_what_hasnt_gone_up(
             .await
     };
     change(mac, |settings| settings.text_size = 18.);
-    assert!(change_password("wrong", mac).await.is_err());
+    let refused = change_password("wrong", mac).await.expect_err("refused");
+    assert!(refused.is::<WrongPassword>(), "{refused:#}");
     change_password(PASSWORD, mac).await.expect("changed");
 
     let laptop_store = account.device(laptop);

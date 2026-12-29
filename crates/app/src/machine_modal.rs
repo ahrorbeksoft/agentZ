@@ -7,13 +7,16 @@ mod pairing;
 
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyBinding, PromptLevel, Window,
+    KeyBinding, Window,
 };
 use text_input::{TextInput, TextInputEvent};
 use ui::{Switch, ToggleButtonSimple, prelude::*};
 
+use util::ResultExt as _;
+
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::boot_service::{self, KeepRunning, ServiceHost};
+use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::wide_choice_switch;
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_error, dialog_field, dialog_footer,
@@ -56,10 +59,15 @@ pub struct MachineModal {
     machine: Option<(SharedString, String)>,
     keep_running: KeepRunning,
     pairing: pairing::PairingState,
+    /// The address a found server filled in, which nobody typed.
+    filled_address: String,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl EventEmitter<DismissEvent> for MachineModal {}
+
+/// A question over the dialog.
+impl EventEmitter<ConfirmRequest> for MachineModal {}
 
 impl Focusable for MachineModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -127,6 +135,7 @@ impl MachineModal {
                 .map(|profile| (profile.display_label().into(), profile.target.clone())),
             keep_running: KeepRunning::default(),
             pairing: pairing::PairingState::default(),
+            filled_address: String::new(),
             _subscriptions: subscriptions,
         };
         modal.change_keep_running(None, cx);
@@ -197,7 +206,7 @@ impl MachineModal {
 
     /// The switch, which asks first when removing the service would stop something, as this
     /// computer's does in Settings.
-    fn choose_keep_running(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_keep_running(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let stops = (!enabled)
             .then(|| {
                 let machine = MachineId::Remote(self.editing?);
@@ -209,20 +218,17 @@ impl MachineModal {
             self.change_keep_running(Some(enabled), cx);
             return;
         };
-        let answer = window.prompt(
-            PromptLevel::Info,
+        let dialog = cx.weak_entity();
+        cx.emit(ConfirmRequest::restart_server(
             TURN_OFF_TITLE,
-            Some(&format!("{TURN_OFF_MESSAGE} {stops}")),
-            &[TURN_OFF_LABEL, "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            if answer.await == Ok(0) {
-                this.update(cx, |this, cx| this.change_keep_running(Some(false), cx))
-                    .ok();
-            }
-        })
-        .detach();
+            format!("{TURN_OFF_MESSAGE} {stops}"),
+            TURN_OFF_LABEL,
+            move |_, cx| {
+                dialog
+                    .update(cx, |this, cx| this.change_keep_running(Some(false), cx))
+                    .log_err();
+            },
+        ));
     }
 
     fn render_keep_running(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -266,8 +272,8 @@ impl MachineModal {
                 .child(
                     Switch::new("machine-keep-running", keep_running.is_on().into())
                         .disabled(keep_running.task.is_some())
-                        .on_click(cx.listener(|this, state, window, cx| {
-                            this.choose_keep_running(*state == ToggleState::Selected, window, cx)
+                        .on_click(cx.listener(|this, state, _, cx| {
+                            this.choose_keep_running(*state == ToggleState::Selected, cx)
                         })),
                 )
                 .into_any_element(),
@@ -281,14 +287,13 @@ impl MachineModal {
             Some((label, target)) => {
                 text(&self.label_input) != label.as_ref() || text(&self.target_input) != *target
             }
-            None => [
-                &self.address_input,
-                &self.code_input,
-                &self.target_input,
-                &self.label_input,
-            ]
-            .into_iter()
-            .any(|input| !text(input).is_empty()),
+            None => {
+                let address = text(&self.address_input);
+                (!address.is_empty() && address != self.filled_address)
+                    || [&self.code_input, &self.target_input, &self.label_input]
+                        .into_iter()
+                        .any(|input| !text(input).is_empty())
+            }
         }
     }
 

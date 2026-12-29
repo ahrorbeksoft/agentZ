@@ -171,7 +171,20 @@ impl Sidebar {
         } else {
             ""
         };
-        let detail = format!("{removed}{checkouts} This can't be undone.");
+        let has_chat_folders = threads.iter().any(|key| {
+            self.store(key.machine, cx).is_some_and(|store| {
+                store
+                    .read(cx)
+                    .thread(key.thread)
+                    .is_some_and(|thread| thread.is_chat() && thread.workspace.is_some())
+            })
+        });
+        let folders = if has_chat_folders {
+            " The chats' folders go too, with the files in them, unless another thread uses them."
+        } else {
+            ""
+        };
+        let detail = format!("{removed}{checkouts}{folders} This can't be undone.");
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!("Delete {} threads?", threads.len()),

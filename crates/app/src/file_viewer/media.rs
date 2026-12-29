@@ -122,16 +122,6 @@ enum Source {
     Web(String),
 }
 
-impl Source {
-    /// Whether they're the same picture, maybe shown again since.
-    fn is_same(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::File(file), Self::File(other)) => file.path == other.path,
-            _ => self == other,
-        }
-    }
-}
-
 /// A picture read: as it was, or changed, an SVG with its text.
 enum ReadPicture {
     Unchanged,
@@ -339,12 +329,16 @@ impl FileViewer {
         if !items.iter().any(|item| item.source == Source::Own) {
             items.push(Item::own(own_path));
         }
-        let shown = media.shown().map(|item| item.source.clone());
-        let place = |source: &Source| items.iter().position(|item| item.source.is_same(source));
-        let index = shown
-            .as_ref()
+        // The same file, maybe shown again since, as another picture.
+        let place = |shown: &Item| {
+            items.iter().position(|item| {
+                (item.path.is_some() && item.path == shown.path) || item.source == shown.source
+            })
+        };
+        let index = media
+            .shown()
             .and_then(place)
-            .or_else(|| place(&Source::Own))
+            .or_else(|| items.iter().position(|item| item.source == Source::Own))
             .unwrap_or(0);
         if index != media.shown {
             media.strip.scroll_to_item(index);

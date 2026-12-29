@@ -283,6 +283,9 @@ impl AgentView {
             thread: self.thread_id.0,
             text,
             mentions: draft.mentions,
+            machine_had: store
+                .thread(self.thread_id)
+                .and_then(|thread| thread.unsent_text.clone()),
             carried_at: crate::updates::carried_now(),
         })
     }

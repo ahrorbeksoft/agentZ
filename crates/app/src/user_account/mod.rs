@@ -15,6 +15,7 @@ pub(crate) mod vault;
 pub(crate) use api::AccountApi;
 pub(crate) use api::{ApiError, ConnectedApp, DeviceSession};
 pub(crate) use cloud_relay::{enable_cloud_relay, init as init_cloud_relays};
+pub(crate) use crypto::WrongPassword;
 pub(crate) use store::{
     FirstSyncChoice, PendingFirstSync, SyncStatus, UserAccountStore, init, sign_out_or_confirm,
 };

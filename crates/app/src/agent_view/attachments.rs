@@ -498,7 +498,10 @@ impl AgentView {
 
     pub(crate) fn attachment_failed(&mut self, error: String, cx: &mut Context<Self>) {
         log::error!("{error}");
-        self.attachment_error = Some(error.into());
+        let error = SharedString::from(error);
+        // Dismissed before, it's news again: the user tried again.
+        self.dismissed_errors.remove(&error);
+        self.attachment_error = Some(error);
         cx.notify();
     }
 }
