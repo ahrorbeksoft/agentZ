@@ -3,13 +3,14 @@
 
 use agentz_protocol::diff::{DiffScope, RestoreAvailability, ThreadDiff};
 use gpui::{AnyElement, App, Context, Window};
+use ui::utils::has_touch_sizes;
 use ui::{ContextMenu, IconPosition, PopoverMenu, Tooltip, prelude::*};
 
 use super::DiffPanel;
 use super::rows::line_stat;
 use crate::agent_view::TOOLBAR_HEIGHT;
 use crate::quick_loading::ask_again_button;
-use crate::responsive::is_touch_layout;
+use crate::responsive::{TOUCH_TARGET_MIN, is_touch_layout};
 use crate::times::format_moment;
 
 impl DiffPanel {
@@ -57,6 +58,11 @@ impl DiffPanel {
             .trigger(
                 Button::new("diff-scope", self.scope_label(cx))
                     .label_size(LabelSize::Small)
+                    .when(has_touch_sizes(cx), |button| {
+                        button
+                            .size(ButtonSize::Large)
+                            .label_size(LabelSize::Default)
+                    })
                     .style(ButtonStyle::Filled)
                     .end_icon(Icon::new(IconName::ChevronDown).size(IconSize::XSmall)),
             )
@@ -135,7 +141,11 @@ impl DiffPanel {
             !files.is_empty() && files.iter().all(|file| self.collapsed.contains(&file.path))
         });
         h_flex()
-            .h(TOOLBAR_HEIGHT)
+            .h(if is_touch {
+                TOUCH_TARGET_MIN + px(4.)
+            } else {
+                TOOLBAR_HEIGHT
+            })
             .flex_none()
             .px_2()
             .gap_1()
@@ -191,8 +201,12 @@ impl DiffPanel {
                             .debug_selector(|| "diff-header-undo-revert".into())
                             .child(
                                 Button::new("diff-header-undo-revert-button", undo_label)
-                                    .label_size(LabelSize::XSmall)
-                                    .size(ButtonSize::Compact)
+                                    .label_size(if is_touch {
+                                        LabelSize::Default
+                                    } else {
+                                        LabelSize::XSmall
+                                    })
+                                    .when(!is_touch, |button| button.size(ButtonSize::Compact))
                                     .style(ButtonStyle::Outlined)
                                     .disabled(self.loading)
                                     .tooltip(Tooltip::text("Undo Revert"))
@@ -227,6 +241,20 @@ impl DiffPanel {
                                 RestoreAvailability::Available => (true, SharedString::from(label)),
                                 RestoreAvailability::Unavailable(reason) => (false, reason.into()),
                             };
+                            // Without a tooltip to say what an arrow does, words do.
+                            if is_touch {
+                                return this.child(
+                                    div().debug_selector(|| "diff-restore".into()).child(
+                                        Button::new("diff-restore-button", "Revert")
+                                            .size(ButtonSize::Large)
+                                            .style(ButtonStyle::Filled)
+                                            .disabled(!available || self.loading)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.restore(window, cx)
+                                            })),
+                                    ),
+                                );
+                            }
                             this.child(
                                 div().debug_selector(|| "diff-restore".into()).child(
                                     IconButton::new("diff-restore-button", IconName::Undo)
@@ -265,7 +293,7 @@ impl DiffPanel {
         }
     }
 
-    pub(super) fn render_summary(&self, diff: &ThreadDiff) -> Option<AnyElement> {
+    pub(super) fn render_summary(&self, diff: &ThreadDiff, cx: &App) -> Option<AnyElement> {
         if diff.files.is_empty() {
             return None;
         }
@@ -287,29 +315,54 @@ impl DiffPanel {
                 None => String::new(),
             },
         };
+        // Fingers get no tooltip to say why Revert is off.
+        let no_revert = match &diff.restore {
+            RestoreAvailability::Unavailable(reason)
+                if has_touch_sizes(cx)
+                    && self.can_revert_scope(diff)
+                    && !self.shows_undo_revert(diff) =>
+            {
+                Some(SharedString::from(reason.clone()))
+            }
+            _ => None,
+        };
+        let summary = h_flex()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .flex_none()
+            .child(
+                Label::new(if count == 1 {
+                    "1 file".to_string()
+                } else {
+                    format!("{count} files")
+                })
+                .size(LabelSize::Small),
+            )
+            .child(line_stat(additions, deletions))
+            .child(div().flex_1())
+            .child(
+                div().debug_selector(|| "diff-summary-end".into()).child(
+                    Label::new(compared)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            );
         Some(
-            h_flex()
-                .px_2()
-                .py_1()
-                .gap_2()
+            v_flex()
                 .flex_none()
-                .child(
-                    Label::new(if count == 1 {
-                        "1 file".to_string()
-                    } else {
-                        format!("{count} files")
-                    })
-                    .size(LabelSize::Small),
-                )
-                .child(line_stat(additions, deletions))
-                .child(div().flex_1())
-                .child(
-                    div().debug_selector(|| "diff-summary-end".into()).child(
-                        Label::new(compared)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-                )
+                .child(summary)
+                .children(no_revert.map(|reason| {
+                    div()
+                        .debug_selector(|| "diff-no-revert".into())
+                        .px_2()
+                        .pb_1p5()
+                        .child(
+                            Label::new(reason)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                }))
                 .into_any_element(),
         )
     }

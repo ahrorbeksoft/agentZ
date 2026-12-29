@@ -257,13 +257,21 @@ impl Network {
             .collect();
     }
 
-    /// The server this one handed off to accepts on the exit's sockets now.
+    /// Saves the machines for the server about to be handed to, which reads them as it starts.
+    #[cfg(unix)]
+    pub(crate) fn flush_exit_machines(&self) {
+        self.inner.exit.lock().machines.flush(now());
+    }
+
+    /// The server this one handed off to accepts on the exit's sockets now, and keeps the
+    /// machines that may use it.
     #[cfg(unix)]
     pub(crate) fn exit_handed_off(&self) {
         let mut exit = self.inner.exit.lock();
         for listening in exit.listening.drain(..) {
             listening.accept.abort();
         }
+        exit.machines.stop_saving();
     }
 
     pub(super) fn stop_exit(&self) {

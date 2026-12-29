@@ -307,7 +307,8 @@ impl StatsBody {
             .id("stats-body")
             .size_full()
             .px(px(24.))
-            .py(px(20.))
+            .pt(px(20.))
+            .pb(px(20.) + crate::responsive::SafeAreaInsets::current().bottom)
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(

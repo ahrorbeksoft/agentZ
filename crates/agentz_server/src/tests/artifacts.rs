@@ -48,6 +48,32 @@ pub(super) async fn page_request(
     (status, body)
 }
 
+/// agentZ's own pages take the app's theme, whichever page is asked for next.
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_take_the_apps_theme() {
+    use agentz_protocol::artifacts::PageTheme;
+
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    let pages = session.artifacts.pages.clone().expect("a pages server");
+    let (address, token) = (pages.address.as_str(), &pages.token);
+    client
+        .ok(Request::SetPageTheme(PageTheme {
+            dark: true,
+            variables: vec![("--background".into(), "#1a1206".into())],
+            chats: true,
+        }))
+        .await;
+    let (_, home) = page_request(address, "GET", &format!("/?t={token}"), "").await;
+    let theme = ":root{color-scheme:dark;--background:#1a1206;}";
+    assert!(home.contains(theme), "{home}");
+}
+
 /// Raw lines to the pages server, answered line by line, as an event stream is.
 async fn page_lines(
     address: &str,

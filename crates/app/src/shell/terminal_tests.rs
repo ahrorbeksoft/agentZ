@@ -645,10 +645,10 @@ fn a_terminal_fades_in_and_out(cx: &mut TestAppContext) {
     assert!(is_shown("terminal-place", cx));
 }
 
-/// Narrowed to a phone's width, what a terminal covered shows, and a terminal opens under the
-/// conversation there; widened again it's gone, and the next has the thread's place.
+/// Narrowed to a phone's width, what a terminal covered shows, and a terminal fills the
+/// page there; widened again it's gone, and the next has the thread's place.
 #[gpui::test]
-fn a_phone_has_them_under_the_conversation(cx: &mut TestAppContext) {
+fn a_phone_has_them_in_its_page(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
     list(5, &[(1, None), (2, None)], cx);
     press(ToggleTerminal, cx);
@@ -668,7 +668,7 @@ fn a_phone_has_them_under_the_conversation(cx: &mut TestAppContext) {
     assert!(is_shown("agent-conversation", cx));
     toggle(cx);
     assert!(is_shown("terminal-drawer", cx));
-    assert!(is_shown("agent-conversation", cx));
+    assert!(!is_shown("agent-conversation", cx));
     assert!(is_shown("drawer-tab-1", cx) && is_shown("drawer-tab-2", cx));
     toggle(cx);
     assert!(!is_shown("terminal-drawer", cx));

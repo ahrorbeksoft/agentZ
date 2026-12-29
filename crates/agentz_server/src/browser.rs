@@ -19,6 +19,8 @@ use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 
+#[cfg(unix)]
+use agentz_client::ssh::shell_quote;
 use agentz_protocol::ConnectionId;
 use anyhow::{Context as _, Result};
 
@@ -184,12 +186,6 @@ pub fn real_program(program: &str, skip: &Path, path: &std::ffi::OsStr) -> Optio
 
 /// [`WINDOWS_PROGRAM`]'s name on every system, for [`agent_env`].
 const WINDOWS_PROGRAM_NAME: &str = "agentz-open-url.exe";
-
-/// Quotes a word for a POSIX shell.
-#[cfg(unix)]
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
 
 #[cfg(test)]
 mod tests {

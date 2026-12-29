@@ -213,7 +213,7 @@ enum AttachmentWriteMessage {
     Write { path: PathBuf, bytes: Vec<u8> },
     RemoveDir(PathBuf),
     Flush(mpsc::Sender<()>),
-    Discard,
+    Stop,
 }
 
 impl AttachmentWriter {
@@ -237,23 +237,15 @@ impl AttachmentWriter {
 
     /// Waits until every queued write and removal has landed.
     pub fn flush(&self) {
-        let Some(sender) = &self.sender else {
-            return;
-        };
-        let (done, written) = mpsc::channel();
-        if sender
-            .send(AttachmentWriteMessage::Flush(done))
-            .log_err()
-            .is_some()
-        {
-            written.recv().log_err();
+        if let Some(handle) = self.handle() {
+            handle.flush();
         }
     }
 
-    /// Stops writing, dropping what's pending: another server owns the files now.
+    /// Stops writing, but for what's queued already: another server owns the files now.
     pub fn stop_writing(&mut self) {
         if let Some(sender) = self.sender.take() {
-            sender.send(AttachmentWriteMessage::Discard).log_err();
+            sender.send(AttachmentWriteMessage::Stop).log_err();
         }
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
@@ -265,12 +257,9 @@ impl AttachmentWriter {
 
 impl Drop for AttachmentWriter {
     fn drop(&mut self) {
-        self.sender.take();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            log::error!("the attachments writer panicked");
-        }
+        // Told rather than left without senders: a message whose files are still read, off a drive
+        // that hangs say, holds one, and the server couldn't stop before it's done.
+        self.stop_writing();
     }
 }
 
@@ -319,7 +308,7 @@ fn run_writer(receiver: mpsc::Receiver<AttachmentWriteMessage>) {
             AttachmentWriteMessage::Flush(done) => {
                 done.send(()).ok();
             }
-            AttachmentWriteMessage::Discard => return,
+            AttachmentWriteMessage::Stop => return,
         }
     }
 }

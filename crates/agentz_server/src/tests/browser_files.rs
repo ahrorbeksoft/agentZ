@@ -1,5 +1,5 @@
-//! What the web app keeps on its first machine (Shared's skills in `shared-skills`), and the
-//! machine's files it reads.
+//! What the web app keeps on its first machine: Shared's skills in `shared-skills` and projects'
+//! icons in `project-icons`; and that machine's files, read for it.
 
 use agentz_protocol::browser_files::{BrowserFilesRequest, BrowserFilesResponse, content_hash};
 use agentz_protocol::skills::SkillFile;

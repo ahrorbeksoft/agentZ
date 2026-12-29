@@ -345,6 +345,10 @@ impl Server {
     ) {
         if let Some(title) = spec.title {
             self.projects.set_custom_title(thread_id, title);
+        } else if let Some(prompt) = &spec.prompt {
+            // The caller is told of the thread at once, before its conversation is looked for.
+            self.projects
+                .rename_thread(thread_id, super::super::thread_title_from_prompt(prompt));
         }
         self.projects.set_thread_account(thread_id, spec.account);
         let settings = self.account_settings(&spec.agent_id, spec.account);

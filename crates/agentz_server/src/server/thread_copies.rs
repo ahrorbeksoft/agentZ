@@ -204,15 +204,7 @@ impl Server {
             return;
         };
         if let Some(replaced) = subscriber.subscribing.remove(&connection) {
-            send_to(
-                &subscriber.outgoing,
-                ServerMessage::Response {
-                    id: replaced,
-                    result: Err(agentz_protocol::ErrorResponse {
-                        message: "subscribed to the thread again".to_string(),
-                    }),
-                },
-            );
+            subscriber.answer_replaced_subscription(replaced);
         }
         let copy = log.id;
         subscriber.threads.insert(connection, view);

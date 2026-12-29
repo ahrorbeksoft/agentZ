@@ -104,6 +104,14 @@ fn mock_agent(args: &[String]) -> Option<AgentCommand> {
     })
 }
 
+/// Ends the thread's agent as a crash does.
+#[cfg(unix)]
+fn kill_agent(thread: &TestThread) {
+    let pid = thread.thread.agent_pid().expect("the agent runs");
+    // SAFETY: only sends a signal to the mock agent.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+}
+
 fn ready(command: AgentCommand) -> CommandFuture {
     futures::future::ready(Ok(command)).boxed()
 }

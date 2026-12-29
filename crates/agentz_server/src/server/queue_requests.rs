@@ -1,18 +1,20 @@
 //! Each thread's queue (Zed's message queue): messages the user sends while its agent works,
 //! sent one at a time as each turn ends. The server keeps them, so they outlive the app, and
-//! saves them in `queues.json` in the data directory, so they outlive the server too.
+//! saves them in `queues.json` in the data directory, so they outlive the server too. One taken
+//! out to be sent stays there until the conversation shows it, and goes back to the queue when
+//! it couldn't be sent or its agent went away first: nothing the user sent is lost on the way.
 
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_client_protocol::v1::schema as acp;
 use agent_thread::{AgentThread, QueuedMessage};
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::thread::{ConnectionStatus, Entry};
+use agentz_protocol::thread::{ConnectionStatus, Entry, QueueRefusal};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashMap;
-use projects::{Saver, ThreadId, load_state};
+use projects::{Saver, ThreadCreator, ThreadId, load_state};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -33,7 +35,32 @@ struct Queue {
     /// When each message joined the queue, by its id, for [`Queues::waited_too_long`].
     #[serde(default)]
     queued_at: HashMap<u64, SystemTime>,
+    /// Messages taken out to be sent, or that never had to wait, which the conversation doesn't
+    /// show yet: the agent has yet to take one into its turn, or what one mentions is read.
+    /// Oldest first; a server that starts finds them queued. One that waits for the thread's
+    /// workspace is with that (`workspace_setup/saved.rs`).
+    #[serde(default)]
+    sending: Vec<QueuedMessage>,
+    /// The message that couldn't be sent when it was last tried, until the user does something
+    /// with the queue.
+    #[serde(skip)]
+    refused: Option<Refused>,
 }
+
+/// A message that couldn't be sent.
+#[derive(Clone)]
+struct Refused {
+    /// Why, for the queue to show under it.
+    shown: QueueRefusal,
+    /// When its turn came and it couldn't go: it's tried again after [`RETRY_REFUSED_AFTER`].
+    /// `None` for one the user steered, whose turn is still to come.
+    at: Option<Instant>,
+}
+
+/// How long a message that couldn't be sent waits before the server tries it again: what it
+/// needs may be back (a drive, a folder being removed), and trying on every change would write
+/// the queue each time.
+const RETRY_REFUSED_AFTER: Duration = Duration::from_secs(60);
 
 /// How long a queued message waits behind agents' messages steering the running turn before
 /// they wait behind it instead (t3code's `QUEUED_TURN_STEER_WINDOW_MS`, #58381): each steer
@@ -46,9 +73,45 @@ impl Queue {
         self.canceling_for_steer = false;
     }
 
+    /// The first message couldn't be sent a moment ago, and isn't tried again yet.
+    fn is_held(&self) -> bool {
+        self.refused.as_ref().is_some_and(|refused| {
+            self.messages.first().map(|message| message.id) == Some(refused.shown.message)
+                && refused
+                    .at
+                    .is_some_and(|at| at.elapsed() < RETRY_REFUSED_AFTER)
+        })
+    }
+
     fn steer_first(&mut self) {
         self.steering = true;
         self.canceling_for_steer = false;
+    }
+
+    /// Takes the message at `index` out to be sent.
+    fn take(&mut self, index: usize) -> QueuedMessage {
+        let message = self.messages.remove(index);
+        if index == 0 {
+            self.clear_steering();
+        }
+        self.sending.push(message.clone());
+        message
+    }
+
+    /// Puts the messages being sent that `returns` picks back first, in the order they were
+    /// taken. Whether there were any.
+    fn put_back(&mut self, mut returns: impl FnMut(&QueuedMessage) -> bool) -> bool {
+        let (back, sending): (Vec<_>, Vec<_>) = std::mem::take(&mut self.sending)
+            .into_iter()
+            .partition(|message| returns(message));
+        self.sending = sending;
+        if back.is_empty() {
+            return false;
+        }
+        // The first message steers no more: another is.
+        self.clear_steering();
+        self.messages.splice(0..0, back);
+        true
     }
 }
 
@@ -65,6 +128,8 @@ impl Queues {
         // A queue saved without the times its messages joined counts them from now.
         let now = SystemTime::now();
         for (_, queue) in &mut queues {
+            // Those the server before was sending as it stopped.
+            queue.put_back(|_| true);
             for message in &queue.messages {
                 queue.queued_at.entry(message.id).or_insert(now);
             }
@@ -86,12 +151,13 @@ impl Queues {
         let mut queues: Vec<(ThreadId, Queue)> = self
             .queues
             .iter()
-            .filter(|(_, queue)| !queue.messages.is_empty())
+            .filter(|(_, queue)| !(queue.messages.is_empty() && queue.sending.is_empty()))
             .map(|(thread_id, queue)| (*thread_id, queue.clone()))
             .collect();
         queues.sort_by_key(|(thread_id, _)| *thread_id);
         if let Some(saver) = &self.saver {
-            saver.save(queues);
+            // At once: the app that sent a message keeps no copy once the queue shows it.
+            saver.save_now(queues);
         }
     }
 
@@ -151,11 +217,20 @@ impl Queues {
         id
     }
 
-    /// The queue's messages and whether the first steers, for the thread's clients.
-    pub(super) fn state(&self, thread_id: ThreadId) -> (Vec<QueuedMessage>, bool) {
-        self.queue(thread_id)
-            .map(|queue| (queue.messages.clone(), queue.steering))
-            .unwrap_or_default()
+    /// Puts the queue in the thread's state, for its clients.
+    pub(super) fn show_in(&self, thread_id: ThreadId, thread: &mut AgentThread) {
+        let Some(queue) = self.queue(thread_id) else {
+            return thread.set_queued_messages(Vec::new(), false, None);
+        };
+        let refusal = queue
+            .refused
+            .as_ref()
+            .map(|refused| refused.shown.clone())
+            .filter(|refusal| {
+                let mut messages = queue.messages.iter();
+                messages.any(|message| message.id == refusal.message)
+            });
+        thread.set_queued_messages(queue.messages.clone(), queue.steering, refusal);
     }
 
     fn threads(&self) -> Vec<ThreadId> {
@@ -190,12 +265,15 @@ impl Server {
                 prompt,
                 message_id,
             } => return self.user_prompt(connection, prompt, message_id, true),
+            // Taken out or changed also while the thread takes no messages, as when its folder
+            // is gone: an edit that's refused would be lost with it.
             Request::RemoveQueuedMessage { connection, id } => {
-                let thread_id = self.queue_thread(connection)?;
+                let thread_id = thread_of(connection)?;
                 let (queue, index) = self.queued_message(thread_id, id)?;
                 queue.messages.remove(index);
                 if index == 0 {
                     queue.clear_steering();
+                    queue.refused = None;
                 }
                 self.queue_changed(thread_id);
             }
@@ -204,7 +282,7 @@ impl Server {
                 id,
                 prompt,
             } => {
-                let thread_id = self.queue_thread(connection)?;
+                let thread_id = thread_of(connection)?;
                 ensure_not_empty(&prompt)?;
                 let (queue, index) = self.queued_message(thread_id, id)?;
                 let message = queue
@@ -212,6 +290,7 @@ impl Server {
                     .get_mut(index)
                     .context("the message was already sent")?;
                 message.prompt = prompt;
+                queue.refused = None;
                 self.queue_changed(thread_id);
                 // Sent from the message box, as any message that brings an archived thread back.
                 self.projects.unarchive_thread(thread_id);
@@ -219,6 +298,8 @@ impl Server {
             Request::SteerQueuedMessage { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
                 self.steer_queued_message(thread_id, id)?;
+                // To send it, as any message that brings an archived thread back.
+                self.projects.unarchive_thread(thread_id);
             }
             Request::SendQueuedMessageNow { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;
@@ -226,7 +307,10 @@ impl Server {
                 let message = queue.messages.remove(index);
                 queue.messages.insert(0, message);
                 queue.clear_steering();
+                queue.refused = None;
                 self.queue_changed(thread_id);
+                self.projects.unarchive_thread(thread_id);
+                self.start_failed_agent(thread_id)?;
                 // Once the turn has ended, the queue sends it.
                 if self
                     .threads
@@ -237,7 +321,7 @@ impl Server {
                 }
             }
             Request::ClearQueue(connection) => {
-                let thread_id = self.queue_thread(connection)?;
+                let thread_id = thread_of(connection)?;
                 if let Some(queue) = self.queues.queues.get_mut(&thread_id) {
                     queue.messages.clear();
                     queue.clear_steering();
@@ -249,11 +333,9 @@ impl Server {
         Ok(Response::Ok)
     }
 
-    /// The thread whose queue a request changes: one the user messages.
+    /// The thread whose queue a request sends from: one the user messages.
     pub(super) fn queue_thread(&self, connection: ConnectionId) -> Result<ThreadId> {
-        let ConnectionId::Thread(thread_id) = connection else {
-            return Err(anyhow!("only threads have queues"));
-        };
+        let thread_id = thread_of(connection)?;
         self.ensure_takes_messages(thread_id)?;
         Ok(thread_id)
     }
@@ -327,8 +409,11 @@ impl Server {
             message_id,
         });
         queue.queued_at.insert(id, SystemTime::now());
+        // The user goes on, so what the first one couldn't be sent for may be over.
+        queue.refused = None;
         self.queue_changed(thread_id);
-        Ok(())
+        // It goes behind those already there, once the agent is back.
+        self.start_failed_agent(thread_id)
     }
 
     /// Whether the thread's agent takes a message into the turn it's working on now.
@@ -346,19 +431,23 @@ impl Server {
     fn steer_queued_message(&mut self, thread_id: ThreadId, id: u64) -> Result<()> {
         let takes_steering = self.takes_steering(thread_id);
         let (queue, index) = self.queued_message(thread_id, id)?;
+        queue.refused = None;
         if takes_steering {
-            let message = queue.messages.remove(index);
-            if index == 0 {
-                queue.clear_steering();
-            }
+            let message = queue.take(index);
             self.queue_changed(thread_id);
-            self.prompt(
-                ConnectionId::Thread(thread_id),
-                message.prompt,
-                Some(message.id),
-                message.message_id,
-            )?;
-            return Ok(());
+            let sent = self.send_from_queue(thread_id, message, true);
+            if sent.is_err() {
+                // Where it was, rather than first: it goes in its turn.
+                if let Some(queue) = self.queues.queues.get_mut(&thread_id)
+                    && !queue.messages.is_empty()
+                {
+                    let message = queue.messages.remove(0);
+                    let index = index.min(queue.messages.len());
+                    queue.messages.insert(index, message);
+                }
+                self.queue_changed(thread_id);
+            }
+            return sent;
         }
         if index == 0 && queue.steering {
             queue.clear_steering();
@@ -368,6 +457,7 @@ impl Server {
             queue.steer_first();
         }
         self.queue_changed(thread_id);
+        self.start_failed_agent(thread_id)?;
         self.steer_if_due(thread_id);
         Ok(())
     }
@@ -440,20 +530,201 @@ impl Server {
             let Some(queue) = self.queues.queues.get_mut(&thread_id) else {
                 continue;
             };
-            if queue.messages.is_empty() {
+            if queue.messages.is_empty() || queue.is_held() {
                 continue;
             }
-            let message = queue.messages.remove(0);
-            queue.clear_steering();
+            let message = queue.take(0);
             self.queue_changed(thread_id);
-            self.prompt(
-                ConnectionId::Thread(thread_id),
-                message.prompt,
-                None,
-                message.message_id,
-            )
-            .log_err();
+            self.send_from_queue(thread_id, message, false)
+                .with_context(|| format!("sending thread {}'s queued message", thread_id.0))
+                .log_err();
         }
+    }
+
+    /// Sends a message taken out of the queue ([`Queue::take`]), into the running turn when it
+    /// `steers`. One that can't be sent goes back first.
+    fn send_from_queue(
+        &mut self,
+        thread_id: ThreadId,
+        message: QueuedMessage,
+        steers: bool,
+    ) -> Result<()> {
+        let id = message.id;
+        let prompt = self.without_gone_threads(message.prompt);
+        let sent = self.prompt(
+            ConnectionId::Thread(thread_id),
+            prompt,
+            steers.then_some(id),
+            message.message_id,
+        );
+        match sent {
+            Ok(_) => {
+                // Its workspace is made again first, which keeps the message meanwhile.
+                if self.has_workspace_setup(thread_id)
+                    && let Some(queue) = self.queues.queues.get_mut(&thread_id)
+                {
+                    queue.sending.retain(|sending| sending.id != id);
+                    self.queue_changed(thread_id);
+                }
+                self.settle_sending(thread_id);
+                Ok(())
+            }
+            Err(error) => {
+                self.note_refusal(thread_id, id, steers, &error);
+                self.return_to_queue(thread_id, |sending| sending.id == id);
+                Err(error)
+            }
+        }
+    }
+
+    /// Sends a message that has no turn to wait for: the user's, or that of the agent `from`. The
+    /// queue keeps it all the same while the conversation doesn't show it yet
+    /// ([`Queue::sending`]).
+    pub(super) fn send_message(
+        &mut self,
+        thread_id: ThreadId,
+        prompt: Vec<PromptPart>,
+        message_id: Option<u64>,
+        from: Option<ThreadCreator>,
+    ) -> Result<Response> {
+        let connection = ConnectionId::Thread(thread_id);
+        let response = self.prompt_from(connection, prompt.clone(), None, message_id, from)?;
+        // One that waits for the thread's workspace is kept with that.
+        if self.has_waiting_prompt(thread_id) && !self.has_workspace_setup(thread_id) {
+            self.keep_while_sending(thread_id, prompt, message_id);
+        }
+        Ok(response)
+    }
+
+    /// Notes why the message couldn't be sent, for the queue to say so under it, and if its turn
+    /// had come, not to try it again at once.
+    fn note_refusal(&mut self, thread_id: ThreadId, id: u64, steers: bool, error: &anyhow::Error) {
+        let reason = self.refusal_in_short(thread_id, error);
+        let Some(queue) = self.queues.queues.get_mut(&thread_id) else {
+            return;
+        };
+        let refused = Refused {
+            shown: QueueRefusal {
+                message: id,
+                reason: reason.into(),
+            },
+            at: (!steers).then(Instant::now),
+        };
+        let is_known = queue
+            .refused
+            .replace(refused)
+            .is_some_and(|before| before.shown.message == id);
+        // It needs the user, also in a thread their messages left snoozed.
+        if !is_known {
+            self.projects.wake_thread(thread_id);
+        }
+    }
+
+    /// Why a message can't go to the thread now, in as few words as fit under it in the queue.
+    /// The error is told whole to who asked for it.
+    fn refusal_in_short(&self, thread_id: ThreadId, error: &anyhow::Error) -> String {
+        if self.folder_is_gone(thread_id).is_some() {
+            return "Its folder is gone".to_string();
+        }
+        if let Some(workspace) = self.projects.thread_workspace(thread_id)
+            && self.workspace_is_gone(thread_id)
+        {
+            let kind = workspace.kind.label().to_lowercase();
+            return if workspace.path.exists() {
+                format!("Its {kind} is being removed")
+            } else {
+                format!("Its {kind} isn't there")
+            };
+        }
+        error.to_string()
+    }
+
+    fn keep_while_sending(
+        &mut self,
+        thread_id: ThreadId,
+        prompt: Vec<PromptPart>,
+        message_id: Option<u64>,
+    ) {
+        let id = self.queues.alloc_id();
+        let queue = self.queues.queues.entry(thread_id).or_default();
+        queue.sending.push(QueuedMessage {
+            id,
+            prompt,
+            message_id,
+        });
+        self.queue_changed(thread_id);
+    }
+
+    /// Puts the thread's messages being sent that `returns` picks back in its queue, first: they
+    /// didn't get to the agent.
+    pub(super) fn return_to_queue(
+        &mut self,
+        thread_id: ThreadId,
+        returns: impl FnMut(&QueuedMessage) -> bool,
+    ) {
+        if let Some(queue) = self.queues.queues.get_mut(&thread_id)
+            && queue.put_back(returns)
+        {
+            let now = SystemTime::now();
+            for message in &queue.messages {
+                queue.queued_at.entry(message.id).or_insert(now);
+            }
+            self.queue_changed(thread_id);
+        }
+    }
+
+    /// Forgets the messages being sent that the conversation shows by now, and queues those of a
+    /// thread whose agent was stopped before it had them.
+    pub(super) fn settle_sent_messages(&mut self) {
+        let sending: Vec<ThreadId> = self
+            .queues
+            .queues
+            .iter()
+            .filter(|(_, queue)| !queue.sending.is_empty())
+            .map(|(thread_id, _)| *thread_id)
+            .collect();
+        for thread_id in sending {
+            self.settle_sending(thread_id);
+        }
+    }
+
+    fn settle_sending(&mut self, thread_id: ThreadId) {
+        // It's in none of the thread's state while what it mentions is read.
+        if self.has_waiting_prompt(thread_id) {
+            return;
+        }
+        let Some(thread) = self.threads.get(&thread_id) else {
+            return self.return_to_queue(thread_id, |_| true);
+        };
+        let steering = &thread.state.steering_messages;
+        let Some(queue) = self.queues.queues.get_mut(&thread_id) else {
+            return;
+        };
+        let sending = queue.sending.len();
+        queue
+            .sending
+            .retain(|message| steering.iter().any(|steering| steering.id == message.id));
+        if queue.sending.len() != sending {
+            self.queue_changed(thread_id);
+        }
+    }
+
+    /// The message with a plain note in place of each thread it mentions that was deleted while
+    /// it waited: the user can't take the mention out any more.
+    pub(super) fn without_gone_threads(&self, prompt: Vec<PromptPart>) -> Vec<PromptPart> {
+        prompt
+            .into_iter()
+            .map(|part| match part {
+                PromptPart::Thread(thread_id) if self.projects.thread(thread_id).is_none() => {
+                    PromptPart::Conversation {
+                        uri: format!("agentz://thread/{}", thread_id.0),
+                        title: "Deleted thread".to_string(),
+                        text: "(This thread was deleted before the message was sent.)".to_string(),
+                    }
+                }
+                part => part,
+            })
+            .collect()
     }
 
     /// Whether the thread has queued messages to send once its agent is free.
@@ -463,6 +734,18 @@ impl Server {
                 .projects
                 .thread(thread_id)
                 .is_some_and(|thread| thread.archived_at.is_none())
+    }
+
+    /// Has the thread work in `folder` (tests).
+    #[cfg(test)]
+    pub(crate) fn work_in(&mut self, thread_id: ThreadId, folder: PathBuf) {
+        self.projects.set_thread_workspace(thread_id, Some(folder));
+    }
+
+    /// Whether the thread's first queued message couldn't be sent (tests).
+    #[cfg(test)]
+    pub(crate) fn has_refused_message(&self, thread_id: ThreadId) -> bool {
+        self.queues.queue(thread_id).is_some_and(Queue::is_held)
     }
 
     /// Has the thread's queued messages wait as if they joined the queue `ago` (tests).
@@ -479,13 +762,16 @@ impl Server {
     /// Saves the queue, and shows it to the thread's clients.
     fn queue_changed(&mut self, thread_id: ThreadId) {
         if let Some(queue) = self.queues.queues.get_mut(&thread_id) {
-            if queue.messages.is_empty() {
+            if queue.messages.is_empty() && queue.sending.is_empty() {
                 self.queues.queues.remove(&thread_id);
             } else {
-                let messages = &queue.messages;
-                queue
-                    .queued_at
-                    .retain(|id, _| messages.iter().any(|message| message.id == *id));
+                let (messages, sending) = (&queue.messages, &queue.sending);
+                queue.queued_at.retain(|id, _| {
+                    messages
+                        .iter()
+                        .chain(sending)
+                        .any(|message| message.id == *id)
+                });
             }
         }
         self.queues.save();
@@ -494,11 +780,17 @@ impl Server {
 
     /// Puts the queue in the thread's state, which its clients get.
     pub(super) fn show_queue(&mut self, thread_id: ThreadId) {
-        let (messages, steering) = self.queues.state(thread_id);
         if let Some(thread) = self.threads.get_mut(&thread_id) {
-            thread.set_queued_messages(messages, steering);
+            self.queues.show_in(thread_id, thread);
             self.thread_changed(ConnectionId::Thread(thread_id));
         }
+    }
+}
+
+fn thread_of(connection: ConnectionId) -> Result<ThreadId> {
+    match connection {
+        ConnectionId::Thread(thread_id) => Ok(thread_id),
+        ConnectionId::LoginSession(_) => Err(anyhow!("only threads have queues")),
     }
 }
 

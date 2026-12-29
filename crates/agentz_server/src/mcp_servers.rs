@@ -186,11 +186,11 @@ pub fn missing_environment(server: &McpServer) -> Vec<String> {
 /// `mcp-bridge` runs. `None` without agent control or a pages server — then a remote
 /// goes direct as before, unless a sign-in protects it (`sign_in` isn't `None`), which
 /// is never given direct.
-pub struct Relay<'a> {
+pub struct Relay {
     pub port: u16,
-    pub token: &'a str,
-    pub routed: &'a std::collections::HashSet<String>,
-    pub executable: &'a Path,
+    pub token: String,
+    pub routed: std::collections::HashSet<String>,
+    pub executable: PathBuf,
 }
 
 /// What a session on `account` is given of the user's servers. agentZ's own is added by the
@@ -203,7 +203,7 @@ pub struct Relay<'a> {
 pub fn for_session(
     servers: &[McpServer],
     account: &AgentAccount,
-    relay: Option<&Relay<'_>>,
+    relay: Option<&Relay>,
 ) -> Vec<acp::McpServer> {
     servers
         .iter()
@@ -295,7 +295,7 @@ pub fn for_session(
 
 /// The `mcp-bridge` stdio copy of a routed remote, carrying the session credential and the
 /// relay's port — the route's name is all it needs to ask for.
-fn bridge(server: &McpServer, relay: &Relay<'_>) -> acp::McpServer {
+fn bridge(server: &McpServer, relay: &Relay) -> acp::McpServer {
     acp::McpServer::Stdio(
         acp::McpServerStdio::new(server.name.clone(), relay.executable.to_path_buf())
             .args(vec![
@@ -304,7 +304,7 @@ fn bridge(server: &McpServer, relay: &Relay<'_>) -> acp::McpServer {
                 server.name.clone(),
             ])
             .env(vec![
-                acp::EnvVariable::new("AGENTZ_MCP_TOKEN", relay.token),
+                acp::EnvVariable::new("AGENTZ_MCP_TOKEN", relay.token.clone()),
                 acp::EnvVariable::new("AGENTZ_MCP_PORT", relay.port.to_string()),
             ]),
     )

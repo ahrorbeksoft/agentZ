@@ -165,10 +165,13 @@ impl Server {
             }
             Request::RetryMessage(connection) => {
                 self.retry_message(connection)?;
+                if let ConnectionId::Thread(thread_id) = connection {
+                    self.projects.unarchive_thread(thread_id);
+                }
                 Ok(Response::Ok)
             }
             Request::Reload(connection) => {
-                self.update_thread(connection, |thread| thread.reload())?;
+                self.reload(connection)?;
                 if let ConnectionId::LoginSession(login_session_id) = connection {
                     self.check_login_session_with_command(login_session_id);
                 }

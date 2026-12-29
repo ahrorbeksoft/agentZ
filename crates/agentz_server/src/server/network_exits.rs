@@ -159,11 +159,8 @@ impl Server {
                 )
             });
             // One still starting would start without it: it starts again from the account.
-            if let (Ok(false), ConnectionId::Thread(thread_id)) = (restarted, connection) {
-                self.stop_agent(thread_id);
-                if self.watched_threads().contains(&thread_id) {
-                    self.update_thread(connection, |_| {}).log_err();
-                }
+            if let Ok(false) = restarted {
+                self.reload(connection).log_err();
             }
         }
         Ok(())

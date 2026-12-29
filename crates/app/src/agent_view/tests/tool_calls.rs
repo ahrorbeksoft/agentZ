@@ -707,6 +707,43 @@ fn a_command_says_what_it_did_once(cx: &mut TestAppContext) {
     assert_eq!(expanded, "Ran git status && git log -n 5");
 }
 
+/// One of agentZ's own tools that was cut off by a stopped turn, or that the user denied,
+/// didn't happen: its row reads as what was asked, not as going on.
+#[gpui::test]
+fn an_agentz_tool_that_was_cut_off_doesnt_go_on(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let line = |change: fn(&mut ToolCall), cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let mut wait = ToolCall::new(
+                acp::ToolCallId::new("wait"),
+                "mcp__agentz__agentz_background_wait".into(),
+                acp::ToolKind::Other,
+                acp::ToolCallStatus::InProgress,
+            );
+            change(&mut wait);
+            let (kind, sentence) = view.tool_call_kind(&wait, cx);
+            view.tool_call_line(&wait, &kind, sentence.as_ref(), cx)
+                .plain_text()
+        })
+    };
+    assert_eq!(line(|_| {}, cx), "Marking background work to wait on…");
+    assert_eq!(
+        line(|wait| wait.stopped = true, cx),
+        "Wait on background work"
+    );
+    let denied = |wait: &mut ToolCall| {
+        wait.status = acp::ToolCallStatus::Completed;
+        wait.answer = Some(ToolAnswer::Chose(
+            agentz_protocol::thread::PermissionOption {
+                id: acp::PermissionOptionId::new("no"),
+                name: "No".into(),
+                kind: acp::PermissionOptionKind::RejectOnce,
+            },
+        ));
+    };
+    assert_eq!(line(denied, cx), "Wait on background work");
+}
+
 /// A search that sent no results doesn't open to a blank card: it has no chevron, says so
 /// on its row, and clicking it opens nothing (`design/tool-calls-4`, empty A).
 #[gpui::test]
@@ -720,6 +757,19 @@ fn a_tool_call_without_output_doesnt_open(cx: &mut TestAppContext) {
         acp::ToolCallStatus::Completed,
     );
     search.raw_input = Some("```json\n{\"query\": \"foo\", \"path\": \"crates/app\"}\n```".into());
+    let outcome = |search: &ToolCall, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let (kind, sentence) = view.tool_call_kind(search, cx);
+            view.tool_call_line(search, &kind, sentence.as_ref(), cx)
+                .outcome
+        })
+    };
+    assert_eq!(outcome(&search, cx).as_deref(), Some("results not sent"));
+    // Cut off with its turn, it has none to send.
+    let mut stopped = search.clone();
+    stopped.status = acp::ToolCallStatus::InProgress;
+    stopped.stopped = true;
+    assert_eq!(outcome(&stopped, cx), None);
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(
             vec![

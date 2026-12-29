@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use parking_lot::Mutex;
 use projects::{CopyStatus, ProjectId};
 
 use super::Server;
@@ -45,11 +46,15 @@ impl Server {
 }
 
 /// The folder's branch, commit, upstream with ahead and behind, uncommitted changes and
-/// stashes, or `None` outside git.
+/// stashes, or `None` outside git. It's asked every few seconds, so one `git status` answers
+/// what it can.
 pub(crate) async fn copy_status(folder: &Path) -> Option<CopyStatus> {
-    let status = crate::git::git(folder, &["status", "--porcelain=v2", "--branch"], &NO_LOCKS)
-        .await
-        .ok()?;
+    let mut arguments = vec!["status", "--porcelain=v2", "--branch"];
+    let tells_stashes = status_tells_stashes(folder).await;
+    if tells_stashes {
+        arguments.push("--show-stash");
+    }
+    let status = crate::git::git(folder, &arguments, &NO_LOCKS).await.ok()?;
     let mut copy = parse_status(&status);
     // A branch that tracks nothing is ahead by the commits no remote has.
     if copy.upstream.is_none() && copy.commit.is_some() {
@@ -63,31 +68,80 @@ pub(crate) async fn copy_status(folder: &Path) -> Option<CopyStatus> {
         .and_then(|count| count.trim().parse().ok())
         .unwrap_or_default();
     }
-    (copy.added_lines, copy.removed_lines) =
-        crate::git::git(folder, &["diff", "HEAD", "--numstat"], &NO_LOCKS)
+    if has_tracked_changes(&status) {
+        (copy.added_lines, copy.removed_lines) =
+            crate::git::git(folder, &["diff", "HEAD", "--numstat"], &NO_LOCKS)
+                .await
+                .map(|numstat| sum_numstat(&numstat))
+                .unwrap_or_default();
+    }
+    if !tells_stashes {
+        copy.stashes = crate::git::git(folder, &["stash", "list"], &NO_LOCKS)
             .await
-            .map(|numstat| sum_numstat(&numstat))
+            .map(|stashes| stashes.lines().count() as u32)
             .unwrap_or_default();
-    copy.stashes = crate::git::git(folder, &["stash", "list"], &NO_LOCKS)
-        .await
-        .map(|stashes| stashes.lines().count() as u32)
-        .unwrap_or_default();
-    copy.fetched_at = crate::git::git(folder, &["rev-parse", "--git-path", "FETCH_HEAD"], &[])
-        .await
-        .ok()
-        .and_then(|path| {
-            std::fs::metadata(folder.join(path.trim()))
-                .and_then(|metadata| metadata.modified())
-                .ok()
-        });
+    }
+    copy.fetched_at = fetch_head(folder).await.and_then(|path| {
+        std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    });
     Some(copy)
 }
 
-/// `git status --porcelain=v2 --branch`: its `# branch.` headers, and an entry per changed or
-/// new file.
+/// Whether this machine's `git status` names the stashes (`--show-stash` with `--porcelain=v2`,
+/// from git 2.35 on). An older one says nothing, as a newer one does when there are none.
+async fn status_tells_stashes(folder: &Path) -> bool {
+    static TELLS: tokio::sync::OnceCell<bool> = tokio::sync::OnceCell::const_new();
+    // Asked again until git answers: it can't run in a project's folder that's gone.
+    let tells = TELLS.get_or_try_init(|| async {
+        let version = crate::git::git(folder, &["version"], &[]).await?;
+        anyhow::Ok(parse_version(&version) >= Some((2, 35)))
+    });
+    tells.await.is_ok_and(|tells| *tells)
+}
+
+/// The version in `git version 2.39.5 (Apple Git-154)`.
+fn parse_version(version: &str) -> Option<(u32, u32)> {
+    let mut numbers = version.split_whitespace().nth(2)?.split('.');
+    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
+}
+
+/// Where the folder's last fetch is noted, which git is asked for once. The folder can be made
+/// a repository again elsewhere: a path whose folder is gone is asked for anew.
+async fn fetch_head(folder: &Path) -> Option<PathBuf> {
+    static PATHS: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
+    let known = PATHS.lock().get(folder).cloned();
+    if let Some(known) = known
+        && known.parent().is_some_and(Path::exists)
+    {
+        return Some(known);
+    }
+    let path = crate::git::git(folder, &["rev-parse", "--git-path", "FETCH_HEAD"], &[])
+        .await
+        .ok()?;
+    let path = folder.join(path.trim());
+    PATHS.lock().insert(folder.to_path_buf(), path.clone());
+    Some(path)
+}
+
+/// Whether `git status --porcelain=v2` lists more than new files (`?`), which `git diff` says
+/// nothing of.
+fn has_tracked_changes(status: &str) -> bool {
+    status
+        .lines()
+        .any(|line| !line.is_empty() && !line.starts_with(['#', '?']))
+}
+
+/// `git status --porcelain=v2 --branch`: its `# branch.` and `# stash` headers, and an entry per
+/// changed or new file.
 fn parse_status(status: &str) -> CopyStatus {
     let mut copy = CopyStatus::default();
     for line in status.lines() {
+        if let Some(stashes) = line.strip_prefix("# stash ") {
+            copy.stashes = stashes.trim().parse().unwrap_or_default();
+            continue;
+        }
         let Some(header) = line.strip_prefix("# branch.") else {
             if !line.starts_with('#') && !line.is_empty() {
                 copy.changed_files += 1;
@@ -133,8 +187,25 @@ mod tests {
                 ..CopyStatus::default()
             }
         );
+        assert!(has_tracked_changes(status));
+        assert!(!has_tracked_changes("# branch.head main\n? notes.md\n"));
         let detached = parse_status("# branch.oid (initial)\n# branch.head (detached)\n");
         assert_eq!(detached, CopyStatus::default());
+    }
+
+    /// Ubuntu 22.04 has 2.34, whose status leaves stashes out without saying so.
+    #[test]
+    fn versions_are_read() {
+        assert_eq!(parse_version("git version 2.34.1\n"), Some((2, 34)));
+        assert_eq!(
+            parse_version("git version 2.39.5 (Apple Git-154)\n"),
+            Some((2, 39))
+        );
+        assert_eq!(
+            parse_version("git version 2.47.1.windows.1\n"),
+            Some((2, 47))
+        );
+        assert_eq!(parse_version(""), None);
     }
 
     #[tokio::test]
@@ -176,5 +247,15 @@ mod tests {
         assert_eq!(copy.stashes, 1);
         assert_eq!(copy.fetched_at, None);
         assert_eq!(copy_status(&folder.join("missing")).await, None);
+
+        // Read again and again: with nothing changed, only what's not in the status is asked.
+        crate::git::git(folder, &["checkout", "-q", "."], &identity)
+            .await
+            .expect("checkout");
+        let commands = crate::git::commands_in(folder);
+        let copy = copy_status(folder).await.expect("a repository");
+        assert_eq!((copy.changed_files, copy.stashes), (0, 1));
+        // The status, and the commits no remote has.
+        assert_eq!(crate::git::commands_in(folder) - commands, 2);
     }
 }

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{ConnectionStatus, FailedMessage, FailedTurn, login_code};
+use agentz_protocol::thread::{
+    ConnectionStatus, FailedMessage, FailedTurn, TurnOutcome, login_code,
+};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui_shared_string::SharedString;
@@ -137,7 +139,8 @@ impl AgentThread {
     }
 
     /// Zed's "Reload Agent": restarts the agent and reopens the session. The thread keeps its
-    /// conversation, unless it was still replaying in, when it comes again.
+    /// conversation, unless it was still replaying in, when it comes again. A message that waits
+    /// for the agent goes to the new one.
     pub fn reload(&mut self) {
         self.restart_with(|command| command, None);
     }
@@ -150,8 +153,8 @@ impl AgentThread {
 
     /// Restarts the agent with its command as `change` leaves it, as [`Self::reload`] does,
     /// then logs in with `log_in_with` if given: for a login the agent reads from its
-    /// environment, which only a new process takes. False when it hasn't started yet, so there
-    /// is no command to change.
+    /// environment, which only a new process takes. False when it has none to change, as it
+    /// couldn't start or is still starting: the owner works it out again ([`Self::restart_on`]).
     pub fn restart_with(
         &mut self,
         change: impl FnOnce(AgentCommand) -> AgentCommand,
@@ -160,30 +163,39 @@ impl AgentThread {
         let Some(command) = self.command.clone().map(change) else {
             return false;
         };
+        // Kept from now on, so the next start has it too when this one fails or is cut short: a
+        // message sent then would go without the account's Network exit. A login is only tried.
+        if log_in_with.is_none() {
+            self.command = Some(command.clone());
+        }
+        self.restart(futures::future::ready(Ok(command)).boxed(), log_in_with);
+        true
+    }
+
+    /// [`Self::reload`] with a command its owner works out again, for a thread that has none to
+    /// start again with: its agent couldn't start, or is still starting ([`Self::can_reload`]).
+    pub fn restart_on(&mut self, command: CommandFuture) {
+        if !self.has_no_agent() {
+            self.restart(command, None);
+        }
+    }
+
+    fn restart(&mut self, command: CommandFuture, log_in_with: Option<acp::AuthMethodId>) {
         // The new agent waits for the old one to close the session it will load.
         let stopping = self.stop_agent();
         self.generation = next_generation();
         self.return_handoff();
-        // What a loading session replayed comes again. An agent that asked for a login
-        // replayed nothing: its entries are messages that didn't go, which Retry sends.
-        if !self.has_conversation && self.view.state.status != ConnectionStatus::AuthRequired {
-            self.view.entries.clear();
-            self.view.state.finished_turns.clear();
-            self.entry_changed(0);
-            self.view.state.prompts_from_agents.clear();
-            self.view.state.task_notices.clear();
-            self.view.state.announced_tasks.clear();
-            self.view.state.sent_times.clear();
-            self.view.state.handoffs.clear();
-            self.view.state.agent_updates.clear();
-            self.view.state.mcp_sign_in_cards.clear();
-            self.view.state.plan.clear();
-            self.view.state.plans.clear();
+        // What a loading session replayed comes again. Without one, or when the agent asked for
+        // a login before it opened, there's nothing but messages that didn't go.
+        if self.awaits_history() && self.view.state.status != ConnectionStatus::AuthRequired {
+            self.forget_replayed();
         }
         self.cancel_permission_requests();
         self.cancel_elicitations(|_| true);
-        self.queued_prompts.clear();
-        self.clear_after_turn();
+        self.end_agents_work();
+        self.return_held_messages();
+        // What the old agent printed isn't why the new one would fail.
+        self.stderr_lines.clear();
         self.view.state.auth_error = None;
         self.view.state.auth_description = None;
         self.view.state.auth_status = None;
@@ -204,15 +216,23 @@ impl AgentThread {
         self.authenticate_once_connected = log_in_with;
         self.logout_once_connected = false;
         self.waits_for_login = false;
-        self.set_working(false);
+        // A message that waits for the agent goes on waiting, for the new one: its turn goes on,
+        // unless it's to fail as the agent asks for a login. A turn the agent was in is over.
+        if self.waiting_prompt.is_none() || self.turn_failure.is_some() {
+            if self.is_working() && self.turn_failure.is_none() {
+                self.turn_outcome = TurnOutcome::Stopped;
+            }
+            self.set_working(false);
+        } else {
+            self.turn_waits_for_session = true;
+        }
         self.connect_agent(
             async move {
                 stopping.await;
-                Ok(command)
+                command.await
             }
             .boxed(),
         );
-        true
     }
 
     /// Takes the agent out of the thread. The future it returns closes the agent's session
@@ -226,6 +246,7 @@ impl AgentThread {
             self.adopted_process.take(),
         );
         self.forget_interrupted_session();
+        self.forget_prompt_in_flight();
         self.process = None;
         self.pausing = None;
         self.connection = None;
@@ -300,46 +321,11 @@ impl AgentThread {
         )
     }
 
-    /// [`Self::reload`], keeping the prompts waiting for the session, and the entries that
-    /// show them while there's no session to replay them.
-    pub(crate) fn restart_keeping_prompts(&mut self) {
-        let queued_prompts = std::mem::take(&mut self.queued_prompts);
-        // Without a session, the entries are only those prompts: nothing will replay them.
-        let conversation = self.session.is_none().then(|| {
-            (
-                std::mem::take(&mut self.view.entries),
-                std::mem::take(&mut self.view.state.prompts_from_agents),
-                std::mem::take(&mut self.view.state.task_notices),
-                std::mem::take(&mut self.view.state.announced_tasks),
-                std::mem::take(&mut self.view.state.sent_times),
-                std::mem::take(&mut self.view.state.handoffs),
-                std::mem::take(&mut self.view.state.agent_updates),
-                std::mem::take(&mut self.view.state.mcp_sign_in_cards),
-            )
-        });
-        self.reload();
-        self.queued_prompts = queued_prompts;
-        if let Some((
-            entries,
-            prompts_from_agents,
-            task_notices,
-            announced_tasks,
-            sent_times,
-            handoffs,
-            agent_updates,
-            mcp_sign_in_cards,
-        )) = conversation
-        {
-            self.view.entries = entries;
-            self.entry_changed(0);
-            self.view.state.prompts_from_agents = prompts_from_agents;
-            self.view.state.task_notices = task_notices;
-            self.view.state.announced_tasks = announced_tasks;
-            self.view.state.sent_times = sent_times;
-            self.view.state.handoffs = handoffs;
-            self.view.state.agent_updates = agent_updates;
-            self.view.state.mcp_sign_in_cards = mcp_sign_in_cards;
-        }
+    /// The agent is gone, and no answer to its prompt can end the turn any more.
+    fn forget_prompt_in_flight(&mut self) {
+        self.prompt_in_flight = None;
+        self.prompt_abandoned = None;
+        self.turn_cancelled = None;
     }
 
     /// Ends the agent for a reason of the server's: its account is gone. A turn in progress
@@ -362,9 +348,10 @@ impl AgentThread {
         }
         // Its connection may have closed, failing the prompt, before the exit was heard of.
         if self.is_working() || self.failure() == Some(TurnFailure::AgentStopped) {
-            // With its session open the agent stopped in the middle of the turn, and Retry
-            // sends the message to a new one; otherwise it never got to it.
-            let stopped = self.session.is_some();
+            // With its session open the agent stopped in the middle of the turn; otherwise, or
+            // while the session took the thread's settings, it never got to it. Retry sends the
+            // message to a new one either way.
+            let stopped = self.session.is_some() && self.waiting_prompt.is_none();
             self.turn_fails(FailedTurn {
                 kind: if stopped {
                     TurnFailure::AgentStopped
@@ -378,21 +365,32 @@ impl AgentThread {
                 self.message_failed(FailedMessage::TurnFailed);
             }
         }
+        self.fail_waiting_prompt(FailedMessage::TurnFailed);
         self.view.state.status = ConnectionStatus::Failed(message.into());
         self.session = None;
         self.choices_run = None;
+        self.forget_prompt_in_flight();
         self.return_handoff();
         self.end_subagents();
-        self.queued_prompts.clear();
-        self.clear_after_turn();
+        self.return_held_messages();
         self.view.state.authenticating = None;
         self.view.state.auth_links.clear();
         self.view.state.auth_code = None;
         self.view.state.login_page = None;
+        // Nobody waits for an answer to what the agent asked.
+        self.cancel_permission_requests();
         self.cancel_elicitations(|_| true);
         self.forget_interrupted_session();
-        self.clear_background();
+        self.end_agents_work();
         self.set_working(false);
+    }
+
+    /// What the agent had running went with it: its calls, a compaction, and what it left in the
+    /// background. Nothing else says so, and they'd count up for good.
+    fn end_agents_work(&mut self) {
+        self.clear_background();
+        self.stop_running_tool_calls();
+        self.cancel_compactions();
     }
 
     pub(crate) fn record_stderr(&mut self, line: String) {

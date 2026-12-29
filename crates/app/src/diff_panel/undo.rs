@@ -240,7 +240,13 @@ impl DiffPanel {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let notice = self.undo_notice.as_ref()?;
-        let undo_label = if crate::responsive::is_touch_layout(window) {
+        let is_touch = crate::responsive::is_touch_layout(window);
+        let label_size = if is_touch {
+            LabelSize::Large
+        } else {
+            LabelSize::Small
+        };
+        let undo_label = if is_touch {
             "Undo"
         } else {
             undo_button_label(cx.platform_info().is_mac())
@@ -249,7 +255,7 @@ impl DiffPanel {
         Some(
             div()
                 .absolute()
-                .bottom(px(22.))
+                .bottom(px(22.) + crate::responsive::SafeAreaInsets::current().bottom)
                 .left_0()
                 .right_0()
                 .flex()
@@ -275,11 +281,11 @@ impl DiffPanel {
                                 .size(IconSize::Small)
                                 .color(Color::Muted),
                         )
-                        .child(Label::new(notice.label.clone()).size(LabelSize::Small))
+                        .child(Label::new(notice.label.clone()).size(label_size))
                         .child(
                             div().debug_selector(|| "diff-undo-revert".into()).child(
                                 Button::new("diff-undo-revert", undo_label)
-                                    .label_size(LabelSize::Small)
+                                    .label_size(label_size)
                                     .color(Color::Accent)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.undo_revert(window, cx);

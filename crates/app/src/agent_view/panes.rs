@@ -151,7 +151,10 @@ impl AgentView {
         } else {
             MIN_AGENT_PANEL_WIDTH
         };
-        !self.is_panel_undocked && !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
+        // A phone held sideways is wide enough, but has the panel as a sheet either way.
+        !self.in_mobile_shell
+            && !self.is_panel_undocked
+            && !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
     }
 
     /// What the panel takes beside the conversation until it's dragged, docked or as a card,
@@ -384,6 +387,12 @@ impl AgentView {
         cx.notify();
     }
 
+    /// Whether the terminals have a phone's page: there they fill it, as half of one leaves
+    /// neither them nor the conversation room, less so over a keyboard.
+    pub(crate) fn shows_phone_terminals(&self) -> bool {
+        self.in_mobile_shell && self.is_drawer_open && self.drawer.is_some()
+    }
+
     /// The drawer, made the first time it's asked for.
     pub(super) fn ensure_drawer(&mut self, cx: &mut Context<Self>) -> Entity<TerminalDrawer> {
         if let Some((drawer, _)) = &self.drawer {
@@ -560,7 +569,7 @@ impl AgentView {
             div()
                 .debug_selector(|| "terminal-drawer".into())
                 .map(|this| {
-                    if self.drawer_full_screen {
+                    if self.drawer_full_screen || self.in_mobile_shell {
                         this.flex_1().min_h_0()
                     } else {
                         this.h(height).flex_none()

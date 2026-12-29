@@ -167,9 +167,7 @@ async fn hand_off(
         );
     })
     .await?;
-    receiver
-        .await
-        .map_err(|_| failure(UpdateStage::HandOff, anyhow!("the server stopped")))?
+    receiver.await.map_err(|_| stopping())?
 }
 
 #[cfg(unix)]
@@ -194,7 +192,16 @@ fn restart_response(answer: RestartAnswer) -> Result<BareResponse, UpdateFailure
         RestartAnswer::Failed(message) => Err(UpdateFailure {
             stage: UpdateStage::Restart,
             message,
+            stopping: false,
         }),
+    }
+}
+
+/// The server's task is over, so nothing asked of it is done any more.
+fn stopping() -> UpdateFailure {
+    UpdateFailure {
+        stopping: true,
+        ..failure(UpdateStage::HandOff, anyhow!("the server is stopping"))
     }
 }
 
@@ -203,12 +210,31 @@ async fn on_server<T: Send + 'static>(
     inputs: &mpsc::UnboundedSender<Input>,
     run: impl FnOnce(&mut Server) -> T + Send + 'static,
 ) -> Result<T, UpdateFailure> {
-    let stopped = || failure(UpdateStage::HandOff, anyhow!("the server is stopping"));
     let (sender, receiver) = oneshot::channel();
     inputs
         .unbounded_send(Input::Run(Box::new(move |server| {
             sender.send(run(server)).ok();
         })))
-        .map_err(|_| stopped())?;
-    receiver.await.map_err(|_| stopped())
+        .map_err(|_| stopping())?;
+    receiver.await.map_err(|_| stopping())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A client would believe that the server keeps running otherwise.
+    #[tokio::test]
+    async fn a_server_on_its_way_out_says_so() {
+        let (inputs, ended) = mpsc::unbounded();
+        drop(ended);
+        let failure = hand_off(&inputs, false).await.expect_err("it's over");
+        assert!(failure.stopping);
+        // Or it stops with the handoff asked.
+        let (inputs, mut taken) = mpsc::unbounded();
+        let (result, ()) = futures::join!(hand_off(&inputs, false), async {
+            drop(taken.next().await);
+        });
+        assert!(result.expect_err("it's over").stopping);
+    }
 }

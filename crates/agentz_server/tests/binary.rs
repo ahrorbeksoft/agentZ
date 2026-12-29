@@ -23,8 +23,11 @@ use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
 #[path = "support/processes.rs"]
 mod processes;
 use processes::listening;
+#[path = "support/server_dir.rs"]
+mod server_dir;
 #[cfg(unix)]
 use processes::{is_running, release_asset, server_copy, when_not_busy};
+use server_dir::ServerDir;
 
 fn server(data_dir: &Path, argument: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentz-server"));
@@ -51,7 +54,7 @@ fn frame(message: &impl serde::Serialize) -> Vec<u8> {
 
 #[test]
 fn starts_proxies_and_stops() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let pid_file = data_dir.path().join("server.pid");
 
     let status = server(data_dir.path(), "start").status().expect("start");
@@ -104,7 +107,7 @@ fn starts_proxies_and_stops() {
 #[cfg(unix)]
 #[test]
 fn stops_cleanly_when_told_to_terminate() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let mut running = server(data_dir.path(), "run").spawn().expect("run");
     let deadline = Instant::now() + Duration::from_secs(30);
     // It listens before it hears signals, and answers after.
@@ -127,7 +130,7 @@ fn stops_cleanly_when_told_to_terminate() {
 #[cfg(unix)]
 #[test]
 fn status_reports_a_server_that_does_not_answer() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let started = server(data_dir.path(), "start").status().expect("start");
     assert!(started.success());
     let pid = pid(data_dir.path());
@@ -204,7 +207,7 @@ fn wait_for_exit(pid: &str) {
 #[cfg(unix)]
 #[test]
 fn updates_by_handing_off() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let output = server(data_dir.path(), "update").output().expect("update");
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("No server is running"));
@@ -240,7 +243,7 @@ fn updates_by_handing_off() {
 #[cfg(unix)]
 #[test]
 fn a_failed_update_keeps_the_old_server() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     // The server hands off to the binary at its own path, which is broken here.
     let bin_dir = tempfile::tempdir().expect("temp dir");
     let installed = bin_dir.path().join("agentz-server");
@@ -319,7 +322,7 @@ fn run_installed(
 #[cfg(unix)]
 #[test]
 fn updates_to_a_downloaded_release() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let (bin_dir, installed, compressed) = compressed_server_copy();
     let binary = std::fs::read(&installed).expect("reads the server");
     let digest = releases::test_support::sha256_hex(&binary);
@@ -403,7 +406,7 @@ fn updates_to_a_downloaded_release() {
 #[cfg(unix)]
 #[test]
 fn a_damaged_download_keeps_the_old_server() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let (bin_dir, installed) = server_copy();
     let binary = std::fs::read(&installed).expect("reads the server");
     let checksums = format!("{}  {}\n", "0".repeat(64), release_asset());
@@ -471,7 +474,7 @@ fn wait_for_server(data_dir: &Path, others: &[&str]) -> String {
 /// runs.
 #[test]
 fn status_tells_whether_the_server_runs() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     let (not_running, code) = status(data_dir.path());
     assert_eq!(code, Some(1));
     assert_eq!(not_running["running"], false);
@@ -515,7 +518,7 @@ fn stale_socket(data_dir: &Path) {
 #[test]
 fn of_servers_started_at_once_only_one_runs() {
     for _ in 0..5 {
-        let data_dir = tempfile::tempdir().expect("temp dir");
+        let data_dir = ServerDir::new();
         drop(
             std::os::unix::net::UnixListener::bind(data_dir.path().join("server.sock"))
                 .expect("binds"),
@@ -561,7 +564,7 @@ fn of_servers_started_at_once_only_one_runs() {
 #[cfg(unix)]
 #[test]
 fn the_launcher_follows_the_server() {
-    let data_dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = ServerDir::new();
     // One the app started before the service was installed.
     let started = server(data_dir.path(), "start").status().expect("start");
     assert!(started.success());
@@ -622,17 +625,6 @@ fn the_launcher_follows_the_server() {
     assert_eq!(code, Some(1));
 }
 
-/// Stops the server on the data directory however the test ends.
-struct StopsServer<'a>(&'a Path);
-
-impl Drop for StopsServer<'_> {
-    fn drop(&mut self) {
-        if let Err(error) = server(self.0, "stop").status() {
-            eprintln!("couldn't stop the server: {error}");
-        }
-    }
-}
-
 /// `pair` works out of the box with no flags: prints the address and code on a line of their
 /// own, the link and its QR code, and waits until a device uses the code; `devices` lists it
 /// and `devices revoke` removes it.
@@ -640,8 +632,7 @@ impl Drop for StopsServer<'_> {
 fn pair_prints_a_code_and_waits_for_the_device() {
     use std::io::BufRead as _;
 
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let _stops = StopsServer(data_dir.path());
+    let data_dir = ServerDir::new();
     // Whatever port is free, not 7400.
     std::fs::create_dir_all(data_dir.path().join("network")).expect("folder");
     std::fs::write(
@@ -738,8 +729,7 @@ fn pair_prints_a_code_and_waits_for_the_device() {
 fn pair_tailscale_offers_tailnet_address() {
     use std::io::BufRead as _;
 
-    let data_dir = tempfile::tempdir().expect("temp dir");
-    let _stops = StopsServer(data_dir.path());
+    let data_dir = ServerDir::new();
     std::fs::create_dir_all(data_dir.path().join("network")).expect("folder");
     std::fs::write(
         data_dir.path().join("network/settings.json"),

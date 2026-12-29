@@ -438,6 +438,11 @@ fn render_row_layout(
                 let id = id.clone();
                 move || id.to_string()
             })
+            // No taller than the title, so the row's control stays under the finger that
+            // changed it.
+            .h_5()
+            .flex()
+            .items_center()
             .child(
                 IconButton::new(id, IconName::Undo)
                     .icon_size(IconSize::Small)
@@ -510,8 +515,11 @@ impl ContentRow {
 
 /// The page's rows as its list draws them: each in the page's centered column, with the page's
 /// margin under the last one.
-pub(super) fn content_list_items(rows: Vec<ContentRow>) -> Vec<Option<AnyElement>> {
+pub(super) fn content_list_items(rows: Vec<ContentRow>, cx: &App) -> Vec<Option<AnyElement>> {
     let count = rows.len();
+    let is_touch = ui::utils::has_touch_sizes(cx);
+    // The page runs under a phone's home bar, its last row over it.
+    let bottom = crate::responsive::SafeAreaInsets::current().bottom;
     rows.into_iter()
         .enumerate()
         .map(|(index, row)| {
@@ -523,9 +531,16 @@ pub(super) fn content_list_items(rows: Vec<ContentRow>) -> Vec<Option<AnyElement
                     div()
                         .max_w(CONTENT_WIDTH)
                         .mx_auto()
-                        .px_8()
+                        // A phone's rows need the width more than the page needs margins.
+                        .map(|column| {
+                            if is_touch {
+                                column.px_4()
+                            } else {
+                                column.px_8()
+                            }
+                        })
                         .pt(row.space_above)
-                        .when(index + 1 == count, |column| column.pb_6())
+                        .when(index + 1 == count, |column| column.pb(px(24.) + bottom))
                         .child(row.element),
                 )
                 .into_any_element()

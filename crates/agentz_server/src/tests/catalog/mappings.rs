@@ -777,8 +777,9 @@ async fn remote_reads_need_no_token_and_relays_stop_at_app_work() {
     );
 }
 
-/// An agent stopped as another takes its place, here one still starting as its account's exit
-/// changes, leaves no credential behind: with two, a handoff could bring the dead one.
+/// An agent holds the thread's only credential: with two, a handoff could bring a dead one. One
+/// started again keeps it, here one still starting as its account's exit changes, and one stopped
+/// as another takes its place, here for an edited message, leaves none behind.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_replaced_agents_credential_ends_with_it() {
     let Some(server) = catalog_server() else {
@@ -810,6 +811,18 @@ async fn a_replaced_agents_credential_ends_with_it() {
         })
         .await;
     // Also that it's the thread's only one.
+    assert_eq!(tool_token(&server, thread_id).await, first);
+    client.wait_until_ready(thread_id).await;
+
+    client.prompt_and_wait(thread_id, "hello").await;
+    client
+        .ok(Request::EditMessage {
+            thread_id,
+            entry: 0,
+            prompt: PromptPart::text("hello again"),
+            put_files_back: false,
+        })
+        .await;
     assert_ne!(tool_token(&server, thread_id).await, first);
 }
 

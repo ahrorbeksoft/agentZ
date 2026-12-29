@@ -259,6 +259,26 @@ impl Server {
         login_session_id
     }
 
+    /// Reload Agent, for a thread's agent ([`Self::reload_agent`]) or a login session's: it starts
+    /// again, as its account has it now when it has no command to start again with.
+    pub(super) fn reload(&mut self, connection: ConnectionId) -> Result<()> {
+        let login_session_id = match connection {
+            ConnectionId::Thread(thread_id) => return self.reload_agent(thread_id),
+            ConnectionId::LoginSession(login_session_id) => login_session_id,
+        };
+        let login_session = self
+            .login_sessions
+            .get(&login_session_id)
+            .context("no such login session")?;
+        if login_session.thread.can_reload() {
+            return self.update_thread(connection, AgentThread::reload);
+        }
+        let (agent_id, account) = (login_session.agent_id.clone(), login_session.account);
+        let command = self.agent_command(&agent_id, account, false);
+        let command = self.with_browser_programs(command, connection);
+        self.update_thread(connection, |thread| thread.restart_on(command))
+    }
+
     /// Puts agentZ's `xdg-open` and the like first for the agent of `connection`, which ask the
     /// server before opening a page ([`AgentThread::open_login_page`]).
     pub(super) fn with_browser_programs(

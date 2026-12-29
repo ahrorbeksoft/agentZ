@@ -499,18 +499,7 @@ impl Server {
     /// their cards.
     pub(in crate::server) fn delete_secrets_of_gone_threads(&mut self) {
         let projects = &self.projects;
-        let is_gone = |mut thread_id: ThreadId| loop {
-            let Some(thread) = projects.thread(thread_id) else {
-                return true;
-            };
-            if thread.archived_at.is_some() {
-                return true;
-            }
-            match thread.parent() {
-                Some(parent) => thread_id = parent,
-                None => return false,
-            }
-        };
+        let is_gone = |thread_id| super::setup::is_put_away(projects, thread_id);
         let gone = self
             .secret_files
             .delete_where(|file| is_gone(file.thread_id));

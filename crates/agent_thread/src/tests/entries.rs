@@ -743,3 +743,31 @@ fn streaming_message_ids_split_thoughts_and_messages() {
         ]
     );
 }
+
+/// Editing a message takes the plan made since it along: it's of work the conversation no
+/// longer has, and the new session isn't told of it. One made before stays.
+#[test]
+fn an_edit_drops_the_plan_made_since() {
+    let plan = vec![PlanItem {
+        content: "Add the pay button".into(),
+        status: acp::PlanEntryStatus::InProgress,
+    }];
+    let message = |text: &str| Entry::UserMessage(text.into());
+    for (entries, stays) in [
+        (vec![message("plan it"), Entry::Plan, message("go")], true),
+        (
+            vec![message("hello"), message("plan it"), Entry::Plan],
+            false,
+        ),
+    ] {
+        let edited = entries.len() - if stays { 1 } else { 2 };
+        let mut thread = AgentThread::without_agent("Mock".into(), std::env::temp_dir());
+        thread.restore_transcript(Transcript {
+            entries,
+            plan: plan.clone(),
+            ..Transcript::default()
+        });
+        thread.replace_from(edited).expect("the user's message");
+        assert_eq!(thread.state.plan.is_empty(), !stays);
+    }
+}

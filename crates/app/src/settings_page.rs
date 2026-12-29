@@ -898,7 +898,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let items = content_list_items(rows);
+        let items = content_list_items(rows, cx);
         // Tab goes to the next control only once it's drawn, so with the keyboard the rows just
         // past the view are too.
         self.content_list
@@ -946,7 +946,7 @@ impl SettingsPage {
             // The list can lay out a row more than once in a frame, after it was taken.
             if items.get(index).is_none_or(Option::is_none) {
                 let (_, rows) = this.render_content(None, window, cx);
-                *items = content_list_items(rows);
+                *items = content_list_items(rows, cx);
             }
             items
                 .get_mut(index)

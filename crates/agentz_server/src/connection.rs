@@ -3,10 +3,15 @@
 
 use agentz_protocol::server_status::ConnectedClient;
 use agentz_protocol::{
-    ClientHello, ClientMessage, ErrorResponse, MessageReader, MessageWriter, PROTOCOL_VERSION,
-    ServerMessage, ServerWelcome, TooLarge, UnknownMessage, read_message, write_message,
+    ClientHello, ClientMessage, ErrorResponse, Event, MessageReader, MessageWriter,
+    PROTOCOL_VERSION, ServerMessage, ServerWelcome, TooLarge, UnknownMessage, read_message,
+    write_message,
 };
+use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -23,6 +28,49 @@ const REFUSED_CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Said as a client sends what isn't even the outline of a message.
 const UNREADABLE_MESSAGE: &str =
     "The server couldn't read what this app sent. Update the older of the two.";
+
+/// How long a client may take nothing of what waits for it before its connection ends. A phone
+/// that slept or changed networks never says it's gone, and TCP takes a quarter of an hour to
+/// notice, with everything sent meanwhile kept for it. One that's still there connects again
+/// and goes on from the copies it has.
+const STALLED_CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How many terminal screens may wait to be written to a client. A link slower than a
+/// terminal's output gets the newest screen once it has taken these, rather than each one, ever
+/// later.
+const MAX_WAITING_SCREENS: usize = 2;
+
+/// The terminal screens on their way to a client, counted by the server as it sends them and by
+/// the connection as it has written them.
+#[derive(Debug, Default)]
+pub(crate) struct WaitingScreens {
+    count: AtomicUsize,
+    /// The server left a screen out, to send a newer one once these are written.
+    left_out: AtomicBool,
+}
+
+impl WaitingScreens {
+    /// Whether the client gets no more for now, but the newest one later: the connection says
+    /// when ([`Server::draw_late_terminals`](crate::server::Server::draw_late_terminals)).
+    pub(crate) fn is_full(&self) -> bool {
+        if self.count.load(Ordering::SeqCst) < MAX_WAITING_SCREENS {
+            return false;
+        }
+        self.left_out.store(true, Ordering::SeqCst);
+        // Counted again: the last may have been written since, with nothing left out then.
+        self.count.load(Ordering::SeqCst) >= MAX_WAITING_SCREENS
+    }
+
+    pub(crate) fn sent(&self) {
+        self.count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// One was written. Whether the server left out another meanwhile.
+    fn written(&self) -> bool {
+        self.count.fetch_sub(1, Ordering::SeqCst);
+        self.left_out.swap(false, Ordering::SeqCst)
+    }
+}
 
 /// Serves the client until either side closes the connection or `until` resolves (a
 /// device revoked, a restart closing every connection). `from_network`: it came over the
@@ -84,10 +132,12 @@ pub(crate) async fn serve(
         if hello.compress { ", compressed" } else { "" }
     );
     // From here on, both ways.
+    let mut writer = EndsWhenStalled::new(writer, STALLED_CLIENT_TIMEOUT);
     let mut message_writer = MessageWriter::new(hello.compress);
     let mut message_reader = MessageReader::new(hello.compress);
 
     let (outgoing, mut outgoing_messages) = mpsc::unbounded::<ServerMessage>();
+    let screens = Arc::new(WaitingScreens::default());
     // What the connection answers by itself. Its own channel, as the server ends the
     // connection by dropping its sender.
     let (answers, mut own_answers) = mpsc::unbounded::<ServerMessage>();
@@ -95,6 +145,7 @@ pub(crate) async fn serve(
         .unbounded_send(Input::Connected {
             client,
             outgoing,
+            screens: screens.clone(),
             hello: ConnectedClient {
                 kind: hello.client_kind,
                 version: hello.client_version,
@@ -114,9 +165,14 @@ pub(crate) async fn serve(
                 },
             };
             let closes = matches!(message, ServerMessage::Closing { .. });
+            let is_screen = matches!(message, ServerMessage::Event(Event::TerminalFrame { .. }));
             send(&mut message_writer, &mut writer, message).await?;
             if closes {
                 break;
+            }
+            if is_screen && screens.written() {
+                let draw = Input::Run(Box::new(move |server| server.draw_late_terminals(client)));
+                inputs.unbounded_send(draw).ok();
             }
         }
         anyhow::Ok(())
@@ -221,12 +277,111 @@ async fn hang_up(reader: &mut (impl AsyncRead + Unpin), writer: &mut (impl Async
     }
 }
 
+/// A writer that fails once it has taken nothing for `timeout`. The limit is on progress: a
+/// large diff over a slow link takes longer than that, and is fine.
+struct EndsWhenStalled<W> {
+    writer: W,
+    timeout: Duration,
+    /// Runs while the writer takes nothing.
+    stalled: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<W: AsyncWrite + Unpin> EndsWhenStalled<W> {
+    fn new(writer: W, timeout: Duration) -> Self {
+        Self {
+            writer,
+            timeout,
+            stalled: None,
+        }
+    }
+
+    fn poll_writer<T>(
+        &mut self,
+        context: &mut Context<'_>,
+        poll: impl FnOnce(Pin<&mut W>, &mut Context<'_>) -> Poll<io::Result<T>>,
+    ) -> Poll<io::Result<T>> {
+        let polled = poll(Pin::new(&mut self.writer), context);
+        if polled.is_ready() {
+            self.stalled = None;
+            return polled;
+        }
+        let timeout = self.timeout;
+        let stalled = self
+            .stalled
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(timeout)));
+        ready!(stalled.as_mut().poll(context));
+        Poll::Ready(Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("the client took nothing for {} seconds", timeout.as_secs()),
+        )))
+    }
+}
+
+impl<W: AsyncWrite + Unpin> AsyncWrite for EndsWhenStalled<W> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.poll_writer(context, |writer, context| writer.poll_write(context, bytes))
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.poll_writer(context, |writer, context| writer.poll_flush(context))
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.poll_writer(context, |writer, context| writer.poll_shutdown(context))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use agentz_protocol::browser_files::BrowserFilesResponse;
-    use agentz_protocol::{Event, MAX_FRAME_SIZE, Response};
+    use agentz_protocol::{MAX_FRAME_SIZE, Response};
+    use tokio::io::AsyncReadExt as _;
 
     use super::*;
+
+    /// A client on a slow link takes a large message for longer than the limit, a piece at a
+    /// time; one that's gone takes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_client_that_takes_nothing_is_let_go() {
+        let limit = Duration::from_secs(30);
+        let (mut client, server) = tokio::io::duplex(16);
+        let mut writer = EndsWhenStalled::new(server, limit);
+        let reading = tokio::spawn(async move {
+            let mut taken = [0; 16];
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                client.read_exact(&mut taken).await.expect("a piece");
+            }
+            client
+        });
+        writer.write_all(&[0; 160]).await.expect("it takes them");
+        let _client = reading.await.expect("it read them");
+
+        let began = tokio::time::Instant::now();
+        let error = writer.write_all(&[0; 160]).await.expect_err("it's gone");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(began.elapsed(), limit);
+    }
+
+    /// A screen left out as the last ones are written is still drawn.
+    #[test]
+    fn a_screen_left_out_is_drawn_later() {
+        let screens = WaitingScreens::default();
+        for _ in 0..MAX_WAITING_SCREENS {
+            assert!(!screens.is_full());
+            screens.sent();
+        }
+        assert!(!screens.written());
+        screens.sent();
+        assert!(screens.is_full());
+        assert!(screens.written());
+        assert!(!screens.is_full());
+        assert!(!screens.written());
+    }
 
     /// One answer too large for a frame fails its request, not the connection every thread and
     /// terminal of the machine is on.

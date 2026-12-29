@@ -160,6 +160,9 @@ async fn no_value_reaches_an_app() {
     client.subscribe_thread(connection).await;
     client.wait_until_ready(thread_id).await;
     client.prompt_and_wait(thread_id, "hello").await;
+    // Its agent starts again with the command it had, all its variables included.
+    client.ok(Request::Reload(connection)).await;
+    client.wait_until_ready(thread_id).await;
     let opened = client
         .ok(Request::OpenLoginSession {
             agent_id: AgentId::new("mock"),

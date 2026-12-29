@@ -735,7 +735,12 @@ pub(super) fn hover_on(name: &'static str, cx: &mut VisualTestContext) {
     cx.simulate_mouse_move(target.center(), None, Modifiers::none());
 }
 
-fn snoozed(mut thread: Thread, until: SystemTime) -> Thread {
+pub(super) fn archived(mut thread: Thread) -> Thread {
+    thread.archived_at = Some(crate::clock::now());
+    thread
+}
+
+pub(super) fn snoozed(mut thread: Thread, until: SystemTime) -> Thread {
     thread.snoozed_until = Some(until);
     thread.snoozed_at = Some(crate::clock::now());
     thread

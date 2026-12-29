@@ -126,11 +126,9 @@ async fn an_agents_remote_mcp_session_goes_on_in_the_new_server() {
     let opened = relayed(url, authorization, None).await;
     assert!(opened.contains("mcp-session-id: upstream-1"), "{opened}");
 
-    let (connection, _events, _view) = hand_off(connection, &socket, thread).await;
+    let (_connection, _events, _view) = hand_off(connection, &socket, thread).await;
     let answer = relayed(url, authorization, Some("upstream-1")).await;
     assert!(answer.starts_with("http/1.1 200"), "{answer}");
     let foreign = relayed(url, authorization, Some("upstream-2")).await;
     assert!(foreign.starts_with("http/1.1 404"), "{foreign}");
-
-    shut_down(connection, &socket).await;
 }

@@ -547,3 +547,86 @@ async fn a_notice_held_before_the_prompt_starts_counts_as_held() {
     assert!(thread.thread.steers_before_prompt.is_empty());
     assert!(!thread.thread.holds_task_notice(task));
 }
+
+/// The user's messages the agent hadn't taken in when it stopped, or was started again, go back
+/// to the server's queue, in order, and another agent's with them. Those it took in don't.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_an_agent_never_took_in_go_back_when_its_gone() {
+    let runs_a_call = |thread: &TestThread| {
+        thread
+            .thread
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry, Entry::ToolCall(tool_call) if tool_call.is_running()))
+    };
+    for reloads in [false, true] {
+        let Some(command) = v2_mock_agent(&[]) else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        // It takes in what's sent into this turn only once it ends.
+        thread.update(|thread| thread.send("permission".into()));
+        thread
+            .wait_until(|thread| !thread.state.permission_requests.is_empty())
+            .await;
+        let agent = projects::ThreadCreator::Thread(projects::ThreadId(9));
+        thread.update(|thread| {
+            for (id, text) in [(3, "use tabs"), (4, "and spaces")] {
+                thread.show_steering(QueuedMessage {
+                    id,
+                    prompt: agentz_protocol::PromptPart::text(text),
+                    message_id: None,
+                });
+                thread.steer(id, text.into());
+            }
+            thread.steer_from("the API moved".into(), agent);
+        });
+        assert_eq!(thread.thread.state.steering_messages.len(), 2);
+        assert!(runs_a_call(&thread));
+
+        if reloads {
+            thread.update(AgentThread::reload);
+        } else {
+            kill_agent(&thread);
+            thread.wait_until(AgentThread::has_failed).await;
+        }
+        assert!(thread.thread.state.steering_messages.is_empty());
+        // Nor does what the turn ran go on.
+        assert!(!runs_a_call(&thread));
+        let returned: Vec<&ReturnedMessage> = thread
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                AgentThreadEvent::MessagesReturned(messages) => Some(messages),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(
+            returned,
+            [
+                &ReturnedMessage::Queued(3),
+                &ReturnedMessage::Queued(4),
+                &ReturnedMessage::FromAgent {
+                    text: "the API moved".into(),
+                    from: agent,
+                    notice: false,
+                },
+            ]
+        );
+        assert_eq!(user_messages(&thread.thread), ["permission"]);
+        let turn = thread.thread.state.finished_turns.last().expect("the turn");
+        assert_eq!(
+            turn.outcome,
+            if reloads {
+                TurnOutcome::Stopped
+            } else {
+                TurnOutcome::Failed
+            }
+        );
+    }
+}

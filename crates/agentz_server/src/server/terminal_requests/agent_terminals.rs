@@ -29,14 +29,9 @@ impl Server {
         connection: ConnectionId,
         method_id: acp::AuthMethodId,
     ) -> Result<()> {
-        let thread = match connection {
-            ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
-            ConnectionId::LoginSession(login_session_id) => self
-                .login_sessions
-                .get(&login_session_id)
-                .map(|login_session| &login_session.thread),
-        }
-        .context("the agent isn't running")?;
+        let thread = self
+            .connection_thread(connection)
+            .context("the agent isn't running")?;
         let command = thread
             .terminal_auth_command(&method_id)
             .context("the agent has no such terminal login")?;
@@ -128,6 +123,8 @@ impl Server {
                     Ok(running) => {
                         let (output, truncated) =
                             truncate_start(running.terminal.text(), running.output_byte_limit);
+                        // The first errors of a long build can be among what scrolled away.
+                        let truncated = truncated || running.terminal.is_history_full();
                         responder.respond(
                             acp::TerminalOutputResponse::new(output, truncated)
                                 .exit_status(running.terminal.exit().map(acp_exit_status)),

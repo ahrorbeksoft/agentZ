@@ -136,16 +136,44 @@ impl Server {
         );
     }
 
-    pub(super) fn delete_checkpoints(&self, threads: Vec<ThreadId>) {
-        let checkpoints: Vec<Checkpoints> = threads
-            .into_iter()
-            .filter_map(|thread_id| self.checkpoints(thread_id))
+    /// Deletes the checkpoints of threads about to go, once the returned work runs. Before
+    /// their workspaces are removed: git reads them there.
+    pub(super) fn delete_checkpoints(
+        &self,
+        threads: &[ThreadId],
+    ) -> impl Future<Output = ()> + Send + use<> {
+        let checkpoints: Vec<(Checkpoints, Option<PathBuf>)> = threads
+            .iter()
+            .filter_map(|thread_id| {
+                Some((
+                    self.checkpoints(*thread_id)?,
+                    self.thread_repository(*thread_id),
+                ))
+            })
             .collect();
-        self.runtime.spawn(async move {
-            for checkpoints in checkpoints {
-                checkpoints.delete().await.log_err();
+        async move {
+            for (checkpoints, repository) in checkpoints {
+                checkpoints.delete_from(repository).await.log_err();
             }
-        });
+        }
+    }
+
+    /// The checkout the thread's worktree or pasture was made from, or its project's folder,
+    /// whose repository has its checkpoints when its own folder is gone.
+    fn thread_repository(&self, thread_id: ThreadId) -> Option<PathBuf> {
+        let thread = self.projects.thread(thread_id)?;
+        let folder = thread.workspace.as_ref();
+        self.projects
+            .projects()
+            .iter()
+            .find(|project| {
+                project
+                    .workspaces
+                    .iter()
+                    .any(|workspace| Some(&workspace.path) == folder)
+            })
+            .or_else(|| self.projects.project(thread.project_id))
+            .map(|project| project.path.clone())
     }
 
     pub(super) fn thread_diff(

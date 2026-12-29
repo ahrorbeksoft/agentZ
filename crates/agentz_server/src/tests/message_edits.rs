@@ -62,6 +62,13 @@ async fn an_edited_message_replaces_the_conversation_from_there() {
     client.wait_until_ready(thread_id).await;
     client.prompt_and_wait(thread_id, "hello").await;
     client.prompt_and_wait(thread_id, "second").await;
+    // The thread is named by its first message, before the edit and after it.
+    let title = |client: &TestClient| {
+        client
+            .project_thread(thread_id)
+            .map(|thread| thread.title.clone())
+    };
+    assert_eq!(title(&client).as_deref(), Some("hello"));
     let second = message_at(&client, thread_id, "second");
     let replaced = client.thread(connection).entries()[second..].to_vec();
 
@@ -103,7 +110,11 @@ async fn an_edited_message_replaces_the_conversation_from_there() {
         Some(HandoffSource::Edit)
     ));
     assert_eq!(thread.state.finished_turns.len(), 2);
+    // The edited message's turn is its own, not the conversation's from its start.
+    assert_eq!(thread.state.finished_turns[1].entries_start, second + 1);
+    assert!(thread.steered_messages().is_empty());
     assert!(thread.sent_time(second).is_some());
+    assert_eq!(title(&client).as_deref(), Some("hello"));
     // A new session, not the thread's, which knows what's replaced.
     assert_eq!(thread.session_restore(), Some(SessionRestore::New));
     let Response::Entries(entries) = client
@@ -121,6 +132,9 @@ async fn an_edited_message_replaces_the_conversation_from_there() {
     let replaced = client.thread(connection).entries().to_vec();
     edit(&mut client, thread_id, 0, "recall", &["recall"]).await;
     assert_eq!(client.user_messages(thread_id), ["recall"]);
+    client
+        .wait_until(|client| title(client).as_deref() == Some("recall"))
+        .await;
     let thread = client.thread(connection);
     assert_eq!(agent_text(thread), "Remembered: nothing");
     assert_eq!(thread.state.edits.len(), 1);

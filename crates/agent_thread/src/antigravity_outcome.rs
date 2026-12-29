@@ -28,6 +28,9 @@ const MAX_VERIFICATION_URL_LEN: usize = 4_096;
 /// Subdirectories under `GEMINI_HOME` where Antigravity CLI / ACP stores session DBs.
 const CONVERSATION_DIRS: &[&str] = &["antigravity-cli", "antigravity-acp"];
 
+const NETWORK_ISSUE_BANNER: &str =
+    "There was a network issue connecting to the server, please try again.";
+
 static API_ERROR_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)Error (\d{3}), Message: (.+?), Status: ([A-Z_]+|\d{3}[^,\n]*)")
         .expect("static API_ERROR_RE regex")
@@ -48,10 +51,6 @@ static INVALID_THINKING_SIGNATURE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static STREAM_IDLE_TIMEOUT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\brequest failed: stream idle timeout\b")
         .expect("static STREAM_IDLE_TIMEOUT_RE regex")
-});
-static NETWORK_ISSUE_BANNER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"There was a network issue connecting to the server, please try again\.")
-        .expect("static NETWORK_ISSUE_BANNER_RE regex")
 });
 static TRANSPORT_ERROR_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -358,7 +357,7 @@ fn classify_turn_failure(
             verification_url,
         });
     }
-    if let Some((_http_status, message, _status)) = parse_api_error(text) {
+    if let Some(message) = api_error_message(text) {
         return Some(AntigravityTurnFailure {
             message: message.trim().to_string(),
             verification_url: None,
@@ -372,7 +371,7 @@ fn classify_turn_failure(
             verification_url: None,
         });
     }
-    if NETWORK_ISSUE_BANNER_RE.is_match(text) || TRANSPORT_ERROR_LINE_RE.is_match(text) {
+    if text.contains(NETWORK_ISSUE_BANNER) || TRANSPORT_ERROR_LINE_RE.is_match(text) {
         return Some(AntigravityTurnFailure {
             message: "There was a network issue connecting to Antigravity. Retry this turn.".into(),
             verification_url: None,
@@ -384,22 +383,16 @@ fn classify_turn_failure(
     })
 }
 
-fn parse_api_error(text: &str) -> Option<(&str, &str, &str)> {
-    if let Some(caps) = API_ERROR_RE.captures(text) {
-        let http_status = caps.get(1)?.as_str();
-        let message = caps.get(2)?.as_str();
-        let status = caps.get(3)?.as_str();
-        if !message.contains(", Status: ") {
-            return Some((http_status, message, status));
-        }
-    }
-    if let Some(caps) = STATUS_ERROR_RE.captures(text) {
-        let status = caps.get(1)?.as_str();
-        let http_status = caps.get(2)?.as_str();
-        let message = caps.get(3)?.as_str();
-        return Some((http_status, message, status));
-    }
-    None
+/// What went wrong, from an API error in either form Antigravity prints one: with its HTTP
+/// status before it (`Error 503, Message: …, Status: UNAVAILABLE`) or after its name
+/// (`UNAVAILABLE (code 503): …`).
+fn api_error_message(text: &str) -> Option<&str> {
+    let message = API_ERROR_RE
+        .captures(text)
+        .and_then(|captures| captures.get(2))
+        .map(|message| message.as_str())
+        .filter(|message| !message.contains(", Status: "));
+    message.or_else(|| Some(STATUS_ERROR_RE.captures(text)?.get(3)?.as_str()))
 }
 
 /// Scans `text` for a balanced JSON object carrying Google's 403 `PERMISSION_DENIED` /
@@ -626,6 +619,29 @@ mod tests {
         watcher.capture_baseline();
         create_session_db(&db, &[(5, PLANNER_RESPONSE_STEP_TYPE, b"all good")]);
         assert_eq!(watcher.check(acp::StopReason::EndTurn), None);
+    }
+
+    #[test]
+    fn says_what_an_api_error_says() {
+        let message = |text: &str| {
+            let step = LastStep {
+                step_type: ERROR_STEP_TYPE,
+                payload: text.as_bytes().to_vec(),
+            };
+            classify_turn_failure(acp::StopReason::EndTurn, Some(&step))
+                .expect("a failure")
+                .message
+        };
+        for text in [
+            "Error 503, Message: The model is overloaded., Status: UNAVAILABLE",
+            "UNAVAILABLE (code 503): The model is overloaded.",
+        ] {
+            assert_eq!(message(text), "The model is overloaded.");
+        }
+        assert_eq!(
+            message(NETWORK_ISSUE_BANNER),
+            "There was a network issue connecting to Antigravity. Retry this turn."
+        );
     }
 
     #[cfg(unix)]

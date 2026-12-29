@@ -25,6 +25,7 @@ use web_time::Instant;
 use util::ResultExt as _;
 
 use crate::agent_icons::AgentIconStore;
+use crate::thread_entity::unsent;
 
 use super::first_flight::{FirstAnswers, FirstRequests};
 use super::liveness::{CHECK_INTERVAL, Liveness, Verdict};
@@ -155,7 +156,28 @@ impl ServerClient {
             self.handle_event(event, cx);
         }
         self.session_loaded = true;
+        self.make_removed_drafts_again(cx);
         cx.notify();
+    }
+
+    /// Makes the new threads again that the server removed before their first message got there,
+    /// each a draft with it.
+    pub(crate) fn make_removed_drafts_again(&self, cx: &mut Context<Self>) {
+        let drafts = unsent::removed_drafts(self, cx);
+        if drafts.is_empty() {
+            return;
+        }
+        let store = self.projects.clone();
+        cx.spawn(async move |_, cx| {
+            for draft in drafts {
+                draft
+                    .make_again(&store, cx)
+                    .await
+                    .context("making a draft again for its message")
+                    .log_err();
+            }
+        })
+        .detach();
     }
 
     /// Draws the session kept in the machine's local copy until the server's comes.

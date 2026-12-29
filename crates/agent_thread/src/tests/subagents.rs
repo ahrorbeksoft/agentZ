@@ -9,7 +9,7 @@ fn subthread_of(events: &[AgentThreadEvent], session: &str) -> AgentThread {
     for event in events {
         match event {
             AgentThreadEvent::SubagentStarted(subagent) if subagent.session == session => {
-                subthread.start_subagent(subagent.task.clone().map(|task| (task, from())))
+                subthread.start_subagent(None)
             }
             AgentThreadEvent::SubagentPrompted {
                 session: prompted,
@@ -62,14 +62,14 @@ async fn runs_acps_subagent_sessions() {
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
-    thread.update(|thread| thread.send("subagents standard 0".into()));
+    thread.update(|thread| thread.send("subagents 0".into()));
     thread
         .wait_until(|thread| {
             !thread.is_working()
                 && last_agent_message(thread).as_deref() == Some("Both subagents are done.")
         })
         .await;
-    assert_eq!(user_messages(&thread.thread), ["subagents standard 0"]);
+    assert_eq!(user_messages(&thread.thread), ["subagents 0"]);
     assert!(
         !thread
             .thread
@@ -90,9 +90,11 @@ async fn runs_acps_subagent_sessions() {
             "Find how Add Account logs in"
         ]
     );
-    assert!(started.iter().all(|subagent| subagent.task.is_none()
-        && subagent.stoppable
-        && subagent.parent_session.is_none()));
+    assert!(
+        started
+            .iter()
+            .all(|subagent| subagent.stoppable && subagent.parent_session.is_none())
+    );
     assert_eq!(
         subagents_ended(&thread),
         started
@@ -149,7 +151,7 @@ async fn a_subagent_sent_another_message_works_again() {
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
-    thread.update(|thread| thread.send("subagents standard resume 0".into()));
+    thread.update(|thread| thread.send("subagents resume 0".into()));
     thread
         .wait_until(|thread| {
             !thread.is_working()
@@ -271,4 +273,39 @@ async fn asks_a_subagents_permission_in_the_thread() {
             .iter()
             .any(|entry| matches!(entry, Entry::ToolCall(_)))
     );
+}
+
+/// The agent's own subagents stop with a turn the agent doesn't stop when asked: it won't say
+/// that they ended either.
+#[tokio::test(flavor = "multi_thread")]
+async fn subagents_end_with_a_turn_the_agent_doesnt_stop() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("subagents 60".into()));
+    thread
+        .wait_until(|thread| {
+            thread
+                .subagent_sessions
+                .values()
+                .filter(|running| **running)
+                .count()
+                == 2
+        })
+        .await;
+    thread.update(AgentThread::cancel);
+    thread
+        .wait_up_to(STOP_TIMEOUT + Duration::from_secs(5), |thread| {
+            !thread.is_working()
+        })
+        .await;
+    let ends: Vec<projects::TaskEnd> = subagents_ended(&thread)
+        .into_iter()
+        .map(|(_, end)| end)
+        .collect();
+    assert_eq!(ends, [projects::TaskEnd::Interrupted; 2]);
 }

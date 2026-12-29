@@ -9,13 +9,15 @@
 
 use std::time::SystemTime;
 
-use agentz_protocol::thread::{Entry, SecretRequest, SecretStatus};
+use agent_client_protocol::v1::schema as acp;
+use agentz_protocol::thread::{Entry, SecretRequest, SecretStatus, ToolCall};
 use serde_json::Value;
 
 use crate::AgentThread;
+use crate::tool_calls::tool_name;
 
 /// What a kept tool input shows in place of a secret.
-pub const HIDDEN: &str = "(hidden)";
+const HIDDEN: &str = "(hidden)";
 
 impl AgentThread {
     /// Adds a request the user is to answer, giving it its id, and ties it to the agent's
@@ -166,7 +168,7 @@ pub(crate) fn restored(mut requests: Vec<SecretRequest>) -> Vec<SecretRequest> {
 
 /// Whether a tool call is agentZ's `request_secret`, by its title or, for an agent that
 /// reports calls through a proxy, its input.
-pub fn names_request_secret(title: &str, raw_input: Option<&str>) -> bool {
+fn names_request_secret(title: &str, raw_input: Option<&str>) -> bool {
     title.contains("Ask for a secret") || names_tool(title, raw_input, "request_secret")
 }
 
@@ -174,45 +176,91 @@ fn names_tool(title: &str, raw_input: Option<&str>, tool: &str) -> bool {
     title.contains(tool) || raw_input.is_some_and(|input| input.contains(tool))
 }
 
-/// The input with every `request_secret` value hidden: any object with `value` beside the
-/// tool's `label` or `reason`, at any depth, as a proxied call nests its arguments.
-pub(crate) fn hide_secret_values(value: &Value) -> Option<Value> {
-    fn hide(value: &mut Value) -> bool {
+/// Whether anything names the call as `request_secret`: what a message of it says, or what the
+/// thread `known` of it already, as updates leave out what they don't change.
+pub(crate) fn is_request_secret(
+    known: Option<&ToolCall>,
+    title: Option<&str>,
+    meta: Option<&acp::Meta>,
+    raw_input: Option<&Value>,
+) -> bool {
+    fn mentions(value: &Value) -> bool {
         match value {
-            Value::Object(object) => {
-                let mut hidden = false;
-                if (object.contains_key("label") || object.contains_key("reason"))
-                    && object
-                        .get("value")
-                        .is_some_and(|value| value.as_str() != Some(HIDDEN))
-                {
-                    object.insert("value".into(), Value::String(HIDDEN.into()));
-                    hidden = true;
-                }
-                for child in object.values_mut() {
-                    hidden |= hide(child);
-                }
-                hidden
-            }
-            Value::Array(values) => values
-                .iter_mut()
-                .fold(false, |hidden, child| hide(child) | hidden),
-            // A proxy may pass the arguments as a JSON string.
-            Value::String(text) if text.contains("\"value\"") => {
-                let Ok(mut parsed) = serde_json::from_str::<Value>(text) else {
-                    return false;
-                };
-                let hidden = hide(&mut parsed);
-                if hidden {
-                    *text = parsed.to_string();
-                }
-                hidden
-            }
+            Value::String(text) => names_request_secret(text, None),
+            Value::Array(values) => values.iter().any(mentions),
+            Value::Object(object) => object
+                .iter()
+                .any(|(name, child)| names_request_secret(name, None) || mentions(child)),
             _ => false,
         }
     }
-    let mut value = value.clone();
-    hide(&mut value).then_some(value)
+    known.is_some_and(|call| {
+        names_request_secret(&call.title, call.raw_input.as_deref())
+            || call
+                .tool_name
+                .as_deref()
+                .is_some_and(|name| names_request_secret(name, None))
+    }) || title.is_some_and(|title| names_request_secret(title, None))
+        || meta
+            .and_then(tool_name)
+            .is_some_and(|name| names_request_secret(name, None))
+        || raw_input.is_some_and(mentions)
+}
+
+/// The input with every `request_secret` value hidden, at any depth, as a proxied call nests its
+/// arguments: a `value` beside the tool's `label` and `reason`, or beside one of them when the
+/// call `is_request_secret`. Other tools' options and chart data have a `label` beside their
+/// `value` too, and stay. `None` when there's nothing to hide.
+pub(crate) fn hide_secret_values(
+    value: &Value,
+    is_request_secret: &dyn Fn() -> bool,
+) -> Option<Value> {
+    match value {
+        Value::Object(object) => {
+            let has = |name: &str| object.contains_key(name);
+            let hides_value = object
+                .get("value")
+                .and_then(Value::as_str)
+                .is_some_and(|value| value != HIDDEN)
+                && match (has("label"), has("reason")) {
+                    (true, true) => true,
+                    (false, false) => false,
+                    _ => is_request_secret(),
+                };
+            let mut hidden = hides_value.then(|| {
+                let mut hidden = object.clone();
+                hidden.insert("value".into(), HIDDEN.into());
+                hidden
+            });
+            for (name, child) in object {
+                if hides_value && name == "value" {
+                    continue;
+                }
+                if let Some(child) = hide_secret_values(child, is_request_secret) {
+                    hidden
+                        .get_or_insert_with(|| object.clone())
+                        .insert(name.clone(), child);
+                }
+            }
+            hidden.map(Value::Object)
+        }
+        Value::Array(values) => {
+            let mut hidden: Option<Vec<Value>> = None;
+            for (index, child) in values.iter().enumerate() {
+                if let Some(child) = hide_secret_values(child, is_request_secret) {
+                    hidden.get_or_insert_with(|| values.clone())[index] = child;
+                }
+            }
+            hidden.map(Value::Array)
+        }
+        // A proxy may pass the arguments as a JSON string.
+        Value::String(text) if text.contains("\"value\"") => {
+            let parsed = serde_json::from_str::<Value>(text).ok()?;
+            let hidden = hide_secret_values(&parsed, is_request_secret)?;
+            Some(Value::String(hidden.to_string()))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -225,15 +273,48 @@ mod tests {
     fn hides_values_at_any_depth() {
         let input = json!({"label": "Token", "reason": "Deploys", "value": "hunter2"});
         assert_eq!(
-            hide_secret_values(&input),
+            hide_secret_values(&input, &|| false),
             Some(json!({"label": "Token", "reason": "Deploys", "value": "(hidden)"}))
         );
         let proxied = json!({"tool": "request_secret", "arguments": "{\"label\":\"T\",\"value\":\"hunter2\"}"});
-        let hidden = hide_secret_values(&proxied).expect("hidden");
+        let named = || is_request_secret(None, Some("Call a tool"), None, Some(&proxied));
+        let hidden = hide_secret_values(&proxied, &named).expect("hidden");
         assert!(!hidden.to_string().contains("hunter2"));
         assert_eq!(
-            hide_secret_values(&json!({"command": "ls", "value": 1})),
+            hide_secret_values(&json!({"command": "ls", "value": 1}), &|| true),
             None
         );
+    }
+
+    /// The options of a select and a chart's data are written as a label with its value.
+    #[test]
+    fn leaves_other_tools_labeled_values() {
+        let options =
+            json!({"options": [{"label": "Large", "value": "lg"}, {"label": "Sum", "value": 3}]});
+        let hidden = |title: &str, input: &serde_json::Value| {
+            let named = || is_request_secret(None, Some(title), None, Some(input));
+            hide_secret_values(input, &named)
+        };
+        assert_eq!(hidden("mcp__forms__add_select", &options), None);
+        // Without its reason, a secret is known by the call's name.
+        let secret = json!({"label": "Token", "value": "hunter2"});
+        let shown = hidden("mcp__agentz__request_secret", &secret).expect("hidden");
+        assert!(!shown.to_string().contains("hunter2"));
+    }
+
+    /// An update names neither the tool nor its title, which the thread has already.
+    #[test]
+    fn knows_a_secrets_call_from_its_first_message() {
+        let mut call = ToolCall::new(
+            acp::ToolCallId::new("call"),
+            "Ask for a secret".into(),
+            acp::ToolKind::Other,
+            acp::ToolCallStatus::InProgress,
+        );
+        assert!(is_request_secret(Some(&call), None, None, None));
+        call.title = "GitHub token".into();
+        assert!(!is_request_secret(Some(&call), None, None, None));
+        call.tool_name = Some("mcp__agentz__request_secret".into());
+        assert!(is_request_secret(Some(&call), None, None, None));
     }
 }

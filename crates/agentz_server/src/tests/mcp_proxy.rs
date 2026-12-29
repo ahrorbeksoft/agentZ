@@ -678,6 +678,35 @@ async fn an_invalid_grant_ends_the_sign_in() {
     assert_eq!(fake.refresh_calls(), 1);
 }
 
+/// A renewal that fails for now leaves the sign-in: the refused token isn't sent again, which
+/// would end it, and the next call renews.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renewal_that_fails_for_now_keeps_the_sign_in() {
+    let server = start_server_with(true);
+    let fake = FakeOAuth::start(Registration::Dcr).await.expect("fake");
+    let mut client = connect(&server).await;
+    signed_in(&mut client, &fake, "fake").await;
+    let (entry, _thread_id) = session_server_entry(&mut client, &server, "fake").await;
+    let bearer = session_bearer(&entry);
+    let url = relay_url(&server, "fake");
+
+    fake.fail_mcp(1);
+    fake.set_refresh_error(Some("server_error"));
+    let answer = relayed(&url, &bearer, &rpc(1, "tools/call"))
+        .await
+        .expect("answered");
+    assert_eq!(answer.status, 503, "{answer:?}");
+    wait_for_sign_in(&mut client, "fake", McpSignInState::SignedIn).await;
+
+    fake.fail_mcp(1);
+    fake.set_refresh_error(None);
+    let answer = relayed(&url, &bearer, &rpc(2, "tools/call"))
+        .await
+        .expect("answered");
+    assert_eq!(answer.status, 200, "{answer:?}");
+    assert_eq!(fake.refresh_calls(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn signing_out_ends_the_open_stream() {
     let server = start_server_with(true);

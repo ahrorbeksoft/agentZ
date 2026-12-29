@@ -56,6 +56,7 @@ pub(crate) fn failure(stage: UpdateStage, error: anyhow::Error) -> UpdateFailure
     UpdateFailure {
         stage,
         message: format!("{error:#}"),
+        stopping: false,
     }
 }
 

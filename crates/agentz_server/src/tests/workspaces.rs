@@ -806,17 +806,17 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
     assert_eq!(setup.steps[0].kind, SetupStepKind::Fetch);
     assert_eq!(setup.steps[0].state, SetupStepState::Failed);
     assert_eq!(setup.steps[1].state, SetupStepState::Waiting);
-    assert!(
-        client
-            .request(Request::Prompt {
-                connection,
-                prompt: PromptPart::text("again"),
-                message_id: None,
-            })
-            .await
-            .is_err(),
-        "the first message is still waiting"
-    );
+    // The first message waits, and the next one behind it.
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("again"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| client.queued_texts(failing) == ["again"])
+        .await;
     // Its message didn't go, so it wakes, even left snoozed over it.
     client
         .ok(Request::SnoozeThread {
@@ -843,7 +843,7 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
     client.ok(Request::UseLocal(failing)).await;
     client
         .wait_until(|client| {
-            client.user_messages(failing) == vec!["hello"]
+            client.user_messages(failing) == ["hello", "again"]
                 && !client.thread(connection).is_working()
         })
         .await;

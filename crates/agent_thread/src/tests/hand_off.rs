@@ -467,3 +467,137 @@ async fn a_handed_off_agent_starts_again_with_its_environment() {
     }
     assert!(!is_shown(&thread));
 }
+
+/// A turn a message was steered into, which carries it on under the message's prompt, is handed
+/// off as any turn, and ends on the new connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_a_turn_carried_on_under_a_steered_message() {
+    let Some(command) = antigravity_mock_agent("1.5.2") else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("running".into()));
+    thread
+        .wait_until(|thread| {
+            matches!(thread.entries().last(), Some(Entry::ToolCall(call)) if call.is_running())
+        })
+        .await;
+    thread.update(|thread| thread.steer(1, "slow".into()));
+    thread
+        .wait_until(|thread| thread.works_on_its_own() && agent_text(thread).contains("One"))
+        .await;
+    assert!(thread.thread.can_hand_off());
+
+    let mut thread = hand_to_new_thread(thread).await;
+    assert!(thread.thread.is_working(), "the turn goes on");
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert_eq!(agent_text(&thread.thread), "One two three four five");
+    assert_eq!(user_messages(&thread.thread), ["running", "slow"]);
+    assert_eq!(
+        thread.thread.last_stop_reason(),
+        Some(&acp::StopReason::EndTurn)
+    );
+}
+
+/// An agent on v2 that works by itself, with no prompt in flight, is handed off too, and goes on
+/// until it's idle.
+#[tokio::test(flavor = "multi_thread")]
+async fn hands_off_a_v2_agent_that_works_on_its_own() {
+    let Some(command) = v2_mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("background-task 0.3".into()));
+    thread
+        .wait_until(|thread| {
+            thread.works_on_its_own() && !thread.is_quiet_work() && thread.prompts_sent == 1
+        })
+        .await;
+    assert!(thread.thread.can_hand_off());
+    let mut thread = hand_to_new_thread(thread).await;
+    assert!(thread.thread.is_working(), "it goes on");
+    thread.wait_until(|thread| !thread.is_working()).await;
+    assert_eq!(
+        last_agent_message(&thread.thread).as_deref(),
+        Some("The command finished.")
+    );
+}
+
+/// The message that waits for Retry is handed over with the thread.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_message_is_retried_after_a_hand_off() {
+    let Some(command) = mock_agent(&[]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| thread.send("network-error".into()));
+    thread
+        .wait_until(|thread| thread.failed_message().is_some() && !thread.is_working())
+        .await;
+    let mut thread = hand_to_new_thread(thread).await;
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(AgentThread::retry_message);
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && last_agent_message(thread).as_deref() == Some("Echo: network-error")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["network-error"]);
+}
+
+/// When the agent handed over stops too, Retry starts it again with the command that came with it,
+/// and sends the message that did: either alone would leave the message unsent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_message_is_retried_on_a_handed_off_agent_that_stopped() {
+    // The agent started again loads its session.
+    let folder = tempfile::tempdir().expect("temp dir");
+    let history = folder.path().join("history.json");
+    let Some(command) = mock_agent(&[history.to_string_lossy().into_owned()]) else {
+        return;
+    };
+    let mut thread = start(command, None);
+    let is_ready = |thread: &AgentThread| thread.status() == &ConnectionStatus::Ready;
+    thread.wait_until(is_ready).await;
+    thread.update(|thread| thread.send("hello".into()));
+    thread
+        .wait_until(|thread| !thread.is_working() && last_agent_message(thread).is_some())
+        .await;
+    thread.update(|thread| thread.send("network-error".into()));
+    let has_failed_message =
+        |thread: &AgentThread| thread.failed_message().is_some() && !thread.is_working();
+    thread.wait_until(has_failed_message).await;
+
+    let mut thread = hand_to_new_thread(thread).await;
+    thread.wait_until(is_ready).await;
+    let pid = thread.thread.agent_pid().expect("its agent runs");
+    // SAFETY: only ends the test's own agent.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    thread.wait_until(AgentThread::has_failed).await;
+    assert!(has_failed_message(&thread.thread));
+    thread.update(AgentThread::retry_message);
+    // The mock's connection is lost once for each of its processes.
+    thread
+        .wait_until(|thread| is_ready(thread) && has_failed_message(thread))
+        .await;
+    assert_ne!(thread.thread.agent_pid(), Some(pid));
+    thread.update(AgentThread::retry_message);
+    thread
+        .wait_until(|thread| {
+            !thread.is_working()
+                && last_agent_message(thread).as_deref() == Some("Echo: network-error")
+        })
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["hello", "network-error"]);
+}

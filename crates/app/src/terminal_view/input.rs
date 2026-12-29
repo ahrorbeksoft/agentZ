@@ -26,6 +26,11 @@ impl TerminalView {
         if text.is_empty() {
             return self.clear_marked_text(cx);
         }
+        // A phone's keyboard composes the letter Ctrl is held for as a word of its own.
+        if let Some(keystroke) = self.take_ctrl(&text) {
+            self.process_keystroke(&keystroke, cx);
+            return self.clear_marked_text(cx);
+        }
         self.marked_text = Some(text);
         cx.notify();
     }
@@ -37,7 +42,10 @@ impl TerminalView {
     }
 
     pub(crate) fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if !text.is_empty() {
+        if let Some(keystroke) = self.take_ctrl(text) {
+            self.process_keystroke(&keystroke, cx);
+            cx.notify();
+        } else if !text.is_empty() {
             self.write(text.as_bytes().to_vec(), cx);
         }
     }
@@ -58,7 +66,11 @@ impl TerminalView {
 
     /// Sends a key's escape sequence. Keys that type text are left to the IME, which commits
     /// them through [`Self::commit_text`].
-    fn process_keystroke(&mut self, keystroke: &TerminalKeystroke, cx: &mut Context<Self>) -> bool {
+    pub(super) fn process_keystroke(
+        &mut self,
+        keystroke: &TerminalKeystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let modes = self.modes(cx);
         // Option types characters on a Mac's and an iPad's keyboard, in their browsers too.
         let alt_as_meta = !matches!(

@@ -76,11 +76,16 @@ impl Server {
         );
     }
 
-    fn handle(&mut self, input: Input) {
+    pub(super) fn handle(&mut self, input: Input) {
+        #[cfg(unix)]
+        let Some(input) = self.hold_for_hand_off(input) else {
+            return;
+        };
         match input {
             Input::Connected {
                 client,
                 outgoing,
+                screens,
                 hello,
             } => {
                 self.clients.insert(
@@ -96,6 +101,8 @@ impl Server {
                         catching_up: HashSet::default(),
                         subscribing: HashMap::default(),
                         terminals: HashMap::default(),
+                        screens,
+                        late_terminals: HashSet::default(),
                         machine_load: false,
                         thread_frames: Default::default(),
                         copies: HashMap::default(),
@@ -144,15 +151,8 @@ impl Server {
                 self.answer_mcp_message(request, responder, agent)
             }
             Input::Thread(connection, message) => {
-                let thread = match connection {
-                    ConnectionId::Thread(id) => self.threads.get_mut(&id),
-                    ConnectionId::LoginSession(id) => self
-                        .login_sessions
-                        .get_mut(&id)
-                        .map(|login_session| &mut login_session.thread),
-                };
                 // Otherwise the thread was deleted or the login session closed.
-                if let Some(thread) = thread {
+                if let Some(thread) = self.connection_thread_mut(connection) {
                     thread.handle(message);
                     self.thread_changed(connection);
                     // Whatever the agent sends is activity, as for t3code's idle release: an
@@ -550,6 +550,19 @@ impl Server {
             inputs
                 .unbounded_send(Input::Run(Box::new(move |server| then(server, result))))
                 .ok();
+        });
+    }
+
+    /// Runs `act` on the server's task each time `interval` passes, for as long as it runs.
+    pub(super) fn every(&self, interval: std::time::Duration, act: fn(&mut Server)) {
+        let inputs = self.inputs.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(interval).await;
+                if inputs.unbounded_send(Input::Run(Box::new(act))).is_err() {
+                    break;
+                }
+            }
         });
     }
 

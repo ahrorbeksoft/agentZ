@@ -144,7 +144,7 @@ fn the_attention_banner_waits_under_the_header(cx: &mut TestAppContext) {
     let banner = cx
         .debug_bounds("mobile-attention-banner")
         .expect("another thread's approval waits under the header");
-    assert_eq!(banner.size.height, px(40.));
+    assert_eq!(banner.size.height, px(44.));
     let header = cx
         .debug_bounds("mobile-thread-header")
         .expect("the thread header is shown");
@@ -189,9 +189,9 @@ fn a_terminals_header_names_what_runs_in_it(cx: &mut TestAppContext) {
             shell.thread_subline(key.machine, &thread, cx).to_string()
         })
     };
-    assert_eq!(subline(Vec::new(), cx), "Terminal · demo · This Mac");
+    assert_eq!(subline(Vec::new(), cx), "Terminal · demo");
     assert_eq!(
         subline(vec![(ThreadId(12), "Claude Code".into())], cx),
-        "Claude Code · demo · This Mac"
+        "Claude Code · demo"
     );
 }

@@ -37,15 +37,16 @@ fn same_kind(a: &ThreadUndo, b: &ThreadUndo) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
-/// That a change was refused, as the machine named isn't connected.
+/// That a change was refused, as the machine named isn't connected, or that a copy was made.
 pub(super) struct RefusalNotice {
     words: SharedString,
     _expiry: Task<()>,
 }
 
 impl Sidebar {
-    /// Says for a moment, above the undo notice's place, why what was asked for wasn't done.
-    pub(super) fn show_refusal(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+    /// Says for a moment, above the undo notice's place, why what was asked for wasn't done, or
+    /// that it was where nothing else shows it.
+    pub(crate) fn show_note(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_DURATION).await;
             this.update(cx, |this, cx| {
@@ -199,18 +200,24 @@ impl Sidebar {
             ThreadUndo::Archived(_) => "Archived",
             ThreadUndo::Unpinned(_) => "Unpinned",
         };
+        let label_size = if touch {
+            LabelSize::Large
+        } else {
+            LabelSize::Small
+        };
         Some(
             notice_frame(cx)
                 .debug_selector(|| "undo-notice".into())
                 .pr_1()
                 .py_0p5()
                 .gap_0p5()
+                .when(touch, |notice| notice.pl_4())
                 .child(
                     Label::new(format!(
                         "{done} {count} {},",
                         if count == 1 { "thread" } else { "threads" }
                     ))
-                    .size(LabelSize::Small)
+                    .size(label_size)
                     .color(Color::Muted),
                 )
                 .child(if touch {
@@ -220,16 +227,12 @@ impl Sidebar {
                         .id("undo-thread-actions")
                         .debug_selector(|| "undo-thread-actions".into())
                         .min_h(crate::responsive::TOUCH_TARGET_MIN)
-                        .px_2()
+                        .px_3()
                         .flex()
                         .items_center()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| this.undo_thread_actions(cx)))
-                        .child(
-                            Label::new("Undo")
-                                .size(LabelSize::Small)
-                                .color(Color::Accent),
-                        )
+                        .child(Label::new("Undo").size(label_size).color(Color::Accent))
                         .into_any_element()
                 } else {
                     div()
@@ -267,6 +270,8 @@ fn in_notice_place(notice: Div) -> AnyElement {
         .flex_none()
         .px_2()
         .pb_2()
+        // What's under it is a row, which a press on it isn't for.
+        .occlude()
         .child(notice)
         .into_any_element()
 }

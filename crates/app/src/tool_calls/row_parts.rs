@@ -18,7 +18,7 @@ pub enum CallState {
 }
 
 impl CallState {
-    pub fn of(status: &acp::ToolCallStatus) -> Self {
+    fn of(status: &acp::ToolCallStatus) -> Self {
         match status {
             acp::ToolCallStatus::Pending | acp::ToolCallStatus::InProgress => Self::Running,
             acp::ToolCallStatus::Failed => Self::Failed,

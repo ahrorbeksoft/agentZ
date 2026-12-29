@@ -160,7 +160,7 @@ fn the_settings_edge_swipe_shows_the_page_it_returns_to(cx: &mut TestAppContext)
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
     cx.run_until_parked();
     shell.update_in(cx, |shell, window, cx| {
-        shell.open_agent_registry(window, cx);
+        shell.open_machine_registry(MachineId::Local, window, cx);
     });
     cx.run_until_parked();
 

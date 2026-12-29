@@ -23,6 +23,8 @@ use super::{ClientId, Server, kept_conversations};
 const MENTIONED_THREADS_TIMEOUT: Duration = Duration::from_secs(30);
 /// A mentioned file bigger than this goes as a link rather than its contents.
 const MENTIONED_FILE_LIMIT: u64 = 1024 * 1024;
+/// What a message says in place of an image that's gone or can't be read.
+const MISSING_IMAGE: &str = "(An image here couldn't be read.)";
 
 /// A message waiting for the threads it mentions.
 pub(super) struct PendingPrompt {
@@ -98,6 +100,7 @@ impl Server {
         };
         if let (ConnectionId::Thread(thread_id), None) = (connection, steer) {
             self.leave_dead_connection(thread_id);
+            self.start_agent_for_message(thread_id)?;
         }
         let steering = steer.map(|id| QueuedMessage {
             id,
@@ -354,7 +357,11 @@ impl Server {
                         UnreadPart::Image(id) => {
                             match attached_image(attachments.clone(), id).await {
                                 Ok(part) => resolved.push(part),
-                                Err(error) => log::error!("failed to send an image: {error:#}"),
+                                // The message says so: it would look sent whole otherwise.
+                                Err(error) => {
+                                    log::error!("failed to send an image: {error:#}");
+                                    resolved.push(MessagePart::Text(MISSING_IMAGE.to_string()));
+                                }
                             }
                         }
                     }
@@ -369,18 +376,67 @@ impl Server {
                 {
                     server.reading_prompts.remove(index);
                 }
-                server
-                    .update_thread(connection, |thread| match steer {
-                        Some(id) => thread.steer_message(id, parts),
-                        None => {
-                            // A setup showed the message until now, when its entry does.
-                            thread.set_workspace_setup(None);
-                            thread.send_after_turn_as(parts, message_id)
-                        }
-                    })
-                    .log_err();
+                server.send_read_prompt(connection, parts, steer, message_id);
             },
         );
+    }
+
+    /// Sends a message once what it mentions is read. In the meantime its thread may have
+    /// started another turn, lost its agent or become the next server's: then it waits in the
+    /// queue ([`Self::return_to_queue`]).
+    fn send_read_prompt(
+        &mut self,
+        connection: ConnectionId,
+        parts: Vec<MessagePart>,
+        steer: Option<u64>,
+        message_id: Option<u64>,
+    ) {
+        // A setup showed its message until now, when its entry or the queue does.
+        if steer.is_none()
+            && let ConnectionId::Thread(thread_id) = connection
+            && let Some(thread) = self.threads.get_mut(&thread_id)
+        {
+            thread.set_workspace_setup(None);
+        }
+        let waits = match connection {
+            ConnectionId::Thread(thread_id) => self.threads.get(&thread_id).is_some_and(|thread| {
+                thread.is_paused()
+                    || match steer {
+                        Some(_) => thread.has_failed(),
+                        None => thread.is_working(),
+                    }
+            }),
+            ConnectionId::LoginSession(_) => false,
+        };
+        let sent = !waits
+            && self
+                .update_thread(connection, |thread| match steer {
+                    Some(id) => thread.steer_message(id, parts),
+                    None => thread.send_message_as(parts, message_id),
+                })
+                .log_err()
+                .is_some();
+        if sent {
+            return;
+        }
+        let ConnectionId::Thread(thread_id) = connection else {
+            return;
+        };
+        let steering: Vec<u64> = self
+            .threads
+            .get_mut(&thread_id)
+            .map(|thread| {
+                if let Some(id) = steer {
+                    thread.stop_showing_steering(id);
+                }
+                let steering = &thread.state.steering_messages;
+                steering.iter().map(|message| message.id).collect()
+            })
+            .unwrap_or_default();
+        self.return_to_queue(thread_id, |sending| match steer {
+            Some(id) => sending.id == id,
+            None => !steering.contains(&sending.id),
+        });
     }
 
     fn mentioned_thread(&self, thread_id: ThreadId) -> MessagePart {

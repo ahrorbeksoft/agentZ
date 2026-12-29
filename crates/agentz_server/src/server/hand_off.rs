@@ -11,16 +11,16 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agent_thread::AgentThread;
-use agentz_protocol::Response;
 use agentz_protocol::accounts::AgentAccount;
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::TerminalKey;
+use agentz_protocol::{Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashSet;
 use projects::ThreadId;
 
 use super::instructions::give_thread_instructions;
-use super::{ClientId, ConnectionId, Server};
+use super::{ClientId, ConnectionId, FollowUp, Input, Server};
 use crate::handoff::{self, AgentPipes, HandedOffThread, Handover, Manifest};
 
 /// How long threads get to pause; those that haven't by then end with this server.
@@ -243,6 +243,7 @@ impl Server {
         self.queues.flush_saves();
         self.saved_workspace_setups.flush();
         self.artifacts.flush_writes();
+        self.network.flush_exit_machines();
         let mut keys: Vec<TerminalKey> = Vec::new();
         let mut terminals = Vec::new();
         let mut ptys = Vec::new();
@@ -251,11 +252,11 @@ impl Server {
             terminals.push(terminal);
             ptys.push(pty);
         }
-        let follow_ups = self
-            .follow_ups
-            .iter_mut()
-            .map(|(thread_id, follow_ups)| (*thread_id, follow_ups.drain(..).collect()))
+        let follow_ups: Vec<(ThreadId, Vec<FollowUp>)> = std::mem::take(&mut self.follow_ups)
+            .into_iter()
+            .map(|(thread_id, queue)| (thread_id, queue.into()))
             .collect();
+        let handed_follow_ups = follow_ups.clone();
         let manifest = Manifest {
             pages: pending.pages_listener.is_some(),
             exit_listeners: pending.exit_sockets.len(),
@@ -299,7 +300,9 @@ impl Server {
                 .map_err(anyhow::Error::from)
                 .and_then(|handover| handover)
             },
-            move |server, handover| server.finish_hand_off(reply, keys, threads, handover),
+            move |server, handover| {
+                server.finish_hand_off(reply, keys, threads, handed_follow_ups, handover)
+            },
         );
     }
 
@@ -308,9 +311,9 @@ impl Server {
         reply: HandOffReply,
         keys: Vec<TerminalKey>,
         threads: Vec<ThreadId>,
+        follow_ups: Vec<(ThreadId, Vec<FollowUp>)>,
         handover: Result<Handover>,
     ) {
-        self.handing_off = false;
         // A checkout may have ended since: the new server reads the file again once it's told
         // to take over.
         self.saved_workspace_setups.flush();
@@ -344,15 +347,60 @@ impl Server {
             }
             Err(error) => {
                 log::error!("failed to hand off: {error:#}");
+                self.handing_off = false;
                 for thread_id in &threads {
                     if let Some(thread) = self.threads.get_mut(thread_id) {
                         thread.resume();
                     }
                 }
                 self.resume_terminals(&keys);
+                self.queue_again(follow_ups);
                 self.resume_workspace_setups();
+                for message in std::mem::take(&mut self.held_messages) {
+                    self.handle(message);
+                }
                 reply(self, Err(error.context("handing off to the new server")));
             }
+        }
+    }
+
+    /// Keeps what the user sends while the server hands off, unanswered: the new server has read
+    /// what this one kept, so a message taken now would go with this one. Once the new one took
+    /// over, this one's connections end and the app sends it there by itself; if it doesn't take
+    /// over, it goes on from here.
+    pub(super) fn hold_for_hand_off(&mut self, input: Input) -> Option<Input> {
+        let is_message = matches!(
+            &input,
+            Input::Request {
+                request: Request::Prompt { .. }
+                    | Request::QueueMessage { .. }
+                    | Request::UpdateQueuedMessage { .. }
+                    | Request::EditMessage { .. }
+                    | Request::ForkSubchat { .. }
+                    | Request::SetUnsentText { .. },
+                ..
+            }
+        );
+        if !self.handing_off || !is_message {
+            return Some(input);
+        }
+        self.held_messages.push(input);
+        None
+    }
+
+    /// Queues what was handed to a server that didn't take over again, before what came since.
+    fn queue_again(&mut self, follow_ups: Vec<(ThreadId, Vec<FollowUp>)>) {
+        for (thread_id, handed) in follow_ups {
+            if self.projects.thread(thread_id).is_none() {
+                continue;
+            }
+            let queue = self.follow_ups.entry(thread_id).or_default();
+            let since = std::mem::take(queue);
+            // Word of a task's end is queued again by itself.
+            queue.extend(handed.into_iter().filter(|follow_up| {
+                follow_up.task.is_none() || since.iter().all(|new| new.task != follow_up.task)
+            }));
+            queue.extend(since);
         }
     }
 

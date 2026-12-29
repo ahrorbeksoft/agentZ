@@ -1,8 +1,9 @@
 //! What an agent on ACP v2 leaves running past its turn (`state_update`'s `background`), and
 //! which of it the agent waits for. ACP lists the work but doesn't say whether the agent goes
 //! on with it, so, as t3code does, a command holds the turn only once the agent marks it
-//! awaited (`agentz_background_wait`), when it's a timer the agent set to check back, or when
-//! it's a command the agent waited on until a message sent into the turn moved it here.
+//! awaited (`agentz_background_wait`), when it's a timer the agent set to check back or a
+//! monitor it started, or when it's a command the agent waited on until a message sent into the
+//! turn moved it here.
 
 use std::collections::HashSet;
 use std::time::SystemTime;
@@ -11,14 +12,18 @@ use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{BackgroundTask, BackgroundTaskKind, Entry, ToolCall};
 use serde_json::Value;
 
-use crate::{AgentThread, BACKGROUND_RESULT_GRACE, MessageKind, subagent_card_id};
+use crate::{AgentThread, BACKGROUND_RESULT_GRACE, MessageKind, error_message, subagent_card_id};
+
+/// Claude Code's tool that runs a command and tells Claude of each line it prints.
+const MONITOR_TOOL: &str = "Monitor";
 
 /// What `agentz_background_wait` marked: the titles of the work it found, and the ids it
-/// found nothing for.
+/// found nothing for. `running` is the titles of all it could have marked.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BackgroundWait {
     pub matched: Vec<String>,
     pub unmatched: Vec<String>,
+    pub running: Vec<String>,
 }
 
 impl AgentThread {
@@ -31,7 +36,7 @@ impl AgentThread {
             .iter()
             .any(|task| task.holds_turn() && !task.stopping);
         let reported = reported_work(items);
-        self.await_moved_commands(&reported, &previous);
+        self.await_new_commands(&reported, &previous);
         let tasks: Vec<BackgroundTask> = reported
             .into_iter()
             .map(|work| self.background_task(work, &previous))
@@ -59,10 +64,13 @@ impl AgentThread {
         }
     }
 
-    /// Marks awaited the commands a message sent into the turn just moved to the background: the
-    /// agent ran them in the foreground, for their results, and still goes on with those
-    /// (t3code's 945ab375e). Unmarked, the thread showed as done while its build ran.
-    fn await_moved_commands(&mut self, reported: &[ReportedWork], previous: &[BackgroundTask]) {
+    /// Marks awaited, as they're first listed, the commands the agent goes on with by itself:
+    /// - What it watches with its Monitor tool, which tells it of each line (t3code marks those
+    ///   too). The agent can't name one to `agentz_background_wait`: it isn't told its id.
+    /// - Those a message sent into the turn just moved to the background: the agent ran them in
+    ///   the foreground, for their results, and still goes on with those (t3code's 945ab375e).
+    ///   Unmarked, the thread showed as done while its build ran.
+    fn await_new_commands(&mut self, reported: &[ReportedWork], previous: &[BackgroundTask]) {
         for work in reported {
             let ReportedWork::ToolCall { id, shell: true } = work else {
                 continue;
@@ -71,6 +79,13 @@ impl AgentThread {
                 .iter()
                 .any(|task| task.tool_call_id.as_ref() == Some(id))
             {
+                continue;
+            }
+            let monitors = self
+                .find_tool_call(id)
+                .is_some_and(|tool_call| tool_call.tool_name.as_deref() == Some(MONITOR_TOOL));
+            if monitors {
+                self.awaited_tool_calls.insert(id.clone());
                 continue;
             }
             // The message waits still, or it was taken in as the command moved: Claude Code can
@@ -152,7 +167,7 @@ impl AgentThread {
                     .is_some_and(|command| is_sleep_timer(&command)))
     }
 
-    fn find_tool_call(&self, id: &acp::ToolCallId) -> Option<&ToolCall> {
+    pub(crate) fn find_tool_call(&self, id: &acp::ToolCallId) -> Option<&ToolCall> {
         self.view
             .entries
             .iter()
@@ -218,7 +233,13 @@ impl AgentThread {
                 _ => None,
             })
             .collect();
-        let mut wait = BackgroundWait::default();
+        let mut wait = BackgroundWait {
+            running: candidates
+                .iter()
+                .map(|tool_call| tool_call.title.clone())
+                .collect(),
+            ..BackgroundWait::default()
+        };
         let mut chosen: Vec<(acp::ToolCallId, String)> = Vec::new();
         if ids.is_empty() {
             chosen.extend(
@@ -315,14 +336,38 @@ impl AgentThread {
             }
         }
     }
+
+    /// The agent didn't stop it: it runs on, and can be asked again. Work that ended meanwhile
+    /// is off the list, with nothing to say of it.
+    pub(crate) fn background_not_stopped(
+        &mut self,
+        id: &acp::ToolCallId,
+        error: &agent_client_protocol::Error,
+    ) {
+        let error = error_message(error);
+        log::warn!("the agent didn't cancel the tool call: {error}");
+        let Some(task) = self
+            .view
+            .state
+            .background_tasks
+            .iter_mut()
+            .find(|task| task.stopping && task.tool_call_id.as_ref() == Some(id))
+        else {
+            return;
+        };
+        task.stopping = false;
+        let title = format!("Couldn't stop {}", task.name);
+        self.add_notice(acp::NoticeSeverity::Error, title, Some(error));
+    }
 }
 
-/// Whether the agent's id names the tool call: its own id, or in its title, input or output,
-/// where an agent names the task it started ("running in background with ID: b3k9").
+/// Whether the agent's id names the tool call: the one it gave the task as it started
+/// ([`ToolCall::task_id`]), the call's own, or one in its title, input or output.
 fn names(tool_call: &ToolCall, id: &str) -> bool {
     let id = id.trim();
     !id.is_empty()
-        && (tool_call.id.0.as_ref() == id
+        && (tool_call.task_id.as_deref() == Some(id)
+            || tool_call.id.0.as_ref() == id
             || tool_call.title.contains(id)
             || tool_call
                 .raw_input
