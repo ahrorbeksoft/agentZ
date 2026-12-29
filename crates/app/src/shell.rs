@@ -490,8 +490,9 @@ impl Shell {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| {
-                #[cfg(target_os = "macos")]
                 if window.is_window_active() {
+                    crate::dictation::window_activated(cx);
+                    #[cfg(target_os = "macos")]
                     crate::dictation::fn_key::window_activated(cx);
                 }
                 // Its modifiers aren't followed once another window or app is typed in.

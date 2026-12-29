@@ -2200,7 +2200,9 @@ another keystroke (🌐↵, ⌘⇧↵): the composer has the key context `dictat
   target thread's view open after the user leaves the thread (the pill at the window's top,
   `shell/dictation.rs`). The words go into the composer at the cursor with the guess dimmed
   (`dictation/insertion.rs`); the session edits the composer directly, never through its view,
-  which is often mid-update when it calls. A failure keeps the audio for Retry.
+  which is often mid-update when it calls. A failure keeps the audio for Retry, a microphone
+  that goes in the middle included, and Retry waits while the language is downloaded again.
+  Editing the words while they're cleaned up ends the clean-up and leaves them unsent.
 - **Model packs** (`dictation/models.rs`, with `models/native.rs` on disk and `models/web.rs`
   in the worker; `speech/src/packs.rs`, `speech/src/store.rs`): Settings › Dictation lists
   Auto-Detect, Your languages and All languages, one row per language (`languages.rs`, with

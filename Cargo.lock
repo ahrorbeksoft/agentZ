@@ -502,8 +502,6 @@ dependencies = [
  "chrono",
  "code_highlight",
  "collections",
- "core-foundation",
- "core-graphics",
  "cpal",
  "dirs",
  "dunce",

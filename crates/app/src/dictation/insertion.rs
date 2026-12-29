@@ -246,10 +246,8 @@ fn spaced(
     }
     let left = before.chars().next_back();
     let right = after.chars().next();
-    let ends_word =
-        |character: char| character.is_alphanumeric() || ".!?,:;)]}'\"".contains(character);
     let starts_word = |character: char| character.is_alphanumeric() || "([{'\"".contains(character);
-    let left_needs_space = left.is_some_and(ends_word) && right.is_none_or(char::is_whitespace);
+    let left_needs_space = ends_word(before, transcript) && right.is_none_or(char::is_whitespace);
     let right_needs_space = right.is_some_and(starts_word) && left.is_none_or(char::is_whitespace);
     let before_space = if left_needs_space { " " } else { "" };
     (
@@ -259,4 +257,32 @@ fn spaced(
         ),
         before_space.len(),
     )
+}
+
+/// Whether `transcript` needs a space after `before`. Past t3code's letters, digits and marks,
+/// a closing quote, a degree and an emoji end a word, and so do a percent sign and a currency
+/// right after a number: `$HOME` and `%s` stay whole.
+fn ends_word(before: &str, transcript: &str) -> bool {
+    let mut characters = before.chars().rev().peekable();
+    // An emoji's own variation mark.
+    characters.next_if_eq(&'\u{fe0f}');
+    let Some(last) = characters.next() else {
+        return false;
+    };
+    if last.is_alphanumeric() || ".!?,:;)]}'\"".contains(last) {
+        return true;
+    }
+    let is_mark = "’”…°℃℉".contains(last)
+        || is_emoji(last)
+        || "%‰$€£¥₩₽₴₸₺₹".contains(last)
+            && characters
+                .next()
+                .is_some_and(|character| character.is_ascii_digit());
+    is_mark
+        && !transcript
+            .starts_with(|character: char| character.is_ascii_punctuation() || character == '…')
+}
+
+fn is_emoji(character: char) -> bool {
+    matches!(character, '\u{2600}'..='\u{27bf}' | '\u{2b00}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
 }

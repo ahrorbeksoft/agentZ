@@ -231,6 +231,32 @@ fn dictated_words_go_to_the_cursor_and_a_failure_takes_them_back(cx: &mut TestAp
         cx.update(|_, cx| DictationSession::global(cx).read(cx).phase().clone()),
         DictationPhase::Idle
     );
+
+    // The microphone failed in the middle, so what it heard is kept: Retry hears it again.
+    view.update(cx, |view, cx| view.start_dictation(cx));
+    run_until(&view, cx, "showed what it heard", |view, cx| {
+        view.composer.read(cx).text() == "Fix Hello um world. hello"
+    });
+    view.update(cx, |view, cx| view.finish_dictation(cx));
+    run_until(&view, cx, "failed", |_, cx| {
+        matches!(
+            DictationSession::global(cx).read(cx).phase(),
+            DictationPhase::Error { .. }
+        )
+    });
+    // While its language is downloaded again, Retry waits rather than lose it.
+    let recognizer = cx.update(|_, cx| crate::dictation::models::take_recognizer_for_test(cx));
+    click("dictation-retry", cx);
+    assert!(cx.update(|_, cx| DictationSession::global(cx).read(cx).can_retry()));
+    cx.update(|_, cx| set_recognizer_for_test(recognizer, cx));
+    click("dictation-retry", cx);
+    run_until(&view, cx, "heard it again", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
+    });
+    assert_eq!(
+        composer_text(&view, cx),
+        "Fix Hello um world. Hello um world."
+    );
 }
 
 /// Settings › Dictation's Send it sends the transcript as soon as its final words are in.
@@ -347,7 +373,8 @@ fn holding_the_dictation_shortcut_finishes_on_release(cx: &mut TestAppContext) {
         cx.update(|_, cx| DictationSession::global(cx).read(cx).phase().clone()),
         DictationPhase::Listening
     );
-    std::thread::sleep(Duration::from_millis(320));
+    cx.executor()
+        .advance_clock(crate::dictation::session::SHORTCUT_HOLD);
     release_dictation(cx);
     run_until(&view, cx, "finished", |_, cx| {
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Idle
@@ -384,7 +411,8 @@ fn toggle_mode_and_a_rebound_shortcut(cx: &mut TestAppContext) {
     run_until(&view, cx, "listened", |_, cx| {
         DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
     });
-    std::thread::sleep(Duration::from_millis(320));
+    cx.executor()
+        .advance_clock(crate::dictation::session::SHORTCUT_HOLD);
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("ctrl-alt-v").expect("the keystroke parses"),
     });
@@ -546,4 +574,21 @@ fn escape_during_a_clean_up_that_sends_keeps_the_words(cx: &mut TestAppContext) 
             .any(|request| matches!(request, Request::Prompt { .. })),
         "{requests:?}"
     );
+
+    // Nor does one whose words the user corrects meanwhile, once the CLI answers.
+    composer.update(cx, |composer, cx| composer.set_text("", cx));
+    tap_dictation(cx);
+    run_until(&view, cx, "listened", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::Listening
+    });
+    tap_dictation(cx);
+    run_until(&view, cx, "cleaning up", |_, cx| {
+        DictationSession::global(cx).read(cx).phase() == &DictationPhase::CleaningUp
+    });
+    composer.update(cx, |composer, cx| {
+        composer.replace_text(6..8, "big", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(phase(cx), DictationPhase::Idle);
+    assert_eq!(composer_text(&view, cx), "Hello big world.");
 }
