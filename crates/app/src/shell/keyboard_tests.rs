@@ -83,7 +83,8 @@ fn enter_presses_the_answer_the_arrows_reach(cx: &mut TestAppContext) {
     let ask = |cx: &mut VisualTestContext| {
         let agreed = agreed.clone();
         shell.update_in(cx, |shell, window, cx| {
-            let request = ConfirmRequest::logout("Mock", move |_, _| agreed.set(agreed.get() + 1));
+            let request =
+                ConfirmRequest::account_logout("Mock", move |_, _| agreed.set(agreed.get() + 1));
             shell.open_confirm_dialog(request, window, cx);
         });
         cx.run_until_parked();

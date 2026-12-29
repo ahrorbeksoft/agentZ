@@ -31,6 +31,7 @@ use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
 use crate::{AddProject, NewThread, OpenSettings};
 
+mod account_menu;
 mod artifact_pages;
 mod attention;
 #[cfg(target_family = "wasm")]

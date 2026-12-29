@@ -18,7 +18,7 @@ use ui::{IconName, SharedString};
 use crate::app_settings::{AppSettingsStore, MachineProfile};
 use crate::project_store::{ProjectStore, ProjectStoreEvent, ThreadStatus, ThreadUndo};
 use crate::server_client::{ServerClient, ServerClientEvent, Transport};
-use crate::shared_settings::ListStep;
+use crate::shared_settings::{ListStep, SharedSkill};
 use agentz_protocol::MachineKind;
 use agentz_protocol::artifacts::{Artifact, PageTheme};
 
@@ -30,6 +30,7 @@ mod network_change;
 pub(crate) mod network_exits;
 mod project_groups;
 mod relay;
+mod removed;
 mod sync;
 mod thread_filter;
 mod thread_lists;
@@ -215,6 +216,10 @@ pub struct Machines {
     shared_list_syncs: HashMap<MachineId, Task<()>>,
     /// The steps last tried for each machine's lists, this connection.
     shared_list_attempts: HashMap<MachineId, Vec<ListStep>>,
+    /// Shared's skills whose files no connected machine could give.
+    missing_skills: Vec<SharedSkill>,
+    /// The machines saved in the settings, switched-off ones too, to see one go.
+    saved: Vec<MachineProfile>,
     /// Account sync's pushes of logins between machines, while they're sent.
     login_pushes: HashMap<login_pushes::LoginPushKey, login_pushes::LoginPush>,
     /// The commands one machine's agents run on another through this app, by their keys.
@@ -270,6 +275,8 @@ pub fn init(cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            missing_skills: Vec::new(),
+            saved: Vec::new(),
             login_pushes: HashMap::default(),
             relayed_commands: HashMap::default(),
             page_theme: None,
@@ -297,6 +304,7 @@ pub fn init(cx: &mut App) {
             );
             this.add(local, cx);
         }
+        this.forget_removed_before(cx);
         this.sync(cx);
         this
     });
@@ -313,6 +321,8 @@ pub fn init_for_test(clients: Vec<Entity<ServerClient>>, cx: &mut App) {
             subscriptions: HashMap::default(),
             shared_list_syncs: HashMap::default(),
             shared_list_attempts: HashMap::default(),
+            missing_skills: Vec::new(),
+            saved: Vec::new(),
             login_pushes: HashMap::default(),
             relayed_commands: HashMap::default(),
             page_theme: None,

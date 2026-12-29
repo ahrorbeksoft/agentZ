@@ -3,11 +3,12 @@
 //! From Zed's `github_releases` (formerly `http_client::github_download`), without the GPUI
 //! executor its functions spawn on: the server has no GPUI, so callers await these directly.
 
-use std::{path::Path, pin::Pin, task::Poll};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use async_compression::futures::bufread::{BzDecoder, GzipDecoder};
-use futures::{AsyncRead, AsyncSeekExt, AsyncWrite, io::BufReader};
+use futures::io::BufReader;
+use futures::{AsyncRead, AsyncReadExt as _, AsyncSeekExt as _, AsyncWrite, AsyncWriteExt as _};
 use http_client::HttpClient;
 use sha2::{Digest, Sha256};
 
@@ -15,7 +16,6 @@ use sha2::{Digest, Sha256};
 pub enum AssetKind {
     TarGz,
     TarBz2,
-    Gz,
     Zip,
 }
 
@@ -153,32 +153,38 @@ async fn download_and_extract(
         .await
         .with_context(|| format!("seeking to the start of the temporary file for {url}"))?;
 
-    if asset_kind != AssetKind::Gz {
-        async_fs::create_dir(staged_path)
-            .await
-            .with_context(|| format!("creating directory {staged_path:?}"))?;
-    }
+    async_fs::create_dir(staged_path)
+        .await
+        .with_context(|| format!("creating directory {staged_path:?}"))?;
     stream_file_archive(asset_file, url, staged_path, asset_kind)
         .await
         .with_context(|| format!("extracting {url} into {staged_path:?}"))
 }
 
 async fn download_to_writer(
-    body: impl AsyncRead + Unpin,
+    mut body: impl AsyncRead + Unpin,
     writer: &mut (impl AsyncWrite + Unpin),
     digest: Option<&str>,
     url: &str,
 ) -> Result<()> {
-    let mut writer = HashingWriter {
-        writer,
-        hasher: Sha256::new(),
-    };
-    futures::io::copy(&mut BufReader::new(body), &mut writer)
-        .await
-        .with_context(|| format!("saving downloaded contents from {url}"))?;
+    let mut hasher = Sha256::new();
+    async {
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            let read = body.read(&mut buffer).await?;
+            if read == 0 {
+                // Not closed: an archive is read back from the same file.
+                return writer.flush().await;
+            }
+            hasher.update(&buffer[..read]);
+            writer.write_all(&buffer[..read]).await?;
+        }
+    }
+    .await
+    .with_context(|| format!("saving downloaded contents from {url}"))?;
 
     if let Some(expected_sha_256) = digest {
-        let asset_sha_256 = format!("{:x}", writer.hasher.finalize());
+        let asset_sha_256 = format!("{:x}", hasher.finalize());
         anyhow::ensure!(
             sha256_matches(&asset_sha_256, expected_sha_256),
             "{url} asset got SHA-256 mismatch. Expected: {expected_sha_256}, Got: {asset_sha_256}",
@@ -197,7 +203,6 @@ async fn stream_file_archive(
     match asset_kind {
         AssetKind::TarGz => extract_tar_gz(destination_path, url, file_archive).await?,
         AssetKind::TarBz2 => extract_tar_bz2(destination_path, url, file_archive).await?,
-        AssetKind::Gz => extract_gz(destination_path, url, file_archive).await?,
         #[cfg(not(windows))]
         AssetKind::Zip => {
             util::archive::extract_seekable_zip(destination_path, file_archive).await?;
@@ -248,67 +253,15 @@ async fn unpack_tar_archive(
     Ok(())
 }
 
-async fn extract_gz(
-    destination_path: &Path,
-    url: &str,
-    from: impl AsyncRead + Unpin,
-) -> Result<(), anyhow::Error> {
-    let mut decompressed_bytes = GzipDecoder::new(BufReader::new(from));
-    let mut file = async_fs::File::create(&destination_path)
-        .await
-        .with_context(|| {
-            format!("creating a file {destination_path:?} for a download from {url}")
-        })?;
-    futures::io::copy(&mut decompressed_bytes, &mut file)
-        .await
-        .with_context(|| format!("extracting {url} to {destination_path:?}"))?;
-    Ok(())
-}
-
-struct HashingWriter<W: AsyncWrite + Unpin> {
-    writer: W,
-    hasher: Sha256,
-}
-
-impl<W: AsyncWrite + Unpin> AsyncWrite for HashingWriter<W> {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::result::Result<usize, std::io::Error>> {
-        match Pin::new(&mut self.writer).poll_write(cx, buf) {
-            Poll::Ready(Ok(n)) => {
-                self.hasher.update(&buf[..n]);
-                Poll::Ready(Ok(n))
-            }
-            other => other,
-        }
-    }
-
-    fn poll_flush(
-        mut self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> Poll<Result<(), std::io::Error>> {
-        Pin::new(&mut self.writer).poll_flush(cx)
-    }
-
-    fn poll_close(
-        mut self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> Poll<std::result::Result<(), std::io::Error>> {
-        Pin::new(&mut self.writer).poll_close(cx)
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use futures::future::BoxFuture;
     use http_client::{AsyncBody, Response, Url, http::HeaderValue};
 
-    struct StaticResponseClient {
-        status: u16,
-        body: Vec<u8>,
+    pub(crate) struct StaticResponseClient {
+        pub(crate) status: u16,
+        pub(crate) body: Vec<u8>,
     }
 
     impl HttpClient for StaticResponseClient {

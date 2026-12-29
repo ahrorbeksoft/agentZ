@@ -443,11 +443,21 @@ pub(crate) fn avatar(name: &str, color: Option<Hsla>, size: Pixels, cx: &App) ->
         .map(|character| character.to_uppercase().collect::<String>())
         .unwrap_or_default()
         .into();
-    let text_size = rems_from_px((f32::from(size) * 13. / 32.).round().max(9.));
+    let text_size = rems_from_px((f32::from(size) * 13. / 32.).round().max(10.));
     let text_color = if cx.theme().appearance().is_light() {
         gpui::white()
     } else {
         dark_words()
+    };
+    // A light theme's letter is white, so the fill only darkens there: lit up as in a dark
+    // theme, it left the letter at under 4:1.
+    let (top, bottom) = if cx.theme().appearance().is_light() {
+        (accent, accent.blend(gpui::black().opacity(0.25)))
+    } else {
+        (
+            accent.blend(gpui::white().opacity(0.3)),
+            accent.blend(gpui::black().opacity(0.15)),
+        )
     };
     div()
         .size(size)
@@ -455,8 +465,8 @@ pub(crate) fn avatar(name: &str, color: Option<Hsla>, size: Pixels, cx: &App) ->
         .rounded_full()
         .bg(linear_gradient(
             135.,
-            linear_color_stop(accent.blend(gpui::white().opacity(0.3)), 0.),
-            linear_color_stop(accent.blend(gpui::black().opacity(0.15)), 1.),
+            linear_color_stop(top, 0.),
+            linear_color_stop(bottom, 1.),
         ))
         // Painted rather than laid out as text: a text element rounds its width up and
         // centers the font's whole line box, which left the letter off center in the circle.

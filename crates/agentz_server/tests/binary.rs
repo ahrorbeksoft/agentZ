@@ -100,6 +100,51 @@ fn starts_proxies_and_stops() {
     assert!(!pid_file.exists());
 }
 
+/// SIGTERM, as the boot service and a system shutting down send, ends it as `stop` does.
+#[cfg(unix)]
+#[test]
+fn stops_cleanly_when_told_to_terminate() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let mut running = server(data_dir.path(), "run").spawn().expect("run");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    // It listens before it hears signals, and answers after.
+    while status(data_dir.path()).0["running"] != true {
+        assert!(Instant::now() < deadline, "the server doesn't answer");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let signalled = Command::new("kill")
+        .args(["-TERM", &running.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(signalled.success());
+    assert!(running.wait().expect("it exits").success());
+    assert!(!data_dir.path().join("server.sock").exists());
+    assert!(!data_dir.path().join("server.pid").exists());
+}
+
+/// A server that's stopped takes connections and answers none: `status` says so rather than
+/// wait for ever.
+#[cfg(unix)]
+#[test]
+fn status_reports_a_server_that_does_not_answer() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let started = server(data_dir.path(), "start").status().expect("start");
+    assert!(started.success());
+    let pid = pid(data_dir.path());
+    let signal = |name: &str| {
+        let sent = Command::new("kill").args([name, pid.trim()]).status();
+        assert!(sent.expect("kill").success());
+    };
+    signal("-STOP");
+    let (shown, code) = status(data_dir.path());
+    signal("-CONT");
+    assert_eq!(shown["problems"][0]["name"], "not-answering", "{shown}");
+    assert_eq!(shown["pid"].to_string(), pid.trim());
+    assert_eq!(code, Some(2));
+    let stopped = server(data_dir.path(), "stop").status().expect("stop");
+    assert!(stopped.success());
+}
+
 fn pid(data_dir: &Path) -> String {
     std::fs::read_to_string(data_dir.join("server.pid")).expect("pid file")
 }

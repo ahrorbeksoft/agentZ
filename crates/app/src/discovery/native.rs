@@ -1,7 +1,7 @@
 //! Finding servers from this Mac: Bonjour on this network, and the tailnet's machines that
 //! answer as agentZ on the listener's port.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agentz_client::bonjour::FoundServer;
 use agentz_client::routes::{Route, RouteKind};
@@ -12,9 +12,13 @@ use futures::channel::mpsc;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 
 use super::FoundMachine;
+use crate::machines::Machines;
 
-/// How often the tailnet's machines are asked again.
+/// How often the tailnet's machines are asked again while the answer matters: found machines
+/// were shown lately, or a machine can't be reached.
 const TAILNET_INTERVAL: Duration = Duration::from_secs(60);
+/// How often otherwise: each time starts `tailscale` and connects to every machine there.
+const IDLE_TAILNET_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// How long a tailnet machine has to answer as agentZ.
 const TAILNET_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -72,6 +76,9 @@ pub struct Discovery {
     tailnet: Vec<TailnetServer>,
     /// Has the tailnet asked again now, as the Mac wakes.
     ask_tailnet: Option<mpsc::UnboundedSender<()>>,
+    /// When the tailnet was last asked, and when what's found was last drawn.
+    asked_at: Option<Instant>,
+    shown_at: Option<Instant>,
     _browser: Option<agentz_client::bonjour::Browser>,
     _tasks: Vec<Task<()>>,
 }
@@ -110,6 +117,8 @@ impl Discovery {
             bonjour: Vec::new(),
             tailnet: Vec::new(),
             ask_tailnet: None,
+            asked_at: None,
+            shown_at: None,
             _browser: None,
             _tasks: Vec::new(),
         }
@@ -125,6 +134,43 @@ impl Discovery {
     pub fn ask_tailnet_now(&self) {
         if let Some(ask) = &self.ask_tailnet {
             ask.unbounded_send(()).ok();
+        }
+    }
+
+    /// What's found is drawn: the tailnet is asked at once if that was long ago, and every
+    /// minute for a while.
+    pub fn shown(cx: &mut App) {
+        let Some(discovery) = Self::try_global(cx) else {
+            return;
+        };
+        discovery.update(cx, |discovery, _| {
+            discovery.shown_at = Some(Instant::now());
+            if discovery
+                .asked_at
+                .is_some_and(|at| at.elapsed() >= TAILNET_INTERVAL)
+            {
+                // Not again before it's asked.
+                discovery.asked_at = Some(Instant::now());
+                discovery.ask_tailnet_now();
+            }
+        });
+    }
+
+    fn tailnet_interval(&self, cx: &App) -> Duration {
+        let shown = self
+            .shown_at
+            .is_some_and(|at| at.elapsed() < IDLE_TAILNET_INTERVAL);
+        let out_of_reach = Machines::try_global(cx).is_some_and(|machines| {
+            machines
+                .read(cx)
+                .clients()
+                .iter()
+                .any(|client| !client.read(cx).is_online())
+        });
+        if shown || out_of_reach {
+            TAILNET_INTERVAL
+        } else {
+            IDLE_TAILNET_INTERVAL
         }
     }
 
@@ -159,7 +205,7 @@ impl Discovery {
         }));
     }
 
-    /// Asks the tailnet's machines every minute, and at once when asked.
+    /// Asks the tailnet's machines every so often, and at once when asked.
     fn watch_tailnet(&mut self, cx: &mut Context<Self>) {
         let (ask, mut asked) = mpsc::unbounded();
         self.ask_tailnet = Some(ask);
@@ -172,14 +218,27 @@ impl Discovery {
                         this.tailnet = found;
                         cx.notify();
                     }
+                    this.asked_at = Some(Instant::now());
                 });
                 if applied.is_err() {
                     return;
                 }
-                let timer = cx.background_executor().timer(TAILNET_INTERVAL);
-                futures::select_biased! {
-                    _ = asked.next() => {}
-                    _ = futures::FutureExt::fuse(timer) => {}
+                // Looked at each minute, as a machine may go out of reach meanwhile.
+                loop {
+                    let timer = cx.background_executor().timer(TAILNET_INTERVAL);
+                    futures::select_biased! {
+                        _ = asked.next() => break,
+                        _ = futures::FutureExt::fuse(timer) => {}
+                    }
+                    let due = this.update(cx, |this, cx| {
+                        this.asked_at
+                            .is_none_or(|at| at.elapsed() >= this.tailnet_interval(cx))
+                    });
+                    match due {
+                        Ok(true) => break,
+                        Ok(false) => {}
+                        Err(_) => return,
+                    }
                 }
             }
         }));

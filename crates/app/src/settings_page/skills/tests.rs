@@ -60,14 +60,7 @@ fn skills_are_listed_created_and_deleted(cx: &mut TestAppContext) {
         super::super::init(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
-        let mut mock_listing = listing(
-            "mock",
-            "Mock",
-            InstallState::Installed {
-                version: "2.0.0".into(),
-                update_available: false,
-            },
-        );
+        let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
         mock_listing.accounts = Some(AccountSupport {
             loads_skills: true,
             ..AccountSupport::default()
@@ -467,14 +460,7 @@ fn importing_skills_from_the_agents(cx: &mut TestAppContext) {
         super::super::init(cx);
         let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
         let registry = client.read(cx).registry().clone();
-        let mut mock_listing = listing(
-            "mock",
-            "Mock",
-            InstallState::Installed {
-                version: "2.0.0".into(),
-                update_available: false,
-            },
-        );
+        let mut mock_listing = listing("mock", "Mock", InstallState::installed("2.0.0"));
         mock_listing.accounts = Some(AccountSupport {
             loads_skills: true,
             ..AccountSupport::default()

@@ -164,20 +164,25 @@ impl Server {
         if let Ok((description, home)) = self.account_home(agent_id, account) {
             description.login_sync.forget(&home).log_err();
         }
-        self.stop_account_agents(agent_id, account);
+        let reason = self
+            .accounts
+            .get(agent_id)
+            .account(account)
+            .and_then(|found| found.synced_from.as_ref())
+            .map(|from| format!("{} stopped syncing this account.", from.machine_name))
+            .unwrap_or_default();
+        let stopped = self.stop_account_agents(agent_id, account, &reason);
         self.accounts.update(agent_id, |accounts| {
             accounts.set_logged_in(Some(account), false);
             if let Some(found) = accounts.account_mut(account) {
                 found.logs_in_with_key = false;
                 if let Some(from) = &mut found.synced_from {
                     from.stopped = true;
-                    from.error = Some(format!(
-                        "{} stopped syncing this account.",
-                        from.machine_name
-                    ));
+                    from.error = Some(reason);
                 }
             }
         });
+        self.start_watched_again(stopped);
     }
 
     /// Asks the source's server for the account's login over the network, trying each of its

@@ -149,7 +149,7 @@ pub fn init(cx: &mut App) {
         paths::data_dir().join("dictation-models"),
     ));
     #[cfg(target_family = "wasm")]
-    let backend: Box<dyn Backend> = Box::new(web::Browser);
+    let backend: Box<dyn Backend> = Box::new(web::Browser::default());
     init_with_backend(backend, cx);
 }
 
@@ -392,6 +392,39 @@ impl DictationModels {
             self.just_installed.clear();
         }
         cx.notify();
+    }
+}
+
+/// What only the browser's worker, where packs are both downloaded and recognized, can do.
+#[cfg(target_family = "wasm")]
+impl DictationModels {
+    /// The worker or its recognizer broke. It's ended, for the next message to start another,
+    /// and with it the downloads under way: they start again, or, when the worker itself didn't
+    /// load, wait for Retry.
+    fn worker_failed(&mut self, loaded: bool, message: &str, cx: &mut Context<Self>) {
+        self.backend.unload_all();
+        if loaded {
+            self.downloads.clear();
+            self.reconcile(cx);
+            return;
+        }
+        let files: Vec<_> = self
+            .downloads
+            .keys()
+            .copied()
+            .filter_map(model_file)
+            .collect();
+        for file in files {
+            self.downloaded(file, Err(anyhow::anyhow!("{message}")), cx);
+        }
+    }
+
+    /// A dictation couldn't start, or its recognizer gave up: the next starts in a new worker,
+    /// unless this one still downloads.
+    fn recognizer_failed(&mut self) {
+        if self.downloads.is_empty() {
+            self.backend.unload_all();
+        }
     }
 }
 

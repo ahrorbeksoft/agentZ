@@ -577,7 +577,7 @@ impl UserAccountModal {
                 "Merge".into(),
                 true,
                 format!(
-                    "Keeps the machines of both. A setting made on both sides {merged_settings}."
+                    "Keeps the machines and shared skills of both. A setting made on both sides {merged_settings}."
                 ),
                 FirstSyncChoice::Merge,
             ))

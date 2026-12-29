@@ -81,7 +81,7 @@ impl SettingsPage {
     /// Add Account opens its dialog, and the server makes the account's folder. The account
     /// arrives with the agent's accounts, which opens its login session, and the dialog logs
     /// it in.
-    pub(super) fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self.agent_panel() else {
             return;
         };
@@ -662,7 +662,7 @@ pub(super) struct AccountDialogState {
 
 /// What an agent's account dialog shows.
 pub(super) enum DialogContent {
-    /// An account's whole card, `None` being the External account.
+    /// An account's whole card.
     Account(Option<AccountId>),
     Adding(AddingAccount),
 }

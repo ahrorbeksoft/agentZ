@@ -71,6 +71,18 @@ export async function deriveRelayLabel(userId: string, machineId: string): Promi
   return `t-${hex}`;
 }
 
+/** Whether Cloudflare still has a tunnel. A deleted one may still be answered, marked so. */
+export async function tunnelExists(cfg: CfConfig, tunnelId: string): Promise<boolean> {
+  const tunnel = await cfRequest<{ deleted_at?: string | null }>(
+    cfg,
+    "GET",
+    `/accounts/${cfg.accountId}/cfd_tunnel/${tunnelId}`,
+    undefined,
+    true
+  );
+  return tunnel !== null && !tunnel.deleted_at;
+}
+
 export async function cfRequest<T>(
   cfg: CfConfig,
   method: string,

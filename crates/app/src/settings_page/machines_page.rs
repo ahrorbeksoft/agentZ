@@ -4,8 +4,6 @@
 
 use gpui::{AnyElement, App, Context, Entity, PromptLevel, Window};
 use ui::{PopoverMenu, Switch, Tooltip, prelude::*};
-#[cfg(target_family = "wasm")]
-use util::ResultExt as _;
 
 use agentz_client::routes::{Route, RouteKind};
 
@@ -510,18 +508,7 @@ impl SettingsPage {
                 this.update(cx, |this, cx| {
                     this.app_settings.update(cx, |store, cx| {
                         store.update(
-                            |settings| {
-                                // A browser forgets the machine's device token with it.
-                                #[cfg(target_family = "wasm")]
-                                if let Some(profile) =
-                                    settings.machines.iter().find(|profile| profile.id == id)
-                                {
-                                    for address in &profile.addresses {
-                                        crate::web_storage::forget_token(address).log_err();
-                                    }
-                                }
-                                settings.machines.retain(|profile| profile.id != id)
-                            },
+                            |settings| settings.machines.retain(|profile| profile.id != id),
                             cx,
                         )
                     });

@@ -110,7 +110,7 @@ pub(super) struct AgentPanel {
 }
 
 /// What an agent's Defaults and Environment tabs show (design/settings-2, topic 3): what its
-/// accounts share, or one account's, `None` being the External one.
+/// accounts share, or one account's (`None` while it has none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AccountView {
     Shared,
@@ -189,7 +189,8 @@ impl AgentPanel {
         }
     }
 
-    /// The account's login session, `None` being the External account.
+    /// The account's login session, `None` being the agent's own, which only says why agentZ
+    /// doesn't run it.
     pub(super) fn session(&self, account: Option<AccountId>) -> Option<&AccountSession> {
         match account {
             None => Some(&self.external),
@@ -245,11 +246,6 @@ pub(super) struct AccountSession {
     pub(super) connection: Entity<AgentThread>,
     pub(super) login: Entity<AgentLogin>,
     pub(super) elicitation_cards: Vec<Entity<ElicitationCard>>,
-    /// The user asked to log in to another account while logged in (Change Account, for an
-    /// agent that can't have more accounts).
-    pub(super) changing_account: bool,
-    /// Whether the connection was logging in when last seen, to notice when it's done.
-    pub(super) was_authenticating: bool,
     pub(super) _subscription: Subscription,
 }
 

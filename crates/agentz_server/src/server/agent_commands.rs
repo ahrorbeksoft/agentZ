@@ -48,10 +48,7 @@ impl Server {
                         icon: self.custom_agent_icon(agent),
                     },
                     supports_current_platform: true,
-                    install_state: InstallState::Installed {
-                        version,
-                        update_available: false,
-                    },
+                    install_state: InstallState::installed(version),
                     custom_command: Some(agent.command.clone()),
                     accounts: None,
                 }
