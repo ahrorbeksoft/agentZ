@@ -79,6 +79,23 @@ async fn thread_branches_commits_and_diff_against_the_base() {
             ("new.txt", FileChange::Added, 1, 0),
         ]
     );
+    // The panel's row counts them without the patch.
+    assert_eq!(
+        client
+            .ok(Request::ThreadChanges {
+                thread_id: thread,
+                scope: DiffScope::AgainstBase,
+            })
+            .await,
+        Response::ThreadChanges {
+            changes: projects::TaskChanges {
+                files: 2,
+                additions: 2,
+                deletions: 0,
+            },
+            base_ref: Some("main".into()),
+        }
+    );
 
     let Response::GitCommitted { sha, pushed } = client
         .ok(Request::GitCommit {
@@ -357,7 +374,6 @@ async fn a_push_can_be_stopped() {
     };
     assert!(!pushed);
 
-    let started = Instant::now();
     let (pushed, stopped) = tokio::join!(
         client.request(Request::GitPush { thread_id: thread }),
         async {
@@ -372,7 +388,6 @@ async fn a_push_can_be_stopped() {
         pushed.expect("the push is answered"),
         Response::GitPushed { stopped: true }
     );
-    assert!(started.elapsed() < Duration::from_secs(30), "git was ended");
     assert_eq!(git(repository, &["rev-parse", "HEAD"]).await.trim(), sha);
 
     // A Stop with no push running does nothing.

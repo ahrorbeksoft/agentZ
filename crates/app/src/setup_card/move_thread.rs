@@ -10,7 +10,7 @@ use ui::prelude::*;
 use crate::controls::{ActionButton, ActionStyle};
 use crate::form_fields::{FocusNextField, FocusPreviousField};
 use crate::machines::{Machines, ThreadKey};
-use crate::move_thread_dialog::{KEY_CONTEXT, what_goes};
+use crate::move_thread_dialog::{CARD_KEY_CONTEXT, what_goes};
 use crate::move_thread_form::{MoveThreadForm, Picks};
 
 use super::SetupCardView;
@@ -67,7 +67,7 @@ impl SetupCardView {
             line(what_goes(is_chat)).into_any_element(),
             // The keys are the form's only once the user clicked or tabbed into it.
             div()
-                .key_context(KEY_CONTEXT)
+                .key_context(CARD_KEY_CONTEXT)
                 .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.accept_move(cx)))
                 .on_action(cx.listener(|this, _: &menu::SelectNext, _, cx| {
                     this.update_move_form(cx, |form, cx| form.select_next(cx))
@@ -76,10 +76,10 @@ impl SetupCardView {
                     this.update_move_form(cx, |form, cx| form.select_previous(cx))
                 }))
                 .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
-                    this.update_move_form(cx, |form, cx| form.focus_next_field(true, window, cx))
+                    this.update_move_form(cx, |form, cx| form.focus_other_field(window, cx))
                 }))
                 .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
-                    this.update_move_form(cx, |form, cx| form.focus_next_field(false, window, cx))
+                    this.update_move_form(cx, |form, cx| form.focus_other_field(window, cx))
                 }))
                 .child(form.clone())
                 .into_any_element(),

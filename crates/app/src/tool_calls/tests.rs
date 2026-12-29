@@ -666,7 +666,7 @@ fn agentzs_tools_say_what_came_of_them() {
             OwnTool::ThreadWait,
             json!({}),
             json!({"status": "waiting_for_approval", "timedOut": false}),
-            words("Pending Approval"),
+            words("Pending approval"),
         ),
         (
             OwnTool::ThreadDiff,
@@ -696,7 +696,7 @@ fn agentzs_tools_say_what_came_of_them() {
             json!({}),
             json!({"status": "waiting", "workState": "working",
                    "threadStatus": "waiting_for_input"}),
-            words("Awaiting Input"),
+            words("Awaiting input"),
         ),
         (
             OwnTool::WorkspaceStatus,
@@ -728,6 +728,13 @@ fn agentzs_tools_say_what_came_of_them() {
             json!({}),
             json!({"text": "one\ntwo\n\n"}),
             words("2 lines"),
+        ),
+        // A preview's text is cut short; the server's count isn't.
+        (
+            OwnTool::TerminalRead,
+            json!({}),
+            json!({"lines": 100, "text": "one\ntwo…"}),
+            words("100 lines"),
         ),
         (
             OwnTool::TerminalWait,
@@ -905,6 +912,30 @@ fn agentzs_tools_open_to_what_came_back_in_words() {
             Span::code("main"),
         ])]
     );
+    // An answer with nothing in it has nothing to open to, but one of another shape reads as
+    // its fields.
+    for (tool, output) in [
+        (
+            OwnTool::CommandRun,
+            json!({"exitCode": 0, "timedOut": false, "output": "", "folder": "/work"}),
+        ),
+        (
+            OwnTool::TerminalRead,
+            json!({"text": "\n", "lines": 0, "status": "running"}),
+        ),
+        (OwnTool::ArtifactList, json!({"artifacts": []})),
+        (
+            OwnTool::ThreadWait,
+            json!({"status": "idle", "timedOut": false}),
+        ),
+    ] {
+        assert_eq!(tool.view(&json!({}), &output), []);
+    }
+    assert!(
+        !OwnTool::CommandRun
+            .view(&json!({}), &json!({"message": "It runs on in a terminal"}))
+            .is_empty()
+    );
     // Renaming says it all in its row: only its input is left.
     assert!(
         OwnTool::ThreadUpdate
@@ -973,10 +1004,6 @@ fn commands_say_how_they_ended() {
     let mut cwd = tool_call("ls", Some(json!({"command": "ls", "cwd": "/work"})), None);
     cwd.kind = acp::ToolKind::Execute;
     assert_eq!(command_folder(&cwd).as_deref(), Some("/work"));
-
-    assert_eq!(format_bytes(212 * 1024), "212 KB");
-    assert_eq!(format_bytes(1_468_006), "1.4 MB");
-    assert_eq!(format_bytes(900), "900 B");
 }
 
 #[test]
@@ -999,6 +1026,39 @@ fn generic_acp_tool_calls_enrich_labels_from_locations_and_input() {
     assert_eq!(
         read_label.plain_text(),
         "Read crates/app/src/work_groups.rs lines 540–679"
+    );
+
+    // Claude Agent's title and Antigravity's input say the lines their own way.
+    let path = PathBuf::from("/work/repo/src/cart.rs");
+    let titled = |title: &str| {
+        let mut read = tool_call(title, None, None);
+        read.kind = acp::ToolKind::Read;
+        read.locations = vec![path.clone()];
+        plain_label(&read, Some(folder)).map(|label| label.plain_text())
+    };
+    for (title, words) in [
+        (
+            "Read src/cart.rs (540 - 679)",
+            "Read src/cart.rs lines 540–679",
+        ),
+        (
+            "Read src/cart.rs (from line 12)",
+            "Read src/cart.rs from line 12",
+        ),
+        ("Read src/cart.rs", "Read src/cart.rs"),
+    ] {
+        assert_eq!(titled(title).as_deref(), Some(words));
+    }
+    assert_eq!(titled("Read the cart and its tests"), None);
+    let mut antigravity = tool_call(
+        "Running view_file",
+        Some(json!({"AbsolutePath": path, "StartLine": 7, "EndLine": 43})),
+        None,
+    );
+    antigravity.kind = acp::ToolKind::Read;
+    assert_eq!(
+        plain_label(&antigravity, Some(folder)).map(|label| label.plain_text()),
+        Some("Read src/cart.rs lines 7–43".to_string())
     );
 
     let mut edit = tool_call(

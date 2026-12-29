@@ -28,7 +28,7 @@ use crate::subthread_state::{
 };
 use crate::thread_entity::AgentThread;
 
-const TREE_ROW_HEIGHT: Pixels = px(28.);
+const TREE_ROW_HEIGHT: Rems = rems(1.75);
 /// How far each level indents.
 const TREE_INDENT: Pixels = px(30.);
 /// The deepest level that indents further (t3code's `Math.min(depth, 3)`).
@@ -78,7 +78,8 @@ struct TreeRow {
     descendants: usize,
     /// Folded, whether one of them waits for the user.
     hides_waiting: bool,
-    card: SubthreadCard,
+    /// Only of the row it shows beside: it reads what the subthread said.
+    card: Option<SubthreadCard>,
 }
 
 impl ThreadInspector {
@@ -331,12 +332,7 @@ impl ThreadInspector {
         let thread = self.store.read(cx).thread(id)?;
         let task = thread.task.as_ref()?;
         let time = state_time(state, thread);
-        let latest = self
-            .followed
-            .get(&id)
-            .filter(|_| !state.has_ended())
-            .and_then(|(thread, _)| latest_line(thread.read(cx).entries()));
-        let card = SubthreadCard {
+        let card = (self.card_row == Some(id)).then(|| SubthreadCard {
             title: thread.title.clone().into(),
             icon: thread.agent_id.as_ref().and_then(|agent| {
                 crate::agent_icons::agent_logo(
@@ -351,9 +347,11 @@ impl ThreadInspector {
             line: if state.has_ended() {
                 result_line(task)
             } else {
-                latest
+                self.followed
+                    .get(&id)
+                    .and_then(|(thread, _)| latest_line(thread.read(cx).entries()))
             },
-        };
+        });
         Some(TreeRow {
             id,
             depth,
@@ -401,7 +399,7 @@ impl ThreadInspector {
         }
         let indent = TREE_INDENT * depth.min(MAX_TREE_DEPTH) as f32;
         let group: SharedString = format!("lineage-row-{}", id.0).into();
-        let card = (self.card_row == Some(id)).then(|| render_subthread_card(&card, cx));
+        let card = card.map(|card| render_subthread_card(&card, cx));
         let kind = if is_agents_own {
             "Subagent"
         } else {
@@ -530,7 +528,9 @@ impl ThreadInspector {
                     div()
                         .absolute()
                         .top(px(-2.))
-                        .h(TREE_ROW_HEIGHT / 2. + px(3.))
+                        // A pixel past the middle of the row, however tall the text makes it.
+                        .bottom(relative(0.5))
+                        .mb(px(-1.))
                         .left(indent - TREE_INDENT + MARK_MIDDLE)
                         .w(px(13.))
                         .border_l_1()

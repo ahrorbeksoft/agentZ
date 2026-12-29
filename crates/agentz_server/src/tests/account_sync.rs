@@ -274,8 +274,16 @@ async fn long_lived_tokens_sync_with_the_sources_identity_and_stop_when_revoked(
         },
     )
     .await;
+    // An address of a network it isn't on takes the connection and never answers, which held
+    // up the one that does by ten seconds.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a listener");
+    let mut addresses = vec![silent.local_addr().expect("its address").to_string()];
+    addresses.extend(access.addresses.iter().cloned());
+    let asked_at = std::time::Instant::now();
     let refused = agentz_client::network::pull_synced_login(
-        &access.addresses[0],
+        &addresses,
         &on_source.welcome.machine.id,
         &access.fingerprint,
         &access.token,
@@ -283,6 +291,7 @@ async fn long_lived_tokens_sync_with_the_sources_identity_and_stop_when_revoked(
     )
     .await
     .expect("the source answers");
+    assert!(asked_at.elapsed() < Duration::from_secs(8));
     assert!(matches!(
         refused,
         agentz_client::network::PulledLogin::Stopped
@@ -517,16 +526,27 @@ async fn keys_sync_as_key_logins() {
 
     // An account logged in another way has nothing to send.
     let mut other_source = source.connect().await;
+    let Response::AccountAdded(without_key) = other_source
+        .ok(Request::AddAccount(AgentId::new(MOCK)))
+        .await
+    else {
+        panic!("expected the added account");
+    };
     let refused = other_source
         .request(Request::AccountSync(AccountSyncRequest::AddTarget {
             agent_id: AgentId::new(MOCK),
-            account: AccountId(9),
+            account: without_key,
             machine_id: target_id,
             machine_name: "proton".into(),
             route_through_source: false,
         }))
-        .await;
-    assert!(refused.is_err());
+        .await
+        .expect_err("it has no key");
+    assert!(
+        refused.message.contains("log in with an API key"),
+        "{}",
+        refused.message
+    );
 }
 
 /// Antigravity's login never leaves its machine: it can't be synced, nor stored as synced.
@@ -588,5 +608,14 @@ async fn antigravity_logins_never_sync() {
         "{}",
         refused.message
     );
-    assert_eq!(client.accounts(MOCK).accounts.len(), 0);
+    client.ok(Request::SubscribeSession).await;
+    let accounts = &client.accounts[&AgentId::new(MOCK)].accounts;
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| account.id)
+            .collect::<Vec<_>>(),
+        [SOURCE_ACCOUNT],
+        "the refused login wasn't stored"
+    );
 }

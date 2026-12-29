@@ -23,9 +23,10 @@ const IN_BROWSER: bool = cfg!(target_family = "wasm");
 /// device last changed something that hasn't gone up, where that's known: a change from before
 /// a restart counts as the earlier one.
 ///
-/// With no base (the first sync, or settings that couldn't be read), a machine only one side
-/// has was added there, and a setting left at its default says nothing. Where both sides set
-/// one, a desktop app keeps its own, as it always has, and a browser takes the account's.
+/// With no base (the first sync), a machine only one side has was added there, and a setting
+/// left at its default says nothing. Where both sides set one, a desktop app keeps its own, as
+/// it always has, and a browser takes the account's. Settings that couldn't be read whole have
+/// a base of their own ([`VaultPayload::as_base_of_unread`]).
 pub(crate) fn merge_vaults(
     base: Option<&VaultPayload>,
     local: &VaultPayload,
@@ -110,6 +111,42 @@ impl VaultPayload {
             shared_setup: self.shared_setup.or_else(|| other.shared_setup.clone()),
             agent_defaults: self.agent_defaults.or_else(|| other.agent_defaults.clone()),
         }
+    }
+
+    /// The base for this side when its settings couldn't be read whole, `known` being the one
+    /// that was read with them. Defaults stand in for what couldn't be read, and a machine may
+    /// be missing: none of it is a change made here, so nothing goes up over the account's
+    /// own, which comes back. A machine, a shared skill or an MCP server that `known` doesn't
+    /// have was added here since, and still goes up.
+    pub(crate) fn as_base_of_unread(mut self, known: Option<&VaultPayload>) -> Self {
+        if let Some(machines) = &mut self.machines {
+            let known = known.and_then(|known| known.machines.as_ref());
+            machines.profiles.retain(|machine| {
+                known.is_some_and(|known| {
+                    known
+                        .profiles
+                        .iter()
+                        .any(|other| is_same_machine(other, machine))
+                })
+            });
+        }
+        if let Some(setup) = &mut self.shared_setup {
+            let known = known
+                .and_then(|known| known.shared_setup.clone())
+                .unwrap_or_default();
+            setup.shared.skills.retain(|skill| {
+                let mut known = known.shared.skills.iter();
+                known.any(|other| other.name == skill.name)
+            });
+            setup.shared.mcp_servers.retain(|server| {
+                let mut known = known.shared.mcp_servers.iter();
+                known.any(|other| other.name == server.name)
+            });
+            setup
+                .machines
+                .retain(|name, _| known.machines.contains_key(name));
+        }
+        self.or_sections_of(known)
     }
 }
 
@@ -411,6 +448,12 @@ fn merge_sharing(
             &base.mcp_servers_given,
             &local.mcp_servers_given,
             &remote.mcp_servers_given,
+            local_is_newer,
+        ),
+        mcp_conflicts: merge_map(
+            &base.mcp_conflicts,
+            &local.mcp_conflicts,
+            &remote.mcp_conflicts,
             local_is_newer,
         ),
         skill_conflicts: merge_map(

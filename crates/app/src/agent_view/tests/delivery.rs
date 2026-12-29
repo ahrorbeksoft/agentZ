@@ -4,8 +4,9 @@
 //! and "Not sent · Retry" when they didn't get through.
 
 use agentz_protocol::thread::{MessageMark, ThreadState, ThreadUpdate, ThreadView};
+use agentz_protocol::{ConnectionId, Event};
 
-use crate::thread_entity::SENDING_AFTER;
+use crate::thread_entity::{Delivery, SENDING_AFTER};
 
 use super::*;
 
@@ -195,6 +196,46 @@ fn a_sent_message_shows_at_once_and_lands_in_place(cx: &mut TestAppContext) {
     assert_eq!(thread.read_with(cx, |thread, _| thread.entries().len()), 3);
 }
 
+/// One the connection dropped with goes again once the server is back, with its id, so the
+/// server takes it once whatever became of the first.
+#[gpui::test]
+fn a_message_the_connection_took_goes_again_with_the_next(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(before(), cx));
+    // Not connected: every request fails.
+    thread.update(cx, |thread, cx| {
+        thread.send(PromptPart::text("Run the tests"), cx)
+    });
+    cx.run_until_parked();
+    assert!(shown("message-delivery-not-sent-2", cx));
+    let id = sent_message_id(&client, cx);
+    let prompts = |cx: &mut VisualTestContext| {
+        sent(&client, cx)
+            .iter()
+            .filter(|request| {
+                matches!(request, Request::Prompt { message_id, .. } if *message_id == Some(id))
+            })
+            .count()
+    };
+    assert_eq!(prompts(cx), 1);
+
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::SubscribeThread(_) => Some(Response::ThreadResumed { copy: 1 }),
+            Request::Prompt { .. } => Some(Response::Ok),
+            _ => None,
+        })
+    });
+    thread.update(cx, |thread, cx| thread.reconnected(cx));
+    cx.run_until_parked();
+    assert_eq!(prompts(cx), 2);
+    // Sent, it stays sent.
+    thread.update(cx, |thread, cx| thread.reconnected(cx));
+    cx.run_until_parked();
+    assert_eq!(prompts(cx), 2);
+}
+
 /// A message the server took but holds (its files are read first, or the agent is busy)
 /// reads "Not read yet" until it's in the conversation and read.
 #[gpui::test]
@@ -242,6 +283,42 @@ fn a_held_message_reads_not_read_yet(cx: &mut TestAppContext) {
         entries
     );
     assert!(!shown("message-delivery-not-read-2", cx));
+}
+
+/// The connection dropped before the server's answer, and back, the server holds the message:
+/// it's sent, so it isn't offered to send again, nor to take back, until the server loses it.
+#[gpui::test]
+fn a_message_held_after_all_reads_not_read_yet(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(before(), cx);
+        // Not connected: it fails at once.
+        thread.send(PromptPart::text("Read the file"), cx);
+    });
+    cx.run_until_parked();
+    let read = |cx: &mut VisualTestContext| {
+        let can_edit = view.read_with(cx, |view, cx| view.can_edit_message(2, cx));
+        let delivery = thread.read_with(cx, |thread, _| thread.delivery(2));
+        (delivery, can_edit)
+    };
+    assert_eq!(read(cx), (Some(Delivery::NotSent), true));
+
+    let id = thread.read_with(cx, |thread, _| thread.pending_at(2).expect("shown here"));
+    let held = MessageMark {
+        id,
+        entry: None,
+        read: false,
+    };
+    thread.update(cx, |thread, cx| {
+        thread.apply_update(server_update(before(), vec![held], Vec::new()), cx)
+    });
+    assert_eq!(read(cx), (Some(Delivery::NotRead), false));
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.message_marks.clear(), cx);
+        thread.set_entries_for_test(before(), cx);
+    });
+    assert_eq!(read(cx), (Some(Delivery::NotSent), true));
 }
 
 /// A message that didn't get through says so, keeps its text, and Retry sends it again with
@@ -351,4 +428,178 @@ fn a_queued_message_shows_in_the_queue_at_once(cx: &mut TestAppContext) {
         0
     );
     assert!(!shown("queued-delivery-sending-0", cx));
+}
+
+/// Thread 2 in an app started again, with the messages kept in `folder`.
+fn open_again(
+    folder: &std::path::Path,
+    cx: &mut VisualTestContext,
+) -> (Entity<ServerClient>, Entity<AgentThread>) {
+    let opened = cx.update(|_, cx| {
+        let client = ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx);
+        client.update(cx, |client, _| {
+            client.keep_unsent_messages_for_test(folder.to_path_buf())
+        });
+        let thread = AgentThread::shared(&client, ThreadId(2), cx);
+        (client, thread)
+    });
+    cx.run_until_parked();
+    opened
+}
+
+/// A message that didn't get through comes back with its thread once the app starts again,
+/// with its Retry, until the server has it: nothing else keeps it.
+#[gpui::test]
+fn a_message_not_sent_outlives_the_app(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    client.update(cx, |client, _| {
+        client.keep_unsent_messages_for_test(folder.path().to_path_buf())
+    });
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(before(), cx);
+        // Not connected: both fail at once.
+        thread.send(PromptPart::text("Deploy it"), cx);
+        thread.queue_message(PromptPart::text("Then tag it"), cx);
+    });
+    cx.run_until_parked();
+    let ids: Vec<Option<u64>> = sent(&client, cx)
+        .iter()
+        .filter_map(|request| match request {
+            Request::Prompt { message_id, .. } | Request::QueueMessage { message_id, .. } => {
+                Some(*message_id)
+            }
+            _ => None,
+        })
+        .collect();
+
+    // The app again, which has the thread as the server does.
+    let (client, thread) = open_again(folder.path(), cx);
+    thread.update(cx, |thread, cx| thread.set_entries_for_test(before(), cx));
+    let id = thread.read_with(cx, |thread, _| {
+        assert_eq!(thread.entries()[2], Entry::UserMessage("Deploy it".into()));
+        assert_eq!(thread.delivery(2), Some(Delivery::NotSent));
+        let queued: Vec<_> = thread.pending_queue().collect();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].prompt, PromptPart::text("Then tag it"));
+        assert_eq!(ids, [thread.pending_at(2), Some(queued[0].id)]);
+        thread.pending_at(2).expect("not sent")
+    });
+    thread.update(cx, |thread, cx| thread.retry_pending(id, cx));
+    assert_eq!(sent_message_id(&client, cx), id, "the server takes it once");
+
+    // The server has it now: the next start brings back only the other.
+    let mut entries = before();
+    entries.push(Entry::UserMessage("Deploy it".into()));
+    let mark = MessageMark {
+        id,
+        entry: Some(2),
+        read: true,
+    };
+    // As it comes, its client being updated.
+    client.update(cx, |client, cx| {
+        let event = Event::Thread {
+            connection: ConnectionId::Thread(ThreadId(2)),
+            update: server_update(entries, vec![mark], Vec::new()),
+        };
+        client.receive_for_test(event, cx)
+    });
+    let (_client, thread) = open_again(folder.path(), cx);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(before(), cx);
+        assert_eq!(thread.entries(), before());
+        assert_eq!(thread.pending_queue().count(), 1);
+    });
+}
+
+/// The server took the message as the connection dropped, and no longer knows its id: the
+/// words are in the thread, sent since, so they aren't offered to send twice.
+#[gpui::test]
+fn a_kept_message_the_server_has_is_dropped(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("temp dir");
+    let (view, cx) = open(2, false, cx);
+    let (thread, client) = view.read_with(cx, |view, _| (view.thread.clone(), view.client.clone()));
+    client.update(cx, |client, _| {
+        client.keep_unsent_messages_for_test(folder.path().to_path_buf())
+    });
+    thread.update(cx, |thread, cx| {
+        thread.send(PromptPart::text("Deploy it"), cx)
+    });
+    cx.run_until_parked();
+
+    let now = crate::clock::now();
+    let earlier = now - std::time::Duration::from_secs(3600);
+    for (sent_at, is_sent) in [(earlier, false), (now, true)] {
+        let (_client, thread) = open_again(folder.path(), cx);
+        let entries = thread.update(cx, |thread, cx| {
+            thread.update_state_for_test(|state| state.sent_times = vec![(0, sent_at)], cx);
+            thread.set_entries_for_test(vec![Entry::UserMessage("Deploy it".into())], cx);
+            thread.entries().len()
+        });
+        assert_eq!(entries, if is_sent { 1 } else { 2 }, "sent at {sent_at:?}");
+    }
+}
+
+/// Edit gives the composer back a message that didn't get through, before what was typed
+/// since, and it leaves the conversation: it doesn't wait there for good.
+#[gpui::test]
+fn a_message_not_sent_goes_back_in_the_composer(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(before(), cx);
+        thread.send(PromptPart::text("Deploy it"), cx);
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |view, window, cx| {
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("And tag it", cx));
+        view.edit_message(2, window, cx);
+        assert_eq!(
+            view.composer.read(cx).plain_text(),
+            "Deploy it\n\nAnd tag it"
+        );
+    });
+    assert_eq!(
+        thread.read_with(cx, |thread, _| thread.entries().to_vec()),
+        before()
+    );
+}
+
+/// Taken back, a message that didn't get through neither joins the sent one being edited nor
+/// drops a picture still on its way to the composer.
+#[gpui::test]
+fn a_message_taken_back_leaves_the_composer_whole(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let send = |text: &str, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(before(), cx);
+            thread.send(PromptPart::text(text), cx);
+        });
+        cx.run_until_parked();
+    };
+    send("Deploy it", cx);
+    view.update_in(cx, |view, window, cx| {
+        view.edit_message(0, window, cx);
+        assert!(view.editing.is_some());
+        let edited = view.composer.read(cx).plain_text();
+        view.edit_message(2, window, cx);
+        assert_eq!(view.composer.read(cx).plain_text(), edited);
+        view.cancel_edit(cx);
+        assert_eq!(view.composer.read(cx).plain_text(), "Deploy it");
+        view.composer
+            .update(cx, |composer, cx| composer.set_text("", cx));
+    });
+
+    send("Tag it", cx);
+    view.update_in(cx, |view, window, cx| {
+        let preview = text_input::ChipPreview::Text("shot.png".into());
+        let chip = view.insert_pending_chip(None, "Image", IconName::Image, preview, cx);
+        view.uploads.insert(chip, Task::ready(()));
+        view.edit_message(2, window, cx);
+        assert!(view.composer.read(cx).plain_text().starts_with("Tag it"));
+        assert!(view.has_pending_uploads(cx));
+    });
 }

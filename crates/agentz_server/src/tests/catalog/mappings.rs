@@ -52,6 +52,61 @@ async fn a_project_renames_by_its_number() {
     }
 }
 
+/// An account used for a year has thousands of sessions, which filled the agent's context:
+/// they come a page at a time, the newest first, and by title.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_sessions_list_a_page_at_a_time() {
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let sessions: Vec<Value> = (1..=9)
+        .map(|day| {
+            json!({"sessionId": format!("s{day}"), "cwd": "/tmp", "title": format!("Day {day}"),
+                   "updatedAt": format!("2026-05-0{day}T10:00:00Z")})
+        })
+        .collect();
+    let sessions_file = data_dir.path().join("sessions.json");
+    std::fs::write(&sessions_file, json!(sessions).to_string()).expect("writing sessions");
+    command.env.insert(
+        "MOCK_SESSIONS_FILE".into(),
+        sessions_file.to_string_lossy().into_owned(),
+    );
+    let server = catalog_server_with(data_dir, command).expect("the server starts");
+    let mut client = server.connect().await;
+    let thread_id = client.create_thread(&server).await;
+    let caller = tool_token(&server, thread_id).await;
+    let list = async |client: &mut TestClient, more: Value| {
+        let mut arguments = json!({"agentId": "mock", "account": 1});
+        for (key, value) in more.as_object().expect("arguments") {
+            arguments[key] = value.clone();
+        }
+        let listed = client
+            .call_tool(caller.clone(), "agentz_agent_sessions_list", arguments)
+            .await;
+        assert!(!listed.is_error, "{}", listed.value);
+        let ids: Vec<String> = listed.value["sessions"]
+            .as_array()
+            .expect("sessions")
+            .iter()
+            .filter_map(|session| session["sessionId"].as_str().map(str::to_string))
+            .collect();
+        (ids, listed.value["nextCursor"].clone())
+    };
+    assert_eq!(
+        list(&mut client, json!({"limit": 2})).await,
+        (vec!["s9".to_string(), "s8".to_string()], json!(2))
+    );
+    assert_eq!(
+        list(&mut client, json!({"limit": 2, "cursor": 8})).await,
+        (vec!["s1".to_string()], Value::Null)
+    );
+    assert_eq!(
+        list(&mut client, json!({"titleContains": "day 4"})).await,
+        (vec!["s4".to_string()], Value::Null)
+    );
+}
+
 /// `agentz_custom_agent_save`'s `command` is a plain string; the saved agent lists.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_custom_agent_saves_a_string_command() {

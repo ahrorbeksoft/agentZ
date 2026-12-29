@@ -14,7 +14,7 @@ use super::{sheet_row, sheet_section_header};
 impl AgentView {
     pub(super) fn render_add_sheet(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors();
-        let supports_images = self.thread.read(cx).supports_images();
+        let takes_images = self.may_take_images(cx);
         fn tile(
             selector: &'static str,
             icon: IconName,
@@ -61,7 +61,7 @@ impl AgentView {
             "phone-sheet-add-photos",
             IconName::Image,
             "Photos",
-            supports_images,
+            takes_images,
             colors,
             pick_photos,
         ));
@@ -83,7 +83,7 @@ impl AgentView {
                 "phone-sheet-add-camera",
                 IconName::Camera,
                 "Camera",
-                supports_images,
+                takes_images,
                 colors,
                 pick_camera,
             ));

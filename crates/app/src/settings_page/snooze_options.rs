@@ -415,9 +415,8 @@ impl SettingsPage {
                 ),
                 render_row_with_reset(
                     "Keep snoozed when I send",
-                    "On, a message you send to a snoozed thread leaves it snoozed. It comes back \
-                     at its time, or once it needs you: a question, an approval or an error. \
-                     Off, sending brings it back.",
+                    "A thread you send a message stays snoozed until its time, or until it asks you \
+                     something or fails.",
                     div()
                         .debug_selector(|| "keep-snoozed".into())
                         .child(Switch::new("keep-snoozed", keep_snoozed.into()).on_click(
@@ -497,7 +496,7 @@ impl SettingsPage {
                 .child(
                     text_field(&row.amount, is_invalid, window, cx)
                         .debug_selector(move || format!("snooze-option-amount-{index}"))
-                        .w(px(64.)),
+                        .w(rems(4.)),
                 )
                 .child(
                     div()
@@ -511,7 +510,7 @@ impl SettingsPage {
             h_flex().child(
                 text_field(&row.time, is_invalid, window, cx)
                     .debug_selector(move || format!("snooze-option-time-{index}"))
-                    .w(px(64.)),
+                    .w(rems(4.)),
             )
         };
         h_flex()

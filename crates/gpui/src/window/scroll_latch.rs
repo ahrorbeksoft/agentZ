@@ -53,11 +53,16 @@ pub(super) struct ScrollLatch {
     area: Option<Weak<dyn Any>>,
     /// The areas offered for the current scroll, outermost first.
     offers: Vec<(ScrollReach, Weak<dyn Any>)>,
+    /// While looking for the gesture's area under another point: whether it was found.
+    probe: Option<bool>,
 }
 
 impl ScrollLatch {
     /// Starts dispatching a scroll: it goes on with the gesture under way, or starts another.
     pub(super) fn begin_scroll(&mut self, event: &ScrollEvent, now: Instant) {
+        if self.probe.is_some() {
+            return;
+        }
         let goes_on = self.last_scroll.is_some_and(|(at, position)| {
             event.touch_phase != TouchPhase::Started
                 && now.saturating_duration_since(at) < GESTURE_TIMEOUT
@@ -88,6 +93,31 @@ impl ScrollLatch {
 }
 
 impl Window {
+    /// Whether the area the scroll gesture went to is under `position`: a finger that comes
+    /// down anywhere else doesn't stop its fling, but taps there.
+    pub(super) fn is_scrolled_area_at(
+        &mut self,
+        position: crate::Point<Pixels>,
+        cx: &mut crate::App,
+    ) -> bool {
+        if self.scroll_latch.area.is_none() {
+            return false;
+        }
+        // Each area under the position asks whether the scroll is its own, and none moves.
+        self.scroll_latch.probe = Some(false);
+        self.mouse_position = position;
+        cx.propagate_event = true;
+        let probe = ScrollEvent {
+            position,
+            delta: crate::ScrollDelta::Pixels(crate::Point::default()),
+            touch_phase: TouchPhase::Moved,
+            source: crate::ScrollSource::Touch,
+            ..ScrollEvent::default()
+        };
+        self.dispatch_mouse_event(&probe, cx);
+        self.scroll_latch.probe.take().unwrap_or(false)
+    }
+
     /// The axis of the scroll being dispatched while its gesture has yet to go to an area, for
     /// an area under the mouse to offer itself ([`Window::offer_scroll`]); `None` once an area
     /// has taken the gesture.
@@ -117,6 +147,13 @@ impl Window {
     /// the greatest reach. Areas that scroll by themselves scroll only when this is true.
     pub fn takes_scroll<T: 'static>(&mut self, area: &Rc<T>) -> bool {
         let latch = &mut self.scroll_latch;
+        if let Some(found) = &mut latch.probe {
+            *found |= latch
+                .area
+                .as_ref()
+                .is_some_and(|latched| std::ptr::addr_eq(latched.as_ptr(), Rc::as_ptr(area)));
+            return false;
+        }
         if latch.area.is_none() {
             // `max_by_key` keeps the last of equals, the innermost.
             latch.area = latch

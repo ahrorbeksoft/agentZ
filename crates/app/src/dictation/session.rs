@@ -10,6 +10,8 @@
 //! vocabulary as it was when the dictation started spells the user's terms in the words heard
 //! and in the cleaned ones.
 
+mod handover;
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +29,8 @@ use crate::dictation::vocabulary::Vocabulary;
 use crate::dictation::{self, ErrorCode, MicrophoneClaim, Recording, SourceEvent};
 use crate::machines::ThreadKey;
 use crate::sound::{self, Sound};
+
+pub(crate) use handover::NewPlace;
 
 /// As t3code's `HOLD_THRESHOLD_MS`: letting the shortcut go before this leaves voice input on
 /// in Auto mode; after it, letting go finishes.
@@ -94,16 +98,10 @@ struct ShortcutHold {
     finished: bool,
 }
 
-/// A failed dictation's audio, which Retry hears again (topic 14 B).
-#[derive(Clone)]
-struct KeptAudio {
-    samples: Vec<f32>,
-    languages: Vec<String>,
-}
-
-/// What a recognition heard, kept as it goes in case it fails.
+/// What a dictation heard, kept as it goes in case it fails: Retry hears it again (topic
+/// 14 B).
 #[derive(Default)]
-struct Capture {
+struct Audio {
     samples: Vec<f32>,
     languages: Vec<String>,
 }
@@ -120,7 +118,7 @@ struct ActiveDictation {
     _events: Task<()>,
     /// Hands the audio to the recognizer, which it keeps until it's dropped.
     _recognition: Task<()>,
-    capture: Arc<Mutex<Capture>>,
+    capture: Arc<Mutex<Audio>>,
     vocabulary: Arc<Vocabulary>,
     /// Send was pressed: the message goes once the final words are in.
     send: bool,
@@ -154,7 +152,7 @@ pub struct DictationSession {
     language: Option<String>,
     shortcut_hold: Option<ShortcutHold>,
     /// The audio of the dictation whose transcription failed.
-    kept: Option<KeptAudio>,
+    kept: Option<Audio>,
     cleanup: Option<Cleanup>,
     /// Clears "No speech heard".
     clear_error: Option<Task<()>>,
@@ -270,7 +268,7 @@ impl DictationSession {
             if session.is_active() {
                 session.finish_active(cx);
                 session.shortcut_hold = Some(ShortcutHold {
-                    started: Instant::now(),
+                    started: cx.background_executor().now(),
                     finished: true,
                 });
                 return;
@@ -278,7 +276,7 @@ impl DictationSession {
             session.start(view, start, None, cx);
             if session.active.is_some() {
                 session.shortcut_hold = Some(ShortcutHold {
-                    started: Instant::now(),
+                    started: cx.background_executor().now(),
                     finished: false,
                 });
             }
@@ -303,7 +301,10 @@ impl DictationSession {
                 return;
             }
             let finishes = match mode {
-                DictationShortcutMode::Auto => hold.started.elapsed() >= SHORTCUT_HOLD,
+                DictationShortcutMode::Auto => {
+                    let now = cx.background_executor().now();
+                    now.duration_since(hold.started) >= SHORTCUT_HOLD
+                }
                 DictationShortcutMode::Hold => true,
                 DictationShortcutMode::Toggle => false,
             };
@@ -316,6 +317,19 @@ impl DictationSession {
     /// Hears a failed dictation's audio again, into `view`'s composer at its cursor.
     pub(crate) fn retry(view: Entity<AgentView>, start: ThreadDictationStart, cx: &mut App) {
         Self::global(cx).update(cx, |session, cx| {
+            // Its language is being downloaded again, as after a model tinyasr rejected: the
+            // audio waits, and the notice keeps its Retry.
+            if session.can_retry() && models::recognizer(cx).is_none() {
+                if let DictationPhase::Error { message, .. } = &mut session.phase {
+                    *message = if models::is_downloading(cx) {
+                        "The language is still downloading. Try again once it's here.".into()
+                    } else {
+                        "The language isn't on this device. Get it in Settings › Dictation.".into()
+                    };
+                }
+                cx.notify();
+                return;
+            }
             let Some(kept) = session.kept.take() else {
                 return;
             };
@@ -337,7 +351,7 @@ impl DictationSession {
         &mut self,
         view: Entity<AgentView>,
         start: ThreadDictationStart,
-        kept: Option<KeptAudio>,
+        kept: Option<Audio>,
         cx: &mut Context<Self>,
     ) {
         if self.active.is_some() {
@@ -359,11 +373,12 @@ impl DictationSession {
         };
         let (sender, source_events) = futures::channel::mpsc::unbounded();
         let mut claim = None;
-        let recording = match &kept {
+        let is_retry = kept.is_some();
+        let recording = match kept {
             Some(kept) => {
                 for event in [
-                    SourceEvent::Languages(kept.languages.clone()),
-                    SourceEvent::Audio(kept.samples.clone()),
+                    SourceEvent::Languages(kept.languages),
+                    SourceEvent::Audio(kept.samples),
                     SourceEvent::Stopped,
                 ] {
                     sender.unbounded_send(event).ok();
@@ -400,7 +415,7 @@ impl DictationSession {
                 }
             }
         };
-        let capture = Arc::new(Mutex::new(Capture::default()));
+        let capture = Arc::new(Mutex::new(Audio::default()));
         let vocabulary = Arc::new(Vocabulary::new(
             &AppSettingsStore::global(cx)
                 .read(cx)
@@ -429,7 +444,7 @@ impl DictationSession {
             }
         });
         DictationModels::dictation_started(cx);
-        self.phase = if kept.is_some() {
+        self.phase = if is_retry {
             DictationPhase::Finishing
         } else {
             DictationPhase::Preparing
@@ -485,7 +500,12 @@ impl DictationSession {
             SourceEvent::Error { code, message } => {
                 self.restore_dictated(cx);
                 dictation::note_permission_error(code, cx);
+                // The microphone went in the middle: what it heard is still good.
+                let kept = matches!(code, ErrorCode::MicrophoneFailed | ErrorCode::StartFailed)
+                    .then(|| self.take_audio())
+                    .flatten();
                 self.fail(code, message, cx);
+                self.kept = kept;
             }
             // The recognition task takes these.
             SourceEvent::Languages(_) | SourceEvent::Audio(_) | SourceEvent::Stopped => {}
@@ -525,18 +545,19 @@ impl DictationSession {
                 if let Some(models) = DictationModels::global(cx) {
                     models.update(cx, |models, cx| models.look(cx));
                 }
-                let kept = self.active.as_ref().and_then(|active| {
-                    let capture = active.capture.lock().ok()?;
-                    (!capture.samples.is_empty()).then(|| KeptAudio {
-                        samples: capture.samples.clone(),
-                        languages: capture.languages.clone(),
-                    })
-                });
+                let kept = self.take_audio();
                 self.fail(ErrorCode::Failed, message, cx);
                 self.kept = kept;
             }
         }
         cx.notify();
+    }
+
+    /// What the running dictation heard so far, for Retry; `None` when it heard nothing.
+    fn take_audio(&mut self) -> Option<Audio> {
+        let active = self.active.as_ref()?;
+        let audio = std::mem::take(&mut *active.capture.lock().ok()?);
+        (!audio.samples.is_empty()).then_some(audio)
     }
 
     /// The dictation ended with no words: those it guessed come out again. Where Send was
@@ -716,20 +737,31 @@ impl DictationSession {
         Self::global(cx).update(cx, |session, cx| session.clean_up(cx));
     }
 
-    /// The draft of `key` was edited: a clean-up failure's capsule clears itself.
+    /// The draft of `key` was edited: a clean-up failure's capsule clears itself, and words
+    /// edited while they're cleaned up stay as the user has them, unsent, as an edit does while
+    /// listening. The rest of the draft can change meanwhile.
     pub fn draft_changed(key: ThreadKey, cx: &mut App) {
         let session = Self::global(cx);
-        let clears = {
-            let session = session.read(cx);
-            session.is_target(key) && matches!(session.phase, DictationPhase::CleanupFailed { .. })
-        };
-        if clears {
-            session.update(cx, |session, cx| {
+        if !session.read(cx).is_target(key) {
+            return;
+        }
+        session.update(cx, |session, cx| match session.phase {
+            DictationPhase::CleanupFailed { .. } => {
                 session.cleanup = None;
                 session.phase = DictationPhase::Idle;
                 cx.notify();
-            });
-        }
+            }
+            DictationPhase::CleaningUp => {
+                let is_edited = session.cleanup.as_mut().is_some_and(|cleanup| {
+                    let current = cleanup.composer.read(cx).text().to_string();
+                    cleanup.placement.words(&current).is_err()
+                });
+                if is_edited {
+                    session.skip_cleanup(false, cx);
+                }
+            }
+            _ => {}
+        });
     }
 
     /// Whether Send in `key`'s composer waits for this dictation's words
@@ -829,12 +861,16 @@ impl DictationSession {
         if shown {
             return true;
         }
+        self.fail_as_edited(cx);
+        false
+    }
+
+    fn fail_as_edited(&mut self, cx: &mut Context<Self>) {
         self.fail(
             ErrorCode::DraftChanged,
             "The draft changed while voice input was running. The rest of the transcript was not added.",
             cx,
         );
-        false
     }
 
     /// Takes the words shown so far back out, as nothing was dictated.
@@ -956,7 +992,7 @@ async fn recognize(
     recognizer: Arc<dyn Recognizer>,
     mut source: futures::channel::mpsc::UnboundedReceiver<SourceEvent>,
     session: futures::channel::mpsc::UnboundedSender<SessionEvent>,
-    capture: Arc<Mutex<Capture>>,
+    capture: Arc<Mutex<Audio>>,
 ) {
     let mut recognizing: Option<Box<dyn Recognition>> = None;
     // Audio that came before the languages did, which the recorder never sends.

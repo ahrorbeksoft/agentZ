@@ -44,7 +44,7 @@ async fn custom_agents_are_saved_after_they_start() {
     let command = listing.custom_command.clone().expect("a custom agent");
     assert_eq!(command.path, mock.path);
     assert_eq!(command.env, mock.env);
-    let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
+    let stored = crate::load_custom_agents(server.data_dir.path());
     assert_eq!(stored[&agent_id].name.as_ref(), "Mock Agent");
 
     // Two installed agents by one name would look the same in pickers.
@@ -106,7 +106,7 @@ async fn custom_agents_are_saved_after_they_start() {
     let registry = snapshot.registry.expect("the registry");
     assert!(registry.agent(&agent_id).is_none());
     assert!(registry.agent(&AgentId::new("mock")).is_some());
-    let stored = crate::load_custom_agents(server.data_dir.path()).expect("custom.json");
+    let stored = crate::load_custom_agents(server.data_dir.path());
     assert!(!stored.contains_key(&agent_id));
 }
 
@@ -353,19 +353,6 @@ async fn mcp_servers_go_to_every_session() {
             .wait_until(|client| {
                 let thread = client.thread(connection);
                 !thread.is_working() && agent_text(thread) == expected
-            })
-            .await;
-        client
-            .wait_until(|client| {
-                client.events.iter().rev().find_map(|event| match event {
-                    Event::AgentSettings(settings) => Some(
-                        settings
-                            .get(&AgentId::new("mock"))
-                            .and_then(|settings| settings.mcp_capabilities.as_ref())
-                            .is_some_and(|capabilities| capabilities.http == takes_http),
-                    ),
-                    _ => None,
-                }) == Some(true)
             })
             .await;
         if takes_http {

@@ -21,6 +21,7 @@ mod browser_data;
 #[cfg(target_family = "wasm")]
 mod browser_files;
 mod clock;
+mod command_args;
 mod command_palette;
 mod confirm_dialog;
 mod connect_app_modal;
@@ -35,6 +36,7 @@ mod elicitation_card;
 mod file_explorer;
 mod file_urls;
 mod file_viewer;
+mod find_bar;
 mod fixed_rows;
 mod followed_tab;
 mod form_fields;
@@ -58,6 +60,7 @@ mod message_secret;
 mod model_picker;
 mod move_thread_dialog;
 mod move_thread_form;
+mod names;
 mod new_thread_modal;
 mod open_in_editor;
 mod pair_modal;
@@ -85,6 +88,7 @@ mod shortcut_sheet;
 mod show_more;
 mod sidebar;
 mod sidebar_drawer;
+mod sizes;
 mod slide_drag;
 mod slider;
 mod snooze;
@@ -115,8 +119,6 @@ mod times;
 mod tool_calls;
 mod touch_controls;
 mod touch_pan;
-// macOS keeps the system alert, as Zed does by default there; tests run the prompt everywhere.
-#[cfg(any(not(target_os = "macos"), test))]
 mod ui_prompt;
 mod updates;
 mod usage_limits;
@@ -142,7 +144,7 @@ mod windows_window_controls;
 use std::sync::Arc;
 
 use assets::Assets;
-use gpui::{App, Bounds, Font, KeyBinding, Menu, MenuItem, Pixels, actions, px, size};
+use gpui::{App, Font, KeyBinding, Menu, MenuItem, Pixels, actions};
 use text_input::secondary;
 use theme::{LoadThemes, ThemeRegistry, ThemeSettingsProvider, UiDensity};
 use ui::prelude::*;
@@ -268,6 +270,7 @@ fn init_for_test(cx: &mut App) {
     ui::set_control_accent(theme_colors::control_accent, cx);
     agent_icons::init(cx);
     text_input::init(cx);
+    form_fields::init(cx);
     artifacts_list::init(cx);
     thread_inspector::init(cx);
     agent_login::init(cx);
@@ -449,10 +452,14 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                 log::error!("failed to load fonts: {error:#}");
             }
             #[cfg(target_family = "wasm")]
-            web_fonts::init(cx);
+            {
+                web_fonts::init(cx);
+                text_size::watch_system_scale(cx);
+            }
             init_theme(cx);
             diagnostics::init(cx);
             text_input::init(cx);
+            form_fields::init(cx);
             project_switcher::init(cx);
             artifacts_list::init(cx);
             new_thread_modal::init(cx);
@@ -475,7 +482,6 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             go_to_picker::init(cx);
             snooze::init(cx);
             project_icon_picker::init(cx);
-            #[cfg(not(target_os = "macos"))]
             ui_prompt::init(cx);
             agent_view::init(cx);
             dictation::init(cx);
@@ -500,8 +506,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             updates::init(http_client, cx);
             init_actions(cx);
 
-            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            let window = cx.open_window(main_window::main_window_options(bounds), |window, cx| {
+            let window = cx.open_window(main_window::main_window_options(cx), |window, cx| {
                 let shell = cx.new(|cx| Shell::new(window, cx));
                 shell.update(cx, |shell, cx| shell.focus_main(window, cx));
                 // A pairing link opens Add Machine with its address and secret filled in
@@ -517,7 +522,10 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
                     if let Err(error) = web_transfer::listen(shell.downgrade(), cx) {
                         log::error!("couldn't take dropped files: {error:#}");
                     }
-                    shell.update(cx, |shell, cx| shell.listen_to_history(window, cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.listen_to_history(window, cx);
+                        shell.keep_all_when_hidden(window, cx);
+                    });
                 }
                 shell
             });

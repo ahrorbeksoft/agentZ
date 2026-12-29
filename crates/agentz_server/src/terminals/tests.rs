@@ -8,6 +8,7 @@ use alacritty_terminal::index::{Column, Line, Point as AlacPoint};
 use alacritty_terminal::term::cell::Cell;
 
 use super::pty::process_exists;
+use super::screen::{recent_text, rows_text};
 use super::*;
 
 /// A terminal running `sh`, whose events arrive on a channel.
@@ -116,6 +117,45 @@ fn screen_replays_draw_the_same_screen() {
     processor.advance(&mut term, b"\x1b[?1049l");
     replay.advance(&mut copy, b"\x1b[?1049l");
     assert_eq!(grid_contents(&copy).0, grid_contents(&term).0);
+}
+
+/// The last lines are read without the rest of the scrollback, and are what reading all of it
+/// gives: a wrapped line is one, wide characters stay whole, and blank rows at the end don't
+/// count.
+#[test]
+fn recent_lines_are_the_last_of_all_the_text() {
+    let size = TerminalSize {
+        columns: 7,
+        screen_lines: 5,
+        ..TerminalSize::default()
+    };
+    let config = Config {
+        scrolling_history: 12,
+        ..Config::default()
+    };
+    let mut term = Term::new(config, &size, alacritty_terminal::event::VoidListener);
+    let mut processor: Processor = Processor::new();
+    for output in [
+        "",
+        "one\r\ntwo  \r\n\r\n",
+        "a line that wraps twice\r\nabcdef漢字 ends\r\n\r\n   \r\n",
+        "漢字漢字漢字漢字\r\ntab\tbed\r\n",
+        "one more line, longer than what the history can hold of it all, so its start is gone \
+         by the time that this has ended\r\n",
+        "\x1b[2J\x1b[Hcleared",
+        "\x1b[?1049h\x1b[2;2Hmenu",
+    ] {
+        processor.advance(&mut term, output.as_bytes());
+        let text = rows_text(&term, term.topmost_line(), term.bottommost_line());
+        let all: Vec<&str> = text.lines().collect();
+        for lines in 0..=all.len() + 1 {
+            assert_eq!(
+                recent_text(&term, lines),
+                all[all.len().saturating_sub(lines)..].join("\n"),
+                "{lines} of {all:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -233,6 +273,25 @@ async fn ended_terminals_let_go_of_their_event_loops() {
     assert!(killed.event_loop.is_none());
 }
 
+/// An ended terminal closed with its thread, long after: its process's number may be another
+/// terminal's by then, whose session mustn't end with it.
+#[cfg(unix)]
+#[tokio::test]
+async fn closing_an_ended_terminal_leaves_the_process_with_its_number_alone() {
+    let (mut ended, mut inbox) = start_sh(TerminalSize::default());
+    ended.input(TerminalInput::Bytes(b"exit\n".to_vec()));
+    wait_for(&mut ended, &mut inbox, |terminal| terminal.exit().is_some()).await;
+    let (other, _inbox) = start_sh(TerminalSize::default());
+    let number = other.child_pid.expect("the other terminal's process");
+    ended.child_pid = Some(number);
+    assert_eq!(ended.foreground_process_group_id(), None);
+    assert_eq!(ended.session_processes(), Vec::<u32>::new());
+    drop(ended);
+    // `end_processes` signals at once, and harder every 250 ms.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(process_exists(number));
+}
+
 /// A killed terminal stays for its output, but its PTY must go: until it does, the PTY's
 /// SIGCHLD handler writes to a socket nothing reads anymore, and once that's full every
 /// thread that takes a SIGCHLD blocks in the handler, which stopped the whole server.
@@ -315,6 +374,12 @@ async fn selects_scrolls_and_pastes() {
         screen_lines: 5,
         ..TerminalSize::default()
     });
+    // The terminal echoes typed text a character at a time, so the prompt can land inside a
+    // line typed before it.
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().starts_with('$')
+    })
+    .await;
     terminal.input(TerminalInput::Bytes(
         b"for i in 1 2 3 4 5 6 7 8; do echo line$i; done\n".to_vec(),
     ));

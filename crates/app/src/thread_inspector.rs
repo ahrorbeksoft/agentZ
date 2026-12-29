@@ -16,7 +16,7 @@ use std::time::SystemTime;
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyBinding, Pixels, Stateful,
-    Subscription, Task, Window, px,
+    Subscription, Task, UniformListScrollHandle, Window, px,
 };
 use projects::ThreadId;
 use text_input::TextInput;
@@ -65,11 +65,13 @@ pub(crate) fn foot_column_width(width: Rems, rem_size: Pixels) -> Pixels {
     width.to_pixels(rem_size.min(largest_rem))
 }
 
+const BRANCH_ROW_HEIGHT: Pixels = px(24.);
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
-/// The foot's labels' width (56 px at the default text size), so its bars line up; a longer
-/// label widens its column rather than being cut.
-pub(crate) const METER_LABEL_WIDTH: Rems = rems(3.5);
+/// The foot's labels' width (68 px at the default text size), which "Weekly limit" fits, so
+/// every block's bars start at one place; a longer label widens its column rather than being
+/// cut.
+pub(crate) const METER_LABEL_WIDTH: Rems = rems(4.25);
 /// The foot's values' width (36 px at the default text size), just "100%", so its bars end at
 /// one place without a wide gap before a short value (the user's word of December 12, 2026).
 /// "Used up", "Reading…" or Memory's "94% + 3.1 GB" is wider, and its bar gives way.
@@ -88,12 +90,14 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
+        KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
+        KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
     ]);
 }
 
 pub enum ThreadInspectorEvent {
-    /// Show a thread of the lineage full screen: the parent, or a subthread of another branch
-    /// of the tree.
+    /// Show a thread of the lineage in the thread's place: the parent, or a subthread of
+    /// another branch of the tree.
     OpenThread(ThreadId),
     /// Open one of this thread's subthreads or subchats where the shell opens things,
     /// or with `other_place` (⌘-click) in the thread's place.
@@ -119,7 +123,7 @@ enum InspectorMenu {
     Commit,
 }
 
-/// How the last branch switch, commit or subchat went, under the row that made it.
+/// How the last branch switch, commit or push went, under the row that made it.
 #[derive(Clone, Debug, PartialEq)]
 enum GitOutcome {
     Done(SharedString),
@@ -131,8 +135,12 @@ pub struct ThreadInspector {
     store: Entity<ProjectStore>,
     thread_id: ThreadId,
     open_menu: Option<InspectorMenu>,
-    branches: Option<Branches>,
+    /// `None` while they load; why they couldn't be listed otherwise.
+    branches: Option<Result<Branches, SharedString>>,
     branch_input: Entity<TextInput>,
+    /// The branch the arrows are on in the branches' menu.
+    highlighted_branch: Option<usize>,
+    branch_scroll: UniformListScrollHandle,
     commit_input: Entity<TextInput>,
     /// The checkout's changes against its base: those last read, until they're in anew.
     base_changes: Option<BaseChanges>,
@@ -140,12 +148,10 @@ pub struct ThreadInspector {
     /// ends.
     base_changes_asked_for: Option<Option<SystemTime>>,
     outcome: Option<(InspectorMenu, GitOutcome)>,
-    /// A branch switch, a commit or a new subchat on its way.
+    /// A branch switch, a commit or a push on its way.
     busy: Option<Task<()>>,
     /// Commit & Push's push, after its commit, until it's done or stopped.
     pushing: Option<push::Pushing>,
-    creating_subchat: Option<Task<()>>,
-    subchat_error: Option<SharedString>,
     /// The servers whose Stop is on its way, by process.
     stopping_servers: HashSet<u32>,
     /// Why the last Stop of a server failed.
@@ -160,6 +166,8 @@ pub struct ThreadInspector {
     open_beside: HashSet<ThreadId>,
     /// The panel floats over the conversation, as a card.
     is_floating: bool,
+    /// [`Self::set_shown`].
+    is_shown: bool,
     /// The family's subthreads at work, followed for their latest line.
     followed: lineage_tree::FollowedSubthreads,
     /// The lineage row whose card shows beside it, after hovering it for a moment.
@@ -191,14 +199,14 @@ impl ThreadInspector {
             open_menu: None,
             branches: None,
             branch_input,
+            highlighted_branch: None,
+            branch_scroll: UniformListScrollHandle::new(),
             commit_input,
             base_changes,
             base_changes_asked_for: None,
             outcome: None,
             busy: None,
             pushing: None,
-            creating_subchat: None,
-            subchat_error: None,
             stopping_servers: HashSet::default(),
             server_error: None,
             shown_rows: HashMap::default(),
@@ -206,6 +214,7 @@ impl ThreadInspector {
             previous_expanded: false,
             open_beside: HashSet::default(),
             is_floating: false,
+            is_shown: false,
             followed: HashMap::default(),
             card_row: None,
             card_delay: None,
@@ -213,7 +222,6 @@ impl ThreadInspector {
             _branches_load: Task::ready(()),
             _subscriptions: subscriptions,
         };
-        this.load_base_changes(cx);
         this.sync_followed_subthreads(cx);
         this
     }
@@ -248,7 +256,11 @@ impl ThreadInspector {
         match self.open_menu {
             Some(InspectorMenu::Branches) => {
                 let branch = self.branch_input.read(cx).plain_text();
-                self.switch_branch(branch, true, cx);
+                if !branch.trim().is_empty() {
+                    self.switch_branch(branch, true, cx);
+                } else if let Some(branch) = self.highlighted_branch() {
+                    self.switch_branch(branch, false, cx);
+                }
             }
             Some(InspectorMenu::Commit) => self.commit(false, cx),
             None => {}
@@ -293,7 +305,8 @@ impl ThreadInspector {
         let hover = rows::row_hover(cx);
         rows::row_frame("inspector-machine")
             .debug_selector(|| "inspector-machine".into())
-            .pr_1()
+            // Its folder's middle is over the other rows' arrows.
+            .pr(px(7.))
             .when(can_move == Some(true), |row| {
                 row.cursor_pointer()
                     .hover(move |style| style.bg(hover))
@@ -345,7 +358,7 @@ impl ThreadInspector {
                             .disabled(!is_local)
                             .tooltip(move |_, cx| {
                                 let title = if is_local {
-                                    ui::utils::reveal_in_file_manager_label(false)
+                                    crate::machine_files::reveal_label(cx)
                                 } else {
                                     "On another machine"
                                 };

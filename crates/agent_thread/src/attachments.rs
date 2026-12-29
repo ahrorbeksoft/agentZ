@@ -3,7 +3,7 @@
 //! names, in a folder named by their hash, since the agent reads them by path.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 
@@ -76,10 +76,15 @@ impl Attachments {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .context("decoding the image")?;
-        let id = image_id(mime_type, &bytes)?;
+        self.add_synchronously(mime_type, &bytes)
+    }
+
+    /// [`Self::add`] written before it returns ([`Self::add_base64_synchronously`]).
+    pub fn add_synchronously(&self, mime_type: &str, bytes: &[u8]) -> Result<AttachmentId> {
+        let id = image_id(mime_type, bytes)?;
         let path = self.path(&id);
         if !path.exists() {
-            write_new(&path, &bytes)?;
+            write_new(&path, bytes)?;
         }
         Ok(id)
     }
@@ -103,6 +108,24 @@ impl Attachments {
             write_new(&path, bytes)?;
         }
         Ok(path)
+    }
+
+    /// The bytes of a file kept with [`Self::add_file`], by where it said. `None` for any other
+    /// path, such as one of the user's own files.
+    pub fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>> {
+        let Ok(kept) = path.strip_prefix(self.directory.join("files")) else {
+            return Ok(None);
+        };
+        let mut components = kept.components();
+        let is_kept = matches!(
+            (components.next(), components.next(), components.next()),
+            (Some(Component::Normal(_)), Some(Component::Normal(_)), None)
+        );
+        if !is_kept {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        Ok(Some(bytes))
     }
 
     pub fn path(&self, id: &AttachmentId) -> PathBuf {
@@ -352,6 +375,18 @@ mod tests {
             file.file_name().and_then(|name| name.to_str()),
             Some("notes.txt")
         );
+        // Read back by where it's kept, and nothing else is.
+        assert_eq!(
+            attachments.read_file(&file).expect("read back"),
+            Some(b"notes".to_vec())
+        );
+        let beside = data_dir.path().join("notes.txt");
+        std::fs::write(&beside, "the user's own").expect("written");
+        assert_eq!(attachments.read_file(&beside).expect("not its file"), None);
+        let outside = file.parent().expect("its folder").join("../../../7/x");
+        assert_eq!(attachments.read_file(&outside).expect("not its file"), None);
+        let other = Attachments::for_thread(data_dir.path(), ThreadId(8));
+        assert_eq!(other.read_file(&file).expect("not its file"), None);
 
         attachments.remove_all().expect("removed");
         assert!(attachments.read(&id).is_err());

@@ -69,6 +69,12 @@ impl SetupCardView {
                 .children(
                     self.login
                         .as_ref()
+                        .and_then(|login| login.login.read(cx).step_line(cx))
+                        .map(|step| line(step.to_string())),
+                )
+                .children(
+                    self.login
+                        .as_ref()
                         .map(|login| login.login.clone().into_any_element()),
                 )
                 .children(self.render_paste_back(window, cx))

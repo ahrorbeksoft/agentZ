@@ -6,14 +6,14 @@
 pub mod fake;
 
 use agentz_protocol::mcp_servers::{McpServer, McpTransport, OAuthClient};
-use agentz_protocol::mcp_sign_in::{McpSignInRequest, McpSignInState, McpSignInStatus};
+use agentz_protocol::mcp_sign_in::{McpSignInRequest, McpSignInState};
 use url::Url;
 
 use anyhow::Result;
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use fake::{FakeOAuth, Registration};
 
+use super::mcp_proxy::{RawResponse, connect, raw_get, raw_request, sign_in, wait_for_sign_in};
 use super::*;
 
 fn start_server() -> TestServer {
@@ -46,35 +46,12 @@ fn remote(name: &str, url: &str, oauth: Option<OAuthClient>) -> McpServer {
     }
 }
 
-async fn connect(server: &TestServer) -> TestClient {
-    let mut client = server.connect().await;
-    client.ok(Request::SubscribeSession).await;
-    client
-}
-
 async fn save(client: &mut TestClient, replacing: Option<&str>, server: McpServer) {
     client
         .ok(Request::SaveMcpServer {
             replacing: replacing.map(str::to_string),
             server,
         })
-        .await;
-}
-
-/// The server's sign-in state as the last `Event::McpServers` told it.
-fn sign_in(client: &TestClient, name: &str) -> Option<McpSignInStatus> {
-    client.events.iter().rev().find_map(|event| match event {
-        Event::McpServers(servers) => servers
-            .iter()
-            .find(|server| server.name == name)
-            .and_then(|server| server.sign_in.clone()),
-        _ => None,
-    })
-}
-
-async fn wait_for_sign_in(client: &mut TestClient, name: &str, state: McpSignInState) {
-    client
-        .wait_until(|client| sign_in(client, name).is_some_and(|status| status.state == state))
         .await;
 }
 
@@ -109,91 +86,11 @@ async fn authorize_and_call_back(authorization_url: &Url) -> RawResponse {
     callback
 }
 
-struct RawResponse {
-    status: u16,
-    headers: BTreeMap<String, String>,
-    body: String,
-}
-
-impl std::fmt::Debug for RawResponse {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RawResponse")
-            .field("status", &self.status)
-            .field("headers", &self.headers)
-            .finish()
-    }
-}
-
-/// The browser, to a loopback page: no redirects, no body framing beyond read-to-close.
-async fn raw_get(url: &Url) -> Result<RawResponse> {
-    let host = url.host_str().expect("a host").to_string();
-    let port = url.port_or_known_default().expect("a port");
-    let mut target = url.path().to_string();
-    if let Some(query) = url.query() {
-        target += &format!("?{query}");
-    }
-    let mut stream = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
-    stream
-        .write_all(
-            format!("GET {target} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n")
-                .as_bytes(),
-        )
-        .await?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await?;
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").expect("a response head");
-    let mut lines = head.lines();
-    let status: u16 = lines
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|word| word.parse().ok())
-        .expect("a status line");
-    let headers = lines
-        .filter_map(|line| line.split_once(':'))
-        .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_string()))
-        .collect();
-    Ok(RawResponse {
-        status,
-        headers,
-        body: body.to_string(),
-    })
-}
-
 /// A JSON POST, the probe's shape.
-async fn raw_post(url: &Url, bearer: Option<&str>, body: &[u8]) -> Result<RawResponse> {
-    let host = url.host_str().expect("a host").to_string();
-    let port = url.port_or_known_default().expect("a port");
-    let mut request = format!(
-        "POST {} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Type: application/json\r\n",
-        url.path()
-    );
-    if let Some(bearer) = bearer {
-        request += &format!("Authorization: Bearer {bearer}\r\n");
-    }
-    request += &format!("Content-Length: {}\r\n\r\n", body.len());
-    let mut stream = tokio::net::TcpStream::connect((host.as_str(), port)).await?;
-    stream.write_all(request.as_bytes()).await?;
-    stream.write_all(body).await?;
-    let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).await?;
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").expect("a response head");
-    let mut lines = head.lines();
-    let status: u16 = lines
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|word| word.parse().ok())
-        .expect("a status line");
-    let headers = lines
-        .filter_map(|line| line.split_once(':'))
-        .map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_string()))
-        .collect();
-    Ok(RawResponse {
-        status,
-        headers,
-        body: body.to_string(),
-    })
+async fn post(url: &Url, bearer: Option<&str>, body: &[u8]) -> Result<RawResponse> {
+    let mut headers = vec![("Content-Type", "application/json".to_string())];
+    headers.extend(bearer.map(|bearer| ("Authorization", format!("Bearer {bearer}"))));
+    raw_request("POST", url, &headers, body).await
 }
 
 /// The whole sign-in: save, wait for the probe's NeedsSignIn, Start, and drive the
@@ -244,7 +141,7 @@ async fn sign_in_by_browser_callback() {
 
     // The kept token talks to the MCP endpoint.
     let token = fake.access_token().expect("an access token");
-    let initialize = raw_post(
+    let initialize = post(
         &Url::parse(&fake.mcp_url).expect("mcp url"),
         Some(&token),
         br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
@@ -580,6 +477,11 @@ async fn an_authorization_header_skips_sign_ins() {
         })
         .await;
     assert!(sign_in(&client, "fake").is_none());
+    // Its row goes out as a probe would only start: by the time one of a server saved after it
+    // is answered, its own would be too.
+    let probed = FakeOAuth::start(Registration::Dcr).await.expect("fake");
+    save(&mut client, None, remote("probed", &probed.mcp_url, None)).await;
+    wait_for_sign_in(&mut client, "probed", McpSignInState::NeedsSignIn).await;
     let (_, _, _, _, unauthed, _) = fake.counts();
     assert_eq!(unauthed, 0, "a server with static auth is never probed");
 

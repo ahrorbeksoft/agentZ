@@ -22,13 +22,28 @@ use agentz_protocol::mcp_servers::{McpServer, McpTransport};
 use agentz_protocol::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
 use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
-use futures::StreamExt as _;
+
+#[path = "support/client.rs"]
+mod client;
+use client::{connect_app, wait_for_thread};
 
 #[cfg(target_os = "linux")]
 #[path = "support/processes.rs"]
 mod processes;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The server's binary on a data directory: never the server of the agent running the tests,
+/// nor this machine's Tailscale.
+fn server_command(data_dir: &Path, argument: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"));
+    command
+        .arg(argument)
+        .env("AGENTZ_DATA_DIR", data_dir)
+        .env_remove("AGENTZ_SOCKET")
+        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "");
+    command
+}
 
 async fn connect(socket: &Path) -> anyhow::Result<Connection> {
     let (connection, mut events) = agentz_client::connect_local(
@@ -41,6 +56,20 @@ async fn connect(socket: &Path) -> anyhow::Result<Connection> {
     // Answers are delivered while the events are taken.
     tokio::spawn(async move { while events.next().await.is_some() {} });
     Ok(connection)
+}
+
+/// Connects to the server that took over from `old_pid`.
+async fn wait_for_new_server(socket: &Path, old_pid: u32) -> Connection {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Ok(connection) = connect(socket).await
+            && connection.welcome().pid != old_pid
+        {
+            return connection;
+        }
+        assert!(Instant::now() < deadline, "no new server");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 async fn screen(connection: &Connection, key: &TerminalKey) -> String {
@@ -88,10 +117,7 @@ async fn hands_terminals_to_a_new_server() {
         .tempdir_in("/tmp")
         .expect("temp dir");
     let socket = data_dir.path().join("server.sock");
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
-        .arg("start")
-        .env("AGENTZ_DATA_DIR", data_dir.path())
-        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
+    let status = server_command(data_dir.path(), "start")
         .status()
         .expect("start");
     assert!(status.success());
@@ -118,26 +144,12 @@ async fn hands_terminals_to_a_new_server() {
         .expect("hands off");
     assert_eq!(response, Response::Ok);
 
-    let deadline = Instant::now() + TIMEOUT;
-    let connection = loop {
-        if let Ok(connection) = connect(&socket).await
-            && connection.welcome().pid != old_pid
-        {
-            break connection;
-        }
-        assert!(Instant::now() < deadline, "no new server");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
+    let connection = wait_for_new_server(&socket, old_pid).await;
     assert_eq!(wait_for_line(&connection, &key, "before-").await, shell);
     type_line(&connection, &key, "echo after-$$");
     assert_eq!(wait_for_line(&connection, &key, "after-").await, shell);
 
-    drop(connection.request(Request::Shutdown));
-    let deadline = Instant::now() + TIMEOUT;
-    while socket.exists() {
-        assert!(Instant::now() < deadline, "the new server didn't stop");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    shut_down(connection, &socket).await;
 }
 
 async fn open_terminal(connection: &Connection, folder: &Path) -> TerminalKey {
@@ -384,9 +396,7 @@ async fn leaves_out_an_account_folder_it_inherited() {
         .tempdir_in("/tmp")
         .expect("temp dir");
     let socket = data_dir.path().join("server.sock");
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
-        .arg("start")
-        .env("AGENTZ_DATA_DIR", data_dir.path())
+    let status = server_command(data_dir.path(), "start")
         .env(
             "CLAUDE_CONFIG_DIR",
             data_dir.path().join("accounts/claude-acp/3"),
@@ -421,16 +431,7 @@ async fn leaves_out_an_account_folder_it_inherited() {
         .await
         .expect("hands off");
     assert_eq!(response, Response::Ok);
-    let deadline = Instant::now() + TIMEOUT;
-    let connection = loop {
-        if let Ok(connection) = connect(&socket).await
-            && connection.welcome().pid != old_pid
-        {
-            break connection;
-        }
-        assert!(Instant::now() < deadline, "no new server");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
+    let connection = wait_for_new_server(&socket, old_pid).await;
     let key = open_terminal(&connection, data_dir.path()).await;
     type_line(&connection, &key, check);
     assert_eq!(
@@ -438,12 +439,7 @@ async fn leaves_out_an_account_folder_it_inherited() {
         "[]-kept"
     );
 
-    drop(connection.request(Request::Shutdown));
-    let deadline = Instant::now() + TIMEOUT;
-    while socket.exists() {
-        assert!(Instant::now() < deadline, "the new server didn't stop");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    shut_down(connection, &socket).await;
 }
 
 /// A server an agent runs itself, not through `start`, isn't shown as what that agent left
@@ -456,10 +452,7 @@ fn a_server_an_agent_runs_shows_no_mark() {
         .tempdir_in("/tmp")
         .expect("temp dir");
     let socket = data_dir.path().join("server.sock");
-    let mut server = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
-        .arg("run")
-        .env("AGENTZ_DATA_DIR", data_dir.path())
-        .env("AGENTZ_TAILSCALE", "")
+    let mut server = server_command(data_dir.path(), "run")
         .env(agentz_protocol::agents::LAUNCH_VARIABLE, "an-agents")
         .env("AGENTZ_TEST_KEPT", "kept")
         .stdout(std::process::Stdio::null())
@@ -479,48 +472,6 @@ fn a_server_an_agent_runs_shows_no_mark() {
     let environment = String::from_utf8_lossy(&environment);
     assert!(!environment.contains("an-agents"));
     assert!(environment.contains("AGENTZ_TEST_KEPT=kept"));
-}
-
-/// Connects as the app does, with the events (and so the answers) passed on.
-async fn connect_app(
-    socket: &Path,
-) -> anyhow::Result<(Connection, futures::channel::mpsc::UnboundedReceiver<Event>)> {
-    let (connection, mut client_events) = agentz_client::connect_local(
-        &tokio::runtime::Handle::current(),
-        socket,
-        ClientKind::App,
-        "0.0.0-test".into(),
-    )
-    .await?;
-    let (sender, events) = futures::channel::mpsc::unbounded();
-    tokio::spawn(async move {
-        while let Some(event) = client_events.next().await {
-            sender.unbounded_send(event).ok();
-        }
-    });
-    Ok((connection, events))
-}
-
-/// Applies the thread's updates until `done`.
-async fn wait_for_thread(
-    events: &mut futures::channel::mpsc::UnboundedReceiver<Event>,
-    thread: ConnectionId,
-    view: &mut ThreadView,
-    done: impl Fn(&ThreadView) -> bool,
-) {
-    tokio::time::timeout(TIMEOUT, async {
-        while !done(view) {
-            match events.next().await {
-                Some(Event::Thread { connection, update }) if connection == thread => {
-                    view.apply(update)
-                }
-                Some(_) => {}
-                None => panic!("the server closed the connection"),
-            }
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("timed out; the thread shows {:?}", view.entries()));
 }
 
 fn agent_text(view: &ThreadView) -> String {
@@ -565,10 +516,7 @@ fn start_with_the_mock(env: serde_json::Value) -> Option<tempfile::TempDir> {
         serde_json::json!({"mock": {"accounts": [{"id": 1}], "last_id": 1}}).to_string(),
     )
     .expect("the mock's account");
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"))
-        .arg("start")
-        .env("AGENTZ_DATA_DIR", data_dir.path())
-        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "")
+    let status = server_command(data_dir.path(), "start")
         .status()
         .expect("start");
     assert!(status.success());

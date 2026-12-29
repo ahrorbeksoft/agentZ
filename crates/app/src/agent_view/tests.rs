@@ -23,6 +23,7 @@ mod formatting;
 mod header_and_panel;
 mod limits;
 mod local_copy;
+mod long_messages;
 mod machines;
 mod markdown_lifecycle;
 mod mcp_sign_in;
@@ -48,8 +49,10 @@ mod phone_composer;
 mod phone_conversation;
 mod phone_docks;
 mod phone_sheets;
+mod plan_mode;
 mod prompt_suggestions;
 mod read_lines;
+mod remaking;
 mod secret_requests;
 mod setup_cards;
 mod steering;
@@ -69,6 +72,7 @@ use agentz_protocol::accounts::{AccountChoice, AccountId, AgentAccounts, LimitWi
 use agentz_protocol::agents::InstallState;
 use agentz_protocol::artifacts::{Artifact, ArtifactId, ArtifactKind};
 use agentz_protocol::attachments::AttachmentId;
+use agentz_protocol::diff::DiffScope;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, FailedMessage, FileDiff, HandoffSource, LostHistory, ModeSwitch,
@@ -76,7 +80,7 @@ use agentz_protocol::thread::{
     TurnTime,
 };
 use agentz_protocol::workspace::{SetupStepState, WorkspaceChoice, WorkspaceSetup};
-use agentz_protocol::{PromptPart, Request, Response};
+use agentz_protocol::{CAPABILITY_THREAD_DIFF, PromptPart, Request, Response};
 use gpui::{DismissEvent, TestAppContext, VisualTestContext, point};
 use markdown::{MarkdownElement, MarkdownStyle};
 use projects::{

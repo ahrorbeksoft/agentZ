@@ -69,6 +69,11 @@ pub enum ProjectStoreEvent {
     /// The user snoozed, archived or unpinned the thread from this app, which offers to undo
     /// it for a moment.
     Undoable(ThreadId, ThreadUndo),
+    /// The thread is deleted from this app, rather than by its server or another app.
+    Deleting(ThreadId),
+    /// The user discarded a thread's draft from this app, with what its composer typed last and
+    /// hasn't saved yet.
+    DraftDiscarded(ThreadId),
     /// The user changed something of a machine that isn't connected, which was left as it was.
     Refused,
 }
@@ -103,6 +108,8 @@ pub struct ProjectStore {
     /// in the app's own file rather than on the server (herdr).
     viewed: BTreeMap<u64, SystemTime>,
     viewed_path: Option<PathBuf>,
+    /// Another tab of the web app may change `viewed`'s file.
+    shares_viewed: bool,
     viewed_writes: projects::OrderedWrites,
     _save_viewed: Option<Task<()>>,
     /// Notifies as the soonest snooze ends ([`Self::schedule_wake`]).
@@ -135,7 +142,7 @@ impl ProjectStore {
         let viewed_path = viewed::viewed_path(machine);
         let viewed = viewed_path
             .as_deref()
-            .and_then(|path| viewed::read_viewed(path).log_err())
+            .map(|path| crate::storage::load_state(path).state)
             .unwrap_or_default();
         Self {
             machine,
@@ -144,6 +151,7 @@ impl ProjectStore {
             has_snapshot: false,
             viewed,
             viewed_path,
+            shares_viewed: crate::storage::IS_SHARED,
             viewed_writes: projects::OrderedWrites::default(),
             _save_viewed: None,
             _wake_timer: None,
@@ -900,12 +908,23 @@ impl ProjectStore {
             return;
         }
         self.store.delete_thread(id);
+        // Before its views see that it's gone, which would make a draft again (`rescue_draft`).
+        cx.emit(ProjectStoreEvent::Deleting(id));
         cx.notify();
         self.send_change(Request::DeleteThread(id), cx)
     }
 
-    /// Keeps what's typed in the thread's composer, and the mentions in it, on its machine;
-    /// `None` discards it. Only reads the app, so a closing view can still save.
+    /// Discards what's typed in the thread, on its machine and in its composer here; the machine
+    /// removes a draft left with nothing.
+    pub fn discard_draft(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
+        self.set_unsent_text(id, None, Vec::new(), cx);
+        cx.emit(ProjectStoreEvent::DraftDiscarded(id));
+    }
+
+    /// Keeps what's typed in the thread's composer, and the mentions in it, on its machine. Only reads the app, so a closing view can still save.
     pub fn set_unsent_text(
         &self,
         id: ThreadId,
@@ -919,6 +938,25 @@ impl ProjectStore {
                 text,
                 mentions,
             },
+            cx,
+        )
+    }
+
+    /// [`Self::set_unsent_text`], for a composer that keeps the text until it's saved.
+    pub fn save_unsent_text(
+        &self,
+        thread_id: ThreadId,
+        text: Option<String>,
+        mentions: Vec<UnsentMention>,
+        cx: &App,
+    ) -> Task<Result<()>> {
+        self.request(
+            Request::SetUnsentText {
+                thread_id,
+                text,
+                mentions,
+            },
+            |response| matches!(response, Response::Ok).then_some(()),
             cx,
         )
     }

@@ -68,11 +68,11 @@ impl LocalListener {
         }
     }
 
-    /// Binds the pipe in place of a server that just stopped to restart into this one. It
-    /// closes its instances of the pipe first, but one it took longer to let go of (a
-    /// connection it had to end by force) would have Windows refuse to make the pipe again
-    /// ("Access is denied"), so this tries again for a while.
-    pub(crate) async fn bind_after_restart(path: &Path) -> io::Result<Self> {
+    /// Binds the pipe, waiting for a server that just stopped, or restarted into this one, to
+    /// let go of it. It stops listening first, but while it still holds an instance of the pipe
+    /// (a client's connection) Windows refuses to make the pipe again ("Access is denied"), so
+    /// this tries again for a while.
+    pub(crate) async fn bind_when_free(path: &Path) -> io::Result<Self> {
         let deadline = Instant::now() + crate::BIND_RETRY_TIMEOUT;
         let mut logged = false;
         loop {

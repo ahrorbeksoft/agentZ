@@ -26,7 +26,7 @@ pub use entries::{
     ModeSwitch, PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
     ToolLink,
 };
-pub use file_diff::{DiffLineKind, FileDiff};
+pub use file_diff::{DiffLineKind, FileDiff, HunkLine};
 pub use handoff::{
     HANDOFF_BUDGET, HANDOFF_OPENING, HandoffMark, HandoffSource, MovedThread, PendingHandoff,
     compacted_handoff, edit_handoff, fork_handoff, handoff_budget, mentioned_thread, merge_handoff,
@@ -87,9 +87,11 @@ pub use projects::LoginIdentity;
 pub enum SessionRestore {
     /// A brand-new conversation.
     New,
-    /// The previous session was loaded and the agent replayed its history.
+    /// The previous session goes on with its conversation shown: the agent replayed it, or
+    /// agentZ had kept it.
     Loaded,
-    /// The previous session continues, but the agent can't show its earlier messages.
+    /// The previous session continues, but the agent can't show its earlier messages, and
+    /// agentZ has none of them.
     ResumedWithoutHistory,
     /// The previous session couldn't be restored, so a new one was started.
     Unavailable,

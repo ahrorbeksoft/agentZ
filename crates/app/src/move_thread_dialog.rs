@@ -12,23 +12,27 @@ use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_error, dialog_footer, dialog_heading,
     dialog_surface, footer_button,
 };
-use crate::form_fields::{self, FocusNextField, FocusPreviousField};
+use crate::form_fields;
 use crate::machines::ThreadKey;
 use crate::machines::thread_moves::NewMove;
 use crate::move_thread_form::{MoveThreadForm, Picks};
 
-/// The keys of the form, in an agent's card too.
-pub(crate) const KEY_CONTEXT: &str = "MoveThreadDialog";
+const KEY_CONTEXT: &str = "MoveThreadDialog";
+/// The same form in an agent's card.
+pub(crate) const CARD_KEY_CONTEXT: &str = "MoveThreadCard";
 const DIALOG_WIDTH: Pixels = px(480.);
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("up", menu::SelectPrevious, Some(KEY_CONTEXT)),
-        KeyBinding::new("down", menu::SelectNext, Some(KEY_CONTEXT)),
-        KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
-        KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
-    ]);
-    form_fields::bind_keys(KEY_CONTEXT, cx);
+    for context in [KEY_CONTEXT, CARD_KEY_CONTEXT] {
+        cx.bind_keys([
+            KeyBinding::new("up", menu::SelectPrevious, Some(context)),
+            KeyBinding::new("down", menu::SelectNext, Some(context)),
+            KeyBinding::new("enter", menu::Confirm, Some(context)),
+        ]);
+    }
+    cx.bind_keys([KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT))]);
+    // A card isn't a dialog, whose Tab goes round by itself.
+    form_fields::bind_keys(CARD_KEY_CONTEXT, cx);
 }
 
 /// The words under the dialog's title, and the card's an agent asks with.
@@ -102,23 +106,7 @@ impl Render for MoveThreadDialog {
             .track_focus(&self.focus_handle)
             .debug_selector(|| "move-thread-dialog".into())
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_action(cx.listener(|this, _: &menu::Confirm, window, cx| {
-                // Enter on a focused button presses that button.
-                if this.focus_handle.is_focused(window) || this.form.read(cx).has_focus(window, cx)
-                {
-                    this.confirm(cx)
-                } else {
-                    cx.propagate()
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FocusNextField, window, cx| {
-                this.form
-                    .update(cx, |form, cx| form.focus_next_field(true, window, cx))
-            }))
-            .on_action(cx.listener(|this, _: &FocusPreviousField, window, cx| {
-                this.form
-                    .update(cx, |form, cx| form.focus_next_field(false, window, cx))
-            }))
+            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm(cx)))
             .on_action(cx.listener(|this, _: &menu::SelectNext, _, cx| {
                 this.form.update(cx, |form, cx| form.select_next(cx))
             }))

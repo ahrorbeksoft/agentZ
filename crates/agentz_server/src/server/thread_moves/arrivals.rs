@@ -363,8 +363,6 @@ impl Server {
                 self.adopt_workspace(project_id, workspace);
             }
         }
-        // Its title was generated already, or is the user's.
-        self.generated_titles.insert(thread_id);
         let artifacts = std::mem::take(&mut imported.artifacts);
         let prompt = imported.prompt.take();
         let copy = if imported.takes_up {

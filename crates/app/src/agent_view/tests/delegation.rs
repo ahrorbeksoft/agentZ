@@ -10,8 +10,6 @@ use super::*;
 /// ⌘-click in the main view (`design/panels`, topic 7 A).
 #[gpui::test]
 fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let mut snapshot = subthreads_snapshot(&[10]);
     if let Some(outcome) = snapshot
         .threads
@@ -101,6 +99,86 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
     hover("subthread-batch-row-11", cx);
     click_for_other_place("subthread-batch-open-11", cx);
     assert_eq!(*opened.borrow(), vec![ThreadId(11)]);
+}
+
+/// Opening a thread asked for the whole diff of every subthread it ever had. An ended one's
+/// count comes with its task; the machine is asked of one that runs, and of an ended one the
+/// user messaged since.
+#[gpui::test]
+fn only_what_an_ended_subthreads_task_doesnt_say_is_asked_for(cx: &mut TestAppContext) {
+    fn task(snapshot: &mut ProjectsSnapshot, id: u64) -> &mut projects::Thread {
+        snapshot
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == ThreadId(id))
+            .expect("the subthread")
+    }
+    let counted = Some(projects::TaskChanges {
+        files: 2,
+        additions: 12,
+        deletions: 3,
+    });
+    let mut snapshot = subthreads_snapshot(&[10]);
+    task(&mut snapshot, 11)
+        .task
+        .as_mut()
+        .expect("a task")
+        .changes = counted;
+    let (view, cx) = open_in(snapshot.clone(), 2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.add_capability_for_test(CAPABILITY_THREAD_DIFF);
+        client.answer_for_test(move |request| match request {
+            Request::ThreadChanges { .. } => Some(Response::ThreadChanges {
+                changes: projects::TaskChanges::default(),
+                base_ref: None,
+            }),
+            _ => None,
+        });
+    });
+    let show = |snapshot: &ProjectsSnapshot, cx: &mut VisualTestContext| -> Vec<u64> {
+        let store = client.read_with(cx, |client, _| client.projects().clone());
+        store.update(cx, |store, cx| store.set_snapshot(snapshot.clone(), cx));
+        cx.run_until_parked();
+        client.read_with(cx, |client, _| {
+            client
+                .sent_for_test()
+                .iter()
+                .filter_map(|request| match request {
+                    Request::ThreadChanges {
+                        thread_id,
+                        scope: DiffScope::All,
+                    } => Some(thread_id.0),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    let asked_here = |id: u64, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            view.subthread_changes.contains_key(&ThreadId(id))
+        })
+    };
+    assert_eq!(show(&snapshot, cx), [10]);
+    assert!(asked_here(10, cx));
+
+    // Its end brings its last count, in place of the one it had while it ran.
+    let outcome = task(&mut snapshot, 11)
+        .task
+        .as_ref()
+        .expect("a task")
+        .outcome
+        .clone();
+    let ended_at = outcome.as_ref().expect("an outcome").ended_at;
+    let running = task(&mut snapshot, 10).task.as_mut().expect("a task");
+    running.outcome = outcome;
+    running.changes = counted;
+    assert_eq!(show(&snapshot, cx), [10]);
+    assert!(!asked_here(10, cx));
+
+    task(&mut snapshot, 11).completed_at = Some(ended_at + Duration::from_secs(60));
+    assert_eq!(show(&snapshot, cx), [10, 11]);
+    assert!(asked_here(11, cx));
 }
 
 /// Thread 2's subthreads 10 (running) and 11 (done), and copies of 10 for each of `more`.
@@ -343,6 +421,15 @@ fn subthreads_results_show_where_they_came_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let narrow = cx.debug_bounds("task-result-3-11").expect("the done one");
     assert_eq!(narrow.size.height, done.size.height);
+    // At the largest text its two lines stay apart.
+    cx.update(|window, _| {
+        window.set_rem_size(px(24. * 16. / 14.));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    let first = cx.debug_bounds("task-result-3-11-ran").expect("its state");
+    let second = cx.debug_bounds("task-result-3-11-line").expect("its line");
+    assert!(first.bottom() <= second.top(), "{first:?} {second:?}");
 }
 
 /// A result's row says how its subthread had ended when the notice came, as the notice told
@@ -440,7 +527,7 @@ fn a_parent_works_while_its_subthreads_do(cx: &mut TestAppContext) {
     assert!(view.read_with(cx, |view, _| !view.rows.contains(&Row::Thinking)));
 }
 
-/// An open subthread, full screen, as t3code's subagent: its breadcrumb in the header (the
+/// An open subthread, in the thread's place, as t3code's subagent: its breadcrumb in the header (the
 /// project, the parent, then the subthread, marked), with neither its state nor Stop, which
 /// the composer has, "Subthread of · parent" at the top of the conversation, which opens the parent,
 /// its task as the conversation's first message, folded, and a composer, as the user can
@@ -604,8 +691,6 @@ fn a_subthread_permission_header_answers_hover(cx: &mut TestAppContext) {
 /// Without subthreads at work, Stop doesn't ask.
 #[gpui::test]
 fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let (view, cx) = open_parent(subthreads_snapshot(&[10, 11]), cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -691,8 +776,6 @@ fn stop_with_subthreads_at_work_asks_first(cx: &mut TestAppContext) {
 /// composer, whose Cancel the button dispatches.
 #[gpui::test]
 fn a_click_on_stop_stops_the_turn(cx: &mut TestAppContext) {
-    use std::cell::RefCell;
-
     let (view, cx) = open_parent(subthreads_snapshot(&[]), cx);
     let requests: Rc<RefCell<Vec<Request>>> = Rc::default();
     let client = view.read_with(cx, |view, _| view.client.clone());

@@ -168,10 +168,10 @@ impl Sidebar {
         cx.spawn_in(window, async move |_, cx| {
             let (level, title, detail) = match (task.await, action) {
                 (Ok(message), PastureAction::Sync) => {
-                    (PromptLevel::Info, "Sync from Project", message)
+                    (PromptLevel::Info, "Sync from the project", message)
                 }
                 (Ok(message), PastureAction::BringBack) => {
-                    (PromptLevel::Info, "Bring Branch to Project", message)
+                    (PromptLevel::Info, "Bring branch to the project", message)
                 }
                 (Err(error), PastureAction::Sync) => (
                     PromptLevel::Critical,
@@ -314,9 +314,7 @@ impl Sidebar {
                     is_offline,
                     on_sidebar(&entry_sidebar, move |sidebar, _, cx| {
                         if let Some(store) = sidebar.store(key.machine, cx) {
-                            store
-                                .read(cx)
-                                .set_unsent_text(key.thread, None, Vec::new(), cx);
+                            store.update(cx, |store, cx| store.discard_draft(key.thread, cx));
                         }
                     }),
                 ))
@@ -653,15 +651,79 @@ fn error_sentence(error: &anyhow::Error) -> String {
 
 /// What Delete… on a thread removes, as its confirmation says.
 pub(crate) fn delete_thread_detail(store: &ProjectStore, thread_id: ThreadId, cx: &App) -> String {
-    if store.thread(thread_id).is_some_and(Thread::is_chat) {
-        return "The chat and its conversation will be removed. This can't be undone.".into();
-    }
-    match store.workspace_removed_on_delete(thread_id, cx) {
-        Some(kind) => format!(
-            "The thread and its conversation will be removed, and its {} too unless it has \
-             changes or another thread uses it. This can't be undone.",
-            kind.label().to_lowercase()
-        ),
-        None => "The thread and its conversation will be removed. This can't be undone.".into(),
-    }
+    let below = threads_deleted_with(store, &[thread_id]);
+    let thread = store.thread(thread_id);
+    let (noun, also) = if thread.is_some_and(Thread::is_chat) {
+        // One that never started has no folder yet.
+        let folder = thread
+            .is_some_and(|thread| thread.workspace.is_some())
+            .then(|| {
+                "Its folder goes too, with the files in it, unless another thread uses it."
+                    .to_string()
+            });
+        ("chat", folder)
+    } else {
+        let checkout = store
+            .workspace_removed_on_delete(thread_id, cx)
+            .map(|kind| {
+                format!(
+                    "Its {} goes too, unless it has changes or another thread uses it.",
+                    kind.label().to_lowercase()
+                )
+            });
+        ("thread", checkout)
+    };
+    let removed = match below {
+        Some(below) => {
+            format!("The {noun}, its {below} and their conversations will be removed.")
+        }
+        None => format!("The {noun} and its conversation will be removed."),
+    };
+    std::iter::once(removed)
+        .chain(also)
+        .chain(["This can't be undone.".to_string()])
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The subthreads and subchats that go with a thread, archived ones too: "3 subthreads,
+/// 1 subchat", or `None` without any.
+pub(crate) fn threads_deleted_with(store: &ProjectStore, threads: &[ThreadId]) -> Option<String> {
+    let (subchats, all) = threads_below(store, threads);
+    count_below(subchats, all)
+}
+
+/// How many subchats are under these threads, and how many threads in all.
+pub(super) fn threads_below(store: &ProjectStore, threads: &[ThreadId]) -> (usize, usize) {
+    let below: collections::HashSet<ThreadId> = threads
+        .iter()
+        .flat_map(|thread| store.thread_and_subthreads(*thread))
+        .filter(|id| !threads.contains(id))
+        .collect();
+    let subchats = below
+        .iter()
+        .filter(|id| {
+            store
+                .thread(**id)
+                .is_some_and(|thread| thread.subchat.is_some())
+        })
+        .count();
+    (subchats, below.len())
+}
+
+/// `subchats` of `all` the threads under one, in words.
+pub(super) fn count_below(subchats: usize, all: usize) -> Option<String> {
+    let count = |count: usize, one: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        count => Some(format!("{count} {one}s")),
+    };
+    let words: Vec<String> = [
+        count(all - subchats, "subthread"),
+        count(subchats, "subchat"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!words.is_empty()).then(|| words.join(", "))
 }

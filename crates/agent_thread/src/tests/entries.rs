@@ -57,35 +57,6 @@ fn a_sent_message_keeps_its_first_lines_indentation() {
 }
 
 #[test]
-fn diff_line_counts() {
-    let diff = FileDiff {
-        path: PathBuf::from("a.rs"),
-        old_text: Some("a\nb\nc\nd\n".into()),
-        new_text: "a\nB\nB2\nc\nd\n".into(),
-        start_line: None,
-    };
-    assert_eq!(diff.line_counts(), (2, 1));
-    assert_eq!(diff.changed_lines(), (vec!["b"], vec!["B", "B2"]));
-    assert_eq!(
-        diff.hunk(1),
-        vec![
-            (DiffLineKind::Context, "a"),
-            (DiffLineKind::Removed, "b"),
-            (DiffLineKind::Added, "B"),
-            (DiffLineKind::Added, "B2"),
-            (DiffLineKind::Context, "c"),
-        ]
-    );
-    let created = FileDiff {
-        path: PathBuf::from("b.rs"),
-        old_text: None,
-        new_text: "x\ny\n".into(),
-        start_line: None,
-    };
-    assert_eq!(created.line_counts(), (2, 0));
-}
-
-#[test]
 fn diffs_are_numbered_from_their_locations() {
     let diff = |path: &str, old_text: Option<&str>| FileDiff {
         path: PathBuf::from(path),
@@ -634,6 +605,34 @@ async fn update_steps_works_live_and_across_history_replay() {
             },
         ]
     );
+}
+
+/// An image attached before the agent said it takes none reaches it as the file it's kept in.
+#[test]
+fn an_agent_that_takes_no_images_gets_the_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let attachments =
+        crate::attachments::Attachments::for_thread(dir.path(), projects::ThreadId(1));
+    let id = attachments.add("image/png", b"a picture").expect("kept");
+    let kept = attachments.path(&id);
+    let mut thread = AgentThread::failed("Mock".into(), "not started");
+    thread.set_attachments(attachments);
+    let image = crate::message_parts::MessagePart::Image {
+        id,
+        data: "YSBwaWN0dXJl".into(),
+    };
+    let blocks = thread.content_blocks(vec![image.clone()]);
+    let [acp::ContentBlock::ResourceLink(link)] = blocks.as_slice() else {
+        panic!("expected a link, got {blocks:?}");
+    };
+    assert_eq!(
+        link.uri,
+        url::Url::from_file_path(&kept).expect("a URL").as_str()
+    );
+
+    thread.view.state.capabilities.prompt_capabilities.image = true;
+    let blocks = thread.content_blocks(vec![image]);
+    assert!(matches!(blocks.as_slice(), [acp::ContentBlock::Image(_)]));
 }
 
 #[test]

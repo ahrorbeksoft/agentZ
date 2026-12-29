@@ -24,6 +24,7 @@ gpui_shared_string.workspace = true
 image.workspace = true
 libc.workspace = true
 log.workspace = true
+memchr.workspace = true
 regex.workspace = true
 registry.workspace = true
 rusqlite.workspace = true

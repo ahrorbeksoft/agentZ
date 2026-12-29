@@ -13,12 +13,14 @@ use ui::prelude::*;
 use ui::rems_from_px;
 
 use super::parts::{format_relative_time, thread_agent_icon};
+use super::thread_card::shown_title;
 use super::{SEARCH_KEY_CONTEXT, Sidebar, SidebarEvent, thread_element_id};
 use crate::NewThread;
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::project_store::ThreadStatus;
-use crate::responsive::{SafeAreaInsets, TOUCH_TARGET_MIN};
+use crate::responsive::SafeAreaInsets;
 use crate::status_marks::{CornerMark, render_status_icon};
+use crate::touch_controls::phone_search_field;
 use crate::touch_pan::long_press_layer;
 
 /// What a row needs beyond the thread itself, gathered once so the row draws the same whether
@@ -28,7 +30,8 @@ pub(super) struct PhoneRow {
     pub(super) key: ThreadKey,
     pub(super) thread: Thread,
     pub(super) status: Option<ThreadStatus>,
-    pub(super) typed_draft: bool,
+    /// What it's called here, where `thread.title` is what a rename starts from.
+    pub(super) title: SharedString,
 }
 
 impl Sidebar {
@@ -85,8 +88,8 @@ impl Sidebar {
     /// The search field (`top-nav-B`): 16 px text so iOS doesn't zoom into it, the sidebar's
     /// own input, so the query, its keyboard keys and the results are the desktop's.
     fn render_phone_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors();
-        let has_query = !self.search_query(cx).is_empty();
+        let clear = (!self.search_query(cx).is_empty())
+            .then(|| cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.clear_search(cx)));
         h_flex()
             .key_context(SEARCH_KEY_CONTEXT)
             .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.confirm_search(cx)))
@@ -95,49 +98,12 @@ impl Sidebar {
             .flex_none()
             .px_4()
             .py_2()
-            .child(
-                h_flex()
-                    .id("phone-search-field")
-                    .debug_selector(|| "phone-search".into())
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(38.))
-                    .px_3()
-                    .gap_2()
-                    .items_center()
-                    .rounded(px(10.))
-                    .bg(colors.editor_background)
-                    .child(
-                        Icon::new(IconName::MagnifyingGlass)
-                            .size(IconSize::Small)
-                            .color(Color::Placeholder),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(16.))
-                            .child(self.search.clone()),
-                    )
-                    .when(has_query, |field| {
-                        field.child(
-                            div()
-                                .id("phone-search-clear")
-                                .size(TOUCH_TARGET_MIN)
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
-                                .child(
-                                    Icon::new(IconName::Close)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
-                                ),
-                        )
-                    }),
-            )
+            .child(phone_search_field(
+                "phone-search",
+                self.search.clone(),
+                clear,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -340,7 +306,7 @@ impl Sidebar {
     fn phone_row(&self, machine: MachineId, thread: Thread, cx: &App) -> Option<PhoneRow> {
         let store = self.store(machine, cx)?;
         let status = store.read(cx).thread_status(thread.id);
-        let typed_draft = thread.is_draft && thread.unsent_text.is_some();
+        let title = shown_title(store.read(cx), &thread);
         Some(PhoneRow {
             key: ThreadKey {
                 machine,
@@ -348,7 +314,7 @@ impl Sidebar {
             },
             thread,
             status,
-            typed_draft,
+            title,
         })
     }
 
@@ -481,6 +447,8 @@ impl Sidebar {
             colors.panel_background
         };
 
+        let pressed = colors.element_active;
+
         let tile = {
             let icon = thread_agent_icon(machine, thread, Color::Default, cx)
                 .size(ui::IconSize::Custom(rems_from_px(17_f32)));
@@ -520,7 +488,7 @@ impl Sidebar {
                     )
                     .into_any_element()
             }
-            None if row.typed_draft => Label::new("draft")
+            None if thread.unsent_text.is_some() => Label::new("Draft")
                 .size(LabelSize::Custom(rems_from_px(11_f32)))
                 .color(Color::Muted)
                 .into_any_element(),
@@ -544,7 +512,7 @@ impl Sidebar {
                 .items_center()
                 .child(
                     div().flex_1().min_w_0().overflow_hidden().child(
-                        Label::new(thread.title.clone())
+                        Label::new(row.title.clone())
                             .size(LabelSize::Custom(rems_from_px(15_f32)))
                             .weight(if row.status == Some(ThreadStatus::Completed) {
                                 FontWeight::SEMIBOLD
@@ -572,6 +540,8 @@ impl Sidebar {
                 this.border_b_1().border_color(colors.border)
             })
             .cursor_pointer()
+            // Opaque, as the row slides over its tiles.
+            .active(move |style| style.bg(background.blend(pressed)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if raised {
                     return;

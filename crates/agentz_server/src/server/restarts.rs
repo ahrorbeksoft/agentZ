@@ -15,7 +15,7 @@ use agent_thread::AgentThread;
 use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, Event};
 use anyhow::{Context as _, Result};
-use projects::{Saver, ThreadCreator, ThreadId, read_state};
+use projects::{Saver, ThreadCreator, ThreadId, load_state};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -49,8 +49,8 @@ pub(crate) fn load_setting(data_dir: &Path) -> Result<bool> {
 }
 
 /// What the server before this one left unfinished.
-pub(crate) fn load(data_dir: &Path) -> Result<SavedWork> {
-    Ok(read_state::<SavedWork>(&work_path(data_dir))?.unwrap_or_default())
+pub(crate) fn load(data_dir: &Path) -> SavedWork {
+    load_state(&work_path(data_dir)).state
 }
 
 /// A thread's work that a restart of the server would cut short, as the server last saw it.

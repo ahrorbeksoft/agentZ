@@ -4,22 +4,21 @@
 
 use agentz_protocol::skills::{RepoRequest, RepoSkills};
 use agentz_protocol::{Request, Response};
-use collections::{BTreeMap, HashSet};
+use collections::HashSet;
 use gpui::{
     AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Task,
     Window,
 };
 use text_input::{TextInput, TextInputEvent};
-use ui::{Checkbox, ToggleState, prelude::*};
+use ui::prelude::*;
 use util::ResultExt as _;
 
-use super::super::account_entries::account_tag;
 use super::super::sharing::MachineScope;
-use super::super::{ACCOUNT_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
-use super::render_error;
-use crate::controls::field_label;
+use super::super::{SKILLS_DIALOG_KEY_CONTEXT, SettingsPage, SettingsPageEvent};
+use super::checklist::{Checklist, ChecklistItem, button_label, group_by};
+use super::{render_error, short_commit};
 use crate::dialog_layout::{
-    DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_line, dialog_surface,
+    DialogFrame, FooterRole, dialog_body, dialog_field, dialog_footer, dialog_line, dialog_surface,
     dialog_title, footer_button,
 };
 use crate::quick_loading::loading_line;
@@ -28,8 +27,6 @@ use crate::shared_settings::SharedSection;
 
 /// The dialog's width, as the mock's.
 const GITHUB_SKILLS_WIDTH: Pixels = px(560.);
-/// Past this the repo's skills scroll.
-const REPO_SKILLS_MAX_HEIGHT: Pixels = px(330.);
 /// How long typing rests before the repository is listed.
 const DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(600);
 
@@ -38,8 +35,8 @@ const DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(600);
 pub struct AddFromGitHubDialog {
     client: Entity<ServerClient>,
     repository: Entity<TextInput>,
-    /// The listing, `None` until the repository answers; kept while a reload runs.
-    found: Option<RepoSkills>,
+    /// The listing and its rows, in the same order; `None` until the repository answers.
+    found: Option<(RepoSkills, Checklist)>,
     /// The exact repository string that produced `found` — Add must re-resolve the same
     /// way (the typed branch/folder lives here; `found.repo` is only the normalized name).
     listed_from: String,
@@ -48,8 +45,6 @@ pub struct AddFromGitHubDialog {
     list_epoch: usize,
     /// What agentZ already has, so a skill of the same name is greyed out.
     have: HashSet<String>,
-    /// The checked skills' indices in `found`: every new one, at first.
-    checked: HashSet<usize>,
     /// Whether a load or the add runs, which typing or a second click queues behind.
     loading: bool,
     adding: bool,
@@ -92,7 +87,6 @@ impl AddFromGitHubDialog {
             listed_from: String::new(),
             list_epoch: 0,
             have,
-            checked: HashSet::default(),
             loading: false,
             adding: false,
             error: None,
@@ -104,19 +98,23 @@ impl AddFromGitHubDialog {
         }
     }
 
+    /// Whether something typed in it would be lost with it.
+    pub(crate) fn holds_draft(&self, cx: &App) -> bool {
+        !self.repository.read(cx).text().is_empty()
+    }
+
     /// Typing changed what repository is meant: every choice bound to the previous listing
     /// dies with it — a pending answer is ignored via the epoch — then a fresh debounce.
     fn repository_changed(&mut self, cx: &mut Context<Self>) {
         self.list_epoch += 1;
         self.found = None;
         self.listed_from.clear();
-        self.checked.clear();
         self.error = None;
         self.loading = false;
         self.load_debounced(cx);
     }
 
-    /// The repository listed again once typing rests — and at once on Enter.
+    /// The repository listed again once typing rests.
     fn load_debounced(&mut self, cx: &mut Context<Self>) {
         self._debounce = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
@@ -151,17 +149,9 @@ impl AddFromGitHubDialog {
                 this.loading = false;
                 match found {
                     Ok(Response::RepoSkills(found)) => {
-                        // Two folders can name the same skill — they land on the same
-                        // `skills/<name>`, so check only the first (like the import).
-                        let mut names = HashSet::default();
-                        this.checked = (0..found.skills.len())
-                            .filter(|index| {
-                                !this.have.contains(&found.skills[*index].name)
-                                    && names.insert(found.skills[*index].name.clone())
-                            })
-                            .collect();
+                        let list = this.checklist(&found);
                         this.listed_from = repository;
-                        this.found = Some(found);
+                        this.found = Some((found, list));
                     }
                     Ok(response) => {
                         log::error!("unexpected answer to RepoSkills::List: {response:?}");
@@ -178,43 +168,60 @@ impl AddFromGitHubDialog {
         cx.notify();
     }
 
-    /// Checking a skill unchecks others of its name — two folders' copies install to the
-    /// same `skills/<name>`, so only one can come in (as the import does).
-    fn toggle(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.checked.contains(&index) {
-            self.checked.remove(&index);
-        } else {
-            if let Some(name) = self
-                .found
-                .as_ref()
-                .and_then(|found| found.skills.get(index))
-                .map(|skill| skill.name.clone())
-                && let Some(found) = &self.found
-            {
-                self.checked
-                    .retain(|checked| found.skills[*checked].name != name);
-            }
-            self.checked.insert(index);
+    /// Enter lists what's typed at once, or adds the checked skills once they're listed. A
+    /// listing with none checked stays: listing it again would check them all.
+    fn confirm(&mut self, _: &menu::Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        let is_typing = self.repository.focus_handle(cx).is_focused(window);
+        if !is_typing && !self.focus_handle.is_focused(window) {
+            // A button of the dialog has the keys, and Enter presses that one.
+            cx.propagate();
+        } else if self.found.is_some() {
+            self.add(cx);
+        } else if !self.loading {
+            // Left running, the pause would list the repository a second time.
+            self._debounce = Task::ready(());
+            self.load(cx);
         }
-        cx.notify();
+    }
+
+    fn checklist(&self, found: &RepoSkills) -> Checklist {
+        let items = found
+            .skills
+            .iter()
+            .map(|skill| ChecklistItem {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+                tag: None,
+                path: Some(skill.path.clone()),
+                already_added: self.have.contains(&skill.name),
+            })
+            .collect();
+        let groups = group_by(&found.skills, |skill| Self::group_label(&skill.path));
+        Checklist::new("github", items, groups)
+    }
+
+    fn toggle(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some((_, list)) = &mut self.found {
+            list.toggle(index);
+            cx.notify();
+        }
     }
 
     /// Add N Skills: one `RepoRequest::Add` for the checked folders at the listed commit —
     /// the server validates them against it — and closes. The repository is the string
     /// that *produced this listing* (branch/folder included), not `found.repo`.
     fn add(&mut self, cx: &mut Context<Self>) {
-        let Some(found) = &self.found else {
+        let Some((found, list)) = &self.found else {
             return;
         };
-        if self.adding || self.checked.is_empty() {
+        if self.adding || list.checked_count() == 0 {
             return;
         }
         self.adding = true;
-        let paths: Vec<String> = self
-            .checked
-            .iter()
-            .filter_map(|index| found.skills.get(*index))
-            .map(|skill| skill.path.clone())
+        let paths: Vec<String> = list
+            .checked()
+            .into_iter()
+            .map(|index| found.skills[index].path.clone())
             .collect();
         let request = self.client.read(cx).request(Request::RepoSkills {
             action: RepoRequest::Add {
@@ -248,149 +255,68 @@ impl AddFromGitHubDialog {
             .filter(|parent| !parent.is_empty())
             .unwrap_or_else(|| "the repository's root".into())
     }
+}
 
-    fn groups(skills: &[agentz_protocol::skills::RepoSkill]) -> Vec<Vec<usize>> {
-        let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (index, skill) in skills.iter().enumerate() {
-            groups
-                .entry(Self::group_label(&skill.path))
-                .or_default()
-                .push(index);
-        }
-        groups.into_values().collect()
-    }
-
-    fn render_repo_skill(
-        &self,
-        index: usize,
-        skill: &agentz_protocol::skills::RepoSkill,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let is_added = self.have.contains(&skill.name);
-        let is_checked = self.checked.contains(&index);
-        let row_selector = format!("github-skill-{}", skill.name);
-        h_flex()
-            .debug_selector(move || row_selector)
-            .gap_2()
-            .py(px(6.))
-            .items_center()
-            .when(is_added, |row| row.opacity(0.5))
-            .child(
-                div()
-                    .debug_selector(move || format!("github-skill-check-{index}"))
-                    .child(
-                        Checkbox::new(
-                            ("github-skill", index),
-                            if is_checked {
-                                ToggleState::Selected
-                            } else {
-                                ToggleState::Unselected
-                            },
-                        )
-                        .disabled(is_added || self.adding)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(index, cx))),
-                    ),
-            )
-            .child(Label::new(skill.name.clone()).size(LabelSize::Small))
-            .when(is_added, |row| {
-                row.child(account_tag("Already in agentZ", Color::Muted, cx))
-            })
-            .child(
-                div().flex_1().min_w_0().child(
-                    Label::new(skill.description.clone())
-                        .size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .truncate(),
-                ),
-            )
-            .child(
-                Label::new(skill.path.clone())
-                    .size(LabelSize::Small)
-                    .color(Color::Muted),
-            )
-            .into_any_element()
-    }
+/// "3 skills in anthropics/skills at main · abc1234", over the list.
+pub(super) fn listing_status(found: &RepoSkills) -> String {
+    let count = found.skills.len();
+    format!(
+        "{count} skill{} in {} at {} · {}",
+        if count == 1 { "" } else { "s" },
+        found.repo,
+        found.ref_name,
+        short_commit(&found.commit),
+    )
 }
 
 impl Render for AddFromGitHubDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body: AnyElement = match &self.found {
-            Some(found) if found.skills.is_empty() => div()
-                .pt_3()
-                .child(
-                    Label::new("No skills in that repository.")
-                        .size(LabelSize::Small)
-                        .color(Color::Muted),
-                )
-                .into_any_element(),
-            Some(found) => {
-                let mut rows = v_flex()
-                    .id("github-skills-list")
-                    .debug_selector(|| "github-skills-list".into())
-                    .max_h(REPO_SKILLS_MAX_HEIGHT)
-                    .overflow_y_scroll();
-                for indices in Self::groups(&found.skills) {
-                    rows = rows.child(
-                        div().pt_2().pb_px().child(
-                            Label::new(Self::group_label(&found.skills[indices[0]].path))
-                                .size(LabelSize::Small)
-                                .color(Color::Muted),
-                        ),
-                    );
-                    for index in indices {
-                        rows = rows.child(self.render_repo_skill(index, &found.skills[index], cx));
-                    }
-                }
-                rows.into_any_element()
-            }
-            None if self.loading => h_flex()
-                .debug_selector(|| "github-skills-loading".into())
-                .pt_3()
-                .child(loading_line("Reading the repository…"))
-                .into_any_element(),
-            None => div().into_any_element(),
+        let body: Option<AnyElement> = match &self.found {
+            Some((found, _)) if found.skills.is_empty() => Some(
+                Label::new("No skills in that repository.")
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .into_any_element(),
+            ),
+            Some((_, list)) => Some(list.render(self.adding, Self::toggle, window, cx)),
+            None if self.loading => Some(
+                h_flex()
+                    .debug_selector(|| "github-skills-loading".into())
+                    .child(loading_line("Reading the repository…"))
+                    .into_any_element(),
+            ),
+            None => None,
         };
-        let count = self.checked.len();
-        let label = if self.adding {
-            "Adding…".to_string()
-        } else if count == 1 {
-            "Add 1 Skill".to_string()
-        } else {
-            format!("Add {count} Skills")
-        };
-        let status = self.found.as_ref().map(|found| {
-            let skills = found.skills.len();
-            format!(
-                "{skills} skills in {} at {} · {}",
-                found.repo,
-                found.ref_name,
-                &found.commit[..found.commit.len().min(7)]
-            )
-        });
+        let count = self
+            .found
+            .as_ref()
+            .map_or(0, |(_, list)| list.checked_count());
+        let status = self.found.as_ref().map(|(found, _)| listing_status(found));
         dialog_surface(DialogFrame::Card, GITHUB_SKILLS_WIDTH, window, cx)
             .debug_selector(|| "github-skills-dialog".into())
-            .key_context(ACCOUNT_DIALOG_KEY_CONTEXT)
+            .key_context(SKILLS_DIALOG_KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|_, _: &menu::Cancel, _, cx| cx.emit(DismissEvent)))
-            .on_action(cx.listener(|this, _: &menu::Confirm, _, cx| this.load(cx)))
+            .on_action(cx.listener(Self::confirm))
             .child(
                 dialog_body(window)
                     .child(dialog_title("Add skills from GitHub", window, cx))
                     .child(
-                        v_flex()
-                            .gap_1()
-                            .child(field_label("Repository"))
-                            .child(
-                                dialog_input(&self.repository, false, window, cx)
-                                    .debug_selector(|| "github-repo-field".into()),
-                            )
-                            .child(dialog_line(
+                        dialog_field(
+                            "Repository",
+                            Some(
                                 "owner/repo, a URL, or a folder in it. Skills run with your \
-                                 agents' permissions: add only from sources you trust.",
-                            ))
-                            .children(status.map(dialog_line)),
+                                 agents' permissions: add only from sources you trust."
+                                    .into(),
+                            ),
+                            self.repository.clone(),
+                            window,
+                            cx,
+                        )
+                        .debug_selector(|| "github-repo-field".into())
+                        .children(status.map(dialog_line)),
                     )
-                    .child(body)
+                    .children(body)
                     .children(self.error.clone().map(|error| {
                         div()
                             .pt_2()
@@ -410,7 +336,11 @@ impl Render for AddFromGitHubDialog {
                     ),
                     footer_button(
                         "github-skills-add",
-                        label,
+                        if self.adding {
+                            "Adding…".into()
+                        } else {
+                            button_label("Add", count)
+                        },
                         FooterRole::Primary,
                         count == 0 || self.adding || self.loading,
                         cx.listener(|this, _, _, cx| this.add(cx)),

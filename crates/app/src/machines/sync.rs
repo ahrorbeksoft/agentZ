@@ -202,182 +202,113 @@ impl Machines {
             loaded.push(client.clone());
 
             let titles = client.read(cx).title_generation().settings.clone();
-            match shared.decision(machine, SharedSection::ThreadTitles) {
-                None => {
-                    let own = match &shared.title_generation {
-                        None => {
-                            shared.title_generation = Some(titles);
-                            false
-                        }
-                        Some(start) => *start != titles,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::ThreadTitles, own);
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::ThreadTitles,
+                |shared| &mut shared.title_generation,
+                titles,
+            ) {
+                SectionStep::Follow(titles) => {
+                    client.update(cx, |client, cx| client.follow_shared_titles(titles, cx))
                 }
-                Some(false) => {
-                    if let Some(titles) = &shared.title_generation {
-                        client.update(cx, |client, cx| client.follow_shared_titles(titles, cx));
-                    }
-                }
-                Some(true) => {}
+                SectionStep::Own | SectionStep::Decided => {}
             }
 
             let rules = client.read(cx).storage().cleanup.rules.clone();
-            match shared.decision(machine, SharedSection::CleanupRules) {
-                None => {
-                    let own = match &shared.cleanup_rules {
-                        None => {
-                            shared.cleanup_rules = Some(rules);
-                            false
-                        }
-                        Some(start) => *start != rules,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::CleanupRules, own);
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::CleanupRules,
+                |shared| &mut shared.cleanup_rules,
+                rules,
+            ) {
+                SectionStep::Follow(rules) => {
+                    client.update(cx, |client, cx| client.follow_shared_cleanup(rules, cx))
                 }
-                Some(false) => {
-                    if let Some(rules) = &shared.cleanup_rules {
-                        client.update(cx, |client, cx| client.follow_shared_cleanup(rules, cx));
-                    }
-                }
-                Some(true) => {}
+                SectionStep::Own | SectionStep::Decided => {}
             }
 
             let instructions = client.read(cx).instructions().clone();
-            match shared.decision(machine, SharedSection::Instructions) {
-                None => {
-                    let own = match &shared.instructions {
-                        None => {
-                            shared.instructions = Some(instructions);
-                            false
-                        }
-                        Some(start) => *start != instructions,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::Instructions, own);
-                }
-                Some(false) => {
-                    if let Some(instructions) = &shared.instructions {
-                        client.update(cx, |client, cx| {
-                            client.follow_shared_instructions(instructions, cx)
-                        });
-                    }
-                }
-                Some(true) => {}
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::Instructions,
+                |shared| &mut shared.instructions,
+                instructions,
+            ) {
+                SectionStep::Follow(instructions) => client.update(cx, |client, cx| {
+                    client.follow_shared_instructions(instructions, cx)
+                }),
+                SectionStep::Own | SectionStep::Decided => {}
             }
 
             let general = client.read(cx).general_settings();
-            match shared.decision(machine, SharedSection::General) {
-                None => {
-                    let own = match &shared.general {
-                        None => {
-                            shared.general = Some(general);
-                            false
-                        }
-                        Some(start) => *start != general,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::General, own);
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::General,
+                |shared| &mut shared.general,
+                general,
+            ) {
+                SectionStep::Follow(general) => {
+                    client.update(cx, |client, cx| client.follow_shared_general(general, cx))
                 }
-                Some(false) => match &shared.general {
-                    Some(general) => {
-                        client.update(cx, |client, cx| client.follow_shared_general(general, cx));
-                    }
-                    None => shared.general = Some(general),
-                },
-                Some(true) => client.update(cx, |client, _| client.clear_shared_general_applied()),
+                SectionStep::Own => {
+                    client.update(cx, |client, _| client.clear_shared_general_applied())
+                }
+                SectionStep::Decided => {}
             }
 
             let auto_archive = client.read(cx).shared_auto_archive();
-            match shared.decision(machine, SharedSection::AutoArchive) {
-                None => {
-                    let own = match &shared.auto_archive {
-                        None => {
-                            shared.auto_archive = Some(auto_archive);
-                            false
-                        }
-                        Some(start) => *start != auto_archive,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::AutoArchive, own);
-                }
-                Some(false) => match &shared.auto_archive {
-                    Some(auto_archive) => {
-                        client.update(cx, |client, cx| {
-                            client.follow_shared_auto_archive(auto_archive, cx)
-                        });
-                    }
-                    None => shared.auto_archive = Some(auto_archive),
-                },
-                Some(true) => {
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::AutoArchive,
+                |shared| &mut shared.auto_archive,
+                auto_archive,
+            ) {
+                SectionStep::Follow(auto_archive) => client.update(cx, |client, cx| {
+                    client.follow_shared_auto_archive(auto_archive, cx)
+                }),
+                SectionStep::Own => {
                     client.update(cx, |client, _| client.clear_shared_auto_archive_applied())
                 }
+                SectionStep::Decided => {}
             }
 
             let subthreads = client.read(cx).shared_subthreads();
-            match shared.decision(machine, SharedSection::Subthreads) {
-                None => {
-                    let own = match &shared.subthreads {
-                        None => {
-                            shared.subthreads = Some(subthreads);
-                            false
-                        }
-                        Some(start) => *start != subthreads,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::Subthreads, own);
-                }
-                Some(false) => match &shared.subthreads {
-                    Some(subthreads) => {
-                        client.update(cx, |client, cx| {
-                            client.follow_shared_subthreads(subthreads, cx)
-                        });
-                    }
-                    None => shared.subthreads = Some(subthreads),
-                },
-                Some(true) => {
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::Subthreads,
+                |shared| &mut shared.subthreads,
+                subthreads,
+            ) {
+                SectionStep::Follow(subthreads) => client.update(cx, |client, cx| {
+                    client.follow_shared_subthreads(subthreads, cx)
+                }),
+                SectionStep::Own => {
                     client.update(cx, |client, _| client.clear_shared_subthreads_applied())
                 }
+                SectionStep::Decided => {}
             }
 
-            let design_defaults = client.read(cx).design_settings().general;
-            match shared.decision(machine, SharedSection::DesignDefaults) {
-                None => {
-                    let own = match &shared.design_defaults {
-                        None => {
-                            shared.design_defaults = Some(design_defaults);
-                            false
-                        }
-                        Some(start) => *start != design_defaults,
-                    };
-                    shared
-                        .sharing_mut(machine)
-                        .own
-                        .insert(SharedSection::DesignDefaults, own);
-                }
-                Some(false) => match &shared.design_defaults {
-                    Some(defaults) => {
-                        client.update(cx, |client, cx| {
-                            client.follow_shared_design_defaults(defaults, cx)
-                        });
-                    }
-                    None => shared.design_defaults = Some(design_defaults),
-                },
-                Some(true) => client.update(cx, |client, _| {
+            let defaults = client.read(cx).design_settings().general;
+            match shared_section(
+                &mut shared,
+                machine,
+                SharedSection::DesignDefaults,
+                |shared| &mut shared.design_defaults,
+                defaults,
+            ) {
+                SectionStep::Follow(defaults) => client.update(cx, |client, cx| {
+                    client.follow_shared_design_defaults(defaults, cx)
+                }),
+                SectionStep::Own => client.update(cx, |client, _| {
                     client.clear_shared_design_defaults_applied()
                 }),
+                SectionStep::Decided => {}
             }
         }
         if shared != before {
@@ -586,6 +517,49 @@ impl Machines {
                 }),
             };
             client.update(cx, |client, cx| client.set_peers(peers, cx));
+        }
+    }
+}
+
+/// What a machine is to do with one of Shared's sections.
+enum SectionStep<'a, T> {
+    /// Take Shared's value.
+    Follow(&'a T),
+    /// Keep its own.
+    Own,
+    /// Nothing yet: this machine's part was just decided, or its value just started Shared's.
+    /// Storing that comes back here.
+    Decided,
+}
+
+/// Decides `section` for a machine whose value of it is `value`, starting Shared's from the
+/// first machine to have one.
+fn shared_section<T: PartialEq>(
+    shared: &mut SharedMachineSettings,
+    machine: MachineId,
+    section: SharedSection,
+    field: fn(&mut SharedMachineSettings) -> &mut Option<T>,
+    value: T,
+) -> SectionStep<'_, T> {
+    match shared.decision(machine, section) {
+        Some(true) => SectionStep::Own,
+        Some(false) => match field(shared) {
+            Some(value) => SectionStep::Follow(value),
+            empty => {
+                *empty = Some(value);
+                SectionStep::Decided
+            }
+        },
+        None => {
+            let own = match field(shared) {
+                Some(start) => *start != value,
+                empty => {
+                    *empty = Some(value);
+                    false
+                }
+            };
+            shared.sharing_mut(machine).own.insert(section, own);
+            SectionStep::Decided
         }
     }
 }

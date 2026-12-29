@@ -230,7 +230,7 @@ fn pasting_a_copied_message_brings_its_images_along(cx: &mut TestAppContext) {
                         data: TINY_PNG.into(),
                     },
                 )),
-                Request::AddAttachment { .. } => Some(Response::Attachment(image_id())),
+                Request::CopyAttachment { .. } => Some(Response::Attachment(image_id())),
                 _ => None,
             }
         })
@@ -254,6 +254,10 @@ fn pasting_a_copied_message_brings_its_images_along(cx: &mut TestAppContext) {
     ];
 
     // An agent that takes no images gets the text.
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_status_for_test(ConnectionStatus::Ready, cx)
+    });
     view.update(cx, |view, cx| view.paste_into_composer(&copied, false, cx));
     assert_eq!(chips(cx), 0);
     assert_eq!(
@@ -291,7 +295,7 @@ fn pasting_a_copied_message_brings_its_images_along(cx: &mut TestAppContext) {
         PromptPart::text("In this @Image it looks like that")
     );
 
-    // From another thread: its copy is fetched, and kept for this one.
+    // From another thread: its copy is kept for this one too.
     let elsewhere = {
         let (text, mut chips) = text_input::CopiedChip::from_clipboard(&copied).expect("chips");
         let mut mention: CopiedMention =
@@ -308,25 +312,60 @@ fn pasting_a_copied_message_brings_its_images_along(cx: &mut TestAppContext) {
     assert_eq!(chips(cx), 1);
     assert_eq!(view.read_with(cx, |view, _| view.uploads.len()), 1);
     cx.run_until_parked();
-    let requests = requested.borrow();
-    assert!(requests.iter().any(|request| matches!(
-        request,
-        Request::Attachment {
-            thread_id: ThreadId(9),
-            thumbnail: false,
-            ..
-        }
-    )));
-    assert!(requests.iter().any(|request| matches!(
-        request,
-        Request::AddAttachment {
-            thread_id: ThreadId(2),
-            ..
-        }
-    )));
-    drop(requests);
+    assert!(requested.borrow().contains(&Request::CopyAttachment {
+        thread_id: ThreadId(2),
+        from: ThreadId(9),
+        id: image_id(),
+    }));
     assert_eq!(view.read_with(cx, |view, _| view.uploads.len()), 0);
     assert_eq!(prompt(cx), expected);
+}
+
+/// An image goes to a thread on another machine through the app, which reaches both.
+#[gpui::test]
+async fn an_image_is_brought_to_another_machine(cx: &mut TestAppContext) {
+    let client = |machine, label: &str, cx: &mut TestAppContext| {
+        let label = label.to_string();
+        cx.update(|cx| ServerClient::new_for_test(machine, label.into(), cx))
+    };
+    cx.update(crate::init_for_test);
+    let here = client(MachineId::Local, "This Mac", cx);
+    let there = client(MachineId::Remote(1), "devbox1", cx);
+    here.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::Attachment {
+                thread_id: ThreadId(2),
+                thumbnail: false,
+                ..
+            } => Some(Response::AttachmentData(
+                agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TINY_PNG.into(),
+                },
+            )),
+            _ => None,
+        })
+    });
+    there.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::AddAttachment {
+                thread_id: ThreadId(9),
+                data,
+                ..
+            } if data == TINY_PNG => Some(Response::Attachment(image_id())),
+            _ => None,
+        })
+    });
+    let mut cx = cx.to_async();
+    let copy = crate::agent_view::drafts::copy_image(
+        &here,
+        ThreadId(2),
+        &there,
+        ThreadId(9),
+        image_id(),
+        &mut cx,
+    );
+    assert_eq!(copy.await.expect("copied"), image_id());
 }
 
 /// Changing a new thread's agent makes it again: what's in its composer goes to the new
@@ -351,7 +390,7 @@ fn changing_the_agent_keeps_the_composers_images_and_mentions(cx: &mut TestAppCo
                         data: TINY_PNG.into(),
                     },
                 )),
-                Request::AddAttachment { .. } => Some(Response::Attachment(image_id())),
+                Request::CopyAttachment { .. } => Some(Response::Attachment(image_id())),
                 _ => None,
             }
         })
@@ -403,23 +442,18 @@ fn changing_the_agent_keeps_the_composers_images_and_mentions(cx: &mut TestAppCo
         )
     });
     cx.run_until_parked();
-    let copied = |thread: u64| {
-        requests.borrow().iter().any(|request| match request {
-            Request::Attachment {
-                thread_id,
-                thumbnail: false,
-                ..
-            } => *thread_id == ThreadId(thread),
-            _ => false,
-        })
-    };
-    assert!(copied(1), "the image is read from this thread");
-    assert!(requests.borrow().iter().any(|request| matches!(
+    assert!(requests.borrow().contains(&Request::CopyAttachment {
+        thread_id: ThreadId(9),
+        from: ThreadId(1),
+        id: image_id(),
+    }));
+    // The image itself, megabytes of it, doesn't come here and go back.
+    assert!(!requests.borrow().iter().any(|request| matches!(
         request,
-        Request::AddAttachment {
-            thread_id: ThreadId(9),
+        Request::Attachment {
+            thumbnail: false,
             ..
-        }
+        } | Request::AddAttachment { .. }
     )));
     let draft = replaced
         .borrow_mut()
@@ -502,6 +536,108 @@ fn copying_from_the_composer_keeps_its_images(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-v");
     cx.run_until_parked();
     assert_eq!(prompt(cx), written);
+}
+
+/// A screenshot pasted while the agent starts, which hasn't said whether it takes images, is
+/// an image; for one that then takes none, it goes to its machine as a file.
+#[gpui::test]
+fn a_pasted_screenshot_is_never_dropped(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::AddAttachment { .. } => Some(Response::Attachment(image_id())),
+            Request::UploadFile { name, .. } => {
+                Some(Response::UploadedFile(format!("/tmp/{name}").into()))
+            }
+            _ => None,
+        })
+    });
+    let screenshot = gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        b"not really a png".to_vec(),
+    ));
+    let paste = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.set_text("", cx));
+            view.paste_into_composer(&screenshot, false, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| view.composer_prompt(cx))
+    };
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let set_status = |status: ConnectionStatus, cx: &mut VisualTestContext| {
+        thread.update(cx, |thread, cx| thread.set_status_for_test(status, cx))
+    };
+
+    set_status(ConnectionStatus::Connecting, cx);
+    assert_eq!(
+        paste(cx),
+        [PromptPart::Image(image_id()), PromptPart::Text(" ".into())]
+    );
+    set_status(ConnectionStatus::Ready, cx);
+    assert_eq!(
+        paste(cx),
+        [
+            PromptPart::Path("/tmp/pasted-image.png".into()),
+            PromptPart::Text(" ".into())
+        ]
+    );
+}
+
+/// An image file is read off the main thread, its chip there at once, in the order dropped;
+/// one too large is refused by its size, before any of it is read.
+#[gpui::test]
+fn dropped_images_are_read_in_the_background(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let png = {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(TINY_PNG)
+            .expect("a PNG")
+    };
+    let shot = folder.path().join("shot.png");
+    std::fs::write(&shot, png).expect("written");
+    let huge = folder.path().join("huge.png");
+    // Takes no room on disk.
+    std::fs::File::create(&huge)
+        .and_then(|file| file.set_len(5 * 1024 * 1024 * 1024))
+        .expect("a sparse file");
+
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    serve_images(&client, cx);
+    accept_images(&view, cx);
+    view.update(cx, |view, cx| {
+        view.mention_path(shot, cx);
+        view.mention_path("/tmp/demo/README.md".into(), cx);
+        assert_eq!(view.composer.read(cx).plain_text(), "@Image @README.md ");
+        assert_eq!(view.uploads.len(), 1);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.composer_prompt(cx),
+            [
+                PromptPart::Image(image_id()),
+                PromptPart::Text(" ".into()),
+                PromptPart::Path("/tmp/demo/README.md".into()),
+                PromptPart::Text(" ".into()),
+            ]
+        );
+        let chip = &view.composer.read(cx).chips()[0];
+        assert!(matches!(chip.preview, text_input::ChipPreview::Image(_)));
+    });
+
+    view.update(cx, |view, cx| view.mention_path(huge, cx));
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.composer.read(cx).chips().len(), 2);
+        assert_eq!(
+            view.attachment_error.as_deref(),
+            Some("The image is larger than 32 MB.")
+        );
+    });
 }
 
 /// Add Image takes a picture agents don't as a file, as Files does, rather than nothing. A

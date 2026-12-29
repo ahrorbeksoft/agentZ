@@ -62,15 +62,7 @@ impl Terminal {
     /// dropped.
     pub(crate) fn text(&self) -> String {
         let term = self.term.lock();
-        let start = AlacPoint::new(term.topmost_line(), Column(0));
-        let end = AlacPoint::new(term.bottommost_line(), term.last_column());
-        let text = term.bounds_to_string(start, end);
-        text.lines()
-            .map(str::trim_end)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .trim_end()
-            .to_string()
+        rows_text(&term, term.topmost_line(), term.bottommost_line())
     }
 
     /// The visible screen's text, as herdr's `pane read --source visible` gives it.
@@ -129,9 +121,7 @@ impl Terminal {
 
     /// The last `lines` lines of [`Self::text`].
     pub(crate) fn recent_text(&self, lines: usize) -> String {
-        let text = self.text();
-        let all: Vec<&str> = text.lines().collect();
-        all[all.len().saturating_sub(lines)..].join("\n")
+        recent_text(&self.term.lock(), lines)
     }
 
     /// The whole screen as it's shown now.
@@ -150,6 +140,54 @@ impl Terminal {
         frame.exited = self.exit.clone();
         frame
     }
+}
+
+/// The rows' text, with wrapped lines joined and trailing blank lines dropped.
+pub(super) fn rows_text<T: EventListener>(term: &Term<T>, first: Line, last: Line) -> String {
+    let start = AlacPoint::new(first, Column(0));
+    let end = AlacPoint::new(last, term.last_column());
+    let text = term.bounds_to_string(start, end);
+    text.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_end()
+        .to_string()
+}
+
+/// The last `lines` lines of all the rows' [`rows_text`], reading only the rows they're in:
+/// a scrollback of thousands of lines takes a while, under the lock its output waits for.
+pub(super) fn recent_text<T: EventListener>(term: &Term<T>, lines: usize) -> String {
+    let top = term.topmost_line();
+    let bottom = term.bottommost_line();
+    let is_blank = |row: Line| {
+        (0..term.columns()).all(|column| {
+            let cell = &term.grid()[row][Column(column)];
+            cell.c.is_whitespace() && cell.zerowidth().is_none()
+        })
+    };
+    let Some(last) = (top.0..=bottom.0)
+        .rev()
+        .map(Line)
+        .find(|row| !is_blank(*row))
+        .filter(|_| lines > 0)
+    else {
+        return String::new();
+    };
+    let wraps = |row: Line| {
+        term.grid()[row][term.last_column()]
+            .flags
+            .contains(Flags::WRAPLINE)
+    };
+    let first = (top.0..=last.0)
+        .rev()
+        .map(Line)
+        // Where a line starts: the row above doesn't go on in it.
+        .filter(|row| *row == top || !wraps(*row - 1i32))
+        .nth(lines - 1)
+        .unwrap_or(top);
+    // With the blank row after it, as the last row of all is read a little differently.
+    rows_text(term, first, bottom.min(last + 1i32))
 }
 
 /// The screen's cells, cursor and modes as a frame without its links, title or exit, and what

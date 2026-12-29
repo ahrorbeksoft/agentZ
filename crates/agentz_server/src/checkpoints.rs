@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 use agent_thread::TurnPoint;
 use agentz_protocol::diff::{DiffScope, DiffStatus, FinishedTurn};
 use anyhow::{Context as _, Result};
-use projects::ThreadId;
+use projects::{TaskChanges, ThreadId};
 
 use crate::git::{NO_HOOKS, base_ref, git, git_limited, git_output, git_with_input, is_repository};
 
@@ -81,9 +81,12 @@ pub(crate) struct Checkpoints {
     undo_prefix: String,
     /// Whether turns take start checkpoints ([`turn_starts`]).
     turn_starts: bool,
+    /// The thread is alone in a worktree or pasture made for it.
+    own_workspace: bool,
 }
 
 /// A diff between two checkpoints, as git prints it.
+#[derive(Default)]
 pub(crate) struct RawDiff {
     pub status: DiffStatus,
     pub turns: u32,
@@ -98,6 +101,13 @@ pub(crate) struct RawDiff {
     pub undo_revert: bool,
 }
 
+/// How much a diff changes, without the diff.
+pub(crate) struct ChangeCount {
+    pub status: DiffStatus,
+    pub changes: TaskChanges,
+    pub base_ref: Option<String>,
+}
+
 impl Checkpoints {
     pub(crate) fn new(cwd: PathBuf, machine_id: &str, thread_id: ThreadId) -> Self {
         let machine: String = machine_id
@@ -110,7 +120,14 @@ impl Checkpoints {
             message_prefix: format!("{MESSAGE_REF_ROOT}/{machine}/{}", thread_id.0),
             undo_prefix: format!("{REVERT_UNDO_REF_ROOT}/{machine}/{}", thread_id.0),
             turn_starts: true,
+            own_workspace: false,
         }
+    }
+
+    /// For a thread alone in a worktree or pasture of its own.
+    pub(crate) fn in_own_workspace(mut self) -> Self {
+        self.own_workspace = true;
+        self
     }
 
     /// For turns seen only once they've started, a terminal agent's: a start checkpoint taken
@@ -152,7 +169,12 @@ impl Checkpoints {
         let latest = self.latest_in(&refs);
         let mut changed = RefChanges::default();
         let reference = match (point, latest) {
-            (TurnPoint::Starting { .. }, None) => Some(self.turn_ref(0)),
+            (TurnPoint::Starting { .. }, None) => {
+                if self.own_workspace {
+                    self.settle_index().await;
+                }
+                Some(self.turn_ref(0))
+            }
             (TurnPoint::Starting { .. }, Some(latest)) if self.turn_starts => {
                 self.turn_start_to_take(&refs, latest + 1)
             }
@@ -192,6 +214,19 @@ impl Checkpoints {
         }
         self.update_refs(&changed).await?;
         taken.map(|_| ())
+    }
+
+    /// Has git note the files as they are. In a worktree or pasture just made they're as new
+    /// as its index, or newer, so git can't trust what the index says of them and hashes every
+    /// one at each checkpoint, until something writes the index again. agentZ's own reads never
+    /// do, so a plain `git status` does it once, before the agent works there and may be using
+    /// git itself.
+    async fn settle_index(&self) {
+        let mut status = Vec::from(NO_HOOKS);
+        status.extend(["status", "--porcelain"]);
+        if let Err(error) = git(&self.cwd, &status, &[]).await {
+            log::warn!("failed to read {}'s files: {error:#}", self.cwd.display());
+        }
     }
 
     /// The newest checkpoint's turn, or `None` without a baseline.
@@ -439,24 +474,18 @@ impl Checkpoints {
         Ok(())
     }
 
-    /// The patch for the scope: between the checkpoints that bound the turns, or for the
-    /// folder as it is (t3code's working tree and branch changes).
-    pub(crate) async fn diff(&self, scope: DiffScope) -> Result<RawDiff> {
-        let mut diff = RawDiff {
-            status: DiffStatus::Ready,
-            turns: 0,
-            patch: String::new(),
-            truncated: false,
-            finished_turns: Vec::new(),
-            base_ref: None,
-            totals: None,
-            undo_revert: false,
-        };
+    /// What the scope compares: the checkpoints that bound the turns, or the folder as it is
+    /// (t3code's working tree and branch changes). `None` with nothing to compare, `diff`
+    /// saying why.
+    async fn compared(
+        &self,
+        scope: DiffScope,
+        diff: &mut RawDiff,
+    ) -> Result<Option<(String, String)>> {
         if !is_repository(&self.cwd).await {
             diff.status = DiffStatus::NotRepository;
-            return Ok(diff);
+            return Ok(None);
         }
-        diff.undo_revert = self.has_revert_undo().await?;
         diff.finished_turns = self.finished_turns().await?;
         diff.turns = diff.finished_turns.last().map_or(0, |turn| turn.number);
         let range = match scope {
@@ -468,7 +497,7 @@ impl Checkpoints {
                 };
                 if to == 0 {
                     diff.status = DiffStatus::NoTurns;
-                    return Ok(diff);
+                    return Ok(None);
                 }
                 let from = match scope {
                     DiffScope::All => self.turn_ref(0),
@@ -520,39 +549,48 @@ impl Checkpoints {
                 }
             }
         };
-        let Some((from, to)) = range else {
+        Ok(range)
+    }
+
+    /// The patch for the scope.
+    pub(crate) async fn diff(&self, scope: DiffScope) -> Result<RawDiff> {
+        let mut diff = RawDiff::default();
+        let compared = self.compared(scope, &mut diff).await?;
+        if diff.status != DiffStatus::NotRepository {
+            diff.undo_revert = self.has_revert_undo().await?;
+        }
+        let Some((from, to)) = compared else {
             return Ok(diff);
         };
-        let mut args = vec![
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--patch",
-            "--find-renames",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            from.as_str(),
-        ];
-        if !to.is_empty() {
-            args.push(to.as_str());
-        }
+        let args = diff_args("--patch", &from, &to);
         let (patch, truncated) = git_limited(&self.cwd, &args, MAX_PATCH_BYTES).await?;
         diff.patch = patch;
         diff.truncated = truncated;
         if truncated {
             // The cut patch misses lines, so git counts them all.
-            for arg in &mut args {
-                if *arg == "--patch" {
-                    *arg = "--numstat";
-                }
-            }
-            let numstat = git(&self.cwd, &args, &[]).await?;
-            diff.totals = Some(numstat_totals(&numstat));
+            let changes = self.numstat(&from, &to).await?;
+            diff.totals = Some((changes.additions, changes.deletions));
         }
         Ok(diff)
+    }
+
+    /// [`Self::diff`]'s files and lines, counted by git without making the patch.
+    pub(crate) async fn count_changes(&self, scope: DiffScope) -> Result<ChangeCount> {
+        let mut diff = RawDiff::default();
+        let changes = match self.compared(scope, &mut diff).await? {
+            Some((from, to)) => self.numstat(&from, &to).await?,
+            None => TaskChanges::default(),
+        };
+        Ok(ChangeCount {
+            status: diff.status,
+            changes,
+            base_ref: diff.base_ref,
+        })
+    }
+
+    async fn numstat(&self, from: &str, to: &str) -> Result<TaskChanges> {
+        let numstat = git(&self.cwd, &diff_args("--numstat", from, to), &[]).await?;
+        Ok(numstat_totals(&numstat))
     }
 
     /// The turns with a checkpoint after them, oldest first, with when each was taken.
@@ -699,10 +737,32 @@ async fn remove_if_present(path: &Path) -> Result<()> {
     }
 }
 
-/// Lines added and removed in all files of `git diff --numstat` output, whose binary files
-/// count `-`.
-fn numstat_totals(numstat: &str) -> (u32, u32) {
-    numstat.lines().fold((0, 0), |(added, removed), line| {
+/// `git diff` for what's compared, as `format` shows it. The patch and the counts agree on
+/// renames and on what's binary.
+fn diff_args<'a>(format: &'a str, from: &'a str, to: &'a str) -> Vec<&'a str> {
+    let mut args = vec![
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        format,
+        "--find-renames",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        from,
+    ];
+    if !to.is_empty() {
+        args.push(to);
+    }
+    args
+}
+
+/// The files, and the lines added and removed in them all, of `git diff --numstat` output,
+/// whose binary files count `-`.
+fn numstat_totals(numstat: &str) -> TaskChanges {
+    numstat.lines().fold(TaskChanges::default(), |total, line| {
         let mut columns = line.split('\t');
         let mut count = || {
             columns
@@ -710,8 +770,11 @@ fn numstat_totals(numstat: &str) -> (u32, u32) {
                 .and_then(|count| count.parse::<u32>().ok())
                 .unwrap_or(0)
         };
-        let (line_added, line_removed) = (count(), count());
-        (added + line_added, removed + line_removed)
+        TaskChanges {
+            files: total.files + 1,
+            additions: total.additions + count(),
+            deletions: total.deletions + count(),
+        }
     })
 }
 
@@ -783,6 +846,27 @@ mod tests {
         assert!(ran.contains("reference-transaction"), "{ran}");
     }
 
+    /// Every checkpoint of a thread in a new worktree hashed all its files again.
+    #[tokio::test]
+    async fn a_new_workspaces_files_are_noted_once() {
+        let repository = repository().await;
+        let cwd = repository.path();
+        // Newer than the index has it, as a copied file is.
+        std::fs::File::options()
+            .write(true)
+            .open(cwd.join("README.md"))
+            .and_then(|file| file.set_modified(SystemTime::now() - Duration::from_secs(60)))
+            .expect("the file's time");
+        let to_hash = async || run(cwd, &["diff-files", "--name-only"]).await;
+        let start = TurnPoint::Starting { message: None };
+        let shared = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(1));
+        shared.on_turn(start).await;
+        assert_eq!(to_hash().await, "README.md\n", "the user's index is theirs");
+        let alone = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(2)).in_own_workspace();
+        alone.on_turn(start).await;
+        assert_eq!(to_hash().await, "");
+    }
+
     fn files(patch: &str) -> Vec<(String, u32, u32)> {
         agentz_protocol::diff::parse_patch(patch)
             .into_iter()
@@ -797,12 +881,33 @@ mod tests {
         let cwd = repository.path();
         run(cwd, &["checkout", "-q", "-b", "feature"]).await;
         std::fs::write(cwd.join("feature.txt"), "new\n").expect("a file");
+        std::fs::write(cwd.join("logo.bin"), b"\0\x01").expect("a binary file");
+        run(cwd, &["mv", "README.md", "GUIDE.md"]).await;
         run(cwd, &["add", "."]).await;
         run(cwd, &["commit", "-q", "-m", "feature"]).await;
         let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(9));
         let diff = checkpoints.diff(DiffScope::Branch).await.expect("a diff");
         assert_eq!(diff.base_ref.as_deref(), Some("main"));
-        assert_eq!(files(&diff.patch), vec![("feature.txt".to_string(), 1, 0)]);
+        assert_eq!(
+            files(&diff.patch),
+            [
+                ("GUIDE.md".to_string(), 0, 0),
+                ("feature.txt".to_string(), 1, 0),
+                ("logo.bin".to_string(), 0, 0),
+            ]
+        );
+        // Counted alone, renames and binary files count as in the patch.
+        let counted = checkpoints.count_changes(DiffScope::Branch).await;
+        let counted = counted.expect("a count");
+        assert_eq!(counted.base_ref.as_deref(), Some("main"));
+        assert_eq!(
+            counted.changes,
+            TaskChanges {
+                files: 3,
+                additions: 1,
+                deletions: 0,
+            }
+        );
     }
 
     #[tokio::test]

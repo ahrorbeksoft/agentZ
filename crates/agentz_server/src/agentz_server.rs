@@ -180,16 +180,10 @@ pub struct ServerHandle {
 }
 
 /// Reads `agents/custom.json`: agent ids, each with a `name` and a `command` (`path`, `args`,
-/// `env`), and optionally how it keeps `accounts` ([`AgentDescription`]).
-pub fn load_custom_agents(data_dir: &Path) -> Result<BTreeMap<AgentId, CustomAgent>> {
-    let path = custom_agents_path(data_dir);
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
+/// `env`), and optionally how it keeps `accounts` ([`AgentDescription`]). It's written by hand,
+/// so one that can't be read is kept before Settings writes it again ([`projects::load_state`]).
+pub fn load_custom_agents(data_dir: &Path) -> BTreeMap<AgentId, CustomAgent> {
+    projects::load_state(&custom_agents_path(data_dir)).state
 }
 
 fn custom_agents_path(data_dir: &Path) -> PathBuf {

@@ -546,6 +546,8 @@ impl Files {
             snoozed_until: None,
             snoozed_at: None,
             snooze_kept: false,
+            // Its title stays, generated or the agent's there: the next agent has its own.
+            has_generated_title: true,
             task: None,
             started_in: None,
             planned_workspace: None,

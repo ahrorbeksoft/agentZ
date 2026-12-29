@@ -513,7 +513,7 @@ fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAp
     .expect("options");
     thread.update(cx, |thread, cx| {
         thread.set_entries_for_test(vec![Entry::UserMessage("Fix the login".into())], cx);
-        thread.update_state_for_test(|state| state.config_options = options, cx);
+        thread.update_state_for_test(|state| state.config_options = options.clone(), cx);
     });
     let resize = |width: f32, cx: &mut VisualTestContext| {
         cx.simulate_resize(gpui::size(px(width), px(700.)));
@@ -551,8 +551,30 @@ fn a_side_panel_composer_keeps_its_model_and_buttons_on_one_line(cx: &mut TestAp
     );
     assert!(footer.contains(&stop.center()), "{footer:?} {stop:?}");
 
+    // Where the controls may wrap, they stay on the chip's line while they fit there.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(
+            |state| {
+                state
+                    .config_options
+                    .retain(|option| &*option.id.0 == "model")
+            },
+            cx,
+        )
+    });
+    resize(350., cx);
+    let chip = bounds_of("who-answers", cx);
+    let stop = bounds_of("send-box", cx);
+    assert!(
+        (chip.center().y - stop.center().y).abs() < px(1.),
+        "{chip:?} {stop:?}"
+    );
+
     // Under a small pane's width even the shortened chip can't leave the buttons room,
     // so they wrap to a line of their own, still at the right.
+    thread.update(cx, |thread, cx| {
+        thread.update_state_for_test(|state| state.config_options = options, cx)
+    });
     resize(240., cx);
     let footer = bounds_of("composer-footer", cx);
     let chip = bounds_of("who-answers", cx);
@@ -815,7 +837,10 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
                 Request::ListBranches { .. } => Some(Response::Branches {
                     current: Some("main".into()),
                     base_ref: Some("origin/main".into()),
-                    branches: vec!["main".into(), "fix-login".into()],
+                    branches: ["main".into(), "fix-login".into()]
+                        .into_iter()
+                        .chain((2..300).map(|number| format!("old-{number}")))
+                        .collect(),
                 }),
                 Request::SwitchBranch { .. } => Some(Response::Ok),
                 Request::GitCommit { .. } => Some(Response::GitCommitted {
@@ -923,7 +948,31 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("inspector-lineage-card").is_none());
 
-    // The branch's menu lists the branches; picking one switches to it.
+    // The branch's menu lists the branches and has the keys: Escape closes it, and the arrows
+    // go through them, where Enter switches.
+    click_on("inspector-branch", cx);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
+    click_on("inspector-branch", cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert!(requests.borrow_mut().drain(..).any(|request| matches!(
+        request,
+        Request::SwitchBranch { branch, create: false, .. } if branch == "fix-login"
+    )));
+    // Only the rows in view are drawn, wherever the arrows go: up from the first is the last.
+    click_on("inspector-branch", cx);
+    assert!(cx.debug_bounds("inspector-branch-299").is_none());
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("inspector-branch-menu").expect("the menu");
+    let last = cx.debug_bounds("inspector-branch-299").expect("the last");
+    assert!(menu.contains(&last.center()), "{last:?} in {menu:?}");
+    assert!(cx.debug_bounds("inspector-branch-1").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    // A click picks one too.
     click_on("inspector-branch", cx);
     click_on("inspector-branch-1", cx);
     assert!(requests.borrow().iter().any(|request| matches!(
@@ -941,7 +990,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         Request::GitCommit { message, push: false, .. } if message == "Fix the login"
     )));
 
-    // ⌘-click opens the lineage's threads full screen, and `/btw` opens a subchat with the
+    // ⌘-click opens the lineage's threads in the thread's place, and `/btw` opens a subchat with the
     // question as a tab beside the thread (`design/panels`, topic 6 C), leaving the composer
     // empty.
     let opened = opened_threads(&view, cx);
@@ -972,6 +1021,20 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         view.composer.read(cx).plain_text().is_empty()
     }));
 
+    // One no subchat could be made for comes back to the composer, with why above it.
+    client.update(cx, |client, _| client.answer_for_test(|_| None));
+    view.update(cx, |view, cx| {
+        view.composer.update(cx, |composer, cx| {
+            composer.set_text("/btw and why now?", cx)
+        });
+        view.send_message(cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.composer.read(cx).plain_text(), "/btw and why now?");
+        assert!(view.continue_error.is_some());
+    });
+
     // The header's button hides it, and the conversation takes the room.
     click_on("thread-header-details", cx);
     assert!(cx.debug_bounds("thread-inspector").is_none());
@@ -981,7 +1044,7 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
     assert!(wider.size.width > conversation.size.width);
 }
 
-/// A subchat opens full screen with t3code's breadcrumb: its parent, which a click goes back
+/// A subchat in the thread's place has t3code's breadcrumb: its parent, which a click goes back
 /// to, then its own title marked Subchat; it keeps its composer.
 #[gpui::test]
 fn a_subchats_breadcrumb_goes_back_to_its_parent(cx: &mut TestAppContext) {

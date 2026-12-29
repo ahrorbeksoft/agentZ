@@ -464,3 +464,16 @@ impl Server {
         Ok(())
     }
 }
+
+#[cfg(test)]
+impl Server {
+    /// Publishes an artifact that isn't written until the closure is called (tests).
+    pub(crate) fn publish_unwritten(
+        &mut self,
+        publish: crate::artifacts::Publish,
+    ) -> anyhow::Result<(ArtifactId, impl FnOnce() + Send + use<>)> {
+        let write_what_is_queued = self.artifacts.hold_writes();
+        let (id, _) = self.artifacts.publish(publish)?;
+        Ok((id, write_what_is_queued))
+    }
+}

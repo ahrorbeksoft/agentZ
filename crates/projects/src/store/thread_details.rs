@@ -169,6 +169,8 @@ impl ProjectStore {
         thread.next_agent = None;
         // Filled in once the agent's session opens.
         thread.model = None;
+        // Its modes are its own, even one of the same name.
+        thread.mode_before_plan = None;
         self.changed();
         returning
     }
@@ -217,6 +219,16 @@ impl ProjectStore {
         }
     }
 
+    /// The thread entered Plan mode from `mode`, or left it (`None`).
+    pub fn set_mode_before_plan(&mut self, id: ThreadId, mode: Option<String>) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && thread.mode_before_plan != mode
+        {
+            thread.mode_before_plan = mode;
+            self.changed();
+        }
+    }
+
     /// Sets an automatic title (from the first prompt, the agent, or a shell's folder). It
     /// shows unless the user renamed the thread, and is kept for when they clear their title.
     pub fn rename_thread(&mut self, id: ThreadId, title: String) {
@@ -235,6 +247,17 @@ impl ProjectStore {
         if changed {
             self.changed();
         }
+    }
+
+    /// [`Self::rename_thread`] with a title a CLI wrote, noting that it did.
+    pub fn set_generated_title(&mut self, id: ThreadId, title: String) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && !thread.has_generated_title
+        {
+            thread.has_generated_title = true;
+            self.changed();
+        }
+        self.rename_thread(id, title);
     }
 
     /// Sets a title chosen by the user. An empty one goes back to the automatic title.

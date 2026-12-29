@@ -9,21 +9,71 @@ use collections::HashSet;
 use projects::ThreadId;
 use util::ResultExt as _;
 
-use super::Server;
+use super::{ClientId, Server};
 
 /// How long a draft with nothing typed may go unwatched, once the user leaves it, before it's
 /// removed: long enough for a view to be rebuilt.
 const LEAVE_GRACE: Duration = Duration::from_secs(3);
 /// The same, for one just made or found at start: the client opening it may be far away.
 pub(super) const OPEN_GRACE: Duration = Duration::from_secs(60);
+/// The same, for one its client had open as its connection ended: a computer asleep or a
+/// network gone rather than the user leaving, and what they type in it meanwhile is only there.
+/// Quitting looks the same, and its agent runs meanwhile, so not for long: an app that comes
+/// back later makes such a draft again itself.
+const DROPPED_GRACE: Duration = Duration::from_secs(10 * 60);
 /// How long a thread's agent keeps running with nothing to do and no client watching it
 /// (t3code's idle timeout). An archived thread's stops after [`LEAVE_GRACE`], which lets a view
 /// be rebuilt.
 const AGENT_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// How soon a changed conversation is saved: what a crash of the server can lose of it.
 const TRANSCRIPT_SAVE_DELAY: Duration = Duration::from_secs(2);
+/// The same, for what a turn adds to the longest conversations while it runs
+/// ([`turn_save_delay`]).
+const LONGEST_TRANSCRIPT_SAVE_DELAY: Duration = Duration::from_secs(30);
+
+/// A running thread's next save of its conversation.
+#[derive(Default)]
+pub(super) struct TranscriptSave {
+    /// When what changed is saved; `None` while nothing did.
+    due: Option<Instant>,
+    /// How long the last save was, in bytes.
+    length: usize,
+}
+
+/// How long what a turn adds may wait to be saved. Each save writes the whole conversation, so
+/// every 2 seconds one of 10 MB cost the disk 5 MB a second for as long as the agent worked:
+/// a longer one waits longer, and the cost stays about 1 MB a second.
+fn turn_save_delay(length: usize) -> Duration {
+    const MEGABYTE: usize = 1024 * 1024;
+    let seconds = u64::try_from(length * 2 / MEGABYTE).unwrap_or(u64::MAX);
+    Duration::from_secs(seconds).clamp(TRANSCRIPT_SAVE_DELAY, LONGEST_TRANSCRIPT_SAVE_DELAY)
+}
 
 impl Server {
+    /// Gives the empty drafts `client` had open time for it to come back. [`Self::sweep_drafts`]
+    /// drops the threads here that aren't left empty.
+    pub(super) fn keep_dropped_drafts(&mut self, client: ClientId) {
+        let Some(client) = self.clients.get(&client) else {
+            return;
+        };
+        let due = Instant::now() + DROPPED_GRACE;
+        for connection in client.threads.keys() {
+            if let ConnectionId::Thread(thread_id) = connection
+                && !client.unwatched.contains(connection)
+            {
+                self.draft_due.insert(*thread_id, due);
+            }
+        }
+    }
+
+    /// A draft made to take another's place is opened only once its attachments are copied to
+    /// it, so each one kept gives it that time again.
+    pub(super) fn attachment_kept_for_draft(&mut self, thread_id: ThreadId) {
+        if let Some(due) = self.draft_due.get_mut(&thread_id) {
+            *due = (*due).max(Instant::now() + OPEN_GRACE);
+        }
+    }
+
     /// A thread the user starts is a draft until its first message, and is removed once they
     /// leave it with nothing typed, as t3code drops an empty draft: when no client has had it
     /// open for a moment. Typed text keeps it, as a draft in the sidebar.
@@ -95,25 +145,52 @@ impl Server {
         self.threads.remove(&thread_id);
     }
 
-    /// Saves the conversations that changed, at most every [`TRANSCRIPT_SAVE_DELAY`].
+    /// Saves the conversations that changed, within [`TRANSCRIPT_SAVE_DELAY`] of a message of
+    /// the user's or a turn's end, and as a turn goes on at most every [`turn_save_delay`].
     pub(super) fn schedule_transcript_saves(&mut self) {
-        if self.transcript_save_scheduled {
-            return;
+        let now = Instant::now();
+        let soon = now + TRANSCRIPT_SAVE_DELAY;
+        let mut next_due: Option<Instant> = None;
+        for (thread_id, thread) in &self.threads {
+            let saved = self.saved_transcripts.get(thread_id).copied();
+            let revision = thread.conversation_revision();
+            if revision.is_none() || revision == saved {
+                continue;
+            }
+            let save = self.transcript_saves.entry(*thread_id).or_default();
+            let due = save.due.get_or_insert(now + turn_save_delay(save.length));
+            if *due > soon && thread.saves_soon(saved) {
+                *due = soon;
+            }
+            next_due = Some(next_due.map_or(*due, |next| next.min(*due)));
         }
-        let saved = &self.saved_transcripts;
-        let changed = self.threads.iter().any(|(thread_id, thread)| {
-            thread
-                .conversation_revision()
-                .is_some_and(|revision| saved.get(thread_id) != Some(&revision))
-        });
-        if !changed {
-            return;
+        if let Some(due) = next_due
+            && self
+                .transcript_save_at
+                .is_none_or(|scheduled| scheduled > due)
+        {
+            self.transcript_save_at = Some(due);
+            self.spawn_then(
+                tokio::time::sleep(due.saturating_duration_since(now)),
+                |server, ()| {
+                    server.transcript_save_at = None;
+                    server.save_due_transcripts();
+                },
+            );
         }
-        self.transcript_save_scheduled = true;
-        self.spawn_then(tokio::time::sleep(TRANSCRIPT_SAVE_DELAY), |server, ()| {
-            server.transcript_save_scheduled = false;
-            server.save_transcripts();
-        });
+    }
+
+    fn save_due_transcripts(&mut self) {
+        let now = Instant::now();
+        let due: Vec<ThreadId> = self
+            .transcript_saves
+            .iter()
+            .filter(|(_, save)| save.due.is_some_and(|due| due <= now))
+            .map(|(thread_id, _)| *thread_id)
+            .collect();
+        for thread_id in due {
+            self.save_transcript(thread_id);
+        }
     }
 
     pub(super) fn save_transcripts(&mut self) {
@@ -125,6 +202,8 @@ impl Server {
 
     /// Keeps the thread's conversation in its transcript, if it changed since.
     fn save_transcript(&mut self, thread_id: ThreadId) {
+        let save = self.transcript_saves.entry(thread_id).or_default();
+        save.due = None;
         let Some(thread) = self.threads.get(&thread_id) else {
             return;
         };
@@ -141,14 +220,11 @@ impl Server {
             return;
         };
         // An edit of the first message leaves no entries, only what it replaced.
-        if !(transcript.entries.is_empty() && transcript.edits.is_empty())
-            && self
-                .transcript_saver
-                .save(thread_id, transcript)
-                .log_err()
-                .is_none()
-        {
-            return;
+        if !(transcript.entries.is_empty() && transcript.edits.is_empty()) {
+            let Some(length) = self.transcript_saver.save(thread_id, transcript).log_err() else {
+                return;
+            };
+            save.length = length;
         }
         self.saved_transcripts.insert(thread_id, revision);
     }

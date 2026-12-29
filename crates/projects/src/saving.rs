@@ -3,16 +3,24 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use serde::Serialize;
 use util::ResultExt as _;
 
 pub(super) const SAVE_DEBOUNCE: Duration = Duration::from_millis(200);
+/// How long a state that couldn't be written, as on a full disk, waits for the next try.
+pub(super) const RETRY_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(100)
+} else {
+    Duration::from_secs(10)
+};
 
 /// Writes a state as JSON on its own thread, once changes have paused for [`SAVE_DEBOUNCE`].
-/// Dropping it writes any pending state before returning, so nothing is lost on quit.
+/// One that couldn't be written is kept and tried again every [`RETRY_AFTER`] until it is, or
+/// a newer one takes its place. Dropping it writes any pending state before returning, so
+/// nothing is lost on quit.
 pub struct Saver<T> {
     sender: Option<mpsc::Sender<SaverMessage<T>>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -26,6 +34,50 @@ enum SaverMessage<T> {
     Flush(mpsc::Sender<bool>),
     /// Stop without writing what's pending.
     Discard,
+}
+
+/// The state on its way to disk, on the saver's thread.
+struct Pending<T> {
+    path: PathBuf,
+    state: Option<T>,
+    /// When to try again, after the last write failed.
+    retry_at: Option<Instant>,
+}
+
+impl<T: Serialize> Pending<T> {
+    /// Tries to write it, whatever the wait, and says whether the state last asked for is on
+    /// disk.
+    fn write(&mut self) -> bool {
+        let Some(state) = &self.state else {
+            return true;
+        };
+        match write_state(&self.path, state) {
+            Ok(()) => {
+                if self.retry_at.take().is_some() {
+                    log::info!("{} is saved again", self.path.display());
+                }
+                self.state = None;
+                true
+            }
+            Err(error) => {
+                // Said once for as long as it fails, not at every try.
+                if self.retry_at.is_none() {
+                    log::error!("saving, which is tried again: {error:#}");
+                }
+                self.retry_at = Some(Instant::now() + RETRY_AFTER);
+                false
+            }
+        }
+    }
+
+    /// How long until it's written by itself, `debounce` after the last change: `None` with
+    /// nothing to write.
+    fn due_in(&self, debounce: Duration) -> Option<Duration> {
+        self.state.as_ref()?;
+        Some(self.retry_at.map_or(debounce, |retry_at| {
+            retry_at.saturating_duration_since(Instant::now())
+        }))
+    }
 }
 
 impl<T: Serialize + Send + 'static> Saver<T> {
@@ -42,51 +94,47 @@ impl<T: Serialize + Send + 'static> Saver<T> {
         let thread = std::thread::Builder::new()
             .name(thread_name.into())
             .spawn(move || {
-                let mut pending: Option<T> = None;
-                let mut is_written = true;
-                let mut write = |pending: &mut Option<T>| {
-                    if let Some(state) = pending.take() {
-                        is_written = write_state(&state_path, &state).log_err().is_some();
-                    }
-                    is_written
+                let mut pending = Pending {
+                    path: state_path,
+                    state: None,
+                    retry_at: None,
                 };
                 loop {
-                    let message = if pending.is_some() {
-                        receiver.recv_timeout(debounce)
-                    } else {
-                        receiver
+                    let message = match pending.due_in(debounce) {
+                        Some(due_in) => receiver.recv_timeout(due_in),
+                        None => receiver
                             .recv()
-                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+                            .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
                     };
                     match message {
-                        Ok(SaverMessage::Save(state)) => pending = Some(state),
+                        Ok(SaverMessage::Save(state)) => pending.state = Some(state),
                         Ok(SaverMessage::SaveNow(state)) => {
-                            pending = Some(state);
+                            pending.state = Some(state);
                             loop {
                                 match receiver.try_recv() {
                                     Ok(
                                         SaverMessage::Save(newer) | SaverMessage::SaveNow(newer),
                                     ) => {
-                                        pending = Some(newer);
+                                        pending.state = Some(newer);
                                     }
                                     Ok(SaverMessage::Flush(done)) => {
-                                        done.send(write(&mut pending)).ok();
+                                        done.send(pending.write()).ok();
                                     }
                                     Ok(SaverMessage::Discard) => return,
                                     Err(_) => break,
                                 }
                             }
-                            write(&mut pending);
+                            pending.write();
                         }
                         Ok(SaverMessage::Flush(done)) => {
-                            done.send(write(&mut pending)).ok();
+                            done.send(pending.write()).ok();
                         }
                         Ok(SaverMessage::Discard) => return,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            write(&mut pending);
+                            pending.write();
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            write(&mut pending);
+                            pending.write();
                             return;
                         }
                     }
@@ -113,8 +161,8 @@ impl<T: Serialize + Send + 'static> Saver<T> {
         }
     }
 
-    /// Writes the pending state now, and returns once it's written: whether it, or the one
-    /// written last with none pending, reached the disk.
+    /// Writes the pending state now, one that couldn't be written included, and returns once
+    /// that's done: whether everything asked for is on disk.
     pub fn flush(&self) -> bool {
         self.flush_later()()
     }
@@ -162,7 +210,8 @@ pub fn read_state<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<
     Ok(Some(state))
 }
 
-fn write_state(path: &Path, state: &impl Serialize) -> Result<()> {
+/// Writes `state` as [`read_state`] reads it, replacing the file whole.
+pub fn write_state(path: &Path, state: &impl Serialize) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
@@ -182,6 +231,20 @@ pub fn write_durably(
     temporary: &Path,
     write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<()> {
+    replace_file(path, temporary, |file| {
+        write(file)?;
+        file.sync_all()
+    })?;
+    sync_folder_of(path)
+}
+
+/// Replaces `path` as [`write_durably`] does, without having the disk write it now: a power
+/// loss can leave a file that can't be read, so it's for a copy that can do without.
+pub fn replace_file(
+    path: &Path,
+    temporary: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<()> {
     let written = std::fs::File::create(temporary)
         .and_then(|mut file| {
             // Only its owner reads what agentZ saves: agents' settings and MCP servers keep
@@ -190,8 +253,7 @@ pub fn write_durably(
             file.set_permissions(
                 <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
             )?;
-            write(&mut file)?;
-            file.sync_all()
+            write(&mut file)
         })
         .with_context(|| format!("writing {}", temporary.display()))
         .and_then(|()| {
@@ -206,7 +268,7 @@ pub fn write_durably(
         }
         return Err(error);
     }
-    sync_folder_of(path)
+    Ok(())
 }
 
 /// Writes of one file from background tasks, one at a time and in the order they were asked

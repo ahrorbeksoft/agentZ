@@ -12,7 +12,7 @@ use agentz_protocol::thread::{ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashMap;
-use projects::{Saver, ThreadId};
+use projects::{Saver, ThreadId, load_state};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -66,17 +66,7 @@ pub(super) struct Queues {
 
 impl Queues {
     pub(super) fn load(path: PathBuf) -> Self {
-        let mut queues: Vec<(ThreadId, Queue)> = match std::fs::read(&path) {
-            Ok(json) => serde_json::from_slice(&json)
-                .with_context(|| format!("reading {}", path.display()))
-                .log_err()
-                .unwrap_or_default(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => {
-                log::error!("failed to read {}: {error}", path.display());
-                Vec::new()
-            }
-        };
+        let mut queues: Vec<(ThreadId, Queue)> = load_state(&path).state;
         // A queue saved without the times its messages joined counts them from now.
         let now = SystemTime::now();
         for (_, queue) in &mut queues {

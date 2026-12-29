@@ -17,30 +17,7 @@ on X11 and on Wayland (sway), with IBus and Fcitx5, with US, Russian and Uzbek l
 Russian with the second one active. Every xkb layout gives the shortcut its comma by the way agentZ
 reads keys (`gpui_linux/src/linux/platform.rs`).
 
-Left to try: a full GNOME or KDE session, where the desktop could take Ctrl-, itself. **Ask the user
-whether they saw it in the browser:** in the web app, shortcuts can't work with a layout that has no
-Latin letters. `dom_key_to_gpui_key` (`gpui_web/src/events.rs`) goes by the character alone
-(`event.key`), so with a Russian layout Ctrl-, and every letter shortcut, a terminal's Ctrl-C too,
-matches nothing. The other platforms fall back to the physical key; there it would be `event.code`.
-
-### A dictation is lost when the new thread's agent, project, machine or account changes
-
-On the new thread's page, picking another agent, project, machine or account while dictating makes
-the thread again, and the dictation stays with the one that's gone: the microphone goes on listening
-for it, and Send in the new composer sends only the words heard until then. Found by a review on
-December 27, 2026.
-
-### With ACP v2 on, prompt suggestions do nothing with Claude Agent
-
-`ask_for_v2` (`agent_thread/src/acp_v2/initialize.rs`) doesn't pass on `session.promptSuggestions`,
-which v2's schema has and Claude Agent 0.120.1 reads. Found by reading on December 27, 2026.
-
-### Windows: Claude Code may run without agentZ's proxy
-
-The proxy that steers Claude and refuses dangerous deletes looks for a CLI named `claude`, with no
-`.exe`, so it probably never runs on Windows: a message would wait for a running command, and Approve
-everything in Bypass permissions would leave Claude's commands to the user. Found by reading on
-December 27, 2026, not tried on Windows.
+Left to try: a full GNOME or KDE session, where the desktop could take Ctrl-, itself.
 
 ## Features
 

@@ -133,10 +133,7 @@ impl ExitRoutes {
         inputs: mpsc::UnboundedSender<Input>,
     ) -> Self {
         let path = data_dir.join("network").join("exit-routes.json");
-        let stored = load(&path).unwrap_or_else(|error| {
-            log::error!("{error:#}");
-            Stored::default()
-        });
+        let stored: Stored = projects::load_state(&path).state;
         Self {
             inner: Arc::new(Inner {
                 path,
@@ -374,16 +371,6 @@ fn bind_port(port: Option<u16>) -> Result<std::net::TcpListener> {
         }
     }
     std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("listening on 127.0.0.1")
-}
-
-fn load(path: &Path) -> Result<Stored> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Stored::default()),
-        Err(error) => Err(error).with_context(|| format!("reading {}", path.display())),
-    }
 }
 
 fn save(path: &Path, stored: &Stored) -> Result<()> {

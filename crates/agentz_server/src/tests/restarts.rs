@@ -399,7 +399,6 @@ async fn guards_keep_threads_from_going_on_by_themselves() {
     // Nothing is left to continue once it ended.
     let deadline = Instant::now() + TIMEOUT;
     while !crate::server::restarts::load(server.data_dir.path())
-        .expect("reads the file")
         .threads
         .is_empty()
     {
@@ -448,7 +447,7 @@ async fn a_continued_turn_counts_the_continuations_before_it() {
         .expect("the server starts again");
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        let saved = crate::server::restarts::load(server.data_dir.path()).expect("reads it");
+        let saved = crate::server::restarts::load(server.data_dir.path());
         if let [work] = &saved.threads[..]
             && work.turn_running
             && work.continued_at.len() == 2
@@ -640,7 +639,7 @@ async fn a_continuation_cut_short_again_shows_once() {
     client.subscribe_thread(connection).await;
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        let saved = crate::server::restarts::load(server.data_dir.path()).expect("reads it");
+        let saved = crate::server::restarts::load(server.data_dir.path());
         if saved
             .threads
             .iter()

@@ -14,7 +14,7 @@ use agent_client_protocol::v1::schema as acp;
 use gpui::{Anchor, AnyElement, FontWeight, Window, anchored, deferred, point};
 use ui::{ScrollAxes, Scrollbars, Tooltip, WithScrollbar as _, control_accent, prelude::*};
 
-use super::super::data::{ModeChoice, ModeSetting, Setting, SettingKind};
+use super::super::data::{ModeChoice, ModeSetting, PickerTarget, Setting, SettingKind};
 use super::super::{FlyoutKey, ModelPicker};
 use super::{
     CARD_RADIUS, CARD_WIDTH, HEADER_HEIGHT, HEADER_PADDING, LIST_GAP, LIST_PADDING,
@@ -50,14 +50,14 @@ impl ModelPicker {
                 })
         });
         let heading = if has_effort { "Thinking" } else { "Effort" };
-        // Another agent's settings are its defaults, not the composer's: they show dimmed
-        // without naming a selected model in the header until one of its models is picked.
-        let is_dimmed = target.is_some_and(|target| {
-            self.targets
-                .get(target)
-                .is_some_and(|target| !target.is_current)
-        });
-        let model_name = (!is_dimmed)
+        // Another agent's settings are what its new threads start with, not the composer's: the
+        // header says so where it names the composer's model, until one of its models is picked.
+        let other_agent = target
+            .and_then(|target| self.targets.get(target))
+            .filter(|target| !target.is_current)
+            .map(PickerTarget::label);
+        let model_name = other_agent
+            .is_none()
             .then(|| {
                 data.and_then(|data| data.current_model_name.clone())
                     .or_else(|| target.and_then(|t| self.targets.get(t).map(|t| t.row_label())))
@@ -65,6 +65,7 @@ impl ModelPicker {
             .flatten();
 
         let header = h_flex()
+            .id("model-picker-options-header")
             .h(sized(HEADER_HEIGHT))
             .flex_none()
             .px(sized(HEADER_PADDING))
@@ -96,8 +97,25 @@ impl ModelPicker {
                                         .truncate(),
                                 ),
                         )
+                    })
+                    .when(other_agent.is_some(), |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .debug_selector(|| "model-picker-options-other".into())
+                                .child(
+                                    Label::new("For new threads")
+                                        .size(secondary_size())
+                                        .color(Color::Muted),
+                                ),
+                        )
                     }),
-            );
+            )
+            .when_some(other_agent, |header, agent| {
+                header.tooltip(Tooltip::text(format!(
+                    "What new {agent} threads start with. Pick a model to use it here."
+                )))
+            });
 
         let mut body_items: Vec<AnyElement> = Vec::new();
         if let Some(target) = target {
@@ -152,7 +170,7 @@ impl ModelPicker {
             .bg(surface_bg)
             .border_l_1()
             .border_color(border)
-            .child(header.when(is_dimmed, |header| header.opacity(0.5)))
+            .child(header)
             .child(
                 // The scrollbar sits on this non-scrolling wrapper so it stays put.
                 div()
@@ -163,10 +181,6 @@ impl ModelPicker {
                         v_flex()
                             .id("model-picker-options-body")
                             .debug_selector(|| "model-picker-options-body".into())
-                            .when(is_dimmed, |body| {
-                                body.debug_selector(|| "model-picker-options-dimmed".into())
-                                    .opacity(0.5)
-                            })
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.options_scroll)
@@ -533,7 +547,7 @@ impl ModelPicker {
                         )
                     })
                     .collect::<Vec<_>>();
-                (SharedString::from("Agent Mode"), rows)
+                (SharedString::from("Agent mode"), rows)
             }
             FlyoutKey::Setting(target, setting_id) => {
                 let target = *target;

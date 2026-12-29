@@ -24,6 +24,7 @@ use util::ResultExt as _;
 use crate::confirm_dialog::ConfirmRequest;
 use crate::machines::{MachineId, Machines, network_exits};
 use crate::server_client::ServerClient;
+use crate::settings_page::network_exit::ExitAccount;
 use crate::settings_page::{SettingsPage, SettingsPageEvent};
 use crate::times::format_ago;
 
@@ -406,13 +407,13 @@ impl Route {
                 let source_id = self.source.read(cx).machine_id();
                 if let Some(source_id) = &source_id {
                     machines.update(cx, |machines, cx| {
-                        machines.push_login_now(
+                        drop(machines.push_login_now(
                             source_id,
                             &self.agent_id,
                             self.account,
                             self.target,
                             cx,
-                        )
+                        ))
                     });
                 }
                 let found = found?;
@@ -449,8 +450,15 @@ impl Route {
             "routing through {}: {error:#}",
             self.source.read(cx).label()
         );
+        let whose = ExitAccount {
+            agent_id: self.agent_id.clone(),
+            account: self.account,
+            target: self.source.clone(),
+        };
         self.page
-            .update(cx, |page, cx| page.show_network_exit_error(error, cx))
+            .update(cx, |page, cx| {
+                page.show_network_exit_error(&whose, error, cx)
+            })
             .log_err();
     }
 }

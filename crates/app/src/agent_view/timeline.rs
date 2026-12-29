@@ -28,13 +28,13 @@ pub(super) enum Row {
     TurnHead(TurnHead),
     /// A run of work between two messages: t3code's work group.
     Group(Group),
-    /// A finished turn's footer under its last entry, by the turn's reply, when work came after
-    /// the reply: Zed puts a turn's controls after its last entry, and under the reply they
-    /// sat above that work. Otherwise the reply's own row draws it.
+    /// A finished turn's footer under its last entry, by the turn's reply, when work or the line
+    /// saying how the turn ended came after the reply: Zed puts a turn's controls after its last
+    /// entry, and under the reply they sat above that work. Otherwise the reply's own row draws
+    /// it.
     ReplyFooter(usize),
     /// How a turn ended when the agent refused, stopped at its output limit or failed, by its
-    /// record in `finished_turns`: a row at the end of the turn, a failure's right where the
-    /// reply stopped.
+    /// record in `finished_turns`: a row right where the reply stopped, over its footer.
     TurnEnd(usize),
     /// Where the agent was updated, by its mark in `agent_updates`: a divider.
     AgentUpdate(usize),
@@ -153,6 +153,7 @@ pub(super) fn lay_out(inputs: &Inputs) -> Timeline {
             .map_or(entries.len(), |offset| turn_start + offset);
         layout.turn_start = turn_start;
         layout.turn(turn_start, turn_end);
+        layout.turn_ends(turn_start, turn_end);
         layout.reply_footer(turn_start, turn_end);
         layout.marks(turn_start, turn_end);
         if turn_end == entries.len() {
@@ -464,10 +465,9 @@ impl Layout<'_> {
         }
     }
 
-    /// After a turn, before the next message: how the turn ended, then where the agent was
-    /// updated. Each turn's span, from its first entry to the next message, takes those that
-    /// fall in it.
-    fn marks(&mut self, start: usize, end: usize) {
+    /// How a turn the agent refused or cut short ended, right under what it wrote and over its
+    /// footer, as a failure is.
+    fn turn_ends(&mut self, start: usize, end: usize) {
         let span = start..=end;
         for &(record, _) in self
             .inputs
@@ -477,6 +477,13 @@ impl Layout<'_> {
         {
             self.rows.push(Row::TurnEnd(record));
         }
+    }
+
+    /// After a turn, before the next message: where the agent was updated, then the skills it
+    /// made. Each turn's span, from its first entry to the next message, takes those that fall
+    /// in it.
+    fn marks(&mut self, start: usize, end: usize) {
+        let span = start..=end;
         for (mark, _) in self
             .inputs
             .agent_updates

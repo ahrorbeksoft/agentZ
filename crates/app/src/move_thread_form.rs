@@ -19,7 +19,6 @@ use ui::{ContextMenu, PopoverMenu, prelude::*};
 use crate::agent_icons::agent_logo_or;
 use crate::controls::CONTROL_TEXT_SIZE;
 use crate::dialog_layout::{dialog_input, in_sheet};
-use crate::form_fields::focus_next_field;
 use crate::machines::move_places::{MovePlace, ProjectThere};
 use crate::machines::thread_moves::{Destination, NewMove};
 use crate::machines::{MachineId, Machines, ThreadKey};
@@ -214,24 +213,15 @@ impl MoveThreadForm {
         });
     }
 
-    /// Whether the keys go to its machines or its folder.
-    pub(crate) fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.machines_focus.is_focused(window)
-            || self.folder_input.focus_handle(cx).is_focused(window)
-    }
-
-    /// Tab and Shift-Tab go between the machines and the folder it's cloned to.
-    pub(crate) fn focus_next_field(
-        &mut self,
-        forward: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut fields = vec![self.machines_focus.clone()];
-        if self.picks_clone() {
-            fields.push(self.folder_input.focus_handle(cx));
+    /// Tab and Shift-Tab in a card, between the machines and the folder it's cloned to. A
+    /// dialog's go round by themselves.
+    pub(crate) fn focus_other_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.folder_input.focus_handle(cx);
+        if self.picks_clone() && !folder.is_focused(window) {
+            window.focus(&folder, cx);
+        } else {
+            window.focus(&self.machines_focus, cx);
         }
-        focus_next_field(&fields, forward, window, cx);
         cx.notify();
     }
 
@@ -482,6 +472,8 @@ impl MoveThreadForm {
         };
         h_flex()
             .id(("move-machine", index))
+            // The list is one stop, whose arrows pick.
+            .skip_tab_scope()
             .debug_selector({
                 let label = label.clone();
                 move || format!("move-machine-{label}")

@@ -56,6 +56,7 @@ fn open<'a>(width: f32, cx: &'a mut TestAppContext) -> OpenShell<'a> {
         crate::sidebar::init(cx);
         crate::new_thread_modal::init(cx);
         crate::move_thread_dialog::init(cx);
+        crate::form_fields::init(cx);
         [mac, devbox, vps]
     });
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
@@ -323,7 +324,9 @@ fn the_dialog_says_what_stays_and_stops(cx: &mut TestAppContext) {
     answer_moves(&mac, check, |_| false, window.cx);
     window.open_dialog(None);
     assert!(window.shows("move-stops"));
-    window.click("move-thread-cancel");
+    // From the machines to Cancel, past nothing else.
+    window.keys("tab");
+    crate::form_fields::press_focused(window.cx);
     assert!(!window.shows("move-thread-dialog"));
 
     let refused = MoveCheck {

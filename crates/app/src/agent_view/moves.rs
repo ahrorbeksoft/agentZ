@@ -19,6 +19,7 @@ use crate::quick_loading::loading_ring;
 use crate::server_client::ServerClient;
 
 use super::composer_notices::{ComposerNotice, composer_place_bar_with, notice_button};
+use super::divider_line::{divider_icon, divider_label, divider_line, divider_words};
 use super::{AgentView, AgentViewEvent};
 
 /// The most files a notice names.
@@ -148,6 +149,7 @@ impl AgentView {
                 }),
                 is_destructive: false,
                 check: None,
+                opens_by_itself: false,
             });
             view.update(cx, |_, cx| cx.emit(request)).log_err();
         }
@@ -344,17 +346,12 @@ impl AgentView {
         };
         let (from_icon, from_label) = machine_look(machines, &moved.from, cx);
         let copy = copy_of(&moved, cx);
-        let border = cx.theme().colors().border;
-        let line = || div().flex_1().min_w_4().h_px().bg(border);
-        let small = |icon| Icon::new(icon).size(IconSize::XSmall).color(Color::Muted);
-        let words =
-            |text: SharedString| Label::new(text).size(LabelSize::Small).color(Color::Muted);
         let from = h_flex()
             .id(("moved-from", index))
             .debug_selector(move || format!("moved-from-{index}"))
             .min_w_0()
             .gap_1()
-            .child(small(from_icon))
+            .child(divider_icon(from_icon))
             .map(|from| match copy {
                 Some(copy) => {
                     let group = SharedString::from(format!("moved-from-{index}"));
@@ -364,39 +361,31 @@ impl AgentView {
                             div()
                                 .min_w_0()
                                 .group_hover(group, |style| style.underline())
-                                .child(words(from_label.clone()).truncate()),
+                                .child(divider_label(from_label.clone()).truncate()),
                         )
                         .tooltip(Tooltip::text(format!("Open the copy on {from_label}")))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(AgentViewEvent::OpenThreadOn(copy))
                         }))
                 }
-                None => from.child(words(from_label).truncate()),
+                None => from.child(divider_label(from_label).truncate()),
             });
-        h_flex()
-            .debug_selector(move || format!("moved-divider-{index}"))
-            .w_full()
-            .px_5()
-            .py_2()
-            .gap_3()
-            .child(line())
+        let words = divider_words(IconName::ArrowRightLeft, "Moved")
+            // A long machine's name gives way, not the line's column.
+            .flex_shrink(1.)
+            .min_w_0()
+            .child(from)
+            .child(divider_icon(IconName::ArrowRight))
             .child(
                 h_flex()
                     .min_w_0()
-                    .gap_1p5()
-                    .child(small(IconName::ArrowRightLeft))
-                    .child(words("Moved".into()))
-                    .child(from)
-                    .child(small(IconName::ArrowRight))
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_1()
-                            .child(small(to_icon))
-                            .child(words(to_label).truncate()),
-                    ),
-            )
-            .child(line())
+                    .gap_1()
+                    .child(divider_icon(to_icon))
+                    .child(divider_label(to_label).truncate()),
+            );
+        divider_line(words, cx)
+            .debug_selector(move || format!("moved-divider-{index}"))
+            .py_2()
             .into_any_element()
     }
 

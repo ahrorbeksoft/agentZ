@@ -19,28 +19,31 @@
 pub(crate) mod indexed_db;
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use agentz_protocol::thread::{ElidedBody, ThreadView, TurnOutline};
 use agentz_protocol::{ConnectionId, ProjectsRevision, SessionSnapshot};
 use anyhow::{Context as _, Result};
-#[cfg(not(target_family = "wasm"))]
-use gpui::AppContext as _;
-use gpui::{App, AsyncApp, Context, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Task, WeakEntity};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
 use super::ServerClient;
 use crate::machines::MachineId;
+use crate::thread_entity::unsent;
 
 /// The threads kept per machine: the most recently opened.
 pub(crate) const THREADS_KEPT: usize = 20;
 /// The most a machine's copy takes on disk; the oldest threads go first past it.
 const MOST_BYTES: usize = 16 * 1024 * 1024;
-/// How long after a change the copy is written, so a streaming turn writes it seldom.
+/// How long after a change the copy takes it in, and is written once nothing more changes.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// How often it's written while changes keep coming: a streaming turn's are seldom worth it,
+/// since the server only knows a copy's last few updates.
+const SAVE_EVERY: Duration = Duration::from_secs(30);
 
-/// What's kept of a machine.
+/// What's kept of a machine. Cloning it is cheap, to write it off the UI thread.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MachineCopy {
     /// The id its server reports, to tell it from another machine saved under its number.
@@ -49,10 +52,10 @@ pub(crate) struct MachineCopy {
     /// The session as last taken in, its projects as the app has them now
     /// (`projects_revision`).
     #[serde(default)]
-    pub(crate) session: Option<SessionSnapshot>,
+    pub(crate) session: Option<Arc<SessionSnapshot>>,
     /// The threads opened lately, most recently opened first.
     #[serde(default)]
-    pub(crate) threads: Vec<ThreadCopy>,
+    pub(crate) threads: Vec<Arc<ThreadCopy>>,
 }
 
 /// A thread as the app held it, matching the server's copy `copy` at `revision`.
@@ -69,6 +72,13 @@ pub(crate) struct ThreadCopy {
     pub(crate) outline: Vec<TurnOutline>,
 }
 
+impl ThreadCopy {
+    /// What it was as of: the same for a copy that's still current.
+    fn resume_point(&self) -> (u64, u64) {
+        (self.copy, self.revision)
+    }
+}
+
 impl MachineCopy {
     /// Whether it's a copy of the machine whose server reports `machine_id`.
     fn is_of(&self, machine_id: Option<&str>) -> bool {
@@ -83,9 +93,9 @@ impl MachineCopy {
             .iter_mut()
             .find(|kept| kept.connection == thread.connection)
         {
-            Some(kept) => *kept = thread,
+            Some(kept) => *kept = Arc::new(thread),
             None => {
-                self.threads.insert(0, thread);
+                self.threads.insert(0, Arc::new(thread));
                 self.threads.truncate(THREADS_KEPT);
             }
         }
@@ -103,7 +113,7 @@ impl MachineCopy {
         }
     }
 
-    pub(crate) fn thread(&self, connection: ConnectionId) -> Option<&ThreadCopy> {
+    pub(crate) fn thread(&self, connection: ConnectionId) -> Option<&Arc<ThreadCopy>> {
         self.threads
             .iter()
             .find(|thread| thread.connection == connection)
@@ -116,13 +126,25 @@ impl MachineCopy {
 
     /// As written: JSON, without the oldest threads past [`MOST_BYTES`].
     pub(crate) fn to_json(&self) -> Result<String> {
+        self.to_json_within(MOST_BYTES)
+    }
+
+    fn to_json_within(&self, most_bytes: usize) -> Result<String> {
+        let to_json = |copy: &Self| serde_json::to_string(copy).context("writing a machine's copy");
+        let mut json = to_json(self)?;
         let mut copy = self.clone();
-        loop {
-            let json = serde_json::to_string(&copy).context("writing a machine's copy")?;
-            if json.len() <= MOST_BYTES || copy.threads.pop().is_none() {
-                return Ok(json);
+        while json.len() > most_bytes && !copy.threads.is_empty() {
+            // As many as it's over by at once, rather than writing it all again for each.
+            let mut over = json.len() - most_bytes;
+            while over > 0
+                && let Some(oldest) = copy.threads.pop()
+            {
+                let bytes = serde_json::to_string(&oldest).context("measuring a thread")?;
+                over = over.saturating_sub(bytes.len());
             }
+            json = to_json(&copy)?;
         }
+        Ok(json)
     }
 }
 
@@ -153,8 +175,10 @@ pub(super) struct LocalCopy {
     /// The changes the app's copy of the projects shows that the server hasn't answered. Until
     /// it has, the copy may hold one that never reached it.
     unanswered_changes: usize,
-    /// A write waiting for [`SAVE_AFTER`].
+    /// Takes in what changed every [`SAVE_AFTER`] and writes it, until nothing more changes.
     save: Option<Task<()>>,
+    /// Something changed since `save` last took in.
+    changes_go_on: bool,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -165,10 +189,10 @@ fn path(machine: MachineId) -> std::path::PathBuf {
 }
 
 #[cfg(not(target_family = "wasm"))]
-async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
     cx.background_spawn(async move {
         crate::storage::read(&path(machine))?
-            .map(String::from_utf8)
+            .map(|json| serde_json::from_slice(&json))
             .transpose()
             .context("reading a machine's copy")
     })
@@ -176,20 +200,30 @@ async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<String>> {
 }
 
 #[cfg(target_family = "wasm")]
-async fn read(machine: MachineId, _: &mut AsyncApp) -> Result<Option<String>> {
-    indexed_db::read(&machine.slug()).await
+async fn read(machine: MachineId, cx: &mut AsyncApp) -> Result<Option<MachineCopy>> {
+    let Some(json) = indexed_db::read(&machine.slug()).await? else {
+        return Ok(None);
+    };
+    cx.background_spawn(
+        async move { serde_json::from_str(&json).context("reading a machine's copy") },
+    )
+    .await
 }
 
 #[cfg(all(not(target_family = "wasm"), not(test)))]
-async fn write(machine: MachineId, json: String, cx: &mut AsyncApp) -> Result<()> {
-    cx.background_spawn(async move { crate::storage::write(&path(machine), json.as_bytes()) })
-        .await
+async fn write(machine: MachineId, copy: MachineCopy, cx: &mut AsyncApp) -> Result<()> {
+    cx.background_spawn(async move {
+        // One a power loss broke is left out as it's read, and the server sends what it held.
+        crate::storage::write_quickly(&path(machine), copy.to_json()?.as_bytes())
+    })
+    .await
 }
 
 /// Tests keep what's written in memory, written on the background executor as the file is.
 #[cfg(all(not(target_family = "wasm"), test))]
-async fn write(machine: MachineId, json: String, cx: &mut AsyncApp) -> Result<()> {
+async fn write(machine: MachineId, copy: MachineCopy, cx: &mut AsyncApp) -> Result<()> {
     cx.background_spawn(async move {
+        let json = copy.to_json()?;
         tests::WRITTEN
             .lock()
             .map_err(|_| anyhow::anyhow!("the written copies' lock is poisoned"))?
@@ -200,7 +234,11 @@ async fn write(machine: MachineId, json: String, cx: &mut AsyncApp) -> Result<()
 }
 
 #[cfg(target_family = "wasm")]
-async fn write(machine: MachineId, json: String, _: &mut AsyncApp) -> Result<()> {
+async fn write(machine: MachineId, copy: MachineCopy, cx: &mut AsyncApp) -> Result<()> {
+    let json = cx
+        .background_executor()
+        .spawn(async move { copy.to_json() })
+        .await?;
     indexed_db::write(&machine.slug(), json).await
 }
 
@@ -269,23 +307,16 @@ fn forget_viewed(machine: MachineId) {
 /// among `kept`.
 #[cfg(not(target_family = "wasm"))]
 fn delete_files_of_others(folder: &std::path::Path, kept: &BTreeSet<MachineId>) -> Result<()> {
-    let entries = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).context("reading the machines' folder"),
-    };
-    for entry in entries {
-        let entry = entry.context("reading the machines' folder")?;
-        let name = entry.file_name();
-        let machine = name.to_str().and_then(|name| {
-            let name = name.strip_suffix(".json")?;
+    for path in crate::storage::files_in(folder)? {
+        let machine = path.file_name().and_then(|name| {
+            let name = name.to_str()?.strip_suffix(".json")?;
             MachineId::from_slug(
                 name.strip_suffix("-copy")
                     .or_else(|| name.strip_prefix("viewed-"))?,
             )
         });
         if machine.is_some_and(|machine| !kept.contains(&machine)) {
-            crate::storage::remove(&entry.path())?;
+            crate::storage::remove(&path)?;
         }
     }
     Ok(())
@@ -303,17 +334,7 @@ impl ServerClient {
         if !keeps_on_disk(machine) {
             return;
         }
-        let copy = match read(machine, cx).await {
-            Ok(Some(json)) => serde_json::from_str::<MachineCopy>(&json)
-                .context("reading a machine's copy")
-                .log_err(),
-            Ok(None) => None,
-            Err(error) => {
-                log::error!("{error:#}");
-                None
-            }
-        };
-        let Some(copy) = copy else {
+        let Some(copy) = read(machine, cx).await.log_err().flatten() else {
             return;
         };
         if !copy.is_of(machine_id.as_deref()) {
@@ -336,7 +357,7 @@ impl ServerClient {
         } = copy;
         if let Some(session) = session {
             self.local_copy.projects_revision = Some(session.projects_revision);
-            self.restore_session(session, cx);
+            self.restore_session(Arc::unwrap_or_clone(session), cx);
         }
         // A thread opened meanwhile has its own.
         for thread in threads.into_iter().rev() {
@@ -349,7 +370,7 @@ impl ServerClient {
     }
 
     /// The thread as kept here, to draw it at once and resume from.
-    pub(crate) fn local_thread_copy(&self, connection: ConnectionId) -> Option<ThreadCopy> {
+    pub(crate) fn local_thread_copy(&self, connection: ConnectionId) -> Option<Arc<ThreadCopy>> {
         self.local_copy.copy.thread(connection).cloned()
     }
 
@@ -394,66 +415,118 @@ impl ServerClient {
         self.local_copy.projects_revision = Some(revision);
     }
 
-    /// Something kept changed: the copy is written soon.
+    /// Something kept changed: the copy takes it in soon, and is written once nothing more
+    /// changes, or every [`SAVE_EVERY`] while changes go on.
     pub(crate) fn local_copy_changed(&mut self, cx: &mut Context<Self>) {
+        self.local_copy.changes_go_on = true;
         if self.local_copy.save.is_some() {
             return;
         }
         self.local_copy.save = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_AFTER).await;
-            let Ok(Some(json)) = this.update(cx, |this, cx| {
-                // A change from here on saves again. This task's own handle is detached, not
-                // dropped: dropping it cancels the task at its next await, the write's, and
-                // the copy was never written (in a browser, IndexedDB opened and nothing more).
-                if let Some(save) = this.local_copy.save.take() {
-                    save.detach();
+            let mut unwritten_for = Duration::ZERO;
+            loop {
+                // What changes from here on is the next round's.
+                if this
+                    .update(cx, |this, _| this.local_copy.changes_go_on = false)
+                    .is_err()
+                {
+                    return;
                 }
-                this.take_in_local_copy(cx);
-                keeps_on_disk(this.machine)
-                    .then(|| this.local_copy.copy.to_json().log_err())
-                    .flatten()
-                    .map(|json| (this.machine, json))
-            }) else {
-                return;
-            };
-            let (machine, json) = json;
-            write(machine, json, cx).await.log_err();
+                cx.background_executor().timer(SAVE_AFTER).await;
+                unwritten_for += SAVE_AFTER;
+                let Ok(to_write) = this.update(cx, |this, cx| {
+                    this.take_in_threads(cx);
+                    let writes = !this.local_copy.changes_go_on || unwritten_for >= SAVE_EVERY;
+                    (writes && keeps_on_disk(this.machine)).then(|| {
+                        this.take_in_session(cx);
+                        (this.machine, this.local_copy.copy.clone())
+                    })
+                }) else {
+                    return;
+                };
+                if let Some((machine, copy)) = to_write {
+                    unwritten_for = Duration::ZERO;
+                    write(machine, copy, cx).await.log_err();
+                }
+                let ended = this.update(cx, |this, _| {
+                    if this.local_copy.changes_go_on {
+                        return false;
+                    }
+                    // This task's own handle is detached, not dropped, which would cancel it.
+                    if let Some(save) = this.local_copy.save.take() {
+                        save.detach();
+                    }
+                    true
+                });
+                if ended.unwrap_or(true) {
+                    return;
+                }
+            }
         }));
     }
 
-    /// Takes the session and the open threads as they are now into the copy.
-    fn take_in_local_copy(&mut self, cx: &mut Context<Self>) {
+    /// Writes what waits to be written at once, as a page goes to the background: a phone may
+    /// end it there, and its next start draws from the copy.
+    #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+    pub(crate) fn write_local_copy_now(&mut self, cx: &mut Context<Self>) {
+        if self.local_copy.save.take().is_none() || !keeps_on_disk(self.machine) {
+            return;
+        }
+        self.take_in_threads(cx);
+        self.take_in_session(cx);
+        let machine = self.machine;
+        let copy = self.local_copy.copy.clone();
+        cx.spawn(async move |_, cx| write(machine, copy, cx).await.log_err())
+            .detach();
+    }
+
+    /// Takes the open threads that changed into the copy, as they are now. Kept in memory for
+    /// every machine, a thread opened again resumes from it.
+    fn take_in_threads(&mut self, cx: &mut Context<Self>) {
+        let changed: Vec<ThreadCopy> = self
+            .threads
+            .iter()
+            .filter_map(|(connection, thread)| {
+                let thread = thread.upgrade()?;
+                let thread = thread.read(cx);
+                let kept = self.local_copy.copy.thread(*connection);
+                // The server raises a copy's revision with everything it sends of the thread.
+                let is_kept = kept.map(|kept| kept.resume_point()) == thread.resume_point();
+                if is_kept { None } else { thread.local_copy() }
+            })
+            .collect();
+        for thread in changed {
+            self.local_copy.copy.keep_thread(thread);
+        }
+    }
+
+    /// Takes the session as it is now into the copy, which only one that's written needs.
+    fn take_in_session(&mut self, cx: &mut Context<Self>) {
         let projects_revision = self.resumed_projects_revision();
+        let has_session = self.local_copy.copy.session.is_some() && projects_revision.is_some();
+        let accounts = has_session.then(|| self.accounts_snapshot());
         self.local_copy.copy.machine_id = self.machine_id();
         if let Some(session) = &mut self.local_copy.copy.session
             && let Some(projects_revision) = projects_revision
         {
+            let session = Arc::make_mut(session);
             session.projects = self.projects.read(cx).snapshot();
             session.projects_revision = projects_revision;
             session.projects_thread_ids = None;
             let registry = self.registry.read(cx);
             session.registry = Some((**registry).clone());
-            session.accounts = self.accounts.clone();
+            session.accounts = accounts.unwrap_or_default();
         } else if let Some(session) = &self.local_copy.copy.session
             && session.projects_thread_ids.is_some()
         {
             // Only what changed since a copy that isn't kept: alone, it would miss the rest.
             self.local_copy.copy.session = None;
         }
-        let threads: Vec<ThreadCopy> = self
-            .threads
-            .values()
-            .filter_map(|thread| thread.upgrade())
-            .filter_map(|thread| thread.read(cx).local_copy())
-            .collect();
-        for thread in threads {
-            self.local_copy.copy.keep_thread(thread);
-        }
     }
 
     /// Keeps the session the server sent, to draw next time.
     pub(super) fn keep_session(&mut self, session: &SessionSnapshot, cx: &mut Context<Self>) {
-        self.local_copy.copy.session = Some(session.clone());
+        self.local_copy.copy.session = Some(Arc::new(session.clone()));
         self.local_copy_changed(cx);
     }
 
@@ -464,6 +537,7 @@ impl ServerClient {
 
     /// The thread is gone on the server.
     pub(super) fn forget_local_copy(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        unsent::forget(self, connection);
         self.local_copy.copy.forget_thread(connection);
         self.local_copy_changed(cx);
     }
@@ -524,9 +598,18 @@ mod tests {
         copy.keep_thread(changed);
         assert_eq!(copy.threads[1].revision, 7);
 
-        let read: MachineCopy =
-            serde_json::from_str(&copy.to_json().expect("written")).expect("read");
-        assert_eq!(read, copy);
+        let read = |json: Result<String>| -> MachineCopy {
+            serde_json::from_str(&json.expect("written")).expect("read")
+        };
+        assert_eq!(read(copy.to_json()), copy);
+
+        // Past the most it takes on disk, the oldest go.
+        let most_bytes = copy.to_json().expect("written").len() / 2;
+        let json = copy.to_json_within(most_bytes);
+        assert!(json.as_ref().is_ok_and(|json| json.len() <= most_bytes));
+        let written = read(json);
+        assert!(!written.threads.is_empty());
+        assert_eq!(written.threads, copy.threads[..written.threads.len()]);
     }
 
     /// A removed machine leaves nothing for the next one saved under its number: its copy and
@@ -671,7 +754,32 @@ mod tests {
         cx.executor().advance_clock(SAVE_AFTER * 2);
         cx.run_until_parked();
         assert_eq!(written().len(), 2, "written again");
+
+        // While changes keep coming, as a turn's do, it's written seldom, and once they end.
+        let step = SAVE_AFTER / 4;
+        for _ in 0..(SAVE_EVERY * 2).div_duration_f32(step) as u32 {
+            client.update(cx, |client, cx| client.local_copy_changed(cx));
+            cx.executor().advance_clock(step);
+            cx.run_until_parked();
+        }
+        assert_eq!(written().len(), 4, "twice in {:?}", SAVE_EVERY * 2);
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        assert_eq!(written().len(), 5, "as they end");
+
+        // A page going to the background doesn't wait, and has nothing to write twice.
+        client.update(cx, |client, cx| {
+            client.local_copy_changed(cx);
+            client.write_local_copy_now(cx);
+            client.write_local_copy_now(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(written().len(), 6, "written at once");
+        cx.executor().advance_clock(SAVE_AFTER * 2);
+        cx.run_until_parked();
+        assert_eq!(written().len(), 6, "and not again");
     }
+
     /// A session resumed has only the threads that changed. It's kept once the app's copy
     /// fills in the rest, and never alone: the next launch would miss the others.
     #[gpui::test]
@@ -689,13 +797,13 @@ mod tests {
         client.update(cx, |client, cx| {
             client.note_projects_revision_for_test();
             client.keep_session(&part, cx);
-            client.take_in_local_copy(cx);
+            client.take_in_session(cx);
             let kept = client.local_copy.copy.session.as_ref();
             assert!(kept.is_some_and(|kept| kept.projects_thread_ids.is_none()));
 
             client.keep_session(&part, cx);
             client.change_sent();
-            client.take_in_local_copy(cx);
+            client.take_in_session(cx);
             assert!(client.local_copy.copy.session.is_none());
         });
     }

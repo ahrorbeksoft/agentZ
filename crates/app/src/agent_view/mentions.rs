@@ -1,6 +1,8 @@
 //! @-mentions in the composer: what can be mentioned (files, threads, projects,
 //! artifacts), the mention menu, accepting a mention, and the composer's add-context menu.
 
+use std::time::Duration;
+
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::artifacts::ArtifactId;
 use agentz_protocol::{FilesOf, PromptPart, Request, Response};
@@ -27,6 +29,11 @@ use crate::thread_place::PlaceLook;
 use crate::times::format_relative_time;
 
 use super::AgentView;
+#[cfg(target_family = "wasm")]
+use agentz_protocol::attachments::MAX_ATTACHMENT_SIZE;
+
+/// How long a listing of the thread's folder serves each new @.
+const FILES_STAY_FRESH: Duration = Duration::from_secs(10);
 
 impl AgentView {
     /// Puts a mention's chip in place of `range` (or the selection).
@@ -148,15 +155,18 @@ impl AgentView {
             self.mention_index = 0;
             self.mention_menu_scroll.reset();
         }
-        // A chat's folder is made with its first message and filled by its agent, so each @
-        // lists it again.
-        if is_chat && is_new_query && !self.files_loading {
-            self.files = None;
-        }
-        self.mention_query = query;
-        if self.files.is_none() && !self.files_loading {
+        // The agent writes files meanwhile, so a new @ lists the folder again, over the last
+        // listing until the new one is here. Only a new one: a listing that failed isn't asked
+        // for again with every key.
+        if is_new_query && !self.files_loading && (is_chat || !self.has_fresh_files()) {
             self.load_files(cx);
         }
+        self.mention_query = query;
+        // The row the user moved to stays selected as a new listing moves it.
+        let selected = (self.mention_index > 0)
+            .then(|| self.mention_matches.get(self.mention_index))
+            .flatten()
+            .map(|found| found.target.clone());
         let threads = self.mentionable_threads(cx);
         let projects = is_chat.then(|| self.mentionable_projects(cx));
         let artifacts = self.mentionable_artifacts(cx);
@@ -173,6 +183,24 @@ impl AgentView {
             projects.as_deref(),
             &artifacts,
         );
+        self.mention_index = selected
+            .and_then(|selected| {
+                self.mention_matches
+                    .iter()
+                    .position(|found| found.target == selected)
+            })
+            .unwrap_or_default();
+    }
+
+    /// Whether the folder was listed a moment ago: a big one's listing is megabytes, which each
+    /// @ of a message would ask for.
+    fn has_fresh_files(&self) -> bool {
+        self.files.is_some()
+            && self.files_listed_at.is_some_and(|listed_at| {
+                crate::clock::now()
+                    .duration_since(listed_at)
+                    .is_ok_and(|age| age < FILES_STAY_FRESH)
+            })
     }
 
     fn load_files(&mut self, cx: &mut Context<Self>) {
@@ -195,8 +223,12 @@ impl AgentView {
             };
             this.update(cx, |this, cx| {
                 this.files_loading = false;
-                this.files = listing.or(Some(agentz_protocol::FileListing::default()));
-                this.files_changed = true;
+                // One that failed leaves the last, and the next @ asks again.
+                if let Some(listing) = listing {
+                    this.files = Some(listing);
+                    this.files_listed_at = Some(crate::clock::now());
+                    this.files_changed = true;
+                }
                 cx.notify();
             })
             .log_err();
@@ -649,7 +681,7 @@ impl AgentView {
         self.pick_and_attach(options, window, cx);
     }
 
-    /// Attaches the files picked on the browser's device.
+    /// Attaches the files picked on the browser's device, saying which couldn't be.
     #[cfg(target_family = "wasm")]
     fn pick_and_attach(
         &mut self,
@@ -658,14 +690,20 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         // Here, in the click: browsers open the picker for nothing later.
-        let picked = crate::browser_files::pick(options);
+        let picked = crate::browser_files::pick(PickOptions {
+            max_size: Some(MAX_ATTACHMENT_SIZE),
+            ..options
+        });
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
             this.update_in(cx, |this, window, cx| match picked {
-                Ok(Some(files)) => this.attach_browser_files(files, window, cx),
+                Ok(Some(picked)) => {
+                    this.attachments_refused(&picked.refused, cx);
+                    this.attach_browser_files(picked.files, window, cx)
+                }
                 Ok(None) => {}
                 Err(error) => {
-                    this.attachment_failed(format!("Couldn't attach the files: {error:#}"), cx)
+                    this.attachment_failed(format!("Couldn't open the files: {error:#}"), cx)
                 }
             })
             .log_err();
@@ -713,7 +751,7 @@ impl AgentView {
     /// topic 9 A) opening Zed's Add Context menu.
     pub(super) fn render_add_context_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
-        let supports_images = self.thread.read(cx).supports_images();
+        let takes_images = self.may_take_images(cx);
         let can_add_secret = self.can_add_secret(cx);
         let colors = cx.theme().colors();
         let trigger = ui::ButtonLike::new("add-context")
@@ -778,7 +816,7 @@ impl AgentView {
                             .icon(IconName::Image)
                             .icon_color(Color::Muted)
                             .icon_size(IconSize::XSmall)
-                            .disabled(!supports_images)
+                            .disabled(!takes_images)
                             .handler(move |window, cx| {
                                 images
                                     .update(cx, |this, cx| this.pick_images(window, cx))
@@ -813,7 +851,8 @@ impl AgentView {
         Some(render_mention_menu(
             &self.mention_matches,
             self.mention_index,
-            is_loading_files,
+            // Over the last listing, a new one comes unseen.
+            is_loading_files && self.files.is_none(),
             nothing_listed(&query.query, nothing_to_mention(self.mention_kind)),
             &self.mention_menu_scroll,
             move |index, _, cx| {

@@ -79,7 +79,9 @@ impl AgentView {
                     h_flex()
                         .id("parent-divider-pill")
                         .debug_selector(|| "parent-divider-pill".into())
-                        .flex_none()
+                        // In a narrow pane the title gives way, so the pill never runs past
+                        // its edge.
+                        .flex_initial()
                         .max_w(px(420.))
                         .min_w_0()
                         .px_2p5()
@@ -98,6 +100,7 @@ impl AgentView {
                                 .debug_selector(move || {
                                     format!("parent-divider-label-{}", label.replace(' ', "-"))
                                 })
+                                .flex_none()
                                 .child(
                                     Label::new(label)
                                         .size(LabelSize::XSmall)
@@ -111,7 +114,6 @@ impl AgentView {
                                     Label::new(format!("· {title}"))
                                         .size(LabelSize::XSmall)
                                         .color(Color::Muted)
-                                        .alpha(0.7)
                                         .truncate(),
                                 ),
                             )
@@ -161,7 +163,7 @@ impl AgentView {
                     }
                     _ => None,
                 };
-                let dividers = self.render_fork_dividers(entry_index, cx);
+                let dividers = self.render_fork_dividers_under(index, entry_index, cx);
                 let outcomes = self.render_setup_outcomes(entry_index..entry_index + 1, cx);
                 if images.is_none() && dividers.is_empty() && outcomes.is_empty() {
                     element
@@ -178,7 +180,7 @@ impl AgentView {
             Row::TurnHead(head) => self.render_turn_head(&head, cx),
             Row::Group(group) => {
                 let element = self.render_group(&group, window, cx);
-                let dividers = self.render_fork_dividers(group.entries.end - 1, cx);
+                let dividers = self.render_fork_dividers_under(index, group.entries.end - 1, cx);
                 let outcomes = self.render_setup_outcomes(group.entries.clone(), cx);
                 if dividers.is_empty() && outcomes.is_empty() {
                     element
@@ -192,11 +194,18 @@ impl AgentView {
                 }
             }
             Row::ReplyFooter(reply) => {
-                if self.has_reply_footer(reply, cx) {
-                    self.render_reply_footer(reply, cx)
-                } else {
-                    div().into_any_element()
-                }
+                let footer = self
+                    .has_reply_footer(reply, cx)
+                    .then(|| self.render_reply_footer(reply, cx));
+                let dividers = match self.entry_over_footer(index) {
+                    Some(entry) => self.render_fork_dividers(entry, cx),
+                    None => Vec::new(),
+                };
+                v_flex()
+                    .w_full()
+                    .children(footer)
+                    .children(dividers)
+                    .into_any_element()
             }
             Row::TurnEnd(record) => self.render_turn_end(record, cx),
             Row::AgentUpdate(mark) => self.render_agent_update(mark, cx),
@@ -234,6 +243,46 @@ impl AgentView {
             .justify_center()
             .child(inner)
             .into_any_element()
+    }
+
+    /// The fork dividers after the entry at `entry`, drawn in `row`, unless the turn's footer
+    /// comes after it: they're under that then, which is the reply's they left from.
+    fn render_fork_dividers_under(
+        &self,
+        row: usize,
+        entry: usize,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if self.footer_under(row).is_some() {
+            return Vec::new();
+        }
+        self.render_fork_dividers(entry, cx)
+    }
+
+    /// The turn's footer right under `row`, past what else stands between a turn's last entry
+    /// and its footer.
+    pub(super) fn footer_under(&self, row: usize) -> Option<usize> {
+        let (footer, _) = self
+            .rows
+            .iter()
+            .enumerate()
+            .skip(row + 1)
+            .find(|(_, row)| !stands_over_footer(row))?;
+        matches!(self.rows[footer], Row::ReplyFooter(_)).then_some(footer)
+    }
+
+    /// The entry [`Self::footer_under`] finds the footer in row `footer` for.
+    fn entry_over_footer(&self, footer: usize) -> Option<usize> {
+        let over = self
+            .rows
+            .iter()
+            .take(footer)
+            .rfind(|row| !stands_over_footer(row))?;
+        match over {
+            Row::Entry(entry) => Some(*entry),
+            Row::Group(group) => Some(group.entries.end - 1),
+            _ => None,
+        }
     }
 
     /// What follows the entries: where the thread went on, permission requests without a tool
@@ -474,11 +523,23 @@ impl AgentView {
     fn is_scrolled_up(list_state: &ListState) -> bool {
         match list_state.is_scrolled_to_end() {
             Some(at_end) => !at_end,
-            None => {
+            None => Self::ends_below_view(list_state).unwrap_or_else(|| {
                 !list_state.is_following_tail()
                     && list_state.max_offset_for_scrollbar().y > gpui::px(0.)
+            }),
+        }
+    }
+
+    /// Whether the rows from the view's top on go past its bottom, or `None` while one of them
+    /// isn't measured. It tells the end without the rows above.
+    fn ends_below_view(list_state: &ListState) -> Option<bool> {
+        let bottom = list_state.viewport_bounds().bottom() + gpui::px(1.);
+        for row in list_state.logical_scroll_top().item_ix..list_state.item_count() {
+            if list_state.bounds_for_item(row)?.bottom() > bottom {
+                return Some(true);
             }
         }
+        Some(false)
     }
 
     /// t3code's Scroll to End: while the conversation is scrolled up from its end, a pill over
@@ -592,4 +653,10 @@ impl AgentView {
         .absolute()
         .size_full()
     }
+}
+
+/// Whether a row stands between a turn's last entry and its footer: how the turn ended, or a
+/// sign-in card after the entry.
+fn stands_over_footer(row: &Row) -> bool {
+    matches!(row, Row::TurnEnd(_) | Row::McpSignIn(_))
 }

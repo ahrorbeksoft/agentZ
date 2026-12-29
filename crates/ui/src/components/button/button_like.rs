@@ -488,6 +488,7 @@ pub struct ButtonLike {
     pub(super) background: Option<Hsla>,
     pub(super) hover_background: Option<Hsla>,
     pub(super) active_background: Option<Hsla>,
+    row_fill: Option<Hsla>,
     pub(super) width: Option<DefiniteLength>,
     pub(super) height: Option<Length>,
     flex_shrink: bool,
@@ -527,6 +528,7 @@ impl ButtonLike {
             background: None,
             hover_background: None,
             active_background: None,
+            row_fill: None,
             width: None,
             height: None,
             flex_shrink: false,
@@ -578,6 +580,17 @@ impl ButtonLike {
 
     pub fn height(mut self, height: DefiniteLength) -> Self {
         self.height = Some(height.into());
+        self
+    }
+
+    /// Draws the button as a row of a panel or list that has its own `fill`, within 8 px
+    /// corners: under the pointer, pressed, with the keyboard's focus, and while it's selected
+    /// (its menu is open).
+    pub fn row(mut self, fill: Hsla) -> Self {
+        self.style = ButtonStyle::Transparent;
+        self.hover_background = Some(fill);
+        self.active_background = Some(fill);
+        self.row_fill = Some(fill);
         self
     }
 
@@ -837,6 +850,9 @@ impl RenderOnce for ButtonLike {
             })
             .border_color(enabled_style.border_color)
             .bg(self.background.unwrap_or(enabled_style.background))
+            .when_some(self.row_fill, |this, fill| {
+                this.rounded_lg().when(self.selected, |this| this.bg(fill))
+            })
             .when(self.disabled, |this| {
                 if self.cursor_style == CursorStyle::PointingHand {
                     this.cursor_not_allowed()

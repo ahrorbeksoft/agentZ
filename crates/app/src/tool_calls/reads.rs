@@ -144,6 +144,34 @@ fn asked_range(tool_call: &ToolCall) -> (u32, Option<u32>) {
     (start, count)
 }
 
+/// The lines a read asked for, in the words after its row's path: "lines 40–120", or "from
+/// line 40". Nothing for a whole file.
+pub(super) fn asked_lines(tool_call: &ToolCall) -> Option<String> {
+    match asked_range(tool_call) {
+        (start, Some(count)) => Some(format!(
+            "lines {start}–{}",
+            start.saturating_add(count.saturating_sub(1))
+        )),
+        (1, None) => None,
+        (start, None) => Some(format!("from line {start}")),
+    }
+}
+
+/// The path a read's title names, without the lines it says.
+pub(super) fn titled_path(title: &str) -> Option<&str> {
+    let title = title.trim();
+    if let Some(rest) = title.strip_prefix("Read lines ") {
+        return rest.split_once(" in ").map(|(_, path)| path.trim());
+    }
+    let rest = title.strip_prefix("Read ")?;
+    // A file can be named "notes (1).md" or "notes (1)".
+    let path = match rest.rsplit_once(" (") {
+        Some((path, _)) if titled_range(title).is_some() => path,
+        _ => rest,
+    };
+    Some(path.trim())
+}
+
 fn titled_range(title: &str) -> Option<(u32, Option<u32>)> {
     let title = title.trim();
     let range = match title.strip_prefix("Read lines ") {

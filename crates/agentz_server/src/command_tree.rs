@@ -21,15 +21,46 @@ pub(crate) async fn end(child: &mut tokio::process::Child) {
         let ends_at = tokio::time::Instant::now() + END_WAIT;
         tokio::time::timeout_at(ends_at, child.wait()).await.ok();
         // The shell is gone at once, and what it ran may still be ending.
-        while tokio::time::Instant::now() < ends_at && signal_group(pid, 0) {
+        let mut is_left = signal_group(pid, 0);
+        while is_left && tokio::time::Instant::now() < ends_at {
             tokio::time::sleep(Duration::from_millis(20)).await;
+            is_left = signal_group(pid, 0);
         }
-        signal_group(pid, libc::SIGKILL);
+        // Once it's all gone, its id may be another group's.
+        if is_left {
+            signal_group(pid, libc::SIGKILL);
+        }
     }
     #[cfg(windows)]
     kill(pid, None).await;
     if tokio::time::timeout(KILL_WAIT, child.wait()).await.is_err() {
         log::warn!("a stopped command (pid {pid}) hasn't exited");
+    }
+}
+
+/// Kills the group a command leads when what waits for the command goes first, as the server
+/// ends: nothing would use what it does any more.
+#[cfg(unix)]
+pub(crate) struct KillOnDrop(Option<u32>);
+
+#[cfg(unix)]
+impl KillOnDrop {
+    pub(crate) fn new(child: &tokio::process::Child) -> Self {
+        Self(child.id())
+    }
+
+    /// The command has ended. What it left running goes on.
+    pub(crate) fn ended(mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(leader) = self.0 {
+            signal_group(leader, libc::SIGKILL);
+        }
     }
 }
 

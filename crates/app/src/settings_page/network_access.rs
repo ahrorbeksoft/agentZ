@@ -1,7 +1,7 @@
 //! Settings › Sharing (design/network-access, topic 4 B): a machine's network access, set
 //! through requests to that machine's server, so a headless one is set from this Mac. Under
 //! the machine picker, as Skills and Storage have it: how the machine is reached (This network and
-//! Tailscale, which are always on, and Cloud Relay), Who can connect with Pair a Device (the
+//! Tailscale, which are always on, and Cloud Relay), Who can connect with Show Code (the
 //! code, the link and its QR code, topic 10 A), and the devices let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
 //! exit's switch and the machines using it in `https_exit`.
 
@@ -19,11 +19,15 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_row_with_details, render_row_with_status};
-use super::{SettingsPage, render_section, render_section_with_actions};
+use super::rows::{render_empty_row, render_row_with_details, render_row_with_status};
+use super::search::{always_kept, is_only_matching, wrap_section};
+use super::skills::render_error;
+use super::{SettingsPage, render_section};
+use crate::controls::code_boxes;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
+use crate::settings_page::rows::row_button;
 use crate::times::format_ago;
 use crate::user_account::UserAccountStore;
 
@@ -37,14 +41,43 @@ const QR_QUIET_MODULES: i32 = 2;
 pub(super) struct SharingPage {
     /// The machine whose server was told the page shows it.
     pub(super) watched: Option<MachineId>,
-    /// Pair a Device's open code, on the machine it's for.
+    /// Show Code's open code, on the machine it's for.
     offer: Option<(MachineId, PairingOffer)>,
     /// Waits for a device to use it.
     waiting: Option<gpui::Task<()>>,
     /// The device that used the last code.
     paired: Option<(MachineId, SharedString)>,
-    /// Why the last change failed.
-    pub(super) error: Option<SharedString>,
+    /// Why the last change failed, and which part of the page it was made in, which says so.
+    error: Option<(SharingPart, SharedString)>,
+}
+
+/// The parts of the page a change is made in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SharingPart {
+    CloudRelay,
+    HttpsExit,
+    ConnectedApps,
+    Pairing,
+    Devices,
+    Machines,
+}
+
+impl SharingPage {
+    pub(super) fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    /// Notes how a change in `part` went.
+    fn finished(&mut self, part: SharingPart, error: Option<anyhow::Error>) {
+        self.error = error.map(|error| (part, format!("{error:#}").into()));
+    }
+
+    fn error_in(&self, part: SharingPart) -> Option<SharedString> {
+        self.error
+            .as_ref()
+            .filter(|(failed, _)| *failed == part)
+            .map(|(_, error)| error.clone())
+    }
 }
 
 impl SettingsPage {
@@ -87,7 +120,7 @@ impl SettingsPage {
     }
 
     pub(super) fn sharing_header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
-        PageHeader::new("Sharing").actions(self.machines.read(cx).has_remotes().then(|| {
+        PageHeader::new("Sharing").actions(self.has_multiple_machines(cx).then(|| {
             self.render_machine_picker(
                 "sharing-machine",
                 "Each machine lets in its own devices.",
@@ -106,7 +139,11 @@ impl SettingsPage {
         let client = self.agents_client(cx);
         let label = self.machines.read(cx).label(machine, cx);
         let status = client.read(cx).network().cloned();
-        let Some(status) = status.filter(|_| client.read(cx).is_online()) else {
+        let status = status.filter(|_| client.read(cx).is_online()).or_else(|| {
+            // It's asked for only while the page shows; its settings are there to be found.
+            is_only_matching(cx).then(NetworkStatus::default)
+        });
+        let Some(status) = status else {
             let line = if client.read(cx).is_online() {
                 loading_line(format!("Asking {label} how it's reached…"))
                     .label_size(LabelSize::Default)
@@ -116,12 +153,13 @@ impl SettingsPage {
                     .color(Color::Muted)
                     .into_any_element()
             };
-            return vec![
+            return vec![always_kept(
                 div()
                     .debug_selector(|| "sharing-unavailable".into())
                     .child(line)
                     .into_any_element(),
-            ];
+                cx,
+            )];
         };
         let mut sections = vec![
             self.render_network_access(&client, &status, cx),
@@ -163,7 +201,6 @@ impl SettingsPage {
         let error = status
             .error
             .clone()
-            .or_else(|| self.sharing_page.error.as_ref().map(ToString::to_string))
             .map(|error| (SharedString::from(error), Color::Error));
         render_section(
             "Connect to this machine",
@@ -204,18 +241,10 @@ impl SettingsPage {
         // At `tailscale serve`'s address, the agent.1lc.uz link and QR code work in both apps
         // and browsers. Cloud Relay takes no codes, only the account's own devices.
         let browsers = status.tailscale.serve_url.is_some();
-        let pair_button = Button::new("sharing-pair", "Pair a Device…")
-            .style(ButtonStyle::Subtle)
-            .label_size(LabelSize::Small)
-            .color(Color::Muted)
-            .start_icon(
-                Icon::new(IconName::Link)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            )
+        let show_code = row_button("sharing-pair", "Show Code")
             .disabled(!listening)
             .when(!listening, |button| {
-                button.tooltip(Tooltip::text("Waiting for the server listener to start."))
+                button.tooltip(Tooltip::text("Waiting for the server to start listening."))
             })
             .on_click(cx.listener({
                 let client = client.clone();
@@ -227,7 +256,21 @@ impl SettingsPage {
             .as_ref()
             .filter(|(paired_on, _)| *paired_on == machine)
             .map(|(_, name)| (SharedString::from(format!("Paired {name}")), Color::Success));
-        let mut rows = Vec::new();
+        let failed = self
+            .sharing_page
+            .error_in(SharingPart::Pairing)
+            .map(|error| (error, Color::Error));
+        let mut rows = vec![render_row_with_status(
+            "Pair with a code",
+            "Shows a code and a link for a phone, browser or another computer. Devices on your \
+             Tailscale account or SSH connect by themselves.",
+            failed.or(paired),
+            div()
+                .debug_selector(|| "sharing-pair".into())
+                .child(show_code)
+                .into_any_element(),
+            cx,
+        )];
         if let Some((_, offer)) = self
             .sharing_page
             .offer
@@ -236,23 +279,7 @@ impl SettingsPage {
         {
             rows.push(self.render_offer(client, offer, cx));
         }
-        rows.push(render_row_with_status(
-            "Pair with a code",
-            "Pair a phone, browser, or computer with Pair a Device or agentz-server pair. \
-             Devices on your Tailscale account or SSH connect automatically.",
-            paired,
-            gpui::Empty.into_any_element(),
-            cx,
-        ));
-        render_section_with_actions(
-            "Pair a device",
-            rows,
-            div()
-                .debug_selector(|| "sharing-pair".into())
-                .child(pair_button)
-                .into_any_element(),
-            cx,
-        )
+        render_section("Pair a device", rows, cx)
     }
 
     /// The code, its link and the QR code of the link, as topic 10 A's mock lays them out.
@@ -295,12 +322,8 @@ impl SettingsPage {
                     .gap_2()
                     .child(
                         h_flex()
-                            .gap_2()
-                            .child(
-                                Label::new(offer.spaced_code())
-                                    .size(LabelSize::Large)
-                                    .buffer_font(cx),
-                            )
+                            .gap(px(10.))
+                            .child(code_boxes(&offer.spaced_code(), cx))
                             .child(copy("sharing-copy-code", offer.code.clone(), "Copy Code")),
                     )
                     .when(browser_reachable, |column| {
@@ -385,17 +408,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = if status.devices.is_empty() {
-            vec![
-                h_flex()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        Label::new("No devices yet.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            ]
+            vec![render_empty_row("No devices yet.")]
         } else {
             status
                 .devices
@@ -404,7 +417,24 @@ impl SettingsPage {
                 .map(|(index, device)| self.render_device(client, index, device, cx))
                 .collect()
         };
-        render_section("Devices with access", rows, cx)
+        self.with_error(
+            SharingPart::Devices,
+            render_section("Devices with access", rows, cx),
+        )
+    }
+
+    /// A list of the page's, with why a change in it failed under it.
+    fn with_error(&self, part: SharingPart, section: AnyElement) -> AnyElement {
+        let Some(error) = self.sharing_page.error_in(part) else {
+            return section;
+        };
+        wrap_section(section, |section| {
+            v_flex()
+                .gap_2()
+                .child(section)
+                .child(render_error(error, "sharing-error"))
+                .into_any_element()
+        })
     }
 
     fn render_device(
@@ -446,19 +476,22 @@ impl SettingsPage {
             .child(
                 div()
                     .debug_selector(move || format!("sharing-revoke-{index}"))
-                    .child(
-                        Button::new(("sharing-revoke", index), "Revoke")
-                            .style(ButtonStyle::Subtle)
-                            .label_size(LabelSize::Small)
-                            .on_click(move |_, _, cx| {
-                                set_network(&page, &client, NetworkRequest::Revoke(id.clone()), cx)
-                            }),
-                    ),
+                    .child(row_button(("sharing-revoke", index), "Revoke").on_click(
+                        move |_, _, cx| {
+                            set_network(
+                                &page,
+                                &client,
+                                SharingPart::Devices,
+                                NetworkRequest::Revoke(id.clone()),
+                                cx,
+                            )
+                        },
+                    )),
             )
             .into_any_element()
     }
 
-    /// Pair a Device: a new code, shown until a device uses it, it expires or it's withdrawn.
+    /// Show Code: a new code, shown until a device uses it, it expires or it's withdrawn.
     fn pair_device(
         &mut self,
         machine: MachineId,
@@ -484,7 +517,8 @@ impl SettingsPage {
                 }
                 Err(error) => {
                     this.update(cx, |this, cx| {
-                        this.sharing_page.error = Some(format!("{error:#}").into());
+                        this.sharing_page
+                            .finished(SharingPart::Pairing, Some(error));
                         cx.notify();
                     })
                     .log_err();
@@ -517,7 +551,9 @@ impl SettingsPage {
                         this.sharing_page.paired = Some((machine, device.name.into()));
                     }
                     Ok(response) => log::error!("expected a device, got {response:?}"),
-                    Err(error) => this.sharing_page.error = Some(format!("{error:#}").into()),
+                    Err(error) => this
+                        .sharing_page
+                        .finished(SharingPart::Pairing, Some(error)),
                 }
                 cx.notify();
             })
@@ -532,6 +568,7 @@ fn network_switch(
     page: &gpui::WeakEntity<SettingsPage>,
     client: &Entity<ServerClient>,
     settings: NetworkSettings,
+    part: SharingPart,
     id: &'static str,
     on: bool,
     change: fn(&mut NetworkSettings, bool),
@@ -543,15 +580,16 @@ fn network_switch(
         .child(Switch::new(id, on.into()).on_click(move |state, _, cx| {
             let mut settings = settings;
             change(&mut settings, *state == ToggleState::Selected);
-            set_network(&page, &client, NetworkRequest::Set(settings), cx);
+            set_network(&page, &client, part, NetworkRequest::Set(settings), cx);
         }))
         .into_any_element()
 }
 
-/// Sends a change, and shows why it failed if it did.
+/// Sends a change made in `part`, which shows why it failed if it did.
 fn set_network(
     page: &gpui::WeakEntity<SettingsPage>,
     client: &Entity<ServerClient>,
+    part: SharingPart,
     request: NetworkRequest,
     cx: &mut App,
 ) {
@@ -560,7 +598,7 @@ fn set_network(
     cx.spawn(async move |cx| {
         let error = response.await.err();
         page.update(cx, |page, cx| {
-            page.sharing_page.error = error.map(|error| format!("{error:#}").into());
+            page.sharing_page.finished(part, error);
             cx.notify();
         })
         .log_err();
