@@ -366,20 +366,6 @@ pub(crate) fn offers_yolo(
     })
 }
 
-/// Whether the thread's state carries the YOLO entry agentZ synthesized (used when adopting
-/// a snapshot from a server that didn't serialize `synthesizes_yolo`).
-#[cfg(unix)]
-pub(crate) fn has_synthetic_yolo_entry(
-    modes: Option<&acp::SessionModeState>,
-    config_options: &[acp::SessionConfigOption],
-) -> bool {
-    modes.is_some_and(|modes| {
-        modes.available_modes.iter().any(|mode| {
-            &*mode.id.0 == YOLO_MODE && mode.description.as_deref() == Some(YOLO_DESCRIPTION)
-        })
-    }) || config_options.iter().any(has_synthetic_yolo_choice)
-}
-
 fn has_synthetic_yolo_choice(option: &acp::SessionConfigOption) -> bool {
     let acp::SessionConfigKind::Select(select) = &option.kind else {
         return false;
@@ -401,16 +387,6 @@ pub(crate) fn is_synthetic_yolo(
 ) -> bool {
     matches!(value, acp::SessionConfigOptionValue::ValueId { value } if &*value.0 == YOLO_MODE)
         && has_synthetic_yolo_choice(option)
-}
-
-/// Whether the thread's state currently displays YOLO as its chosen mode.
-#[cfg(unix)]
-pub(crate) fn is_showing_yolo(
-    modes: Option<&acp::SessionModeState>,
-    config_options: &[acp::SessionConfigOption],
-) -> bool {
-    modes.is_some_and(|modes| &*modes.current_mode_id.0 == YOLO_MODE)
-        || chosen_mode(config_options).as_deref() == Some(YOLO_MODE)
 }
 
 /// The modes that approve everything, by the ids of the agents known to have one: Claude

@@ -19,33 +19,13 @@ pub(crate) fn path(data_dir: &Path, thread_id: ThreadId) -> PathBuf {
         .join(format!("{}.json", thread_id.0))
 }
 
-#[cfg(test)]
-pub(crate) fn save(
-    data_dir: &Path,
-    thread_id: ThreadId,
-    transcript: TranscriptRef<'_>,
-) -> Result<()> {
-    let path = path(data_dir, thread_id);
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)
-            .with_context(|| format!("creating {}", directory.display()))?;
-    }
-    // Written beside it first, so a crash doesn't leave half a conversation.
-    projects::write_durably(&path, &path.with_extension("json.tmp"), |file| {
-        // Encoded into the file as it goes rather than whole in memory first, for the same
-        // reason as `TranscriptRef`.
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, &transcript)?;
-        writer.flush()
-    })
-}
-
 fn save_bytes(data_dir: &Path, thread_id: ThreadId, json: &[u8]) -> Result<()> {
     let path = path(data_dir, thread_id);
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)
             .with_context(|| format!("creating {}", directory.display()))?;
     }
+    // Written beside it first, so a crash doesn't leave half a conversation.
     projects::write_durably(&path, &path.with_extension("json.tmp"), |file| {
         file.write_all(json)
     })
@@ -395,7 +375,11 @@ mod tests {
             }),
             ..Transcript::default()
         };
-        save(data_dir.path(), thread_id, transcript_ref(&transcript)).expect("saved");
+        let saver = TranscriptSaver::new(data_dir.path().to_path_buf());
+        saver
+            .save(thread_id, transcript_ref(&transcript))
+            .expect("queued");
+        saver.flush();
         assert_eq!(
             load(data_dir.path(), thread_id).expect("readable"),
             Some(transcript)

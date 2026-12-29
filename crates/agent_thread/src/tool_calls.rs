@@ -587,13 +587,16 @@ fn apply_raw_output(tool_call: &mut ToolCall, raw_output: Option<&serde_json::Va
     if !replaceable_text {
         return;
     }
-    let Some(text) = raw_output_text(raw_output) else {
+    let Some(mut text) = raw_output_text(raw_output) else {
         return;
     };
     if tool_call.text.len() == 1 && tool_call.text[0].trim() == text.trim() {
         return;
     }
-    tool_call.text = vec![bound_tail_text(text, RAW_OUTPUT_TEXT_LIMIT)];
+    keep_end(&mut text, RAW_OUTPUT_TEXT_LIMIT);
+    // Kept as long as the thread, so without the room of what was cut.
+    text.shrink_to_fit();
+    tool_call.text = vec![text];
 }
 
 /// Extracts readable text from an ACP `rawOutput` payload (t3code's `textFromUnknown`),
@@ -650,15 +653,16 @@ fn raw_output_text(value: &serde_json::Value) -> Option<String> {
     }
 }
 
-fn bound_tail_text(text: String, limit: usize) -> String {
+/// Cuts the start off a text longer than `limit` bytes, at a character's boundary.
+pub(crate) fn keep_end(text: &mut String, limit: usize) {
     if text.len() <= limit {
-        return text;
+        return;
     }
     let mut start = text.len() - limit;
     while !text.is_char_boundary(start) {
         start += 1;
     }
-    text[start..].to_string()
+    text.drain(..start);
 }
 
 /// Whether `text` is a bare line-count stub like Devin's `"140 lines"` or `"261 lines (truncated)"`.

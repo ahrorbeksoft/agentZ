@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Response;
@@ -40,7 +40,8 @@ impl Server {
                 Err(anyhow!("Enter the command that starts it.")),
             );
         }
-        command.path = expand_home(&command.path);
+        // People type `~/…` as in a shell, which the agent's process wouldn't expand.
+        command.path = crate::directories::expand_home(&command.path);
         let probe = command.clone();
         // The environment is the agent's settings', which its Environment tab edits too.
         let env: BTreeMap<String, String> = std::mem::take(&mut command.env).into_iter().collect();
@@ -196,12 +197,4 @@ fn write_custom_agents(data_dir: &Path, agents: &BTreeMap<AgentId, CustomAgent>)
     projects::write_durably(&path, &path.with_extension("json.tmp"), |file| {
         file.write_all(&json)
     })
-}
-
-/// People type `~/…` as in a shell, which the agent's process wouldn't expand.
-fn expand_home(path: &Path) -> PathBuf {
-    match path.strip_prefix("~") {
-        Ok(rest) => util::paths::home_dir().join(rest),
-        Err(_) => path.to_path_buf(),
-    }
 }

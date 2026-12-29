@@ -797,13 +797,12 @@ fn kill(process: &AgentProcess) {
     if unsafe { libc::killpg(pid, libc::SIGKILL) } == 0 {
         return;
     }
-    // An agent started by an older server, handed off from it, shares that server's group.
-    // SAFETY: only sends a signal to the agent's process.
-    if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
-        log::warn!(
-            "failed to stop the agent (pid {pid}): {}",
-            std::io::Error::last_os_error()
-        );
+    let error = std::io::Error::last_os_error();
+    // It's gone already. macOS says EPERM of a group with only an ended process left in it.
+    let is_gone = error.raw_os_error() == Some(libc::ESRCH)
+        || (cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EPERM));
+    if !is_gone {
+        log::warn!("failed to stop the agent (pid {pid}): {error}");
     }
 }
 

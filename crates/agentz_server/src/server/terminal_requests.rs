@@ -68,6 +68,33 @@ pub(super) struct RunningTerminal {
     agent_watch: AgentWatch,
 }
 
+impl RunningTerminal {
+    /// A terminal that nothing has been seen of yet, in its run `serial`.
+    fn new(serial: u64, terminal: Terminal, key: &TerminalKey) -> Self {
+        let tracker = match key {
+            TerminalKey::Thread(_) => Some(AgentTracker::default()),
+            TerminalKey::Drawer(_)
+            | TerminalKey::DrawerTerminal { .. }
+            | TerminalKey::Agent { .. }
+            | TerminalKey::Login(_)
+            | TerminalKey::LongLivedLogin { .. } => None,
+        };
+        Self {
+            serial,
+            terminal,
+            output_byte_limit: None,
+            released: false,
+            content: 0,
+            tracker,
+            foreground_group: None,
+            activity_recorded_at: None,
+            redraw_until: None,
+            folder: None,
+            agent_watch: AgentWatch::default(),
+        }
+    }
+}
+
 /// The server's terminal bookkeeping.
 #[derive(Default)]
 pub(super) struct Terminals {
@@ -356,31 +383,14 @@ impl Server {
             .get(&key)
             .and_then(|running| running.output_byte_limit);
         // Whatever ran before is gone with its terminal.
-        let tracker = match key {
-            TerminalKey::Thread(thread_id) => {
-                self.publish_terminal_agent(thread_id, None, AgentState::Unknown);
-                Some(AgentTracker::default())
-            }
-            TerminalKey::Drawer(_)
-            | TerminalKey::DrawerTerminal { .. }
-            | TerminalKey::Agent { .. }
-            | TerminalKey::Login(_)
-            | TerminalKey::LongLivedLogin { .. } => None,
-        };
+        if let TerminalKey::Thread(thread_id) = key {
+            self.publish_terminal_agent(thread_id, None, AgentState::Unknown);
+        }
         self.terminals.running.insert(
             key.clone(),
             RunningTerminal {
-                serial,
-                terminal,
                 output_byte_limit,
-                released: false,
-                content: 0,
-                tracker,
-                foreground_group: None,
-                activity_recorded_at: None,
-                redraw_until: None,
-                folder: None,
-                agent_watch: AgentWatch::default(),
+                ..RunningTerminal::new(serial, terminal, &key)
             },
         );
         self.drawer_terminal_started(&key);
@@ -510,28 +520,13 @@ impl Server {
                         continue;
                     }
                 };
-            let tracker = match key {
-                TerminalKey::Thread(_) => Some(AgentTracker::default()),
-                TerminalKey::Drawer(_)
-                | TerminalKey::DrawerTerminal { .. }
-                | TerminalKey::Agent { .. }
-                | TerminalKey::Login(_)
-                | TerminalKey::LongLivedLogin { .. } => None,
-            };
             self.terminals.running.insert(
                 key.clone(),
                 RunningTerminal {
-                    serial,
-                    terminal,
                     output_byte_limit: handed.output_byte_limit,
                     released: handed.released,
-                    content: 0,
-                    tracker,
-                    foreground_group: None,
-                    activity_recorded_at: None,
-                    redraw_until: None,
                     folder: handed.folder.clone(),
-                    agent_watch: AgentWatch::default(),
+                    ..RunningTerminal::new(serial, terminal, &key)
                 },
             );
             // Agent detection looks a folder up only as the shell moves to another.

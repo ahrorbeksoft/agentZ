@@ -26,10 +26,7 @@ use crate::client_handlers::{client_connection, stderr_reporter};
 #[cfg(unix)]
 use crate::connection::transport;
 #[cfg(unix)]
-use crate::modes::{
-    antigravity_steers_with_prompt, current_mode, has_synthetic_yolo_entry, is_antigravity,
-    is_showing_yolo,
-};
+use crate::modes::current_mode;
 use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
 use crate::{AgentProcess, AgentThread, MessageKind, PauseSlot};
 #[cfg(unix)]
@@ -297,18 +294,8 @@ impl AgentThread {
             .map(|notice| notice.id + 1)
             .max()
             .unwrap_or_default();
-        this.synthesizes_yolo = snapshot.synthesizes_yolo
-            || (is_antigravity(this.view.state.agent_info.as_ref())
-                && has_synthetic_yolo_entry(
-                    this.view.state.modes.as_ref(),
-                    &this.view.state.config_options,
-                ));
-        this.synthetic_yolo = snapshot.synthetic_yolo
-            || (this.synthesizes_yolo
-                && is_showing_yolo(
-                    this.view.state.modes.as_ref(),
-                    &this.view.state.config_options,
-                ));
+        this.synthesizes_yolo = snapshot.synthesizes_yolo;
+        this.synthetic_yolo = snapshot.synthetic_yolo;
         this.terminal_host = terminal_host.clone();
         this.mcp_host = mcp_host.clone();
         this.working_on_its_own = snapshot.working_on_its_own;
@@ -331,7 +318,6 @@ impl AgentThread {
             })
         };
         let mut wire = Wire::new(
-            &runtime,
             crate::wire::OutputPipe::from_fd(stdin)?,
             crate::wire::InputPipe::from_fd(stdout)?,
             crate::wire::InputPipe::from_fd(stderr)?,
@@ -341,10 +327,8 @@ impl AgentThread {
             on_stderr,
             Some(on_exit),
             snapshot.translator,
-        )?;
-        this.steers_with_prompts = snapshot.steers_with_prompts
-            || (!wire.is_v2()
-                && antigravity_steers_with_prompt(this.view.state.agent_info.as_ref()));
+        );
+        this.steers_with_prompts = snapshot.steers_with_prompts;
         if this.steers_with_prompts {
             wire.steer_with_prompts();
         }

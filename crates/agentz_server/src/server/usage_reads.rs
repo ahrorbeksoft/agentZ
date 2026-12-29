@@ -48,16 +48,7 @@ impl Server {
                 self.read_at_next_reset(&agent_id, account);
             }
         }
-        let inputs = self.inputs.clone();
-        self.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(REFRESH_INTERVAL).await;
-                let refresh = Input::Run(Box::new(|server: &mut Server| server.refresh_usage()));
-                if inputs.unbounded_send(refresh).is_err() {
-                    break;
-                }
-            }
-        });
+        self.every(REFRESH_INTERVAL, |server| server.refresh_usage());
     }
 
     /// Reads every account not read lately, while an app is open: those of each installed agent

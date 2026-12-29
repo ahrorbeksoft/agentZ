@@ -2592,7 +2592,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   again. The diagram types are Zed's: flowchart, sequence,
   class, state, ER, gantt, pie, git graph, mindmap, timeline, quadrant chart, XY chart and
   journey; others stay code.
-- **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{restore_transcript,
+- **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{transcript_loaded,
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
   each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when

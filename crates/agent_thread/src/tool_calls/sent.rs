@@ -133,13 +133,7 @@ fn append_live_output(tool_call: &mut ToolCall, data: &str) {
         _ => return,
     };
     let mut output = streamed + &data;
-    if output.len() > LIVE_OUTPUT_LIMIT {
-        let mut start = output.len() - LIVE_OUTPUT_LIMIT;
-        while !output.is_char_boundary(start) {
-            start += 1;
-        }
-        output = output[start..].to_string();
-    }
+    super::keep_end(&mut output, LIVE_OUTPUT_LIMIT);
     tool_call.text = vec![format!("{LIVE_FENCE}{output}\n```")];
 }
 

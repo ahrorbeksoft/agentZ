@@ -409,6 +409,28 @@ impl ThreadView {
             .filter(|turn| turn.entries_start <= index)
     }
 
+    /// The conversation before the entry at `end`, as one of its own: those entries and what's
+    /// said of them, with nothing of the session or of a turn still running.
+    pub fn before(&self, end: usize) -> ThreadView {
+        fn kept<T: Clone>(items: &[T], keeps: impl Fn(&T) -> bool) -> Vec<T> {
+            items.iter().filter(|item| keeps(item)).cloned().collect()
+        }
+        let state = &self.state;
+        ThreadView {
+            entries: self.entries[..end].to_vec(),
+            state: ThreadState {
+                finished_turns: kept(&state.finished_turns, |turn| turn.entries_end <= end),
+                prompts_from_agents: kept(&state.prompts_from_agents, |(entry, _)| *entry < end),
+                task_notices: kept(&state.task_notices, |entry| *entry < end),
+                announced_tasks: kept(&state.announced_tasks, |(entry, _)| *entry < end),
+                sent_times: kept(&state.sent_times, |(entry, _)| *entry < end),
+                handoffs: kept(&state.handoffs, |mark| mark.entry < end),
+                agent_updates: kept(&state.agent_updates, |mark| mark.entry < end),
+                ..ThreadState::default()
+            },
+        }
+    }
+
     /// The user messages sent into a turn while it ran (steered), by entry index, in order:
     /// those after a turn's first entry, ended or running. Turns from before their first
     /// entry was recorded have none.

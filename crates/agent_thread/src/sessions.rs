@@ -10,7 +10,7 @@ use agent_client_protocol::Agent;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::{
-    AuthStatus, ConnectionStatus, Entry, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
+    AuthStatus, ConnectionStatus, FailedMessage, HandoffSource, LoginIdentity, LostHistory,
     PendingHandoff, SessionDefaults, SessionRestore, ThreadAgent,
 };
 use gpui_shared_string::SharedString;
@@ -318,14 +318,6 @@ impl AgentThread {
             })
             .collect();
         pending.splice(0..0, returning);
-    }
-
-    /// Whether the user has sent a message, or queued one.
-    pub fn has_user_message(&self) -> bool {
-        self.view
-            .entries
-            .iter()
-            .any(|entry| matches!(entry, Entry::UserMessage(_)))
     }
 
     /// Tries to open the session again, e.g. after logging in through a terminal.

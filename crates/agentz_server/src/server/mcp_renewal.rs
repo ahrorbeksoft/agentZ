@@ -64,19 +64,16 @@ impl Server {
         };
         let thread_id = session.thread_id;
         let account = session.account.clone();
-        let still = self
-            .mcp_servers
-            .iter()
-            .find(|server| server.name == name && server.reaches(&account))
-            .and_then(|server| match &server.transport {
-                McpTransport::Remote { url, .. } if url == &route.url => Some(server),
-                _ => None,
-            })
-            .is_some();
-        if !still {
+        let server = self.mcp_servers.iter().find(|server| {
+            server.name == name
+                && server.reaches(&account)
+                && matches!(&server.transport,
+                    McpTransport::Remote { url, .. } if url == &route.url)
+        });
+        let Some(server) = server else {
             self.mcp_proxy.drop_route(token, name);
             return Err((404, "That MCP server isn't given to this session anymore."));
-        }
+        };
         match session_id {
             // A claimed session id must be one this route owns — a stale or foreign one
             // (or any, when the route never got one) is answered as expired.
@@ -85,17 +82,12 @@ impl Server {
             }
             _ => {}
         }
-        let takes_sign_in = self
-            .mcp_servers
-            .iter()
-            .find(|server| server.name == name)
-            .is_some_and(mcp_auth::can_sign_in);
         Ok(Routed {
             thread_id,
             url: route.url.clone(),
             headers: route.headers.clone(),
             authorization: route.authorization.clone(),
-            takes_sign_in,
+            takes_sign_in: mcp_auth::can_sign_in(server),
             http_client: self.http_client.clone(),
             streams: route.streams.subscribe(),
         })

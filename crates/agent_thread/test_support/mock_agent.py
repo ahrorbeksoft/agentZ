@@ -149,7 +149,8 @@ agents replay it. "instructions" replies "Instructions: <marks>", a mark for eac
 itself included: "none" for one without them, "own-subagents" or "delegate-only" for the rule
 for subagents they gave, "project:<file>" for a project instructions file it was told to read,
 and "off:<skill>" for each project skill it was told not to use ("+" joining them).
-(`server/discover`) for its instructions and replies "MCP instructions: <mark>".
+"mcp-instructions" asks the MCP server on its ACP connection (`server/discover`) for its
+instructions and replies "MCP instructions: <mark>".
 "instructions-file" replies "Instructions file: <text>" with what `.mock/AGENTS.md` in
 MOCK_HOME says, as an agent whose instructions file agentZ writes reads it.
 
@@ -196,6 +197,8 @@ that `session/load` replays for it. Listing needs a login, as sessions do.
 With MOCK_FORK set, it forks sessions (`session/fork`), as Claude Agent does: the fork, named
 "<session>-fork", knows the messages of the session it forks from its recorded history, which
 "recall" names ("Remembered: hello, build the page"). With MOCK_FORK=fail, forking fails.
+It names those a handoff agentZ embedded in a prompt told it too, from the handoff's
+`<message from="user">` items.
 With MOCK_QUOTA set, it reports its home's 5-hour window over ACP's quota (`mock_quota.py`):
 the `quota` capability, `quota/status`, a `quota/status_update` after each reply, and the
 quota-exceeded error (-32003, with the pool, meter and reset) at the limit in place of "Usage
@@ -203,8 +206,6 @@ limit reached". With MOCK_QUOTA=empty its snapshots have no pools.
 
 With MOCK_NO_LOAD set it can't load sessions though it records a history, as an agent that
 forks sessions without `session/load` or `session/resume` can't.
-So does a session told the user's messages by a handoff agentZ embedded in a prompt, from its
-`<message from="user">` items.
 
 Its `agentInfo` says it's version 1.2.3, or the version in MOCK_AGENT_VERSION.
 
@@ -2543,7 +2544,7 @@ for message in incoming():
                              daemon=True).start()
         elif prompt_text == "subagents" or prompt_text.startswith("subagents "):
             words = prompt_text.split()[1:]
-            flags = ("standard", "permission", "resume")
+            flags = ("permission", "resume")
             numbers = [word for word in words if word not in flags]
             pause = float(numbers[0]) if numbers else 0.2
             run_subagents(message["id"], params["sessionId"], pause, "permission" in words,

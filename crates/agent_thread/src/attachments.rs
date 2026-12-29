@@ -214,16 +214,8 @@ impl AttachmentWriter {
 
     /// Waits until every queued write and removal has landed.
     pub fn flush(&self) {
-        let Some(sender) = &self.sender else {
-            return;
-        };
-        let (done, written) = mpsc::channel();
-        if sender
-            .send(AttachmentWriteMessage::Flush(done))
-            .log_err()
-            .is_some()
-        {
-            written.recv().log_err();
+        if let Some(handle) = self.handle() {
+            handle.flush();
         }
     }
 

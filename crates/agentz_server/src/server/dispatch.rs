@@ -1166,6 +1166,19 @@ impl Server {
         });
     }
 
+    /// Runs `act` on the server's task each time `interval` passes, for as long as it runs.
+    pub(super) fn every(&self, interval: std::time::Duration, act: fn(&mut Server)) {
+        let inputs = self.inputs.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(interval).await;
+                if inputs.unbounded_send(Input::Run(Box::new(act))).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     /// Answers a request, after sending what it changed.
     pub(super) fn respond(&mut self, client: ClientId, id: u64, result: Result<Response>) {
         let result = result.map_err(|error| ErrorResponse {

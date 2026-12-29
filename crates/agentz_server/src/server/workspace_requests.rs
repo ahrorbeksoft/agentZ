@@ -9,8 +9,8 @@ use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::terminal::{TerminalCommand, TerminalKey};
 use agentz_protocol::thread::{
-    ContextUsage, Entry, FailedMessage, PendingHandoff, ThreadState, ThreadView, fork_handoff,
-    handoff_budget, merge_handoff, session_handoff, subchat_handoff,
+    ContextUsage, Entry, FailedMessage, PendingHandoff, ThreadView, fork_handoff, handoff_budget,
+    merge_handoff, session_handoff, subchat_handoff,
 };
 use agentz_protocol::workspace::{WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{ConnectionId, PromptPart, Request, Response};
@@ -541,69 +541,10 @@ impl Server {
                 }
             },
         };
-        // The agent's session stands in for the conversation only when the fork has all of it
-        // and the agent knows it all: nothing waits to be told to it, and its session loaded.
-        let source_session = thread
-            .session_id
-            .clone()
-            .filter(|_| {
-                end == running.entries.len()
-                    && !running.is_working()
-                    && running.state.pending_handoffs.is_empty()
-                    && running.state.lost_history.is_none()
-            })
-            .map(acp::SessionId::new);
+        let source_session = session_to_fork(&thread, running, end);
         // The fork's agent is the source's, in a session of its own.
         let budget = handoff_budget(new_session_window(running.state.usage), 0);
-        let state = &running.state;
-        let fork_view = ThreadView {
-            entries: running.entries[..end].to_vec(),
-            state: ThreadState {
-                finished_turns: state
-                    .finished_turns
-                    .iter()
-                    .filter(|turn| turn.entries_end <= end)
-                    .cloned()
-                    .collect(),
-                prompts_from_agents: state
-                    .prompts_from_agents
-                    .iter()
-                    .filter(|(index, _)| *index < end)
-                    .cloned()
-                    .collect(),
-                task_notices: state
-                    .task_notices
-                    .iter()
-                    .copied()
-                    .filter(|index| *index < end)
-                    .collect(),
-                announced_tasks: state
-                    .announced_tasks
-                    .iter()
-                    .filter(|(index, _)| *index < end)
-                    .cloned()
-                    .collect(),
-                sent_times: state
-                    .sent_times
-                    .iter()
-                    .copied()
-                    .filter(|(index, _)| *index < end)
-                    .collect(),
-                handoffs: state
-                    .handoffs
-                    .iter()
-                    .filter(|mark| mark.entry < end)
-                    .cloned()
-                    .collect(),
-                agent_updates: state
-                    .agent_updates
-                    .iter()
-                    .filter(|update| update.entry < end)
-                    .cloned()
-                    .collect(),
-                ..ThreadState::default()
-            },
-        };
+        let fork_view = running.before(end);
         let agent_name = self.agent_name(&agent_id).to_string();
         let choice = thread
             .workspace
@@ -731,16 +672,7 @@ impl Server {
         } else {
             running.entries.len()
         };
-        let source_session = thread
-            .session_id
-            .clone()
-            .filter(|_| {
-                end == running.entries.len()
-                    && !running.is_working()
-                    && running.state.pending_handoffs.is_empty()
-                    && running.state.lost_history.is_none()
-            })
-            .map(acp::SessionId::new);
+        let source_session = session_to_fork(&thread, running, end);
         let agent_name = self.agent_name(&agent_id).to_string();
         let budget = handoff_budget(
             new_session_window(running.state.usage),
@@ -1091,6 +1023,22 @@ async fn is_inside(path: &Path, folder: &Path) -> bool {
         (Ok(path), Ok(folder)) => path != folder && path.starts_with(&folder),
         _ => false,
     }
+}
+
+/// The thread's session, when it stands in for the conversation up to `end` in a fork's: that's
+/// all of it, and the agent knows it all, as nothing waits to be told to it and its session
+/// loaded.
+fn session_to_fork(
+    thread: &projects::Thread,
+    running: &agent_thread::AgentThread,
+    end: usize,
+) -> Option<acp::SessionId> {
+    let knows_it_all = end == running.entries.len()
+        && !running.is_working()
+        && running.state.pending_handoffs.is_empty()
+        && running.state.lost_history.is_none();
+    let session = thread.session_id.clone().filter(|_| knows_it_all)?;
+    Some(acp::SessionId::new(session))
 }
 
 /// The window of a new session of the agent whose session reported `usage`: the same model's,
