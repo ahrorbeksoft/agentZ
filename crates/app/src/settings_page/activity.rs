@@ -1,21 +1,24 @@
-//! Settings › Activity: what agents changed through agentZ's tools on every machine, newest
-//! first (`design/agent-control-everything` topic 14, without undo): each change with its
-//! thread, agent, machine and time, whether the user allowed it in a card, and a link to the
-//! setting it changed. It reads each server's log as it opens and again when one changes.
+//! Settings › Activity: what agents changed through agentZ's tools on every machine, and what
+//! connected apps did there, newest first (`design/agent-control-everything` topic 14, without
+//! undo): each change with its thread, agent, machine and time, whether the user allowed it in
+//! a card, and a link to the setting it changed. It reads each server's log as it opens and again when one changes.
 //! Under it, the changes that ask first, each with Always Allow: on, agents make it without
 //! asking, on every machine (a card's Always Allow turns it on for its machine).
 
 use std::time::SystemTime;
 
 use agentz_protocol::agents::AgentId;
-use agentz_protocol::setup::{ASKING_TOOLS, Activity, SettingsPlace, catalog_wording};
+use agentz_protocol::setup::{
+    ASKING_TOOLS, Activity, STARTED_A_THREAD, SettingsPlace, catalog_wording,
+};
 use agentz_protocol::{Request, Response};
 use gpui::{AnyElement, App, Context, Subscription, Task, Window};
 use ui::{Switch, prelude::*};
 
 use super::rows::{render_row, render_section, render_section_with_note};
-use super::{Section, SettingsPage};
-use crate::machines::{MachineId, Machines};
+use super::{Section, SettingsPage, SettingsPageEvent};
+use crate::controls::ActionButton;
+use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClientEvent;
 use crate::times::format_ago;
@@ -86,7 +89,10 @@ pub(super) fn activity_details(
 ) -> String {
     [
         Some(activity.thread_title.clone()),
-        Some(activity_agent_name(machines, machine, activity, cx)),
+        Some(match &activity.app {
+            Some(app) => app.clone(),
+            None => activity_agent_name(machines, machine, activity, cx),
+        }),
         Some(activity_machine_label(machines, activity, log_label, cx)),
         Some(format_ago(activity.at, now)),
         activity.allowed.then(|| "you allowed it".to_string()),
@@ -192,7 +198,7 @@ impl SettingsPage {
                         )
                     } else {
                         Label::new(
-                            "Nothing yet. When an agent changes a setting through agentZ, it shows here.",
+                            "Nothing yet. What agents change through agentZ, and what connected apps do, shows here.",
                         )
                         .size(LabelSize::Small)
                         .color(Color::Muted)
@@ -213,7 +219,7 @@ impl SettingsPage {
                 .into_any_element()
         }));
         vec![
-            render_section("What agents changed", rows, cx),
+            render_section("What agents and apps did", rows, cx),
             self.render_always_allowed(cx),
         ]
     }
@@ -286,17 +292,44 @@ impl SettingsPage {
         let slug = machine.slug();
         let machines = self.machines.read(cx);
         let details = activity_details(machines, machine, activity, label, now, cx);
+        // A connected app has no thread of its own: the one named is what it did it to.
+        let is_app = activity.app.is_some();
+        let app_thread = activity.thread_id.filter(|_| is_app).and_then(|thread_id| {
+            let store = machines.client(machine, cx)?.read(cx).projects().clone();
+            let title = store.read(cx).thread(thread_id)?.title.clone();
+            Some((
+                ThreadKey {
+                    machine,
+                    thread: thread_id,
+                },
+                title,
+            ))
+        });
+        let summary = match &app_thread {
+            // The server leaves the title out, which can be what the app typed.
+            Some((_, title)) if activity.summary == STARTED_A_THREAD => {
+                format!("Started “{title}”")
+            }
+            _ => activity.summary.clone(),
+        };
         h_flex()
             .debug_selector(move || format!("activity-{slug}-{id}"))
             .px_4()
             .py_2p5()
             .gap_3()
+            .when(is_app, |row| {
+                row.child(
+                    Icon::new(IconName::Plug)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+            })
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .gap_0p5()
-                    .child(Label::new(activity.summary.clone()).truncate())
+                    .child(Label::new(summary).truncate())
                     .child(
                         Label::new(details)
                             .size(LabelSize::Small)
@@ -304,6 +337,19 @@ impl SettingsPage {
                             .truncate(),
                     ),
             )
+            .children(app_thread.map(|(thread, _)| {
+                let slug = machine.slug();
+                div()
+                    .flex_none()
+                    .debug_selector(move || format!("activity-thread-{slug}-{id}"))
+                    .child(
+                        ActionButton::new(("activity-thread", id as usize), "Open").on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.emit(SettingsPageEvent::OpenThread(thread))
+                            }),
+                        ),
+                    )
+            }))
             .children(activity.place.clone().map(|place| {
                 let slug = machine.slug();
                 div()

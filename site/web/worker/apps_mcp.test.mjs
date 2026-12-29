@@ -341,6 +341,20 @@ test("every machine answers for itself, side by side", async () => {
   }
 });
 
+test("the account's list says how many machines an app could reach", async () => {
+  const world = await setup();
+  try {
+    const { env, auth } = world;
+    const machines = async () => (await api(env, "GET", "/api/apps", undefined, auth)).json.machines;
+    assert.equal(await machines(), 0);
+    await world.link("mac-1234", "macbook");
+    await world.link("box-1234", "devbox1");
+    assert.equal(await machines(), 2);
+  } finally {
+    world.end();
+  }
+});
+
 test("what every machine answers the same goes to one that's there", async () => {
   const world = await setup();
   try {

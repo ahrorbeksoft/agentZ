@@ -388,7 +388,13 @@ async function list(request: Request, env: Env, session: SessionRow): Promise<Re
   )
     .bind(session.user_id, nowSecs())
     .all<{ access: string; goes_to: string }>();
+  const { machines } = (await env.DB.prepare(
+    "SELECT COUNT(*) AS machines FROM relay_tunnels WHERE user_id = ?"
+  )
+    .bind(session.user_id)
+    .first<{ machines: number }>()) ?? { machines: 0 };
   return jsonResponse({
+    machines,
     address: `${new URL(request.url).origin}/mcp`,
     apps: results.map((app) => ({ ...app, access: levelOf(app.access)?.name ?? app.access })),
   });

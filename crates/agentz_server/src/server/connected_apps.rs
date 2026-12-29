@@ -12,6 +12,7 @@
 
 use std::time::Duration;
 
+use agentz_protocol::setup::STARTED_A_THREAD;
 use agentz_protocol::{Response, ServerMessage, ToolResult};
 use collections::HashMap;
 use futures::StreamExt as _;
@@ -490,7 +491,7 @@ impl Server {
         let (tool, (summary, thread_id)) = match tool {
             "agentz_thread_launch" => (
                 "agentz_thread_launch",
-                ("Started a thread".to_string(), started(value)),
+                (STARTED_A_THREAD.to_string(), started(value)),
             ),
             "create_threads" => {
                 let threads: Vec<ThreadId> = value["threads"]
@@ -500,7 +501,7 @@ impl Server {
                     .filter_map(started)
                     .collect();
                 let summary = match threads.len() {
-                    1 => "Started a thread".to_string(),
+                    1 => STARTED_A_THREAD.to_string(),
                     count => format!("Started {count} threads"),
                 };
                 ("create_threads", (summary, threads.first().copied()))

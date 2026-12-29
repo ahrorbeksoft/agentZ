@@ -36,6 +36,7 @@ mod account_sync;
 mod accounts;
 mod activity;
 mod agents;
+mod connected_apps;
 mod dictation;
 mod fusion;
 mod general;

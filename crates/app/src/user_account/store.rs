@@ -27,6 +27,7 @@ use super::vault::{
 };
 
 mod browser;
+mod connected_apps;
 mod finish;
 #[cfg(test)]
 pub(crate) use browser::sign_out_confirmation;
@@ -108,6 +109,7 @@ pub(crate) struct UserAccountStore {
     last_remote_vault: Option<VaultPayload>,
     sessions: Vec<DeviceSession>,
     loading_sessions: bool,
+    apps: connected_apps::AppsState,
     /// Snapshot of known machine sync keys so local removals create tombstones.
     known_machine_keys: HashSet<String>,
     /// True while applying a pulled vault to `AppSettingsStore` so the observer doesn't echo push.
@@ -198,6 +200,7 @@ impl UserAccountStore {
             status,
             last_remote_vault: None,
             sessions: Vec::new(),
+            apps: Default::default(),
             loading_sessions: false,
             known_machine_keys,
             applying_remote: false,
@@ -572,6 +575,7 @@ impl UserAccountStore {
         self.pending_push = None;
         self.last_remote_vault = None;
         self.sessions.clear();
+        self.apps = Default::default();
         self.status = SyncStatus::SignedOut;
         if self.persist {
             remove_session().log_err();
@@ -624,6 +628,7 @@ impl UserAccountStore {
         self.pending_push = None;
         self.last_remote_vault = None;
         self.sessions.clear();
+        self.apps = Default::default();
         self.loading_sessions = false;
         self.status = SyncStatus::SessionExpired(message);
         if self.persist {
@@ -650,6 +655,7 @@ impl UserAccountStore {
                 self.pending_push = None;
                 self.last_remote_vault = None;
                 self.sessions.clear();
+                self.apps = Default::default();
                 self.loading_sessions = false;
                 self.status = SyncStatus::SignedOut;
                 #[cfg(target_family = "wasm")]
@@ -676,6 +682,7 @@ impl UserAccountStore {
                 self.pending_push = None;
                 self.last_remote_vault = None;
                 self.sessions.clear();
+                self.apps = Default::default();
                 self.loading_sessions = false;
                 self.status = match next.last_synced_at {
                     Some(at) => SyncStatus::Synced { at },
@@ -700,6 +707,7 @@ impl UserAccountStore {
         };
         self.loading_sessions = true;
         cx.notify();
+        self.refresh_connected_apps(cx);
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
             let result = api.list_sessions(&token).await;

@@ -3,8 +3,8 @@
 //! focus back when they close.
 
 use gpui::{
-    Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable as _, PathPromptOptions,
-    Window,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable as _,
+    PathPromptOptions, Window,
 };
 use ui::prelude::*;
 
@@ -13,6 +13,7 @@ use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
 use crate::app_settings::MachineProfile;
 use crate::command_palette::CommandPalette;
 use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
+use crate::connect_app_modal::ConnectAppModal;
 use crate::go_to_picker::{GoToPicker, thread_places};
 #[cfg(not(target_family = "wasm"))]
 use crate::machine_modal::MachineModal;
@@ -22,6 +23,7 @@ use crate::settings_page::{AccountDialog, ImportSkillsDialog};
 use crate::shortcut_sheet::ShortcutSheet;
 use crate::snooze::CustomSnoozeModal;
 use crate::updates::UpdateDialog;
+use crate::user_account::UserAccountStore;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
 use crate::{GoTo, OpenFolder, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
 
@@ -115,21 +117,70 @@ impl Shell {
         cx.notify();
     }
 
-    /// A dialog the settings page made, which gives focus back to the page as it closes.
     pub(super) fn open_user_account_modal(
         &mut self,
         mode: UserAccountModalMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_user_account_modal(mode, window, cx);
+    }
+
+    /// The account's dialog, unless it can't show now.
+    fn show_user_account_modal(
+        &mut self,
+        mode: UserAccountModalMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<UserAccountModal>> {
         if !self.make_room_for(OverlayKind::UserAccount, window, cx) {
-            return;
+            return None;
         }
         let previous = window.focused(cx);
         let modal = cx.new(|cx| UserAccountModal::new(mode, window, cx));
-        self.open_overlay(OverlayKind::UserAccount, modal, previous, window, cx);
+        self.open_overlay(
+            OverlayKind::UserAccount,
+            modal.clone(),
+            previous,
+            window,
+            cx,
+        );
+        Some(modal)
     }
 
+    /// Connect an App, after signing in where nobody is.
+    pub(super) fn connect_app(
+        &mut self,
+        _: &crate::ConnectApp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_signed_in =
+            |cx: &App| UserAccountStore::try_global(cx).is_some_and(|a| a.read(cx).is_signed_in());
+        if !is_signed_in(cx) {
+            let Some(modal) =
+                self.show_user_account_modal(UserAccountModalMode::SignIn, window, cx)
+            else {
+                return;
+            };
+            // Gone once it's closed, however it was: only signed in does it go on.
+            cx.observe_release_in(&modal, window, move |this, _, window, cx| {
+                if is_signed_in(cx) {
+                    this.connect_app(&crate::ConnectApp, window, cx);
+                }
+            })
+            .detach();
+            return;
+        }
+        if !self.make_room_for(OverlayKind::ConnectApp, window, cx) {
+            return;
+        }
+        let previous = window.focused(cx);
+        let modal = cx.new(|cx| ConnectAppModal::new(window, cx));
+        self.open_overlay(OverlayKind::ConnectApp, modal, previous, window, cx);
+    }
+
+    /// A dialog the settings page made, which gives focus back to the page as it closes.
     pub(super) fn open_settings_overlay<V: Render + EventEmitter<DismissEvent>>(
         &mut self,
         kind: OverlayKind,

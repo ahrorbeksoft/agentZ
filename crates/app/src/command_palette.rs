@@ -20,10 +20,16 @@ const HIDDEN_NAMESPACES: &[&str] = &["menu", "text_input"];
 
 /// t3code's search terms: words that find a command besides its name, as "messages" finds
 /// t3code's "Find in current thread".
-const SEARCH_TERMS: &[(&str, &[&str])] = &[(
-    "agent::FindInThread",
-    &["find", "search", "messages", "plans"],
-)];
+const SEARCH_TERMS: &[(&str, &[&str])] = &[
+    (
+        "agent::FindInThread",
+        &["find", "search", "messages", "plans"],
+    ),
+    (
+        "agentz::ConnectApp",
+        &["mcp", "claude code", "claude.ai", "chatgpt", "codex"],
+    ),
+];
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
