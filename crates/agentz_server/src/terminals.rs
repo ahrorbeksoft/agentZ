@@ -516,6 +516,7 @@ impl Terminal {
                 // The loop has ended; its thread lets the PTY go as it finishes.
                 self.event_loop.take();
                 self.sender.take();
+                free_spare_rows(&self.term);
                 if self.exit.is_none() {
                     self.exited(TerminalExit {
                         code: None,
@@ -532,6 +533,9 @@ impl Terminal {
             waiter.send(exit.clone()).ok();
         }
         self.exit = Some(exit);
+        // The system may give its id to another program from now on, and an ended terminal can
+        // stay for days: closed then, it would end that program and its whole session.
+        self.child_pid = None;
     }
 
     pub(crate) fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
@@ -576,6 +580,7 @@ impl Terminal {
         let event_loop = self.event_loop.take();
         let paused = self.paused.take();
         if event_loop.is_some() || paused.is_some() {
+            let term = self.term.clone();
             std::thread::Builder::new()
                 .name("terminal-end".into())
                 .spawn(move || {
@@ -584,6 +589,7 @@ impl Terminal {
                     {
                         log::error!("a terminal's event loop panicked");
                     }
+                    free_spare_rows(&term);
                     drop(paused);
                 })
                 .log_err();
@@ -642,6 +648,12 @@ impl Terminal {
         }
         crate::detect::process::foreground_process_group_id(self.child_pid?)
     }
+}
+
+/// Frees the rows the screen keeps ready for more output, once there's no more to come: a
+/// thousand at a time, some 2 MB, for a terminal an agent's thread can keep for days.
+fn free_spare_rows<T>(term: &FairMutex<Term<T>>) {
+    term.lock().grid_mut().truncate();
 }
 
 /// The fallback when the shell couldn't join a job object. It runs on a terminal-shutdown

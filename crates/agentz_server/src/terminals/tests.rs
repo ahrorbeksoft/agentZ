@@ -250,6 +250,7 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     })
     .await;
     let exit = terminal.wait_for_exit();
+    let child = terminal.child_pid.expect("the terminal's process");
     terminal.kill();
     tokio::time::timeout(Duration::from_secs(10), exit)
         .await
@@ -258,8 +259,10 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     assert!(terminal.frame().exited.is_some());
     assert!(terminal.screen_text().contains("\nstarted"));
 
+    // Its process id is another program's to have from here: closing the terminal names none.
+    assert_eq!(terminal.child_pid, None);
+
     // Dropping the PTY removes its handler before it collects the process.
-    let child = terminal.child_pid.expect("the terminal's process");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while process_exists(child) {
         assert!(
