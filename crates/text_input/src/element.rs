@@ -196,6 +196,9 @@ impl TextElement {
         let colors = cx.theme().colors();
         let content = if input.masked {
             SharedString::from(MASK.to_string().repeat(input.content.chars().count()))
+        } else if input.keeps_line_breaks && input.content.contains('\n') {
+            // One byte for another, so where things are in the text stays the same.
+            SharedString::from(input.content.replace('\n', " "))
         } else {
             input.content.clone()
         };

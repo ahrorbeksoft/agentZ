@@ -36,6 +36,7 @@ impl TextInput {
             max_lines: None,
             min_lines: 1,
             line_breaks: false,
+            keeps_line_breaks: false,
             chips: Vec::new(),
             next_chip_id: 0,
             scroll_top: px(0.),
@@ -81,6 +82,14 @@ impl TextInput {
     pub fn wrapping(mut self, max_lines: usize) -> Self {
         self.max_lines = Some(max_lines.max(1));
         self.line_breaks = false;
+        self
+    }
+
+    /// One line that keeps the line breaks of what's pasted, each drawn as a space: for a
+    /// secret, where one of several lines (a private key, a JSON key) is broken without them.
+    /// Typing makes none.
+    pub fn keeps_line_breaks(mut self) -> Self {
+        self.keeps_line_breaks = true;
         self
     }
 
@@ -242,7 +251,7 @@ impl TextInput {
 
     /// Types `text` in place of the selection.
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
-        let text = if self.line_breaks {
+        let text = if self.line_breaks || self.keeps_line_breaks {
             text.replace("\r\n", "\n")
         } else {
             text.replace(['\r', '\n'], " ")

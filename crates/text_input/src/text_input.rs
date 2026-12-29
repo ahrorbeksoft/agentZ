@@ -324,6 +324,8 @@ pub struct TextInput {
     min_lines: usize,
     /// Whether Shift-Enter and pasting make line breaks, with several lines.
     line_breaks: bool,
+    /// Whether pasted text keeps its line breaks on the input's one line.
+    keeps_line_breaks: bool,
     chips: Vec<Chip>,
     next_chip_id: ChipId,
     scroll_top: Pixels,
