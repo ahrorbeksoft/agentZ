@@ -32,22 +32,24 @@ pub(super) fn round_trip_text(round_trip: Duration) -> String {
 }
 
 /// A route as the mock names it: its icon, its kind, where in the code font, its round trip,
-/// and "Not reachable" when it didn't answer.
+/// and "Not reachable" when it didn't answer. Its address truncates where the row is narrow, so
+/// what follows it stays whole, or `wraps` where the line is its own.
 pub(super) fn render_route(
     route: &Route,
     round_trip: Option<Duration>,
     answers: Option<bool>,
     color: Color,
+    wraps: bool,
     cx: &App,
 ) -> AnyElement {
     let label = match route.kind {
         RouteKind::Local => "Local",
         kind => kind.label(),
     };
-    // Its address truncates where the row is narrow, so what follows it stays whole.
     h_flex()
         .min_w_0()
-        .gap_1()
+        .when(wraps, |line| line.flex_wrap())
+        .gap_x_1()
         .child(
             Icon::new(route_icon(route.kind))
                 .size(IconSize::XSmall)
@@ -56,11 +58,13 @@ pub(super) fn render_route(
         .child(Label::new(label).size(LabelSize::Small).color(color))
         .when(!route.shown.is_empty(), |line| {
             line.child(
-                Label::new(route.shown.clone())
-                    .size(LabelSize::Small)
-                    .color(Color::Placeholder)
-                    .buffer_font(cx)
-                    .truncate(),
+                div().min_w_0().max_w_full().child(
+                    Label::new(route.shown.clone())
+                        .size(LabelSize::Small)
+                        .color(Color::Placeholder)
+                        .buffer_font(cx)
+                        .when(!wraps, |address| address.truncate()),
+                ),
             )
         })
         .when_some(round_trip, |line, round_trip| {
@@ -99,6 +103,7 @@ pub(super) fn shown_route(routes: &[RouteStatus]) -> Option<&RouteStatus> {
 pub(super) fn render_route_part(
     machine: MachineId,
     client: Option<&Entity<ServerClient>>,
+    wraps: bool,
     cx: &App,
 ) -> Option<AnyElement> {
     let routes = client?.read(cx).routes();
@@ -118,6 +123,7 @@ pub(super) fn render_route_part(
                 round_trip,
                 None,
                 Color::Muted,
+                wraps,
                 cx,
             ))
             .into_any_element(),
@@ -200,7 +206,7 @@ impl SettingsPage {
         let route = machine
             .routes
             .first()
-            .map(|route| render_route(route, None, None, Color::Muted, cx));
+            .map(|route| render_route(route, None, None, Color::Muted, false, cx));
         let found = machine.clone();
         h_flex()
             .debug_selector(move || format!("machines-found-{index}"))

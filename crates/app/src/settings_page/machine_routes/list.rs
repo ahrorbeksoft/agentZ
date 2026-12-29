@@ -443,7 +443,7 @@ impl SettingsPage {
                             .gap_1p5()
                             .min_w_0()
                             .overflow_hidden()
-                            .child(render_route(&route, None, None, color, cx))
+                            .child(render_route(&route, None, None, color, false, cx))
                             .children(source.map(|source| {
                                 div().flex_none().child(
                                     Label::new(format!("· {source}"))

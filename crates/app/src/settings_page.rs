@@ -861,7 +861,7 @@ impl SettingsPage {
             Section::Activity => {
                 return (PageHeader::new("Activity"), self.render_activity(cx));
             }
-            Section::Machines => (self.machines_header(cx), self.render_machines(cx)),
+            Section::Machines => (self.machines_header(cx), self.render_machines(window, cx)),
             Section::Sharing => (
                 self.sharing_header(window, cx),
                 self.render_sharing(window, cx),

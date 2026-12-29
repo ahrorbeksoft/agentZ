@@ -143,16 +143,21 @@ impl SettingsPage {
 
     /// Settings › Machines: this Mac, the saved machines with how their connections are doing,
     /// and the form that adds or edits one (herdr's endpoints).
-    pub(super) fn render_machines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_machines(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let is_phone = crate::responsive::is_phone(window);
         let profiles = self.app_settings.read(cx).settings().machines.clone();
         let mut rows = Vec::new();
         // A browser has no machine of its own (decision 13 B).
         #[cfg(not(target_family = "wasm"))]
-        rows.push(self.render_machine_row(None, cx));
+        rows.push(self.render_machine_row(None, is_phone, cx));
         rows.extend(
             profiles
                 .iter()
-                .map(|profile| self.render_machine_row(Some(profile), cx)),
+                .map(|profile| self.render_machine_row(Some(profile), is_phone, cx)),
         );
         let mut sections = Vec::new();
         if !profiles.is_empty() {
@@ -234,12 +239,15 @@ impl SettingsPage {
     /// t3code's `EnvironmentRow`: the machine's icon (which opens the icon picker), its name
     /// over one line of how it's reached, its status and (when there's an update) its server's
     /// version, then its actions as buttons and another machine's switch. A switched-off row
-    /// dims.
+    /// dims. On a phone the route and the status go under all of it, a line each.
     fn render_machine_row(
         &self,
         profile: Option<&MachineProfile>,
+        is_phone: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // This computer's route is a word, which fits beside its one button.
+        let is_phone = is_phone && profile.is_some();
         let machine = profile.map_or(MachineId::Local, |profile| MachineId::Remote(profile.id));
         let client = self.machines.read(cx).client(machine, cx);
         let is_enabled = profile.is_none_or(|profile| profile.enabled);
@@ -249,12 +257,12 @@ impl SettingsPage {
         };
         // Its route, with every route on hover (round topic 1 A); a switched-off machine's SSH
         // target, as it has no client.
-        let route = render_route_part(machine, client.as_ref(), cx).or_else(|| {
+        let route = render_route_part(machine, client.as_ref(), is_phone, cx).or_else(|| {
             profile
                 .filter(|profile| !profile.target.is_empty())
                 .map(|profile| {
                     let route = Route::new(RouteKind::Ssh, &profile.target, &profile.target);
-                    render_route(&route, None, None, Color::Muted, cx)
+                    render_route(&route, None, None, Color::Muted, is_phone, cx)
                 })
         });
         let connection = match &client {
@@ -282,7 +290,7 @@ impl SettingsPage {
             .flatten()
             .collect::<Vec<_>>()
             .join(" · ");
-        let subtitle: SharedString = if route.is_some() {
+        let subtitle: SharedString = if route.is_some() && !is_phone {
             format!("· {rest}").into()
         } else {
             rest.into()
@@ -412,55 +420,76 @@ impl SettingsPage {
             )
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(0.), px(4.)));
-        let row =
-            h_flex()
-                .debug_selector(|| format!("machine-row-{id_suffix}"))
-                .gap_3()
-                .child(icon_picker)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Label::new(label).truncate())
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap_1()
-                                .children(route)
-                                .child(
-                                    Label::new(subtitle)
-                                        .size(LabelSize::Small)
-                                        .color(if is_error { Color::Error } else { Color::Muted })
-                                        .truncate(),
-                                )
-                                .children(warning.map(|warning| {
-                                    Label::new(format!(" · {warning}"))
-                                        .size(LabelSize::Small)
-                                        .color(Color::Warning)
-                                        .truncate()
-                                }))
-                                .children(routes_button),
-                        )
-                        .children(hint.map(|hint| {
-                            Label::new(hint).size(LabelSize::Small).color(Color::Muted)
-                        })),
-                )
+        let status = Label::new(subtitle)
+            .size(LabelSize::Small)
+            .color(if is_error { Color::Error } else { Color::Muted });
+        let warning = warning.map(|warning| {
+            Label::new(format!(" · {warning}"))
+                .size(LabelSize::Small)
+                .color(Color::Warning)
+        });
+        let hint = hint.map(|hint| Label::new(hint).size(LabelSize::Small).color(Color::Muted));
+        // On a phone the buttons leave the route no room beside them.
+        let (beside, under) = if is_phone {
+            let lines = v_flex()
+                .debug_selector(|| format!("machine-lines-{id_suffix}"))
+                .pt_1()
+                .children(route)
                 .child(
                     h_flex()
-                        .flex_none()
-                        .gap_1()
-                        .children(update_button)
-                        .children(retry_button)
-                        .children(restart_button)
-                        .children(edit_button)
-                        .children(remove_button)
-                        .children(switch),
-                );
+                        .flex_wrap()
+                        .gap_x_1()
+                        // The reason a connection failed can be longer than the line.
+                        .child(
+                            div()
+                                .debug_selector(|| format!("machine-status-{id_suffix}"))
+                                .min_w_0()
+                                .max_w_full()
+                                .child(status),
+                        )
+                        .children(warning.map(|warning| div().max_w_full().child(warning)))
+                        .children(routes_button),
+                )
+                .children(hint);
+            (None, Some(lines))
+        } else {
+            let line = h_flex()
+                .min_w_0()
+                .gap_1()
+                .children(route)
+                .child(status.truncate())
+                .children(warning.map(|warning| warning.truncate()))
+                .children(routes_button);
+            (Some(v_flex().min_w_0().child(line).children(hint)), None)
+        };
+        let row = h_flex()
+            .debug_selector(|| format!("machine-row-{id_suffix}"))
+            .gap_3()
+            .child(icon_picker)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Label::new(label).truncate())
+                    .children(beside),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .children(update_button)
+                    .children(retry_button)
+                    .children(restart_button)
+                    .children(edit_button)
+                    .children(remove_button)
+                    .children(switch),
+            );
         v_flex()
             .px_4()
             .py_2p5()
             .when(!is_enabled, |row| row.opacity(0.6))
             .child(row)
+            .children(under)
             .children(routes_list)
             .into_any_element()
     }

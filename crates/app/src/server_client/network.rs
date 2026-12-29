@@ -147,6 +147,30 @@ impl ServerClient {
         }
     }
 
+    /// Which of the machine's devices this one is, by the token it was given there; `None`
+    /// where it has none, as on the machine itself.
+    pub(crate) fn own_device(&self, cx: &App) -> gpui::Task<Option<DeviceId>> {
+        #[cfg(target_family = "wasm")]
+        return gpui::Task::ready({
+            _ = cx;
+            self.routes()
+                .iter()
+                .find_map(|route| crate::web_storage::token_for(&route.route.address))
+                .map(|token| DeviceId(token.device))
+        });
+        #[cfg(not(target_family = "wasm"))]
+        {
+            use util::ResultExt as _;
+
+            let Some(machine_id) = self.machine_id() else {
+                return gpui::Task::ready(None);
+            };
+            cx.background_spawn(async move {
+                Some(load_tokens().log_err()?.remove(&machine_id)?.device)
+            })
+        }
+    }
+
     /// Asks the machine, over the connection there is, for a device token for this Mac and
     /// keeps it: pairing with no code (`design/connections`, topic 10 B).
     pub(super) fn issue_device_token(&self, cx: &mut Context<Self>) -> gpui::Task<Result<()>> {

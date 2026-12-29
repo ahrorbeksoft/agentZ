@@ -423,6 +423,24 @@ impl ConfirmRequest {
         }
     }
 
+    /// Sharing's Revoke on the very device it's clicked on.
+    pub fn revoke_this_device(
+        machine_label: &str,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: IconName::Exit,
+            title: "Revoke this device?".into(),
+            message: format!(
+                "It's the one you're using now. It loses its access to {machine_label} until \
+                 it's let in again."
+            )
+            .into(),
+            confirm_label: "Revoke".into(),
+            ..Self::question(on_confirm)
+        }
+    }
+
     /// Something else that restarts a machine's server, `message` saying what that stops.
     pub fn restart_server(
         title: impl Into<SharedString>,

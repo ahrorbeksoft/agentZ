@@ -7151,7 +7151,9 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
 - **Sharing** (`settings_page/network_access.rs`, `server_client/network.rs`): Settings ›
   Sharing, beside Machines, with the machine picker at the top: live LAN and optional Tailscale
   status (with copyable address / install & DNS links, and no lock switches), optional Agent
-  HTTPS exit, Show Code (code, link and QR code inline), and paired devices with Revoke. It
+  HTTPS exit, Show Code (code, link and QR code inline), and paired devices with Revoke
+  (this one marked "This device" by the token kept for the machine, `ServerClient::own_device`,
+  and asked about first). It
   watches the picked machine's status only while shown.
 - **Trust over SSH** (topic 3 A): an app connected over SSH asks that server for a device
   token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
