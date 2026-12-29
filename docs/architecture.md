@@ -5757,7 +5757,7 @@ for `t3_`.
   sent by the app, marks its device as another machine's, so app-side writes ask too —
   `machines/app_calls.rs` on the app answers each variant). Every successful change
   lands in `activity.jsonl` (`tools/activity.rs`, newest last, capped at 2,000, ordered
-  writes) with `activityId` and `setting` (the place's label) on its result: what it
+  writes; a line that can't be read is left out alone, `projects::load_state_lines`) with `activityId` and `setting` (the place's label) on its result: what it
   did in a line, never its arguments or secrets, and `SettingsPlace`
   (`agentz_protocol::setup::settings_place`, shared by server and app), the page in
   Settings where what it changed shows. What a connected app did is there too, under its
