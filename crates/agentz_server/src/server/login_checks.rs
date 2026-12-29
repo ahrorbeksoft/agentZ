@@ -1,8 +1,10 @@
 //! Whether each account is logged in: from its threads and login sessions, or from the check
 //! its agent's description names (an empty session, or the agent's own status command).
 
+use agentz_protocol::ConnectionId;
 use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::thread::ConnectionStatus;
 use anyhow::Context as _;
 use projects::{ThreadId, TurnFailure};
 use util::ResultExt as _;
@@ -69,34 +71,49 @@ impl Server {
 
     /// Keeps what a check found of the account's login.
     fn record_login(&mut self, agent_id: &AgentId, account: Option<AccountId>, logged_in: bool) {
-        let was_logged_in = self.accounts.get(agent_id).logged_in(account) == Some(true);
         self.accounts.update(agent_id, |accounts| {
             accounts.set_logged_in(account, logged_in)
         });
         if !logged_in {
             self.synced_login_refused(agent_id, account);
-        } else if !was_logged_in {
-            self.forget_logins_needed(agent_id, account);
         }
     }
 
-    /// The account is logged in again, in whichever thread or in Settings, so none of its
-    /// threads says that it needs a login any more. The message that didn't go for want of it
-    /// stays in the conversation, with its Retry.
-    pub(super) fn forget_logins_needed(&mut self, agent_id: &AgentId, account: Option<AccountId>) {
-        let waiting: Vec<ThreadId> = self
+    /// The account is logged in again, in `found_by`'s thread, in Settings or outside agentZ.
+    /// Its open threads that wait for a login start their session again, which sends the message
+    /// that didn't go for want of it; the others stop saying that they need one.
+    pub(super) fn account_logged_in(
+        &mut self,
+        agent_id: &AgentId,
+        account: Option<AccountId>,
+        found_by: Option<ConnectionId>,
+    ) {
+        let on_account: Vec<(ThreadId, bool)> = self
             .projects
             .threads()
             .iter()
             .filter(|thread| {
-                thread.failure == Some(TurnFailure::LoginNeeded)
-                    && thread.agent_id.as_deref() == Some(&*agent_id.0)
-                    && thread.account == account
+                thread.agent_id.as_deref() == Some(&*agent_id.0) && thread.account == account
             })
-            .map(|thread| thread.id)
+            .map(|thread| (thread.id, thread.failure == Some(TurnFailure::LoginNeeded)))
             .collect();
-        for thread_id in waiting {
-            self.projects.set_thread_failure(thread_id, None);
+        for (thread_id, needed_login) in on_account {
+            let connection = ConnectionId::Thread(thread_id);
+            match self.threads.get(&thread_id).map(|thread| thread.status()) {
+                Some(ConnectionStatus::AuthRequired) if found_by != Some(connection) => {
+                    self.update_thread(connection, |thread| {
+                        if thread.state.logged_in == Some(false) && !thread.is_authenticating() {
+                            thread.retry_session();
+                        }
+                    })
+                    .log_err();
+                }
+                Some(ConnectionStatus::Ready) | None if needed_login => {
+                    self.projects.set_thread_failure(thread_id, None);
+                }
+                // Starting, it tells itself what came of it.
+                _ => {}
+            }
         }
     }
 
@@ -125,7 +142,12 @@ impl Server {
             else {
                 return;
             };
+            let is_back =
+                logged_in && server.accounts.get(&agent_id).logged_in(account) != Some(true);
             server.record_login(&agent_id, account, logged_in);
+            if is_back {
+                server.account_logged_in(&agent_id, account, None);
+            }
             let connections: Vec<agentz_protocol::ConnectionId> = server
                 .login_sessions
                 .iter_mut()

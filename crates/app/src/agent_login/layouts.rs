@@ -205,6 +205,9 @@ impl AgentLogin {
             .id("login-other-ways")
             .debug_selector(|| "login-other-ways".into())
             .h(if sheet { px(44.) } else { px(32.) })
+            // Room for the focus ring around the words, which stay in line.
+            .px(px(6.))
+            .mx(px(-6.))
             .justify_between()
             .rounded_sm()
             .cursor_pointer()

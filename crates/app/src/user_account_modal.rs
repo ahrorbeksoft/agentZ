@@ -527,6 +527,9 @@ impl UserAccountModal {
                     div()
                         .id("user-account-other-way")
                         .debug_selector(|| "user-account-other-way".into())
+                        // Room for the focus ring around the words.
+                        .px_1()
+                        .mx(px(-4.))
                         .rounded_sm()
                         .cursor_pointer()
                         .text_size(rems_from_px(NOTE_SIZE))
@@ -655,6 +658,7 @@ impl UserAccountModal {
                             div()
                                 .id("first-sync-later")
                                 .debug_selector(|| "first-sync-later".into())
+                                .px_1()
                                 .rounded_sm()
                                 .cursor_pointer()
                                 .text_size(rems_from_px(NOTE_SIZE))

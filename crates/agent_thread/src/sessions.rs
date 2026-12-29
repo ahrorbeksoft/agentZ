@@ -160,6 +160,7 @@ impl AgentThread {
                         .is_none_or(AuthStatus::is_logged_in)
                 {
                     self.view.state.logged_in = Some(true);
+                    self.emit(AgentThreadEvent::SessionProvedLogin);
                 }
                 self.view.state.auth_description = None;
                 self.model_reported();

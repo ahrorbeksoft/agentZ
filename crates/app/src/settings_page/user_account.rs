@@ -107,9 +107,14 @@ impl SettingsPage {
                     // The dialog says what each way does to both sides.
                     row_button("account-first-sync", "Choose…")
                         .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(SettingsPageEvent::OpenUserAccount(
-                                UserAccountModalMode::SignIn,
-                            ));
+                            // Unless it was answered on another device meanwhile.
+                            if UserAccountStore::try_global(cx)
+                                .is_some_and(|store| store.read(cx).pending_first_sync().is_some())
+                            {
+                                cx.emit(SettingsPageEvent::OpenUserAccount(
+                                    UserAccountModalMode::SignIn,
+                                ));
+                            }
                         }))
                         .into_any_element(),
                     cx,

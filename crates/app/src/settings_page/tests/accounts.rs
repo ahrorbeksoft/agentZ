@@ -639,11 +639,17 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
     cx.run_until_parked();
     assert!(cx.debug_bounds("account-dialog").is_none());
 
-    // An account that hasn't logged in yet is the New account card, which Cancel removes
-    // without asking.
+    // An account that hasn't logged in yet is the New account card, which Remove takes away
+    // without asking, and which says why when it can't.
     click("account-line-2", cx);
     assert!(cx.debug_bounds("account-menu-2").is_none());
     assert!(cx.debug_bounds("limit-2-window-0").is_none());
+    assert!(cx.debug_bounds("account-dialog-error").is_none());
+    page.update(cx, |page, cx| {
+        page.show_account_error("Couldn't remove it", &anyhow::anyhow!("offline"), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("account-dialog-error").is_some());
     click("account-cancel-2", cx);
     assert!(sent(&Request::RemoveAccount {
         agent_id: mock.clone(),

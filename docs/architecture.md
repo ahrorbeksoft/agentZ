@@ -1877,7 +1877,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `AgentAccounts::duplicate` (`Server::keep_read`), and the dialog
   says "<email> is already one of <agent>'s accounts here, so nothing was added." An account
   left from before the dialog, never logged in, is still the "New account" card, which Cancel
-  removes. With more than one account, the Defaults,
+  removes, or Remove in its dialog, whose × only closes it. With more than one account, the Defaults,
   Environment and Threads tabs share an "Account" menu over them that picks whose settings
   or sessions they show (`AgentPanel::picked_account`), opening on the account for new
   threads. Once the accounts share settings (below), the menu over Defaults and Environment
@@ -4876,7 +4876,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   icon in a tile, its name, what it does and a chevron. `ways::KNOWN_WAYS` has the words, icons
   and usual way of Codex, Claude Agent, Antigravity and Devin, whose own descriptions repeat
   the names; any other method keeps its agent's words, and the usual one is then the first
-  that asks for nothing. Its head (`login_head`) is the agent's logo beside "Log in to <agent>"
+  that asks for nothing. Where a way runs in a terminal, Check Again, the last thing under Other
+  ways or under the one button, is for a login made elsewhere: "Checking…", then "Still logged
+  out." while that's so (`AgentLogin::check_again`). Its head (`login_head`) is the agent's logo beside "Log in to <agent>"
   and under it what the agent said, else the thread's account with several of them, else "Every
   thread with <agent> shares the login.". The way picked takes the ways' place as its step, and
   its name the line under the title (`AgentLogin::step_line`): the code in boxes with Copy Code
@@ -5697,7 +5699,9 @@ Designed in `design/sounds/` and `design/notifications/`.
   (`agent_thread/src/failures.rs`), and a read of the account that finds a window used up
   makes it a limit whatever the agent said (`Server::stopped_at_limit`). It's kept with the
   thread, seen or not, until its next turn starts by the user's Retry or message or
-  agentZ's Continue at Reset; work of the agent's own doesn't clear it. A turn the user
+  agentZ's Continue at Reset; work of the agent's own doesn't clear it. "Login needed" ends once
+  the account is logged in too, wherever that was done (`Server::account_logged_in`): its open
+  threads that wait for a login open their session again, which sends the message. A turn the user
   stopped, one refused and one at its output limit aren't failures. The sidebar's pill, the
   phone's rows (in small letters), notifications and a subthread's card,
   Lineage row and line in its parent say it; Go To shows no states.
@@ -7932,8 +7936,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   switches, Connected apps (the address, each app with Remove, and Connect an App…, also in the
   command palette), and Signed-in devices: each session's name, kind, when it signed in and was last
   seen, or This device, with Sign Out on the others, and under them why they couldn't be loaded
-  or one signed out. What's wrong with the form is said under
-  the field it's about, which takes the keys; what the account server says is over the foot.
+  or one signed out. The field a mistake is about takes the keys.
   While a new account or password is on its way (`UserAccountStore::is_committing`) the dialog
   doesn't close and nothing syncs, as the server may have it already, and it's seen through should
   another dialog take its place: the key that opens the vault from then on comes with it. A vault
@@ -7954,7 +7957,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   writes nothing more, and reloads at `/`; other tabs hear of it through
   `agentZ:deleting-local-data` and do the same, without announcing it again. Unticked, it only
   signs out (a tab kept in memory reloads, back to what the browser had). A session the
-  account ended (End from another device, a password change, expiry) fails its next request
+  account ended (Sign Out from another device, a password change, expiry) fails its next request
   with 401, within a minute while the tab is open (the sync poll), and the web then deletes
   local data the same way, which drops the machines, their tokens and their connections.
   Cache Storage stays on purpose: it holds only the app's code (`site/web/sw.js`'s

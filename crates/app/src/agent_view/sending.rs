@@ -221,6 +221,10 @@ impl AgentView {
             None if self.shows_login_card(cx) => {
                 window.focus(&self.login.focus_handle(cx), cx);
                 window.focus_next_in_scope(true, cx);
+                // An agent that offers no way to log in has nothing there to take the keys.
+                if self.login.focus_handle(cx).is_focused(window) {
+                    window.focus(&self.composer.focus_handle(cx), cx);
+                }
             }
             None => cx.propagate(),
         }

@@ -171,6 +171,8 @@ pub enum AgentThreadEvent {
     LoggedIn(SharedString),
     /// The agent is logged out: agentZ logged it out, or it asked for a login.
     LoggedOut,
+    /// A session opened that opens only logged in: whatever logged the agent in, it is.
+    SessionProvedLogin,
     /// Follows [`Self::LoggedOut`] when agentZ logged it out: the account's login is gone, for
     /// its other agents too.
     LogoutDone,

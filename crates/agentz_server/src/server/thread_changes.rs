@@ -12,7 +12,7 @@ use agentz_protocol::agents::{AgentId, AgentSettings, RememberedSidekick};
 use agentz_protocol::models::ModelGrammar;
 use agentz_protocol::models::devin::{self, DevinModel};
 use agentz_protocol::skills::{FoundKind, FoundSkill};
-use projects::ThreadId;
+use projects::{ThreadId, TurnFailure};
 use util::ResultExt as _;
 
 use crate::accounts::{self, AccountStore};
@@ -193,6 +193,8 @@ impl Server {
         let stopped_at_block = thread.stopped_at_blocked_action();
         let mut logged_in_or_out = false;
         let mut logged_in_here = false;
+        // Told now, unlike `logged_in`, which another thread's logout can have outdated.
+        let mut found_logged_in = false;
         let mut logout_done = false;
         let mut reported_login = None;
         let mut turn_ended = false;
@@ -296,6 +298,7 @@ impl Server {
                 (_, AgentThreadEvent::LoggedIn(method)) => {
                     logged_in_or_out = true;
                     logged_in_here = true;
+                    found_logged_in = true;
                     if let Some(agent_id) = &agent_id {
                         self.update_account_settings(agent_id, account, |settings| {
                             settings.logged_in(method.to_string())
@@ -309,9 +312,11 @@ impl Server {
                         self.reader_logged_out(agent_id, account);
                     }
                 }
+                (_, AgentThreadEvent::SessionProvedLogin) => found_logged_in = true,
                 (_, AgentThreadEvent::LogoutDone) => logout_done = true,
                 (_, AgentThreadEvent::AccountReported(status)) => {
                     reported_login = Some(status.is_logged_in());
+                    found_logged_in |= status.is_logged_in();
                     if let Some(agent_id) = &agent_id {
                         self.update_account_settings(agent_id, account, |settings| {
                             settings.account_reported(&status)
@@ -429,8 +434,11 @@ impl Server {
         }
         if let Some(agent_id) = &agent_id {
             if logged_in_here {
-                // Here too, as the account may still have been taken for logged in.
-                self.forget_logins_needed(agent_id, account);
+                if let ConnectionId::Thread(thread_id) = connection
+                    && failure == Some(TurnFailure::LoginNeeded)
+                {
+                    self.projects.set_thread_failure(thread_id, None);
+                }
                 self.keep_key_of_login(connection, agent_id, account);
                 // The new login has its own identity and limits, and with a key, maybe its
                 // own reader.
@@ -443,6 +451,9 @@ impl Server {
                 logged_in_or_out,
                 reported_login,
             );
+            if found_logged_in {
+                self.account_logged_in(agent_id, account, Some(connection));
+            }
             if logout_done && let Some(account) = account {
                 self.end_logged_out_threads(agent_id, account, connection);
             }

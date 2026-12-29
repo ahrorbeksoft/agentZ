@@ -132,7 +132,7 @@ async fn a_thread_at_its_limit_says_so() {
 }
 
 /// A thread whose message waits on a login says so until its account is logged in, wherever
-/// that was done: here in Settings. The message is still there to send.
+/// that was done: here in Settings. The message goes then, as after a login in the thread.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_login_elsewhere_ends_login_needed() {
     let Some(mut command) = mock_agent() else {
@@ -185,11 +185,11 @@ async fn a_login_elsewhere_ends_login_needed() {
     client
         .wait_until(|client| failure(client, thread_id).is_none())
         .await;
-    assert!(
-        client
-            .thread(connection)
-            .entries()
-            .iter()
-            .any(|entry| matches!(entry, Entry::UserMessage(_)))
-    );
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread).contains("Echo: hello")
+        })
+        .await;
+    assert_eq!(failure(&client, thread_id), None);
 }

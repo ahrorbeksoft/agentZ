@@ -147,6 +147,19 @@ impl SettingsPage {
                 .into_any_element()
         });
 
+        let dialog_error = panel
+            .account_error
+            .clone()
+            .filter(|_| place == CardPlace::Dialog)
+            .map(|error| {
+                div()
+                    .debug_selector(|| "account-dialog-error".into())
+                    .pl(CARD_INDENT)
+                    .pr_4()
+                    .pb_3()
+                    .child(error_line(error))
+            });
+
         let is_new = state != AccountState::LoggedIn
             && name.is_none()
             && read.is_none()
@@ -232,6 +245,7 @@ impl SettingsPage {
                         )
                         .children(actions),
                 )
+                .children(dialog_error)
                 .when(listed_count > 1, |card| {
                     card.child(self.render_copy_settings(
                         id,
@@ -512,20 +526,7 @@ impl SettingsPage {
         )
         .when(paused, |card| card.child(render_paused_limits(&selector)))
         // In its dialog, which hides the page's own line.
-        .children(
-            panel
-                .account_error
-                .clone()
-                .filter(|_| place == CardPlace::Dialog)
-                .map(|error| {
-                    div()
-                        .debug_selector(|| "account-dialog-error".into())
-                        .pl(CARD_INDENT)
-                        .pr_4()
-                        .pb_3()
-                        .child(error_line(error))
-                }),
-        )
+        .children(dialog_error)
         // Right under what says it isn't logged in, not among the account's settings.
         .when(shows_login, |card| card.child(session.login.clone()))
         .when(
