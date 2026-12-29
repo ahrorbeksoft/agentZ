@@ -1,9 +1,8 @@
 //! The prompt `window.prompt` shows, as Zed's `ui_prompt` crate ports it: where GPUI's own
 //! fallback is a white card that fits nothing and answers no key, this one is themed, wraps
 //! its text, answers Escape and Enter, and is drawn as the confirms are (`confirm_dialog.rs`),
-//! in the same bottom sheet on a phone (`design/mobile-view`, topic 13 A). Linux, Windows and
-//! the web build use it; macOS keeps the system alert, so the module is built there only for
-//! its tests.
+//! in the same bottom sheet on a phone (`design/mobile-view`, topic 13 A). It's in place of
+//! the system's alert on macOS too, so every question looks the same.
 
 use gpui::{
     AnyElement, App, Context, Decorations, EventEmitter, FocusHandle, Focusable, KeyBinding,
@@ -34,7 +33,7 @@ pub fn init(cx: &mut App) {
     cx.set_prompt_builder(prompt_renderer);
 }
 
-/// The prompt with its keys, for tests on any platform, macOS included.
+/// The prompt with its keys, which tests otherwise leave out for GPUI's own.
 #[cfg(test)]
 pub(crate) fn init_for_test(cx: &mut App) {
     init(cx);
@@ -222,8 +221,6 @@ mod tests {
         cx.update(|cx| {
             crate::init_for_test(cx);
             super::init(cx);
-            // Tests run the custom builder on every platform, macOS included.
-            cx.set_prompt_builder(prompt_renderer);
         });
     }
 
