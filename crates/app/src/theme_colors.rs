@@ -149,16 +149,21 @@ fn away_from_the_ground(theme: &Theme) -> Toward {
     }
 }
 
-/// `color` for words that lie on a tint of it, `share` of it over the surface: a badge, the
-/// "Recommended" on an answer, a project's two letters.
-pub fn words_on_tint(color: Hsla, share: f32, cx: &App) -> Hsla {
+/// `color` for words on `fill`, a see-through one that can lie anywhere: a gray tag.
+pub fn words_on(color: Hsla, fill: Hsla, cx: &App) -> Hsla {
     let theme = cx.theme();
     until_it_reads(
         color,
-        grounds(theme).map(|ground| ground.blend(color.opacity(share))),
+        grounds(theme).map(|ground| ground.blend(fill)),
         WORDS,
         away_from_the_ground(theme),
     )
+}
+
+/// `color` for words that lie on a tint of it, `share` of it over the surface: a badge, the
+/// "Recommended" on an answer, a project's two letters.
+pub fn words_on_tint(color: Hsla, share: f32, cx: &App) -> Hsla {
+    words_on(color, color.opacity(share), cx)
 }
 
 /// The Usage and Stats sheets' cards' shadow (`design/usage-stats-2` topic 1 B); they're

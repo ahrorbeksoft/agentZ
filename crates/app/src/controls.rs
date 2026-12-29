@@ -253,10 +253,10 @@ pub(crate) fn wide_choice_switch<const COUNT: usize>(
         (FIELD_HEIGHT, LabelSize::Small)
     };
     // The group's 1 px frame goes around its buttons.
-    let button_height = f32::from(height) - 2.;
+    let button_height = height - px(2.);
     ToggleButtonGroup::single_row(id, choices)
         .style(ToggleButtonGroupStyle::Outlined)
-        .size(ToggleButtonGroupSize::Custom(rems_from_px(button_height)))
+        .size(ToggleButtonGroupSize::Custom(button_height.into()))
         .label_size(label_size)
         .selected_index(picked)
 }
@@ -804,18 +804,22 @@ mod tests {
     }
 
     /// A switch is as tall as the button and the field beside it, its frame included, and in a
-    /// sheet as the buttons there.
+    /// sheet as the buttons there, at any text size.
     #[gpui::test]
     fn controls_side_by_side_are_one_height(cx: &mut TestAppContext) {
         cx.update(crate::init_for_test);
-        let (_, cx) = cx.add_window_view(|_, cx| Controls {
+        let (controls, cx) = cx.add_window_view(|_, cx| Controls {
             field: cx.new(|cx| TextInput::new("", cx)),
         });
-        cx.run_until_parked();
-        let mut height = |name| cx.debug_bounds(name).expect("the control").size.height;
-        for name in ["switch", "button", "field"] {
-            assert_eq!(height(name), FIELD_HEIGHT, "{name}");
+        for rem_size in [16., 24.] {
+            cx.update(|window, _| window.set_rem_size(px(rem_size)));
+            controls.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            let mut height = |name| cx.debug_bounds(name).expect("the control").size.height;
+            for name in ["switch", "button", "field"] {
+                assert_eq!(height(name), FIELD_HEIGHT, "{name}");
+            }
+            assert_eq!(height("touch-switch"), height("touch-button"));
         }
-        assert_eq!(height("touch-switch"), height("touch-button"));
     }
 }
