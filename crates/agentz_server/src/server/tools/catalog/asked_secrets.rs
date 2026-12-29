@@ -67,6 +67,23 @@ pub(super) fn asked_elsewhere(
     )
 }
 
+/// The refusal of a secret a connected app asks for: it has no thread to show the card on.
+pub(super) fn asked_by_an_app(
+    tool: &Tool,
+    arguments: &Map<String, Value>,
+    secret: &AskedSecret,
+) -> Failure {
+    failure(
+        "capability_denied",
+        format!(
+            "{} can't be asked for from here: the card for it shows in a thread, which this call \
+             has none of. Leave it out and ask the user to enter it in {}.",
+            secret.name,
+            kept_in(tool, arguments)
+        ),
+    )
+}
+
 /// Where in Settings the tool's values are kept.
 fn kept_in(tool: &Tool, arguments: &Map<String, Value>) -> String {
     if arg::text(arguments, "scope") == "shared" {
@@ -311,7 +328,8 @@ impl Server {
             return self.respond(client, call, Err(anyhow!(SECRET_SETTING_GONE)));
         };
         let change = Change {
-            thread_id,
+            thread_id: Some(thread_id),
+            app: None,
             tool: tool.name,
             summary: action.summary,
             allowed: true,
