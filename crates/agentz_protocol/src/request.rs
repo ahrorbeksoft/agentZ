@@ -674,14 +674,13 @@ pub enum Request {
     /// ([`thread::session_handoff`]): Resend with Context.
     RetryMessage(ConnectionId),
     Reload(ConnectionId),
-    /// From a login session: checks again whether the agent is logged in.
-    CheckLogin(ConnectionId),
 
     /// Starts an agent only to log in or out. Answered with [`Response::LoginSessionOpened`]. It
     /// closes with [`Request::CloseLoginSession`], or when the client disconnects.
     OpenLoginSession {
         agent_id: AgentId,
-        /// The account it logs in or out, `None` being the External one.
+        /// The account it logs in or out. With `None` the session only says why the agent
+        /// doesn't run: agentZ runs an agent only on accounts it keeps.
         account: Option<AccountId>,
     },
     CloseLoginSession(u64),
@@ -704,7 +703,8 @@ pub enum Request {
     /// ([`accounts::AgentAccounts::shared`]) while it uses them.
     UpdateAgentSettings {
         agent_id: AgentId,
-        /// The account whose settings change, `None` being the External one: the agent's.
+        /// The account whose settings change, `None` for the agent's own: a custom agent's
+        /// form keeps its environment there.
         #[serde(default)]
         account: Option<AccountId>,
         change: AgentSettingsChange,
@@ -718,7 +718,7 @@ pub enum Request {
     /// copy of Shared's to change; back on, its copy goes.
     UseSharedAccountSettings {
         agent_id: AgentId,
-        /// `None` is the External account.
+        /// `None` is refused.
         account: Option<AccountId>,
         section: accounts::SharedAccountSection,
         on: bool,
@@ -744,7 +744,7 @@ pub enum Request {
     },
     UpdateAccount {
         agent_id: AgentId,
-        /// `None` is the External account.
+        /// `None` is refused.
         account: Option<AccountId>,
         change: AccountChange,
     },
@@ -767,7 +767,7 @@ pub enum Request {
     /// [`Event::Accounts`].
     RefreshUsage {
         agent_id: AgentId,
-        /// `None` is the External account.
+        /// `None` is refused.
         account: Option<AccountId>,
     },
     /// Uses one of the account's limit resets ([`accounts::LimitResets`]), which clears its
@@ -775,12 +775,12 @@ pub enum Request {
     /// account read again.
     UseLimitReset {
         agent_id: AgentId,
-        /// `None` is the External account.
+        /// `None` is refused.
         account: Option<AccountId>,
     },
-    /// The conversations the agent keeps on this machine for one account (`None` being the
-    /// External one), to import as threads, as Zed's thread import lists them:
-    /// [`Response::AgentSessions`]. The agent starts only for this.
+    /// The conversations the agent keeps on this machine for one account (`None` is refused), to
+    /// import as threads, as Zed's thread import lists them: [`Response::AgentSessions`]. The
+    /// agent starts only for this.
     ListAgentSessions {
         agent_id: AgentId,
         account: Option<AccountId>,

@@ -69,23 +69,11 @@ impl ModelPreferences {
         !self.hidden.contains(model)
     }
 
-    pub fn is_favorite(&self, model: &str) -> bool {
-        self.favorites.contains(model)
-    }
-
     pub fn set_shown(&mut self, model: &str, shown: bool) {
         if shown {
             self.hidden.remove(model);
         } else {
             self.hidden.insert(model.to_string());
-        }
-    }
-
-    pub fn set_favorite(&mut self, model: &str, favorite: bool) {
-        if favorite {
-            self.favorites.insert(model.to_string());
-        } else {
-            self.favorites.remove(model);
         }
     }
 

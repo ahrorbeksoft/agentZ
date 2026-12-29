@@ -246,6 +246,8 @@ pub(crate) fn start(
                     Ok(accepted) => accepted,
                     Err(error) => {
                         log::warn!("a pages connection failed: {error}");
+                        // Out of descriptors, say: don't spin.
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                         continue;
                     }
                 };

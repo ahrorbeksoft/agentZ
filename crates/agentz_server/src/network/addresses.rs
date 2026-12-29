@@ -12,44 +12,49 @@ use std::net::{IpAddr, Ipv4Addr};
 /// machine's bridge's, can't be reached from another device anyway.
 pub(crate) fn this_network() -> Vec<Ipv4Addr> {
     let mut addresses = Vec::new();
-    #[cfg(unix)]
-    match nix::ifaddrs::getifaddrs() {
-        Ok(interfaces) => {
-            for interface in interfaces {
-                let up = interface.flags.contains(
-                    nix::net::if_::InterfaceFlags::IFF_UP
-                        | nix::net::if_::InterfaceFlags::IFF_RUNNING,
-                ) && !is_virtual_bridge(&interface.interface_name);
-                let Some(address) = interface
-                    .address
-                    .as_ref()
-                    .and_then(|address| address.as_sockaddr_in())
-                    .map(|address| address.ip())
-                else {
-                    continue;
-                };
-                if up && is_this_network(IpAddr::V4(address)) && !addresses.contains(&address) {
-                    addresses.push(address);
-                }
-            }
+    for (name, address) in interfaces_up() {
+        if !is_virtual_bridge(&name)
+            && is_this_network(IpAddr::V4(address))
+            && !addresses.contains(&address)
+        {
+            addresses.push(address);
         }
-        Err(error) => log::error!("failed to list the network interfaces: {error}"),
-    }
-    #[cfg(windows)]
-    match windows_interfaces() {
-        Ok(interfaces) => {
-            for (name, address) in interfaces {
-                if !is_virtual_bridge(&name)
-                    && is_this_network(IpAddr::V4(address))
-                    && !addresses.contains(&address)
-                {
-                    addresses.push(address);
-                }
-            }
-        }
-        Err(error) => log::error!("failed to list the network interfaces: {error}"),
     }
     addresses
+}
+
+/// This machine's tailnet address, as its interfaces have it, read without running
+/// `tailscale`.
+pub(crate) fn tailnet() -> Option<Ipv4Addr> {
+    interfaces_up()
+        .into_iter()
+        .map(|(_, address)| address)
+        .find(|address| is_tailnet(IpAddr::V4(*address)))
+}
+
+/// The IPv4 addresses of the interfaces that are up and have a link, with their names.
+fn interfaces_up() -> Vec<(String, Ipv4Addr)> {
+    #[cfg(unix)]
+    let interfaces = nix::ifaddrs::getifaddrs().map(|interfaces| {
+        interfaces
+            .filter(|interface| {
+                interface.flags.contains(
+                    nix::net::if_::InterfaceFlags::IFF_UP
+                        | nix::net::if_::InterfaceFlags::IFF_RUNNING,
+                )
+            })
+            .filter_map(|interface| {
+                let address = interface.address.as_ref()?.as_sockaddr_in()?.ip();
+                Some((interface.interface_name, address))
+            })
+            .collect()
+    });
+    #[cfg(windows)]
+    let interfaces = windows_interfaces();
+    interfaces.unwrap_or_else(|error| {
+        log::error!("failed to list the network interfaces: {error}");
+        Vec::new()
+    })
 }
 
 /// How the machine reaches the internet now.

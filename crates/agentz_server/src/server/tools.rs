@@ -1011,9 +1011,7 @@ fn advertised_models(
                 })
                 .map(|(id, name)| {
                     let name = match grammar {
-                        ModelGrammar::Devin => {
-                            agentz_protocol::models::devin::display_name(&id, &name)
-                        }
+                        ModelGrammar::Devin => agentz_protocol::models::devin::display_name(&name),
                         ModelGrammar::Plain => name,
                     };
                     json!({"id": id, "name": name})

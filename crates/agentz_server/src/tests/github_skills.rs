@@ -255,9 +255,7 @@ async fn a_github_skills_files_are_fetched_at_once() {
     let fetch = crate::skills::github::fetch(data_dir.path(), &spec, &sha)
         .await
         .expect("fetched");
-    fetch
-        .fetch_blobs(&[run.trim(), skill.trim()].into())
-        .await;
+    fetch.fetch_blobs(&[run.trim(), skill.trim()].into()).await;
     std::fs::remove_dir_all(&repo).expect("remove the repository");
     let (_, files) = fetch
         .read_files(&sha, "skills/pdf")

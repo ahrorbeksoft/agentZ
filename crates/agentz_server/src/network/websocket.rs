@@ -6,18 +6,19 @@
 //! sends its hello and everything after it at once. What comes through Cloud Relay gets in
 //! only with the account's short-lived access (`account_access.rs`).
 
+use agentz_client::network_ws::{BRIDGE_BUFFER, carry_frames, next_body, send_json};
 use agentz_protocol::MAX_FRAME_SIZE;
 use agentz_protocol::network::{
     DeviceId, DeviceRoute, IDENTITY_FIRST_QUERY, NetworkHello, NetworkWelcome, WEB_APP_ORIGIN,
 };
-use anyhow::{Context as _, Result, anyhow, bail};
-use async_tungstenite::tungstenite::Message;
+use anyhow::{Context as _, Result, bail};
 use async_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use async_tungstenite::tungstenite::http::StatusCode;
 use async_tungstenite::tungstenite::protocol::WebSocketConfig;
-use futures::{SinkExt as _, StreamExt as _};
+use futures::StreamExt as _;
+use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::Network;
 use super::account_access::AccessClaims;
@@ -29,8 +30,6 @@ pub(crate) const CONNECT_PATH: &str = "/connect";
 const TAILSCALE_USER_HEADER: &str = "Tailscale-User-Login";
 /// What Cloudflare Tunnel adds to a request arriving through Cloud Relay.
 const CF_RAY_HEADER: &str = "cf-ray";
-/// How much a device can have in flight between the WebSocket and the protocol.
-const BRIDGE_BUFFER: usize = 1 << 16;
 /// Why a hello over Cloud Relay other than the account's access is refused.
 const RELAY_TAKES_ACCOUNTS: &str = "Over Cloud Relay, only devices signed in to the agentZ \
                                     account it's linked to get in. Sign in to reach it.";
@@ -45,8 +44,10 @@ pub(super) const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 pub(super) async fn serve(
     network: Network,
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    loopback: bool,
+    peer: SocketAddr,
+    local: SocketAddr,
 ) -> Result<()> {
+    let loopback = local.ip().is_loopback();
     let browsers = network.settings().browsers;
     let mut tailscale_user: Option<String> = None;
     let mut via_cloudflare_relay = false;
@@ -77,7 +78,18 @@ pub(super) async fn serve(
     // `tailscale serve` names the tailnet user only on what it hands over to 127.0.0.1. What
     // `cloudflared` hands over there came from anywhere on the internet with whatever headers
     // it chose, a Tailscale login among them, so Cloudflare's mark wins.
-    let tailscale_user = tailscale_user.filter(|_| loopback && !via_cloudflare_relay);
+    // Any program of this machine can connect there too, so who did is looked up.
+    let tailscale_user = tailscale_user
+        .filter(|_| loopback && !via_cloudflare_relay)
+        .filter(|_| {
+            let trusted = super::loopback_peer::may_be_tailscale(peer, local);
+            if !trusted {
+                log::warn!(
+                    "a connection from {peer} named a Tailscale user, but isn't Tailscale's"
+                );
+            }
+            trusted
+        });
     let route = match (loopback, via_cloudflare_relay, tailscale_user.is_some()) {
         (false, _, _) => DeviceRoute::ThisNetwork,
         (true, true, _) => DeviceRoute::Relay,
@@ -146,36 +158,7 @@ pub(super) async fn serve(
     // ends (the device revoked) drops its end, which ends the bridge.
     let (protocol_end, bridge_end) = tokio::io::duplex(BRIDGE_BUFFER);
     let bridge = async move {
-        let (mut from_protocol, mut to_protocol) = tokio::io::split(bridge_end);
-        let (mut sink, mut messages) = socket.split();
-        let incoming = async {
-            while let Some(body) = next_body(&mut messages).await? {
-                let length = u32::try_from(body.len()).context("a message's length")?;
-                to_protocol.write_all(&length.to_le_bytes()).await?;
-                to_protocol.write_all(&body).await?;
-            }
-            anyhow::Ok(())
-        };
-        let outgoing = async {
-            loop {
-                let mut length = [0; 4];
-                if from_protocol.read_exact(&mut length).await.is_err() {
-                    break;
-                }
-                let length = u32::from_le_bytes(length) as usize;
-                anyhow::ensure!(length <= MAX_FRAME_SIZE, "a frame over the limit");
-                let mut body = vec![0; length];
-                from_protocol.read_exact(&mut body).await?;
-                sink.send(Message::binary(body)).await?;
-            }
-            sink.close(None).await.ok();
-            anyhow::Ok(())
-        };
-        let ended = tokio::select! {
-            ended = incoming => ended,
-            ended = outgoing => ended,
-        };
-        if let Err(error) = ended {
+        if let Err(error) = carry_frames(socket, bridge_end).await {
             log::info!("a browser's connection ended: {error:#}");
         }
     };
@@ -257,30 +240,5 @@ fn check_request(request: &Request, browsers: bool) -> Result<(), ErrorResponse>
             "Only pages at https://agent.1lc.uz connect here",
         ));
     }
-    Ok(())
-}
-
-/// The next message's bytes, skipping pings and pongs; `None` once it's closed.
-pub(super) async fn next_body<S>(messages: &mut S) -> Result<Option<Vec<u8>>>
-where
-    S: futures::Stream<Item = Result<Message, async_tungstenite::tungstenite::Error>> + Unpin,
-{
-    while let Some(message) = messages.next().await {
-        match message.map_err(|error| anyhow!(error))? {
-            Message::Text(text) => return Ok(Some(text.as_bytes().to_vec())),
-            Message::Binary(bytes) => return Ok(Some(bytes.to_vec())),
-            Message::Close(_) => return Ok(None),
-            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
-        }
-    }
-    Ok(None)
-}
-
-async fn send_json<S>(socket: &mut S, message: &impl serde::Serialize) -> Result<()>
-where
-    S: futures::Sink<Message, Error = async_tungstenite::tungstenite::Error> + Unpin,
-{
-    let text = serde_json::to_string(message).context("encoding a message")?;
-    socket.send(Message::text(text)).await?;
     Ok(())
 }

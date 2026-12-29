@@ -19,11 +19,10 @@ use rustls::DigitallySignedStruct;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use sha2::{Digest as _, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
-use crate::{Connection, Events, Handshake, ResponseFuture, Started};
+use crate::{Connection, Events, Handshake, ResponseFuture, Started, tcp};
 
 /// How long connecting and the TLS handshake may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -115,6 +114,18 @@ pub enum Credential {
     },
 }
 
+impl From<Credential> for NetworkHello {
+    fn from(credential: Credential) -> Self {
+        match credential {
+            Credential::Token(token) => Self::Token(token),
+            Credential::Tailnet { name } => Self::Tailnet {
+                name,
+                kind: DeviceKind::App,
+            },
+        }
+    }
+}
+
 /// Connects over a network route to the machine `machine_id`, whose certificate is
 /// `fingerprint`, sending `first_requests` with the hellos. A route is only a hint (t3code),
 /// and another server may answer at that address: the pinned certificate is what keeps the
@@ -132,13 +143,7 @@ pub async fn connect_route(
     first_requests: Vec<Request>,
 ) -> Result<NetworkConnection> {
     let (stream, fingerprint) = connect_tls(address, Some(fingerprint)).await?;
-    let hello = match credential {
-        Credential::Token(token) => NetworkHello::Token(token),
-        Credential::Tailnet { name } => NetworkHello::Tailnet {
-            name,
-            kind: DeviceKind::App,
-        },
-    };
+    let hello = credential.into();
     let connected = start_as_device(
         runtime,
         stream,
@@ -175,14 +180,7 @@ pub async fn connect_bare_route(
     if identity.machine_id != machine_id {
         bail!("{address} is another machine's server ({})", identity.name);
     }
-    let hello = match credential {
-        Credential::Token(token) => NetworkHello::Token(token),
-        Credential::Tailnet { name } => NetworkHello::Tailnet {
-            name,
-            kind: DeviceKind::App,
-        },
-    };
-    say_hello(&mut stream, &hello).await?;
+    say_hello(&mut stream, &credential.into()).await?;
     crate::bare::BareConnection::new(
         stream,
         client_kind,
@@ -245,7 +243,7 @@ pub async fn connect_tls(
         .or_else(|_| ServerName::try_from("agentz".to_string()))
         .context("naming the server")?;
     let connected = async {
-        let tcp = TcpStream::connect(address)
+        let tcp = tcp::connect(address)
             .await
             .with_context(|| format!("connecting to {address}"))?;
         tcp.set_nodelay(true).ok();
@@ -331,10 +329,7 @@ pub async fn pull_synced_login(
 
 /// The SHA-256 of a certificate, in hex, as servers report theirs.
 pub fn fingerprint(certificate: &[u8]) -> String {
-    Sha256::digest(certificate)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    agentz_protocol::attachments::content_hash(certificate)
 }
 
 /// Trusts the certificate whose fingerprint was pinned, or, while pairing, the one shown,

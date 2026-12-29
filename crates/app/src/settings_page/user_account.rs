@@ -6,10 +6,13 @@ use std::time::{Duration, UNIX_EPOCH};
 use gpui::{AnyElement, App, Context, Window};
 use ui::{Switch, ToggleState, prelude::*};
 
-use super::rows::{render_loading_row, render_row, render_section, render_section_with_actions};
+use super::rows::{
+    render_loading_row, render_row, render_section, render_section_with_actions, render_status_row,
+};
 use super::{SettingsPage, SettingsPageEvent};
+use crate::controls::avatar;
 use crate::quick_loading::ask_again_icon;
-use crate::theme_colors::words_on_tint;
+use crate::status_marks::render_failed_icon;
 use crate::times::format_ago;
 use crate::user_account::{
     DeviceSession, FirstSyncChoice, SyncStatus, UserAccountStore, sign_out_or_confirm,
@@ -23,16 +26,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(store) = UserAccountStore::try_global(cx) else {
-            return vec![render_section(
-                "Account",
-                vec![render_row(
-                    "Account sync unavailable",
-                    "Restart agentZ to initialize cloud sync.",
-                    div().into_any_element(),
-                    cx,
-                )],
-                cx,
-            )];
+            return Vec::new();
         };
 
         let account = store.read(cx);
@@ -79,12 +73,7 @@ impl SettingsPage {
             )];
         }
 
-        let username = account.username().unwrap_or("account").to_string();
-        let initial: String = username
-            .chars()
-            .next()
-            .map(|c| c.to_ascii_uppercase().to_string())
-            .unwrap_or_else(|| "A".into());
+        let username = account.username().unwrap_or_default().to_string();
         let host = account.base_url().to_string();
         let status = account.status().clone();
         let categories = account.categories();
@@ -149,7 +138,6 @@ impl SettingsPage {
 
         // Profile section.
         let sign_out_store = store.clone();
-        let accent = cx.theme().colors().border_focused;
         let profile_row = h_flex()
             .w_full()
             .justify_between()
@@ -161,21 +149,7 @@ impl SettingsPage {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(
-                        div()
-                            .size(px(34.))
-                            .rounded_full()
-                            .bg(accent.opacity(0.2))
-                            .border_1()
-                            .border_color(accent.opacity(0.45))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Label::new(initial)
-                                    .color(Color::Custom(words_on_tint(accent, 0.2, cx))),
-                            ),
-                    )
+                    .child(avatar(&username, None, px(34.), cx))
                     .child(
                         v_flex()
                             .gap_0p5()
@@ -215,7 +189,6 @@ impl SettingsPage {
         // Cloud Sync section with status + Sync Now + 4 category switches (topic 4 A, B, D, C).
         let sync_now_store = store.clone();
         let is_syncing = matches!(status, SyncStatus::Syncing);
-        let (status_title, status_desc) = sync_status_copy(&status, last_synced);
         let sync_action = Button::new(
             "account-sync-now",
             if is_syncing { "Syncing…" } else { "Sync Now" },
@@ -258,7 +231,7 @@ impl SettingsPage {
         let s_shared = store.clone();
 
         let sync_rows = vec![
-            render_row(status_title, status_desc, div().into_any_element(), cx),
+            render_sync_status(&status, last_synced, cx),
             switch_row(
                 "sync-cat-machines",
                 "Machines, routes & tokens",
@@ -407,32 +380,39 @@ pub(crate) fn sync_status_short(status: &SyncStatus, last_synced: Option<i64>) -
     }
 }
 
-fn sync_status_copy(status: &SyncStatus, last_synced: Option<i64>) -> (String, String) {
-    match status {
+/// How the sync stands, at the top of its section.
+fn render_sync_status(status: &SyncStatus, last_synced: Option<i64>, cx: &App) -> AnyElement {
+    let (title, description): (SharedString, SharedString) = match status {
         SyncStatus::Syncing => (
             "Syncing encrypted vault…".into(),
             "Uploading and merging encrypted changes with agent.1lc.uz.".into(),
         ),
-        SyncStatus::SessionExpired(reason) => {
-            ("Session expired — sign in again".into(), reason.clone())
+        SyncStatus::Error(error) => {
+            return render_status_row(
+                render_failed_icon().into_any_element(),
+                "Sync paused".into(),
+                Some((error.clone().into(), Color::Error)),
+                Vec::new(),
+            );
         }
-        SyncStatus::Error(err) => ("Sync paused — error".into(), err.clone()),
         SyncStatus::NeedsFirstSyncChoice(_) => (
             "Waiting for first-sync choice".into(),
             "Choose Merge, Use Cloud, or Keep Local above to resume automatic sync.".into(),
         ),
         SyncStatus::Synced { at } => (
-            format!("Synced {}", unix_seconds_ago(*at)),
+            format!("Synced {}", unix_seconds_ago(*at)).into(),
             "Changes sync automatically in the background across your devices.".into(),
         ),
-        SyncStatus::Idle | SyncStatus::SignedOut => (
+        // Signed out, the page shows none of this.
+        SyncStatus::Idle | SyncStatus::SignedOut | SyncStatus::SessionExpired(_) => (
             match last_synced {
-                Some(at) => format!("Last synced {}", unix_seconds_ago(at)),
+                Some(at) => format!("Last synced {}", unix_seconds_ago(at)).into(),
                 None => "Automatic sync enabled".into(),
             },
             "Your vault is encrypted on this device before leaving for agent.1lc.uz.".into(),
         ),
-    }
+    };
+    render_row(title, description, div().into_any_element(), cx)
 }
 
 /// [`format_ago`] for the seconds since the epoch the account server sends.

@@ -24,6 +24,8 @@ pub mod routes;
 pub mod ssh;
 #[cfg(not(target_family = "wasm"))]
 pub mod tailscale;
+#[cfg(not(target_family = "wasm"))]
+mod tcp;
 #[cfg(all(test, unix))]
 mod test_programs;
 pub mod thread_move;
@@ -37,7 +39,7 @@ use std::time::Duration;
 
 use agentz_protocol::{
     ClientKind, ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request, Response,
-    ServerMessage, ServerWelcome, ThreadId,
+    ServerMessage, ServerWelcome,
 };
 use anyhow::{Result, anyhow, bail};
 use collections::HashMap;
@@ -147,6 +149,18 @@ where
 pub struct Events {
     incoming: mpsc::UnboundedReceiver<Incoming>,
     pending: PendingResponses,
+    /// The task reading the connection, ended with these: nobody hears what it reads any more,
+    /// and it holds the stream open. The one writing ends with the last [`Connection`], once
+    /// it has sent what was queued.
+    #[cfg(not(target_family = "wasm"))]
+    reading: tokio::task::AbortHandle,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for Events {
+    fn drop(&mut self) {
+        self.reading.abort();
+    }
 }
 
 impl Events {
@@ -397,7 +411,8 @@ struct Parts {
 impl Connection {
     fn from_parts(
         parts: Parts,
-        #[cfg(not(target_family = "wasm"))] tasks: Arc<[tokio::task::AbortHandle]>,
+        #[cfg(not(target_family = "wasm"))] writing: tokio::task::AbortHandle,
+        #[cfg(not(target_family = "wasm"))] reading: tokio::task::AbortHandle,
     ) -> (Self, Events) {
         let Pipeline {
             pending,
@@ -407,6 +422,8 @@ impl Connection {
         let events = Events {
             incoming: parts.incoming,
             pending: pending.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            reading: reading.clone(),
         };
         let connection = Self {
             welcome: Arc::new(parts.welcome),
@@ -415,7 +432,7 @@ impl Connection {
             next_id,
             activity,
             #[cfg(not(target_family = "wasm"))]
-            tasks,
+            tasks: Arc::new([writing, reading]),
         };
         (connection, events)
     }
@@ -463,117 +480,6 @@ impl Connection {
         }
         response
     }
-
-    /// Opens a subchat beside `thread_id` ([`Request::ForkSubchat`], t3code's side chat): a
-    /// thread linked to it as its parent ([`projects::Thread::subchat`]), so it opens full
-    /// screen under it, with the same lineage as a subthread. `prompt` is sent at once; `draft`
-    /// is left in its composer. Answers with the subchat.
-    pub fn fork_subchat(
-        &self,
-        thread_id: ThreadId,
-        prompt: Option<String>,
-        draft: Option<String>,
-    ) -> impl Future<Output = Result<ThreadId>> + Send + 'static {
-        let response = self.request(Request::ForkSubchat {
-            thread_id,
-            prompt,
-            draft,
-        });
-        async move {
-            match response.await? {
-                Response::ThreadCreated(subchat) => Ok(subchat),
-                response => Err(anyhow!("unexpected answer to a subchat: {response:?}")),
-            }
-        }
-    }
-
-    /// The local branches in the thread's checkout ([`Request::ListBranches`]): which is
-    /// checked out, what its changes are compared with, and all of them.
-    pub fn list_branches(
-        &self,
-        thread_id: ThreadId,
-    ) -> impl Future<Output = Result<Branches>> + Send + 'static {
-        let response = self.request(Request::ListBranches { thread_id });
-        async move {
-            match response.await? {
-                Response::Branches {
-                    current,
-                    base_ref,
-                    branches,
-                } => Ok(Branches {
-                    current,
-                    base_ref,
-                    branches,
-                }),
-                response => Err(anyhow!(
-                    "unexpected answer to listing branches: {response:?}"
-                )),
-            }
-        }
-    }
-
-    /// Checks out `branch` in the thread's checkout, or with `create` makes it first
-    /// ([`Request::SwitchBranch`]).
-    pub fn switch_branch(
-        &self,
-        thread_id: ThreadId,
-        branch: String,
-        create: bool,
-    ) -> impl Future<Output = Result<()>> + Send + 'static {
-        let response = self.request(Request::SwitchBranch {
-            thread_id,
-            branch,
-            create,
-        });
-        async move {
-            match response.await? {
-                Response::Ok => Ok(()),
-                response => Err(anyhow!(
-                    "unexpected answer to switching branch: {response:?}"
-                )),
-            }
-        }
-    }
-
-    /// Commits all of the thread's checkout's changes, and with `push` pushes them
-    /// ([`Request::GitCommit`]). Answers with the commit.
-    pub fn git_commit(
-        &self,
-        thread_id: ThreadId,
-        message: String,
-        push: bool,
-    ) -> impl Future<Output = Result<GitCommitted>> + Send + 'static {
-        let response = self.request(Request::GitCommit {
-            thread_id,
-            message,
-            push,
-        });
-        async move {
-            match response.await? {
-                Response::GitCommitted { sha, pushed } => Ok(GitCommitted { sha, pushed }),
-                response => Err(anyhow!("unexpected answer to a commit: {response:?}")),
-            }
-        }
-    }
-}
-
-/// [`Connection::list_branches`]'s answer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Branches {
-    /// `None` when HEAD is detached.
-    pub current: Option<String>,
-    /// What [`agentz_protocol::diff::DiffScope::AgainstBase`] compares with, such as
-    /// `origin/main`.
-    pub base_ref: Option<String>,
-    /// The local branches, the most recently committed to first.
-    pub branches: Vec<String>,
-}
-
-/// [`Connection::git_commit`]'s answer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GitCommitted {
-    pub sha: String,
-    pub pushed: bool,
 }
 
 /// Refuses a server the client can't talk to: another protocol version, or one that turned

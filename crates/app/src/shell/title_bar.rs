@@ -3,18 +3,22 @@
 //! side panel's icon (`side_panel.rs`), as the sidebar's is at the left.
 
 use gpui::{App, Context, Decorations, MouseButton, Window, WindowControlArea};
-use ui::{ButtonLike, ContextMenu, PopoverMenu, Tooltip, prelude::*};
-
-use util::ResultExt as _;
+use ui::{ButtonLike, PopoverMenu, Tooltip, prelude::*};
 
 use super::Shell;
+use super::account_menu::{
+    build_account_menu, is_session_expired, render_account_picture, render_signed_out_picture,
+    signed_in_account,
+};
 use crate::app_settings::is_sidebar_hidden;
 use crate::artifacts_list::{ArtifactsList, ShowInList};
 use crate::machines::{Machines, Scope};
 use crate::project_info::render_project_icon;
 use crate::project_switcher::{ProjectSwitcher, render_machine_icons};
 use crate::server_client::MachineStatus;
-use crate::theme_colors::words_on_tint;
+use crate::settings_page::sync_status_short;
+use crate::user_account::UserAccountStore;
+use crate::user_account_modal::UserAccountModalMode;
 use crate::window_decorations::{RoundedTopCorners as _, Side};
 use crate::{ToggleProjectSwitcher, ToggleSidebar, window_decorations};
 
@@ -347,22 +351,20 @@ impl Shell {
 
     /// Title-bar account avatar & menu (`design/user-account`, topic 6 D).
     fn render_account_button(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(store) = crate::user_account::UserAccountStore::try_global(cx) else {
+        if UserAccountStore::try_global(cx).is_none() {
             return div().into_any_element();
-        };
-        let account = store.read(cx);
-        let colors = cx.theme().colors();
-        let title_bar_bg = colors.title_bar_background;
-
-        if !account.is_signed_in() {
-            let tooltip = if matches!(
-                account.status(),
-                crate::user_account::SyncStatus::SessionExpired(_)
-            ) {
+        }
+        let behind = cx.theme().colors().title_bar_background;
+        let Some(account) = signed_in_account(cx) else {
+            let tooltip = if is_session_expired(cx) {
                 "Session expired — sign in again to sync"
             } else {
                 "Sign in to sync machines & settings"
             };
+            let person = Icon::new(IconName::Person)
+                .size(IconSize::Small)
+                .color(Color::Muted)
+                .into_any_element();
             return div()
                 .id("title-bar-account-signin")
                 .debug_selector(|| "title-bar-account-signin".into())
@@ -370,11 +372,7 @@ impl Shell {
                 .child(
                     ButtonLike::new("title-bar-account-trigger")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_user_account_modal(
-                                crate::user_account_modal::UserAccountModalMode::SignIn,
-                                window,
-                                cx,
-                            )
+                            this.open_user_account_modal(UserAccountModalMode::SignIn, window, cx)
                         }))
                         .tooltip(Tooltip::text(tooltip))
                         .child(
@@ -382,14 +380,10 @@ impl Shell {
                                 .px_1()
                                 .gap_1()
                                 .items_center()
-                                .child(
-                                    Icon::new(IconName::Person)
-                                        .size(IconSize::Small)
-                                        .color(Color::Muted),
-                                )
+                                .child(render_signed_out_picture(person, behind, cx))
                                 .when(!compact, |this| {
                                     this.child(
-                                        Label::new("Sign in")
+                                        Label::new("Sign In")
                                             .size(LabelSize::Small)
                                             .color(Color::Muted),
                                     )
@@ -397,110 +391,34 @@ impl Shell {
                         ),
                 )
                 .into_any_element();
-        }
-
-        let username = account.username().unwrap_or("account").to_string();
-        let initial: String = username
-            .chars()
-            .next()
-            .map(|c| c.to_ascii_uppercase().to_string())
-            .unwrap_or_else(|| "A".into());
-        let status = account.status().clone();
-        let last_synced = account.last_synced_at();
-        let status_label = crate::settings_page::sync_status_short(&status, last_synced);
-        let status_colors = cx.theme().status();
-        let dot_color = match status {
-            crate::user_account::SyncStatus::Error(_)
-            | crate::user_account::SyncStatus::NeedsFirstSyncChoice(_) => status_colors.warning,
-            crate::user_account::SyncStatus::Syncing => status_colors.info,
-            _ => status_colors.created,
         };
-        let accent = cx.theme().colors().border_focused;
-        let initial_color = Color::Custom(words_on_tint(accent, 0.2, cx));
-        let shell = cx.entity().downgrade();
-        let menu_store = store.clone();
-        let tooltip_title: SharedString = format!("@{username}").into();
-        let tooltip_detail: SharedString = status_label.clone().into();
-        let menu_header: SharedString = format!("@{username} · {status_label}").into();
 
+        let picture = render_account_picture(account.read(cx), px(22.), behind, cx);
+        let (name, sync): (SharedString, SharedString) = {
+            let account = account.read(cx);
+            (
+                format!("@{}", account.username().unwrap_or_default()).into(),
+                sync_status_short(account.status(), account.last_synced_at()).into(),
+            )
+        };
+        let shell = cx.entity().downgrade();
         div()
             .debug_selector(|| "title-bar-account-menu".into())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 PopoverMenu::new("title-bar-account-popover")
                     .menu(move |window, cx| {
-                        let sync_store = menu_store.clone();
-                        let sign_out_store = menu_store.clone();
-                        let settings_shell = shell.clone();
-                        let sign_out_shell = shell.clone();
-                        let header = menu_header.clone();
-                        Some(ContextMenu::build(window, cx, move |menu, _, _| {
-                            menu.header(header)
-                                .entry("Sync Now", None, move |_, cx| {
-                                    sync_store.update(cx, |s, cx| s.sync_now(cx));
-                                })
-                                .entry("Account Settings…", None, move |window, cx| {
-                                    let _ = settings_shell.update(cx, |shell, cx| {
-                                        shell.open_account_settings(window, cx)
-                                    });
-                                })
-                                .separator()
-                                .entry("Sign Out", None, {
-                                    let shell = sign_out_shell.clone();
-                                    move |window, cx| {
-                                        if let Some(request) =
-                                            crate::user_account::sign_out_or_confirm(
-                                                &sign_out_store,
-                                                cx,
-                                            )
-                                        {
-                                            shell
-                                                .update(cx, |shell, cx| {
-                                                    shell.open_confirm_dialog(request, window, cx)
-                                                })
-                                                .log_err();
-                                        }
-                                    }
-                                })
-                        }))
+                        Some(build_account_menu(
+                            &account,
+                            &shell,
+                            |menu| menu,
+                            window,
+                            cx,
+                        ))
                     })
                     .trigger_with_tooltip(
-                        ButtonLike::new("title-bar-account-avatar").child(
-                            div()
-                                .relative()
-                                .size(px(22.))
-                                .rounded_full()
-                                .bg(accent.opacity(0.2))
-                                .border_1()
-                                .border_color(accent.opacity(0.45))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Label::new(initial)
-                                        .size(LabelSize::XSmall)
-                                        .color(initial_color),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .bottom(px(-1.))
-                                        .right(px(-1.))
-                                        .size(px(7.))
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(title_bar_bg)
-                                        .bg(dot_color),
-                                ),
-                        ),
-                        move |_, cx| {
-                            Tooltip::with_meta(
-                                tooltip_title.clone(),
-                                None,
-                                tooltip_detail.clone(),
-                                cx,
-                            )
-                        },
+                        ButtonLike::new("title-bar-account-avatar").child(picture),
+                        move |_, cx| Tooltip::with_meta(name.clone(), None, sync.clone(), cx),
                     )
                     .anchor(gpui::Anchor::TopRight)
                     .offset(gpui::point(px(0.), px(4.))),
