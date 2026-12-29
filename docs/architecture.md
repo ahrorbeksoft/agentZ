@@ -1963,7 +1963,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     and sends what the browser brings as `Complete` over its connection
     (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
     the browser lands on (`Complete`), checked the same way: the only way in the web app,
-    which can't listen, and where the port is taken on the user's computer. The grant goes in
+    which can't listen, and where the port is taken on the user's computer. The browser ends
+    on "Signed in to linear" or "The sign-in didn't work", one page for both listeners
+    (`agentz_protocol::sign_in_page`), in the theme the app last sent; without one it follows
+    the browser's. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. Declined in the browser, or refused
     by the authorization server otherwise, the attempt ends at once with the reason, by its
@@ -4581,8 +4584,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and port on the user's computer first (`app::loopback_callback`, shared with MCP
   sign-in's dialog; `localhost` is both loopbacks), sends the path and query the browser
   brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
-  the browser with a small page: "Logged in. You can close this tab and go back to
-  agentZ.", or the server's error. Other paths get a 404. The listener closes 30 seconds
+  the browser with a small page in the app's theme (`agentz_protocol::sign_in_page`): "Logged
+  in", or the server's error. Other paths get a 404. The listener closes 30 seconds
   after the login ends or fails, as a forward does. Where the app can't listen (the web
   app, or the port is taken on the user's computer), the browser lands on nothing and the
   page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and

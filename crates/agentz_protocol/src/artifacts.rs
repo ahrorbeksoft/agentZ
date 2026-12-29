@@ -662,6 +662,30 @@ pub struct PageTheme {
     pub chats: bool,
 }
 
+impl PageTheme {
+    /// The theme as a `:root` rule, before a page's first paint as t3code does it. Only what
+    /// can't end the rule goes in.
+    pub fn root_style(&self) -> String {
+        let safe = |text: &str| {
+            text.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_#.,%() ".contains(c))
+        };
+        let mut css = String::from(":root{color-scheme:");
+        css.push_str(if self.dark { "dark" } else { "light" });
+        css.push(';');
+        for (name, value) in &self.variables {
+            if safe(name) && safe(value) {
+                css.push_str(name);
+                css.push(':');
+                css.push_str(value);
+                css.push(';');
+            }
+        }
+        css.push('}');
+        css
+    }
+}
+
 impl Default for PageTheme {
     fn default() -> Self {
         Self {
