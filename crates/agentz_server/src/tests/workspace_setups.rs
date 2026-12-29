@@ -129,7 +129,8 @@ fn made_worktrees(server: &TestServer) -> usize {
 }
 
 /// The server stops while one thread's worktree is checked out and another's couldn't be
-/// fetched: both messages wait in the next one, whole, for Retry and Use Local.
+/// fetched: both messages wait in the next one, whole, for Retry and Use Local, once each, and
+/// one sent since behind its own.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn messages_waiting_for_their_worktree_outlive_the_server() {
@@ -170,7 +171,10 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
     .await;
     let mut mentions = PromptPart::text("hello");
     mentions.push(PromptPart::Path(folder.join("src")));
+    // One that's deleted while the message waits.
+    mentions.push(PromptPart::Thread(ThreadId(4242)));
     send(&mut client, failing, mentions).await;
+    send(&mut client, failing, PromptPart::text("and more")).await;
     wait_for_checkout(&folder).await;
     client
         .wait_until(|client| {
@@ -212,6 +216,11 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
         failure,
         "what failed says why, still"
     );
+    client
+        .wait_until(|client| {
+            client.queued_texts(failing) == ["and more"] && client.queued_texts(held).is_empty()
+        })
+        .await;
 
     std::fs::write(folder.join(".git/go-on"), "").expect("lets it go on");
     client.ok(Request::RetryWorkspaceSetup(held)).await;
@@ -235,8 +244,80 @@ async fn messages_waiting_for_their_worktree_outlive_the_server() {
     if let Some(setup) = setup(&client, failing) {
         assert!(setup.steps.is_empty());
     }
-    wait_until_answered(&mut client, failing).await;
-    assert!(client.user_messages(failing)[0].starts_with("hello"));
+    client
+        .wait_until(|client| {
+            setup(client, failing).is_none()
+                && client.user_messages(failing).len() == 2
+                && !client.thread(ConnectionId::Thread(failing)).is_working()
+        })
+        .await;
+    let messages = client.user_messages(failing);
+    assert!(
+        messages[0].starts_with("hello") && messages[0].contains("[@Deleted thread]("),
+        "{messages:?}"
+    );
+    assert_eq!(messages[1], "and more");
+}
+
+/// Its worktree made, a message still has what it mentions read. A server that stops then keeps
+/// it too, and the next one sends it, once.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_read_as_the_server_stops_goes_with_the_next_one() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    repository(server.project_dir.path()).await;
+    let folder = tempfile::tempdir().expect("temp dir");
+    let pipe = folder.path().join("plan");
+    child_process::output(tokio::process::Command::new("mkfifo").arg(&pipe))
+        .await
+        .expect("a pipe");
+    // Reading it lasts for as long as it's open here, and ends as it's closed.
+    let open = {
+        let pipe = pipe.clone();
+        move || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&pipe)
+                .ok()
+        }
+    };
+    let held = open();
+    let mut client = connect_with_session(&server).await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = worktree_draft(&mut client, project_id, "main").await;
+    let mut prompt = PromptPart::text("Go by ");
+    prompt.push(PromptPart::Path(pipe));
+    send(&mut client, thread_id, prompt).await;
+    client
+        .wait_until(|client| {
+            client
+                .project_thread(thread_id)
+                .is_some_and(|thread| thread.workspace.is_some())
+        })
+        .await;
+    assert!(client.user_messages(thread_id).is_empty());
+
+    let server = restart(server, client).await;
+    // On a thread of its own, as one still being read keeps the test's from ending.
+    std::thread::spawn(move || {
+        let _folder = folder;
+        drop(held);
+        for _ in 0..TIMEOUT.as_millis() / 20 {
+            open();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let mut client = connect_with_session(&server).await;
+    client
+        .subscribe_thread(ConnectionId::Thread(thread_id))
+        .await;
+    wait_until_answered(&mut client, thread_id).await;
+    let messages = client.user_messages(thread_id);
+    assert!(messages[0].starts_with("Go by [@plan]("), "{messages:?}");
+    assert!(client.queued_texts(thread_id).is_empty());
 }
 
 /// One waiting message that can't be read takes no other with it: the file is kept as it was,
@@ -316,12 +397,23 @@ async fn a_message_that_cant_be_sent_waits_beside_its_worktree() {
     let mut client = connect_with_session(&server).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = worktree_draft(&mut client, project_id, "main").await;
+    // A terminal has no conversation to go with it.
+    let Response::ThreadCreated(terminal) = client
+        .ok(Request::CreateTerminalThread {
+            project_id,
+            command: TerminalCommand { command: None },
+            workspace: WorkspaceChoice::Checkout,
+        })
+        .await
+    else {
+        panic!("expected a thread");
+    };
     send(
         &mut client,
         thread_id,
         vec![
             PromptPart::Text("go on from ".into()),
-            PromptPart::Thread(ThreadId(4242)),
+            PromptPart::Thread(terminal),
         ],
     )
     .await;

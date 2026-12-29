@@ -20,7 +20,14 @@ use crate::mcp_auth::{self, Note, OAuthTokens};
 use crate::mcp_proxy::{Access, Routed};
 
 /// A renewal's waiters: the requests that arrived while one refresh ran.
-pub(super) type Renewals = collections::HashMap<String, Vec<oneshot::Sender<Access>>>;
+pub(super) type Renewals = collections::HashMap<String, Vec<Waiter>>;
+
+/// A request waiting for a renewal, and the access token the server just refused it, if one:
+/// the same token isn't an answer.
+pub(super) struct Waiter {
+    rejected: Option<String>,
+    reply: oneshot::Sender<Access>,
+}
 
 /// What a grant lookup came to: the token for the hop, or a renewal to run.
 enum Decision {
@@ -57,30 +64,22 @@ impl Server {
         };
         let thread_id = session.thread_id;
         let account = session.account.clone();
-        let still = self
-            .mcp_servers
-            .iter()
-            .find(|server| server.name == name && server.reaches(&account))
-            .and_then(|server| match &server.transport {
-                McpTransport::Remote { url, .. } if url == &route.url => Some(server),
-                _ => None,
-            })
-            .is_some();
-        if !still {
+        let server = self.mcp_servers.iter().find(|server| {
+            server.name == name
+                && server.reaches(&account)
+                && matches!(&server.transport,
+                    McpTransport::Remote { url, .. } if url == &route.url)
+        });
+        let Some(server) = server else {
             self.mcp_proxy.drop_route(token, name);
             return Err((404, "That MCP server isn't given to this session anymore."));
-        }
-        let takes_sign_in = self
-            .mcp_servers
-            .iter()
-            .find(|server| server.name == name)
-            .is_some_and(mcp_auth::can_sign_in);
+        };
         let routed = Routed {
             thread_id,
             url: route.url.clone(),
             headers: route.headers.clone(),
             authorization: route.authorization.clone(),
-            takes_sign_in,
+            takes_sign_in: mcp_auth::can_sign_in(server),
             http_client: self.http_client.clone(),
             streams: route.streams.subscribe(),
         };
@@ -142,11 +141,12 @@ impl Server {
                 prior_token,
                 prior_signed_in_at,
             } => {
+                let waiter = Waiter { rejected, reply };
                 if let Some(waiters) = self.renewals.get_mut(&name) {
-                    waiters.push(reply);
+                    waiters.push(waiter);
                     return;
                 }
-                self.renewals.insert(name.clone(), vec![reply]);
+                self.renewals.insert(name.clone(), vec![waiter]);
                 let http_client = self.http_client.clone();
                 self.spawn_then(
                     async move {
@@ -289,30 +289,20 @@ impl Server {
             (Ok(_), None) | (Err(_), None) => {}
         }
         // Each waiter answers for what now stands; a second renewal is never cascaded —
-        // a still-due token gets Later (retryable) rather than another refresh.
-        let answer = if ended {
-            Access::Gone
-        } else {
-            match self.access_decision(name, url, Duration::ZERO, None) {
-                Decision::Access(access) => access,
-                Decision::Renew { .. } => Access::Later,
-            }
-        };
-        for reply in waiters {
-            if reply.send(answer_cloned(&answer)).is_err() {
+        // a still-due or refused token gets Later (retryable) rather than another refresh.
+        // Given the refused one again, the hop would be refused again, which ends the sign-in.
+        for Waiter { rejected, reply } in waiters {
+            let answer = if ended {
+                Access::Gone
+            } else {
+                match self.access_decision(name, url, Duration::ZERO, rejected.as_deref()) {
+                    Decision::Access(access) => access,
+                    Decision::Renew { .. } => Access::Later,
+                }
+            };
+            if reply.send(answer).is_err() {
                 log::debug!("an mcp access answer went nowhere");
             }
         }
-    }
-}
-
-/// `Access` isn't cloned across waiters: the token is the only payload, so the last
-/// waiter gets the original and the rest get equivalent answers.
-fn answer_cloned(access: &Access) -> Access {
-    match access {
-        Access::Token(token) => Access::Token(token.clone()),
-        Access::Anonymous => Access::Anonymous,
-        Access::Gone => Access::Gone,
-        Access::Later => Access::Later,
     }
 }

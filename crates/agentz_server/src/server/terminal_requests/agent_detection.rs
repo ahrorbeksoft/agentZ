@@ -294,7 +294,7 @@ pub(in crate::server) fn folder_title(folder: &Path) -> String {
 }
 
 /// The program leading a terminal's foreground, unless that's the shell itself.
-fn foreground_program(group: Option<u32>) -> Option<ForegroundProcess> {
+pub(super) fn foreground_program(group: Option<u32>) -> Option<ForegroundProcess> {
     group
         .and_then(detect::process::group_leader)
         .filter(|leader| !detect::is_shell(leader))

@@ -10,6 +10,7 @@ use super::{
     CANCEL_TOOL_CALL, CANCELABLE_META, TERMINAL_OUTPUT_KEPT, TERMINALS_KEPT, TOOL_CALLS_KEPT,
     TOOL_KINDS, TerminalOutput, ToolCallContent, Translator, string,
 };
+use crate::tool_calls::keep_end;
 
 impl Translator {
     pub(super) fn v1_tool_call_update(
@@ -125,8 +126,15 @@ impl Translator {
             id: id.to_string(),
             content,
         });
-        while self.tool_calls.len() > TOOL_CALLS_KEPT {
-            self.tool_calls.pop_front();
+        // One the agent lets the client cancel, a dev server say, is found by its content for as
+        // long as it runs: the agent takes that back once it ends.
+        while self.tool_calls.len() > TOOL_CALLS_KEPT
+            && let Some(oldest) = self
+                .tool_calls
+                .iter()
+                .position(|call| self.cancel_request(&call.session, &call.id).is_none())
+        {
+            self.tool_calls.remove(oldest);
         }
         v1_content
     }
@@ -170,8 +178,6 @@ impl Translator {
         }
     }
 
-    /// Keeps a terminal's output, and gives the updates of the session's tool calls that
-    /// show it.
     /// v2 lists a command left running by its terminal, which the thread knows by the tool
     /// call that shows it: each such item gets that tool call's id as `toolCallId`.
     pub(super) fn name_background_tool_calls(
@@ -204,6 +210,8 @@ impl Translator {
         }
     }
 
+    /// Keeps a terminal's output, and gives the updates of the session's tool calls that
+    /// show it.
     pub(super) fn terminal_update(
         &mut self,
         session: &str,
@@ -253,8 +261,13 @@ impl Translator {
             keep_end(&mut terminal.text, TERMINAL_OUTPUT_KEPT);
         }
         self.terminals.push_back(terminal);
-        while self.terminals.len() > TERMINALS_KEPT {
-            self.terminals.pop_front();
+        while self.terminals.len() > TERMINALS_KEPT
+            && let Some(oldest) = self
+                .terminals
+                .iter()
+                .position(|terminal| !self.cancelable_terminals.contains(&terminal.id))
+        {
+            self.terminals.remove(oldest);
         }
         self.tool_calls
             .iter()
@@ -319,15 +332,4 @@ fn decode_output(data: &str) -> Option<String> {
         .decode(data)
         .ok()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-}
-
-fn keep_end(text: &mut String, limit: usize) {
-    if text.len() <= limit {
-        return;
-    }
-    let mut start = text.len() - limit;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    text.drain(..start);
 }

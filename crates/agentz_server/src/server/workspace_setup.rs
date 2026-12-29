@@ -224,8 +224,7 @@ impl Server {
         self.saved_transcripts.remove(&thread_id);
         self.load_transcript(thread_id);
         agent_thread.set_attachments(self.attachments_for_thread(thread_id));
-        let (queued_messages, steering) = self.queues.state(thread_id);
-        agent_thread.set_queued_messages(queued_messages, steering);
+        self.queues.show_in(thread_id, &mut agent_thread);
         agent_thread.set_workspace_setup(self.workspace_setup(thread_id));
         agent_thread
     }
@@ -368,6 +367,8 @@ impl Server {
             step.state = SetupStepState::Running;
         }
         self.save_workspace_setups();
+        // Its message goes after all, which brings an archived thread back as any of theirs does.
+        self.projects.unarchive_thread(thread_id);
         self.projects.set_thread_working(thread_id, true);
         self.show_workspace_setup(thread_id);
         self.advance_workspace_setup(thread_id);
@@ -403,6 +404,7 @@ impl Server {
             self.put_back_workspace_setup(thread_id, run, &error);
             return Err(error);
         }
+        self.projects.unarchive_thread(thread_id);
         self.keep_unused_workspace(run);
         Ok(Response::Ok)
     }
@@ -410,13 +412,8 @@ impl Server {
     /// Sends the message to the thread's agent, now that the thread is where it works.
     fn send_setup_message(&mut self, thread_id: ThreadId, run: &SetupRun) -> Result<()> {
         let connection = ConnectionId::Thread(thread_id);
-        self.prompt_from(
-            connection,
-            run.prompt.clone(),
-            None,
-            run.setup.message_id,
-            run.from,
-        )?;
+        let prompt = self.without_gone_threads(run.prompt.clone());
+        self.send_message(thread_id, prompt, run.setup.message_id, run.from)?;
         self.save_workspace_setups();
         // Its workspace went meanwhile, and is made again with the message.
         if self.workspace_setups.contains_key(&thread_id) {

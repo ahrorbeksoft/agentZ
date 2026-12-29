@@ -44,6 +44,7 @@ impl Server {
         // And the app calls' deadlines — a late answer fails its caller here.
         self.check_app_calls();
         self.send_waiting_prompts();
+        self.settle_sent_messages();
         self.announce_finished_tasks();
         self.tell_parents_of_questions();
         // Before the queue, whose next message goes to the agent picked while the turn ran.

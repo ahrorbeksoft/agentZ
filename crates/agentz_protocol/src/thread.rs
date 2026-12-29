@@ -23,8 +23,8 @@ pub use elicitation::{
 };
 pub use entries::{
     BackgroundTask, BackgroundTaskKind, Compaction, Entry, ImageSize, KeyedPlan, MessageMark,
-    ModeSwitch, PlanContent, PlanItem, QueuedMessage, SessionNotice, ToolAnswer, ToolCall,
-    ToolLink,
+    ModeSwitch, PlanContent, PlanItem, QueueRefusal, QueuedMessage, SessionNotice, ToolAnswer,
+    ToolCall, ToolLink,
 };
 pub use file_diff::{DiffLineKind, FileDiff, HunkLine};
 pub use handoff::{
@@ -269,6 +269,9 @@ pub struct ThreadState {
     /// and it goes then.
     #[serde(default)]
     pub steering_queued: bool,
+    /// Why one of the queued messages couldn't be sent when it was last tried.
+    #[serde(default)]
+    pub queue_refusal: Option<QueueRefusal>,
     /// The user's latest messages that clients gave ids, and those the agent hasn't taken in
     /// yet, oldest first ([`MessageMark`]): a few read ones, so a client sees its own land,
     /// and every unread one.
@@ -406,6 +409,28 @@ impl ThreadView {
             .iter()
             .find(|turn| turn.entries_end > index)
             .filter(|turn| turn.entries_start <= index)
+    }
+
+    /// The conversation before the entry at `end`, as one of its own: those entries and what's
+    /// said of them, with nothing of the session or of a turn still running.
+    pub fn before(&self, end: usize) -> ThreadView {
+        fn kept<T: Clone>(items: &[T], keeps: impl Fn(&T) -> bool) -> Vec<T> {
+            items.iter().filter(|item| keeps(item)).cloned().collect()
+        }
+        let state = &self.state;
+        ThreadView {
+            entries: self.entries[..end].to_vec(),
+            state: ThreadState {
+                finished_turns: kept(&state.finished_turns, |turn| turn.entries_end <= end),
+                prompts_from_agents: kept(&state.prompts_from_agents, |(entry, _)| *entry < end),
+                task_notices: kept(&state.task_notices, |entry| *entry < end),
+                announced_tasks: kept(&state.announced_tasks, |(entry, _)| *entry < end),
+                sent_times: kept(&state.sent_times, |(entry, _)| *entry < end),
+                handoffs: kept(&state.handoffs, |mark| mark.entry < end),
+                agent_updates: kept(&state.agent_updates, |mark| mark.entry < end),
+                ..ThreadState::default()
+            },
+        }
     }
 
     /// The user messages sent into a turn while it ran (steered), by entry index, in order:

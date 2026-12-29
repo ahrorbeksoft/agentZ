@@ -171,11 +171,15 @@ fn an_agent_that_stopped_is_retried_from_the_box(cx: &mut TestAppContext) {
     click_on("retry-turn", cx);
     assert_eq!(retries(&view, cx), 1);
 
+    // Its message waits under the callout, for the same Retry.
     thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(vec![Entry::UserMessage("Build it".into())], cx);
         thread.fail_turn_for_test(TurnFailure::CouldNotStart, "No such file", cx)
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("composer-error").is_some());
+    click_on("retry-message", cx);
+    assert_eq!(retries(&view, cx), 2);
 }
 
 /// At a usage limit the notice over the composer says it, and the box waits for the read

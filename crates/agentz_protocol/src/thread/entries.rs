@@ -157,6 +157,10 @@ pub struct ToolCall {
     /// `terminal_exit`, Claude Agent's on its terminal output, Antigravity's `rawOutput`.
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// The agent's own id for what the call left running in the background, by which it speaks
+    /// of it later. Kept from the call's first answer, which its output can take the place of.
+    #[serde(default)]
+    pub task_id: Option<String>,
     /// Files and pages the tool gave back as links (ACP's `resource_link`).
     #[serde(default)]
     pub links: Vec<ToolLink>,
@@ -253,6 +257,7 @@ impl ToolCall {
             tool_name: None,
             folder: None,
             exit_code: None,
+            task_id: None,
             links: Vec::new(),
             sent: Vec::new(),
         }
@@ -281,6 +286,17 @@ pub struct QueuedMessage {
     /// The id the client that sent it gave it ([`crate::Request::QueueMessage`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<u64>,
+}
+
+/// Why a message stays in the queue though it was to be sent ([`super::ThreadState::queue_refusal`]).
+/// The server tries it again by itself after a while, and at once on Send Now or anything else
+/// the user does with the queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueRefusal {
+    /// The [`QueuedMessage::id`].
+    pub message: u64,
+    /// A few words, to show under it.
+    pub reason: SharedString,
 }
 
 /// Where one of the user's messages a client gave an id ([`crate::Request::Prompt`]) is, for

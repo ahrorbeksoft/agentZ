@@ -301,6 +301,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.10.9",
+ "socket2",
  "sysinfo",
  "tempfile",
  "tokio",
@@ -7605,6 +7606,7 @@ name = "search_folding"
 version = "0.1.0"
 dependencies = [
  "icu_normalizer",
+ "regex",
  "unicode-script",
 ]
 

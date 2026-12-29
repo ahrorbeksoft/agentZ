@@ -74,6 +74,17 @@ impl AgentThread {
         }
         self.prompt_in_flight = None;
         self.prompt_abandoned = None;
+        // Its own subagents stop with the turn, and an agent that doesn't answer won't say so.
+        let running: Vec<String> = self
+            .subagent_sessions
+            .iter()
+            .filter(|(_, running)| **running)
+            .map(|(session, _)| session.clone())
+            .collect();
+        for session in running {
+            self.stop_subagent(&session);
+        }
+        self.end_subagents();
         self.end_prompt_turn(
             Ok(acp::PromptResponse::new(acp::StopReason::Cancelled)),
             None,

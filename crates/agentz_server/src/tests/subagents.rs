@@ -256,7 +256,7 @@ async fn acps_subagent_sessions_work_in_subthreads() {
     client
         .ok(Request::Prompt {
             connection,
-            prompt: PromptPart::text("subagents standard resume"),
+            prompt: PromptPart::text("subagents resume"),
             message_id: None,
         })
         .await;
@@ -396,7 +396,7 @@ async fn a_subagent_that_asks_is_blocked() {
     client
         .ok(Request::Prompt {
             connection,
-            prompt: PromptPart::text("subagents standard permission"),
+            prompt: PromptPart::text("subagents permission"),
             message_id: None,
         })
         .await;

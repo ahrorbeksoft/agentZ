@@ -21,7 +21,9 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
 use agentz_protocol::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
-use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
+use agentz_protocol::{
+    CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response, ToolCaller,
+};
 
 #[path = "support/client.rs"]
 mod client;
@@ -34,6 +36,11 @@ use server_dir::{ServerDir, server_command};
 #[cfg(target_os = "linux")]
 #[path = "support/processes.rs"]
 mod processes;
+
+#[path = "handoff/failed.rs"]
+mod failed;
+#[path = "handoff/messages.rs"]
+mod messages;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -935,6 +942,7 @@ async fn a_settings_secret_card_is_answered_in_the_new_server() {
             })
     })
     .await;
+    shut_down(connection, &socket).await;
 }
 
 fn git(folder: &Path, args: &[&str]) {

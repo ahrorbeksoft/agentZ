@@ -2,7 +2,6 @@
 //! Settings › Agents as with Zed's Add Custom Agent. They live in `agents/custom.json`.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::Response;
@@ -55,7 +54,8 @@ impl Server {
         if command.path.as_os_str().is_empty() {
             return done(self, Err(anyhow!("Enter the command that starts it.")));
         }
-        command.path = expand_home(&command.path);
+        // People type `~/…` as in a shell, which the agent's process wouldn't expand.
+        command.path = crate::directories::expand_home(&command.path);
         let probe = command.clone();
         let stored = agent_id
             .as_ref()
@@ -214,12 +214,4 @@ pub(super) fn custom_agent_version(agent: &CustomAgent) -> String {
         .map(|info| info.version.trim().to_string())
         .filter(|version| !version.is_empty())
         .unwrap_or_else(|| "custom".to_string())
-}
-
-/// People type `~/…` as in a shell, which the agent's process wouldn't expand.
-fn expand_home(path: &Path) -> PathBuf {
-    match path.strip_prefix("~") {
-        Ok(rest) => util::paths::home_dir().join(rest),
-        Err(_) => path.to_path_buf(),
-    }
 }

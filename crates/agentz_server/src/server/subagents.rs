@@ -1,7 +1,7 @@
-//! The agent's own subagents (ACP's subagent sessions, or Claude Agent's in AIR's draft of them)
-//! as subthreads. Each is a thread with no agent of its own, which shows what the parent's
-//! agent sends in the subagent's session, and a card in the parent's conversation opens it. The
-//! agent hears of its subagents' ends itself, so they're never announced to it.
+//! The agent's own subagents (ACP's subagent sessions) as subthreads. Each is a thread with no
+//! agent of its own, which shows what the parent's agent sends in the subagent's session, and a
+//! card in the parent's conversation opens it. The agent hears of its subagents' ends itself, so
+//! they're never announced to it.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -103,7 +103,8 @@ impl Server {
         let Some(subthread) = self.projects.add_subthread(
             Task {
                 parent,
-                prompt: subagent.task.clone().unwrap_or_default(),
+                // It follows (`SubagentPrompted`).
+                prompt: String::new(),
                 client_request_id: None,
                 outcome: None,
                 delivered: false,
@@ -126,12 +127,7 @@ impl Server {
         };
         let mut thread = AgentThread::subagent(agent_name, cwd);
         thread.set_attachments(self.attachments_for_thread(subthread));
-        thread.start_subagent(
-            subagent
-                .task
-                .clone()
-                .map(|task| (task, ThreadCreator::Thread(parent))),
-        );
+        thread.start_subagent(None);
         self.threads.insert(subthread, thread);
         self.thread_changed(ConnectionId::Thread(subthread));
         if let Some(parent_thread) = self.threads.get_mut(&parent) {
@@ -163,11 +159,7 @@ impl Server {
             task.stoppable = subagent.stoppable;
         });
         if let Some(thread) = self.threads.get_mut(&subthread) {
-            thread.start_subagent(
-                subagent
-                    .task
-                    .map(|task| (task, ThreadCreator::Thread(parent))),
-            );
+            thread.start_subagent(None);
             self.thread_changed(ConnectionId::Thread(subthread));
         }
         if was_done && let Some(parent_thread) = self.threads.get_mut(&parent) {

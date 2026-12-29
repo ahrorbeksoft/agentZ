@@ -74,8 +74,8 @@ use agentz_protocol::diff::DiffScope;
 use agentz_protocol::models::ModelPreferences;
 use agentz_protocol::thread::{
     ConnectionStatus, Entry, FailedMessage, FileDiff, HandoffSource, LostHistory, ModeSwitch,
-    PlanItem, QueuedMessage, SessionRestore, ThreadAgent, ToolAnswer, ToolCall, TurnOutcome,
-    TurnTime,
+    PlanItem, QueueRefusal, QueuedMessage, SessionRestore, ThreadAgent, ToolAnswer, ToolCall,
+    TurnOutcome, TurnTime,
 };
 use agentz_protocol::workspace::{SetupStepState, WorkspaceChoice, WorkspaceSetup};
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, PromptPart, Request, Response};

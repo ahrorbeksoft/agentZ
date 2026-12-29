@@ -44,12 +44,14 @@ impl Server {
         if wait.matched.is_empty() {
             return Err(failure(
                 "task_not_found",
-                if task_ids.is_empty() {
+                if wait.running.is_empty() {
                     "No command of this thread is running in the background.".to_string()
                 } else {
                     format!(
-                        "No running background command of this thread matches {}.",
-                        task_ids.join(", ")
+                        "No running background command of this thread matches {}. Running: {}. \
+                         Call it without taskIds for all of them.",
+                        task_ids.join(", "),
+                        wait.running.join(", ")
                     )
                 },
             ));

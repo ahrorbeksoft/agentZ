@@ -996,6 +996,13 @@ impl ServerClient {
         self.restore_local_copy(copy, cx);
     }
 
+    /// Whether the thread is open here, shown or kept.
+    pub(crate) fn has_open_thread(&self, connection: ConnectionId) -> bool {
+        self.threads
+            .get(&connection)
+            .is_some_and(|thread| thread.upgrade().is_some())
+    }
+
     pub(crate) fn unsent_messages_folder(&self) -> Option<&std::path::Path> {
         self.unsent_messages_folder.as_deref()
     }
@@ -1036,6 +1043,12 @@ impl ServerClient {
     #[cfg(test)]
     pub fn hold_unanswered_for_test(&mut self) {
         self.holds_unanswered_for_test = true;
+    }
+
+    /// Fails them again, as unconnected.
+    #[cfg(test)]
+    pub fn fail_unanswered_for_test(&mut self) {
+        self.holds_unanswered_for_test = false;
     }
 
     /// Gives a test client's server a feature, as its welcome would.

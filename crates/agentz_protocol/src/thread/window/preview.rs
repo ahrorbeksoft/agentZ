@@ -193,6 +193,7 @@ fn header(tool_call: &ToolCall) -> ToolCall {
         tool_name,
         folder,
         exit_code,
+        task_id,
         links,
         sent: _,
     } = tool_call;
@@ -219,6 +220,7 @@ fn header(tool_call: &ToolCall) -> ToolCall {
         tool_name: tool_name.clone(),
         folder: folder.clone(),
         exit_code: *exit_code,
+        task_id: task_id.clone(),
         links: links.clone(),
         sent: Vec::new(),
     }

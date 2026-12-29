@@ -83,6 +83,7 @@ pub(crate) enum PageEvent {
 #[derive(Clone)]
 pub(crate) struct Pages {
     pub address: String,
+    pub port: u16,
     pub token: String,
     theme: Arc<RwLock<PageTheme>>,
     events: tokio::sync::broadcast::Sender<PageEvent>,
@@ -182,7 +183,7 @@ pub(crate) fn start(
     }
     let listener = listener.or_else(|| std::net::TcpListener::bind(("127.0.0.1", 0)).ok())?;
     let address = match listener.local_addr() {
-        Ok(address) => address.to_string(),
+        Ok(address) => address,
         Err(error) => {
             log::error!("the pages listener has no address: {error}");
             return None;
@@ -207,13 +208,9 @@ pub(crate) fn start(
             return None;
         }
     };
-    if config.port.to_string() != address.rsplit(':').next().unwrap_or_default() {
+    if config.port != address.port() {
         let config = PagesConfig {
-            port: address
-                .rsplit(':')
-                .next()
-                .and_then(|port| port.parse().ok())
-                .unwrap_or_default(),
+            port: address.port(),
             token: config.token.clone(),
         };
         if let Err(error) = config.save(data_dir) {
@@ -222,7 +219,8 @@ pub(crate) fn start(
     }
     let (events, _) = tokio::sync::broadcast::channel(64);
     let pages = Pages {
-        address,
+        address: address.to_string(),
+        port: address.port(),
         token: config.token,
         theme: Arc::new(RwLock::new(artifacts::load_theme(data_dir))),
         events,

@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::attachments::AttachmentId;
 use agentz_protocol::thread::trim_message_start;
+use serde::{Deserialize, Serialize};
 
 /// A part of a message to the agent: its text, or what the server made of something the user
 /// mentioned in it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MessagePart {
     Text(String),
     /// A file, with its contents when they're text.

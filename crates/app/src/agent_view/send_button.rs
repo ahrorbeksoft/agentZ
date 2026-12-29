@@ -58,10 +58,6 @@ impl AgentView {
             && !DictationSession::global(cx)
                 .read(cx)
                 .takes_send(self.thread_key(cx));
-        let has_failed = matches!(
-            thread.status(),
-            agentz_protocol::thread::ConnectionStatus::Failed(_)
-        );
         let needs_login = self.needs_login(cx);
         let error = cx.theme().status().error;
 
@@ -105,7 +101,8 @@ impl AgentView {
         // agent works: Enter or a click then queues, and Enter again in the empty composer
         // steers (the user's word of December 12, 2026, in place of design/model-picker-3
         // topic 7 A's "Steer ↵" pill beside Stop).
-        let can_send = !(has_nothing_to_send || has_failed || needs_login);
+        // An agent that stopped or couldn't start is started again by the message.
+        let can_send = !(has_nothing_to_send || needs_login);
         let tooltip = if self.send_when_connected {
             // Sent once the machine is back on another route (`design/connections` 6 A).
             "Sending Once Connected…"

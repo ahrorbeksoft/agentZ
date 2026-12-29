@@ -619,6 +619,7 @@ async fn sessions_open_no_page_nobody_asked_for() {
     ))
     .expect("PATH");
     command.env.extend([
+        ("MOCK_ANTIGRAVITY".to_string(), "1.5.2".to_string()),
         ("MOCK_SESSION_LOGS_IN".to_string(), "1".to_string()),
         ("PATH".to_string(), path.to_string_lossy().into_owned()),
     ]);
@@ -689,9 +690,10 @@ async fn a_login_page_while_working_opens_nothing_and_asks_for_the_login() {
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))
     .expect("PATH");
-    command
-        .env
-        .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    command.env.extend([
+        ("MOCK_ANTIGRAVITY".to_string(), "1.5.2".to_string()),
+        ("PATH".to_string(), path.to_string_lossy().into_owned()),
+    ]);
     let home = data_dir.path().join("accounts/mock/1");
     std::fs::create_dir_all(&home).expect("create the home");
     std::fs::write(home.join("login"), "").expect("log in");
@@ -728,6 +730,67 @@ async fn a_login_page_while_working_opens_nothing_and_asks_for_the_login() {
     assert_eq!(view.login_page(), None);
     assert!(!opened.exists());
     server.wait_for_login(false).await;
+
+    server.stop().await;
+}
+
+/// Any other login's page that opens while an agent works is of what it runs (`gcloud auth
+/// login`, `wrangler login`, an MCP server's sign-in): it opens in the real browser, and the
+/// turn goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_a_command_of_the_agents_opens_leaves_the_turn_alone() {
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = mock_agent() else {
+        return;
+    };
+    let (real, opened) = real_xdg_open();
+    let path = std::env::join_paths(std::iter::once(real.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .expect("PATH");
+    command
+        .env
+        .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    let home = data_dir.path().join("accounts/mock/1");
+    std::fs::create_dir_all(&home).expect("create the home");
+    std::fs::write(home.join("login"), "").expect("log in");
+    let mut server = TestServer::start(data_dir.path(), command, false).await;
+
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let (thread, mut view) = server.start_thread(project_dir.path()).await;
+    server
+        .wait_until(thread, &mut view, |view| {
+            view.status() == &ConnectionStatus::Ready
+        })
+        .await;
+    server
+        .client
+        .request(Request::Prompt {
+            connection: thread,
+            prompt: agentz_protocol::PromptPart::text("relogin"),
+            message_id: None,
+        })
+        .await
+        .expect("prompt");
+    let page = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let Ok(page) = std::fs::read_to_string(&opened) {
+                break page;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the real xdg-open opens the page");
+    follow_redirect(page.trim()).await;
+    server
+        .wait_until(thread, &mut view, |view| {
+            !view.is_working() && view.state.finished_turns.len() == 1
+        })
+        .await;
+    assert_eq!(view.status(), &ConnectionStatus::Ready);
+    assert_eq!(view.failed_message(), None);
+    assert_eq!(view.state.finished_turns[0].failure, None);
 
     server.stop().await;
 }

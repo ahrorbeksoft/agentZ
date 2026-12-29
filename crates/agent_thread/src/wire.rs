@@ -325,7 +325,6 @@ impl Wire {
     /// child.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
-        runtime: &tokio::runtime::Handle,
         stdin: OutputPipe,
         stdout: InputPipe,
         stderr: InputPipe,
@@ -335,9 +334,7 @@ impl Wire {
         on_stderr: Arc<dyn Fn(String) + Send + Sync>,
         on_exit: Option<Arc<dyn Fn() + Send + Sync>>,
         translator: Translator,
-    ) -> Result<Self> {
-        // Pipes are made in the runtime's context, which registers them with its reactor.
-        let _guard = runtime.enter();
+    ) -> Self {
         let parked = Parked {
             stdin: LineWriter {
                 pipe: stdin,
@@ -356,12 +353,12 @@ impl Wire {
             on_stderr,
             on_exit,
         };
-        Ok(Self {
+        Self {
             state: Arc::default(),
             translator: Arc::new(Mutex::new(translator)),
             running: None,
             parked: Some(parked),
-        })
+        }
     }
 
     /// Takes out the answer to a prompt sent before this connection was made. A marker

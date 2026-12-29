@@ -184,6 +184,10 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   4 MB thread 4.4× (a stream of its entries as events: 3.0× each alone, 4.4× through one
   context), and streamed 40-character text deltas 1.2× each alone, 3.8× through one
   context.
+- A client that takes nothing of what waits for it for 30 seconds is let go (`connection.rs`'
+  `EndsWhenStalled`), and a device's TCP connection is asked whether it's there after a minute of
+  silence (`network/listener.rs`): a phone that slept or changed networks never says it's gone, and
+  what's sent meanwhile was kept for it for a quarter of an hour. It connects again and resumes.
 - Requests have ids; the server sends a request's changes before its response, so after
   `CreateThread` returns, the client already has the thread (`agentz_client`).
 - The session subscription (projects, threads, states) is always on; thread details and
@@ -628,7 +632,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 |---|---|---|
 | `state.json` | server | Projects, threads, workspaces, and the names of the connected apps that started or wrote in them |
 | `spaces.json` | server | From 0.8 and before, when agentZ had workspaces: the server makes its shells terminal threads as it starts, and removes it (Shells from a workspace, under Terminals) |
-| `queues.json` | server | Each thread's queued messages, and whether the first one steers |
+| `queues.json` | server | Each thread's queued messages, whether the first one steers, and those being sent that its conversation doesn't show yet |
 | `workspace-setups.json` | server | First messages waiting for their thread's new worktree or pasture, with how far each has come |
 | `terminal-agents.json` | server | The agent CLI each terminal thread runs, with its folder and session, to resume it after a restart |
 | `transcripts/<thread id>.json` | server | Each thread's conversation as last seen: entries, plan, turns (when, how long, who answered with which model and effort, how they ended), where handoffs went, the session's settings and its context's last fill |
@@ -658,7 +662,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
 | `approve-in-bypass.json` | server | Whether what agents still ask for in a mode that approves everything is allowed without the user (Settings › General › Server › Approve everything in Bypass permissions), true or false; Claude Code's proxy reads it too |
-| `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it), and agents' messages queued for threads |
+| `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it, whether its message waits for the agent still), turns a restart cut short that their conversations don't say yet, and agents' messages queued for threads |
 | `workspace-cleanup.json` | server | The cleanup rules (Settings › Storage › Cleaning up), the last run's report, deleted threads' workspaces still there, and the workspaces a cleanup removed with the commit each was at |
 | `worktrees/`, `pastures/` | server | Threads' workspaces, `<repo>/<branch>` |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
@@ -1037,7 +1041,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   "Agent:", a snippet (t3code's: from a few words before the match, up to 240 characters on one
   line, Markdown read as its words) with the match in bold, and when the message was written
   (the time today, the weekday this week, the date before). While machines answer, the foot says
-  "Searching messages…". Choosing a message opens its thread with Find on the query, its match
+  "Searching messages…". Several words match as they read, with Markdown's marks and one line
+  break between them (`search_folding::phrase_pattern`, t3code's `EXACT_PHRASE_GAP`), and Find
+  matches the same. Choosing a message opens its thread with Find on the query, its match
   in that message current once the conversation has loaded (`ThreadFind::land_on`). The server
   reads each thread's messages from its transcript once, off its loop (`spawn_blocking`), and
   keeps them with their folded text until the file's size or time changes, so typing searches
@@ -2119,7 +2125,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     with a credential for that session as its `Authorization`. The relay checks the
     credential, its account's reach and `Mcp-Session-Id` ownership, swaps in the grant's token
     and passes requests and responses through verbatim (SSE included). It renews a token near
-    its end, and once on a 401, single-flight per server. Other headers pass through.
+    its end, and once on a 401, single-flight per server; a renewal that fails for now leaves
+    the sign-in, and the call says to try again. Other headers pass through.
     An agent that closes its request closes the one upstream, which cancels the call there. A
     route keeps the 16 upstream sessions used last, and a handoff takes them to the new server.
     `agentz-server mcp-bridge --server <name>` posts each stdio line to the same route,
@@ -2204,8 +2211,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   trash.
   A pasture's row with build output (`target`, `.build`, `DerivedData` and `.turbo` at its
   top, measured in the same walk as its size: `CheckoutStorage::build_bytes`) also shows a
-  broom beside the trash, "Clean Build Output (2.8 GB)", unless its thread works;
-  it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
+  broom beside the trash, "Clean Build Output (2.8 GB)", unless its thread works
+  (refused while a command runs in a terminal there, `Server::has_command_in`, as a dev server
+  uses the output); it deletes only those folders (`Request::CleanBuildOutput` with its path, cow's `clean
   <pasture>`; `settings_page/storage/build_output.rs`, `server/build_output.rs`,
   `workspaces::clean_build_output`, which deletes real folders only, never a link's target).
   Meanwhile a checkout's row says "Deleting…" or "Cleaning…" in place of its buttons, and
@@ -2239,7 +2247,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   "Deletes what builds left behind (target, .build, DerivedData, .turbo) in every pasture. 6.1
   GB now." with Clean Now (`Request::CleanBuildOutput(None)`, answered with the bytes freed),
   after which it reads "Freed 6.1 GB." while the page is open; a pasture whose thread is
-  working is skipped, as is one being removed. A change shows at once and goes to the server
+  working is skipped, as is one where a command runs in a terminal and one being removed. A change shows at once and goes to the server
   (`Request::SetCleanupRules`), which keeps the rules in `workspace-cleanup.json` and runs
   them as they change, every hour (first 5 minutes after it starts), when a thread is archived
   with Right away or deleted with the deleted rule, and with Clean Up Now (`Request::CleanUpNow`,
@@ -2896,7 +2904,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   again. The diagram types are Zed's: flowchart, sequence,
   class, state, ER, gantt, pie, git graph, mindmap, timeline, quadrant chart, XY chart and
   journey; others stay code.
-- **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{restore_transcript,
+- **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{transcript_loaded,
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
   each thread's conversation in `transcripts/`, saved at most 2 seconds after the user's
@@ -3825,10 +3833,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   plan", and the change of mode it made (`ToolCall::mode_switch`, noted by
   `AgentThread::note_mode_switch`) is a line under it, "Plan → Default". A call the turn's
   stop cut off is "Stopped" (`ToolCall::stopped`, set for every call still running when a
-  turn is stopped, as Zed cancels them). One its agent never said it started, shown only to ask
-  permission, ends with its turn (`AgentThread::end_pending_tool_calls`): done, or failed once
-  denied. An image a tool gave back has its name, size in
-  pixels and on disk dim under it ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
+  turn is stopped, as Zed cancels them, or its agent goes away). One its agent never said it
+  started, shown only to ask permission, ends with its turn
+  (`AgentThread::end_pending_tool_calls`): done, or failed once denied. An image a tool gave
+  back has its name, size in pixels and on disk dim under it
+  ("cart.png · 1280 × 800 · 212 KB", `ToolCall::image_sizes`,
   read from the image's header when it's kept). While it loads it holds the room it will take,
   that size fitted as it draws (or a 16:9 slot when it isn't known), and one that can't load
   is "Image unavailable", so the conversation doesn't open under it; an image a turn viewed
@@ -3864,7 +3873,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   thumbnails. Edit keeps the message's place in the queue, marked "Editing…", and puts it in
   the composer with its chips (files, folders, threads, images) as they were
   (`AgentView::restore_prompt`); Send updates it in place (`Request::UpdateQueuedMessage`),
-  while Escape leaves the edit. Zed's queue
+  and the composer has the edit back when that doesn't get through or the message went
+  meanwhile (`AgentView::send_queued_edit`), while Escape leaves the edit. Zed's queue
   keys do the same from the composer while there's a queue (`agent::SendNextQueuedMessage`,
   `EditFirstQueuedMessage`, `ClearMessageQueue`): ⌘⇧⌥↩ sends the next message now, ⌃⌘E
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
@@ -3876,6 +3886,18 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`Queues::waited_too_long`, `QUEUED_MESSAGE_STEER_WINDOW`, t3code's #58381): they wait
   for the turn to end, behind the queue, which goes first. The times messages joined are
   kept in `queues.json`.
+  A message taken out to be sent stays there too (`Queue::sending`), as does one that never
+  had to wait, until the conversation shows it: while the agent has yet to take a steer in and
+  while what a message mentions is read (one that waits for the thread's workspace is with that,
+  in `workspace-setups.json`). It goes back to the front of the queue when its agent goes away first
+  (`AgentThreadEvent::MessagesReturned`; another agent's message goes back to `follow_ups`), when the
+  server stops, and when it can't be sent (`send_from_queue`: a folder that's gone, a workspace
+  being removed, a drive that isn't connected), which is tried again a minute later or as the
+  user does something with the queue. Until then the queue says why in a few words under it
+  (`ThreadState::queue_refusal`, "Its folder is gone"), its Send Now tries at once, and a
+  snoozed thread wakes. The queue can be edited and cleared also while the thread takes no
+  messages. A mention of a thread deleted meanwhile, while a workspace was made for the message
+  too, goes as a note that it was, and so does an image that can't be read (`MISSING_IMAGE`).
 - **Sent messages show at once** (`app/src/thread_entity/pending.rs`,
   `agent_view/delivery.rs`, `server/message_ids.rs`, `agent_thread/src/message_marks.rs`):
   a message showed only once the server sent it back, a round trip later (300 ms or more
@@ -3901,14 +3923,18 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Failed's icon when the request failed (refused, or the
   connection lost before the answer) or the server took it but lost it. Retry sends it again
   with the same id; its text stays until then. One the connection dropped with goes again by
-  itself once the server is back (`AgentThread::resend_cut_off`). A queued row shows
+  itself once the server is back (`AgentThread::resend_cut_off`); from a draft the server
+  removed meanwhile, having had it as empty, it goes from the one made again in its place
+  (`AgentView::rescue_draft`). A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
   "Steering…" for a steered message, already say so. A pending row has no buttons but Edit once
   it didn't get through, and the queue's keys skip it.
   Until the server has a message it's kept on this device (`thread_entity/unsent.rs`,
   `unsent-messages/`), written as it's sent, so it comes back as "Not sent · Retry" with its
-  thread after the thread closed or the app quit. One the server took after all goes: the thread
-  shows its id, or the same words sent since. Edit (its pencil, in the conversation or the
+  thread after the thread closed or the app quit, or, if the server removed its draft meanwhile, as
+  a draft made again with it (`unsent::removed_drafts`, as the machine connects). One the server
+  took after all goes: the thread shows its id, or the same words sent since that it knows by no
+  other id. Edit (its pencil, in the conversation or the
   queue) puts it back in the composer, before what's typed there.
 - **A local copy of threads** (`app/src/server_client/local_copy.rs`, with
   `local_copy/indexed_db.rs`; `thread_entity/resume.rs`): the app keeps, for each machine,
@@ -4032,10 +4058,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`FailedMessage::TurnFailed`) has the mark too if the message got no reply at all; one that
   got any has its Retry in the box ending it instead (Failed turns). Claude Agent and Codex
   retry a lost connection themselves, and the prompt fails once they
-  give up. An agent that stopped in the middle of the turn is started again by Retry, which
-  then sends it the message. The failed message stays across a reload of the agent, but not its error, which
+  give up. An agent that stopped in the middle of the turn, or couldn't start, is started again by Retry, which
+  then sends it the message, and so does a new message sent in its place; one that couldn't start
+  gets its command from the account again (`Server::reload_agent`, Reload Agent's too). A message
+  that waited for an agent that couldn't start fails (`agent_thread/src/last_message.rs`), as does
+  one whose turn is stopped before the agent has it, and the next message to an agent that can
+  start brings the one no agent ever saw, unless the user stopped it: the conversation shows both.
+  The failed message stays across a reload of the agent, but not its error, which
   was the old agent's (Zed's reload starts the thread view over), and a new message takes its
-  place. The retried reply starts a message of its own. A message that would
+  place. It's kept with the transcript (`Transcript::last_message`), which is written at once as a
+  message goes, and handed over with the agent, so Retry is there after a restart or an update too.
+  The retried reply starts a message of its own. A message that would
   go to a session without the conversation fails too, with Resend with Context (see Lost
   conversations).
 - **Failed turns** (`agent_view/failed_turns.rs`, `agent_thread/src/failures.rs`;
@@ -4053,7 +4086,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   no box: a usage limit while its notice stands (the box waits up to 5 seconds for the read of
   the account that brings it, and shows once the notice is closed or the limit has reset), and
   a login or an agent that didn't start before any reply. After a restart of the server the
-  box stays, without Retry: the message isn't kept.
+  box stays, with its Retry.
 - **Errors** (`agent_view/notices.rs`'s `render_errors` and `render_error_text`,
   `notices/error_text.rs`; Zed's error `Callout`, t3code's `ThreadErrorBanner` and
   `ExpandableText`; design round `design/next-ideas/`, 11 A): the thread's error (the agent
@@ -4089,9 +4122,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   waits for any of it, so, as t3code decides (`BackgroundTask::holds_turn`), a command holds
   its turn only once the agent marks it awaited (`agentz_background_wait`, t3code's
   `t3_background_wait`, which the `agentz` server's instructions tell it to call), when it
-  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back), or when the agent
-  ran it in the foreground and a message sent into the turn moved it to the background
-  (`await_moved_commands`, t3code's `945ab375e`); a dev server doesn't. Subagents and other
+  only sleeps (`is_sleep_timer`, t3code's timer the agent set to check back), when Claude
+  watches it with its Monitor tool (marked as it's first listed, as t3code does; its result names
+  no id to mark it by), or when the agent ran it in the foreground and a message sent into the
+  turn moved it to the background (`await_new_commands`, t3code's `945ab375e`); a dev server
+  doesn't. Subagents and other
   work hold. While anything holds, and for 15 seconds after the
   last of it ended by itself (the agent goes on with its result, `state_update: running`),
   the thread is Waiting rather than done (`AgentThread::is_waiting`): its card shows t3code's
@@ -4111,7 +4146,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Hide. They hang off t3code's spine under a Commands label (Tasks when not all are
   commands), each with its icon as the line has, the name, "Shell · Waiting · 1m 12s" under it
   ("Waiting" for those that hold) and its own Stop, which says "Stopping…" while the time goes on
-  (`render_background_task_rows`). The next work after the
+  (`render_background_task_rows`); when the agent refuses to stop it, a notice says why and Stop is
+  back. The next work after the
   line goes starts folded. Subagents show on
   their cards instead. Anything listed
   keeps the agent from being stopped as idle. *Stop on a task that waits*
@@ -4643,9 +4679,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   client has had it open for 3 seconds (60 after it's made, or found at start, for a far
   client to open it, and 10 minutes if its client's connection ended with it open, as a sleeping
   computer's does; quitting looks the same). Settings isn't leaving. A draft it removed with text
-  only the app has is made again there (`AgentView::rescue_draft`). A draft with
-  text stays, as a draft row in the sidebar. The first message makes it a thread
-  (`AgentThreadEvent::FirstPrompt`). A continuation is a draft too: a message queued for a login
+  only the app has, typed or sent, is made again there (`AgentView::rescue_draft`). A draft with
+  text stays, as a draft row in the sidebar. The first message makes it a thread as the server
+  takes it, while what it mentions is still read too (`Server::user_prompt`). A continuation is a
+  draft too: a message queued for a login
   keeps it, and dropping the context makes it an ordinary draft.
 - **Threads in no project** (`ProjectId::WORKSPACES`, `Request::CreateWorkspacesThread`): until
   0.8 an agent's thread could be started in a workspace's pane, working where the pane was, in no
@@ -4819,19 +4856,19 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   over SSH), whose `open` is agentZ's then; the terminal still takes the code Claude Code's
   manual link shows ("Paste code here if prompted").
 - **No login pages nobody asked for** (`AgentThread::open_login_page`,
-  `started_login_unasked`, `logins::is_login_page`): every server writes those programs, and
-  puts them first for every agent on any machine. A page an agent opens while its session
-  opens, with nobody asking it to log in, is a login it started on its own (Antigravity's
-  `session/new`, with a login method in its `settings.json` and none stored, opens Google's
-  and waits minutes on it), and so is a login's page (one naming a `redirect_uri`, as OAuth's
-  do) it opens at any other time outside a login, as an agent whose login ran out while it
-  works does (`agy acp`, where it doesn't believe it runs over SSH). The server drops the page,
+  `started_login_unasked`): every server writes those programs, and
+  puts them first for every agent on any machine. Google's login page, opened by Antigravity with
+  nobody asking it to log in, is a login it started on its own: its
+  `session/new`, with a login method in its `settings.json` and none stored, opens it
+  and waits minutes on it, and so does an agent whose login ran out while it
+  works (`agy acp`, where it doesn't believe it runs over SSH). The server drops the page,
   the agent is found logged out, and it starts again without a session (`waits_for_login`): a
   thread (a new thread's draft too) shows its login, the message whose turn it cut waits for
   the login (`FailedMessage::NeedsLogin`, sent again once logged in), Settings shows its login
   rows, and the server's own login check closes. A login session opens no page at all unless
-  it's logging in. Elsewhere than an SSH machine, a page from a login the user started, or a
-  thread's other pages outside a login (which the user may have asked for), opens in the real
+  it's logging in. Elsewhere than an SSH machine, a page from a login the user started, or any
+  other page of a thread's outside a login (which the user may have asked for: what its commands
+  and MCP servers sign in to is theirs, as `gcloud auth login`), opens in the real
   browser. The mock agent's `relogin` prompt drives the case of a login that runs out
   (`tests/browser.rs`).
 - **The login panel** (`agent_login.rs` with `agent_login/layouts.rs`, `agent_login/ways.rs`,
@@ -5216,7 +5253,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Importing threads** (`agent_thread::list_sessions`, `server/session_requests.rs`, the agent
   page's Threads tab in `settings_page/agent_threads.rs`; t3code's "Native sessions", Zed's thread import):
   opening the tab starts the agent in a scratch folder and reads every page of ACP's
-  `session/list` (`Request::ListAgentSessions`). The server matches each session's folder,
+  `session/list` (`Request::ListAgentSessions`); one that exits instead fails at once with what it
+  printed (`session_listing::ask_agent`). The server matches each session's folder,
   made canonical, to a project's folder or one of its worktrees and pastures. The tab shows one
   project's sessions at a time, newest first, with Import and Import All
   (`Request::ImportAgentSessions`). Imported sessions become archived threads, as in Zed, so
@@ -5791,7 +5829,10 @@ for `t3_`.
   dispatch, so there is no second implementation), Deny or Not Now folds the card and
   refuses the same tool for the same target until the user's next real message, 50
   unanswered seconds reply `waiting_for_user` and a card that sits 24 hours folds as
-  Not answered, and a duplicate ask reuses its open card. A server update folds the open cards
+  Not answered, and a duplicate ask reuses its open card. A card the user can't see any more is
+  dropped, and nothing of it runs or wakes its thread (`drop_hidden_setup_cards`): its thread was
+  archived or deleted, or its conversation started over without it (an edited message, another
+  agent, a move). A server update folds the open cards
   so too, as what they'd run stays in the server before, and tells an agent that isn't in a turn
   (`setup/handed_over.rs`). Always Allow (Zed's Allow
   Always key too; the user's word of December 16, 2026, in place of topic 13 A's none)
@@ -6011,7 +6052,9 @@ of an owner-only file holding it, to read inside the command that needs it
   state and transcript (`Transcript::secret_requests`; a restored card that was waiting still
   waits, and one whose files are gone is `Deleted`). The tool call's input keeps every
   argument but `value`, shown as `(hidden)` (`agent_thread/src/secret_requests.rs`
-  `hide_secret_values`, applied wherever a raw input is kept). The agent's own session files
+  `hide_secret_values`, applied wherever a raw input is kept): in any call, a text `value` beside
+  both a `label` and a `reason`, and beside either in a call something names `request_secret`, so
+  other tools' options, which have a `label` and a `value`, stay. The agent's own session files
   keep what it sent, which agentZ can't change.
 - **Files** (`agentz_server/src/secret_files.rs`): `secrets/files/<32 hex>` (`0600`, created
   exclusively and renamed into place) in `0700` folders, one a value, and
@@ -6428,7 +6471,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   also marks the checkpoint it started from,
   `refs/agentz/messages/<machine>/<thread>/<entry>` (`checkpoints/messages.rs`), since Revert
   and the agent's own turns shift turn numbers: Edit from Here puts the files back to it, and
-  drops the later turns' checkpoints as Revert does. A thread's refs are read together and
+  drops the later turns' checkpoints as Revert does. A deleted thread's go with it, from its
+  project's repository when its worktree went before it. A thread's refs are read together and
   written in one `git update-ref --stdin`, all or none (`checkpoints/refs.rs`).
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
@@ -6631,9 +6675,12 @@ Zed's `terminal` and `terminal_view`, t3code's drawer, herdr's surface interest.
   Zed's `alacritty.rs` without GPUI. `terminals/` holds the PTY (`pty.rs`), clients' input
   (`input.rs`), reading the screen as frames and text (`screen.rs`) and its replay for a handoff
   (`replay.rs`); `server/terminal_requests/` holds agent detection, a terminal thread's folder and
-  checkpoints, and agents' terminals (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches.
+  checkpoints (each thread's one after another, apart from other threads'), and agents' terminals
+  (logins and ACP's `terminal/*`). 5,000 lines of scrollback, kept while nobody watches; an agent
+  reading a terminal that has as many is told its output is cut (`truncated`).
   Screens stream as lines of styled runs, only changed lines, at most every 16 ms, only to
-  subscribed clients. Building a frame holds alacritty's lock only to read the cells
+  subscribed clients. A client with two on their way still (a link slower than the output) gets no
+  more until it has taken them, then the newest (`connection::WaitingScreens`). Building a frame holds alacritty's lock only to read the cells
   (`screen::read_screen`), since the PTY's reader waits on it to parse output; links are
   looked for after it's let go. Closing a terminal ends its whole session (herdr's pane shutdown), off
   the server's request loop, and keeps reading the PTY until its process is gone: a program
@@ -6835,7 +6882,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   covers it (Releases and installing) and Settings › Machines offers Update Server, which
   restarts a server without the `hand_off` capability (Updating by restarting, below). When
   handing off fails, the old server keeps running its terminals
-  and agents (herdr's failed live handoff), and the app asks at once in its confirm dialog
+  and agents, with the messages queued for them (herdr's failed live handoff), and the app asks at once in its confirm dialog
   (`ConfirmRequest::restart_after_failed_handoff`, `handoff_failed_message`; herdr's "stop the
   old server now? [y/N]", `design/planned-ui` topic 15 A): "Couldn't hand over to the new
   server", "The server on This Mac is still v0.4.2, so nothing stopped. Restarting starts
@@ -6931,7 +6978,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   another request in flight, or not paused within 5 seconds) end with the old server and load
   their sessions in the new one; `TurnsRunning` lists only their running turns. MCP bridges
   connect again with the next call; follow-ups go in the manifest. While handing off,
-  changes to a paused thread are refused.
+  changes to a paused thread are refused, and the user's messages are kept unanswered
+  (`Server::hold_for_hand_off`): the new server has read the queues already, so the app sends them
+  to it by itself as the old one's connections end, and the old one goes on with them if the
+  handoff fails.
 - **Updating by restarting** (`restart_update.rs`, `server/restart_update.rs`,
   `restart_command.rs`, `previous_binary.rs`; the app's `settings_page/restart_updates.rs`;
   `design/windows/` topic 8 A, t3code's restart and `RestartContinuation.ts`): a server that
@@ -7012,8 +7062,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   messages. Background work the restart stopped goes first, in t3code's note (at most 10,
   "It will not report back on its own…"); a thread whose turn had ended is woken with the
   note alone, and only for work its agent waited on (a dev server alone waits for the user).
-  It never continues a thread that's archived or snoozed (unless a message left it snoozed), one asked to stop, one waiting on
-  the user, or an ended task, nor one whose turns three continuations within five minutes
+  It never continues a thread that's archived or snoozed (unless a message left it snoozed), one
+  asked to stop, one waiting on the user, or an ended task, nor a turn of only `/compact`, which
+  goes again as it was, or not at all once the context was compacted
+  (`UnfinishedWork::compaction`), nor one whose turns three continuations within five minutes
   didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
   continuation's turn and starts over with the user's. A continuation a restart cut short
   before the agent produced anything (the thread's last message is still it,
@@ -7024,7 +7076,13 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   last message got no answer adds its own (Claude Code's "No response requested."). A
   continued task stays open and reports
   to its parent; agents' queued messages are sent again (word of tasks' ends and questions is
-  made again from the tasks). Off in Settings, cut-short turns stay ended and unfinished tasks
+  made again from the tasks). A turn whose message still waited for its agent has nothing to
+  continue: the message goes itself (`UnfinishedWork::unsent`,
+  `AgentThread::resend_kept_message`). A turn that isn't continued fails as "Agent stopped":
+  its card says so at once, and its conversation once it's opened and read
+  (`UnfinishedWork::cut`, `Transcript::cut_last_turn`), or as stopped if it had been asked to
+  stop. What ran in a conversation as it was kept is over as it's read again. Off in Settings,
+  cut-short turns stay ended and unfinished tasks
   end as Interrupted.
 - **Offline machines** stay visible, dimmed, with input disabled, and the crossed-out cloud in
   place of their icon beside their threads and in menus (`Machines::machine_mark`).
@@ -7057,7 +7115,8 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   upstream with ahead and behind (or, tracking nothing, the commits no remote has), uncommitted
   files and lines, stashes, and when it last fetched (`FETCH_HEAD`'s time), with
   `GIT_OPTIONAL_LOCKS=0` and no fetch (`projects::CopyStatus`, sent as
-  `ProjectsSnapshot::copy_statuses`). New Thread's machine picker lists each copy on one line
+  `ProjectsSnapshot::copy_statuses`). One `git status` answers most of it, stashes too from git
+  2.35 on; the lines take a `git diff` only when a tracked file changed. New Thread's machine picker lists each copy on one line
   (`project_copies::render_copy_row`, picked in `design/subthreads-machines/`): its machine's
   icon and name, then at the right only what sets it apart from the first copy, in the
   warning color ("↓2 · 3 files"), or "Offline". Hovering a row shows Zed's aside beside the

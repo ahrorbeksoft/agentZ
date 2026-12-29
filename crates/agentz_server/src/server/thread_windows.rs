@@ -11,7 +11,32 @@ use anyhow::{Context as _, Result};
 
 use super::client_updates::send_to;
 use super::thread_copies::CopyLog;
-use super::{ClientId, Server};
+use super::{Client, ClientId, Server};
+
+impl Client {
+    /// Its copy of the thread is `window` from now on, which it's about to be sent.
+    fn hold(&mut self, connection: ConnectionId, window: &mut ThreadWindow) {
+        let (held, bodies) = hold_window(window);
+        self.threads.insert(connection, held);
+        self.held_bodies.insert(connection, bodies);
+        let copy = CopyLog::new();
+        window.copy = copy.id;
+        self.copies.insert(connection, copy);
+    }
+
+    /// Ends its request `id` to subscribe to a thread, which a later one took the place of.
+    pub(super) fn answer_replaced_subscription(&self, id: u64) {
+        send_to(
+            &self.outgoing,
+            ServerMessage::Response {
+                id,
+                result: Err(agentz_protocol::ErrorResponse {
+                    message: "subscribed to the thread again".to_string(),
+                }),
+            },
+        );
+    }
+}
 
 impl Server {
     /// Subscribes the client to the connection and answers with its window, now or, while
@@ -39,16 +64,13 @@ impl Server {
         let subscriber = self.client(client)?;
         // Updates are diffed against what the client has; until the answer goes, it has
         // nothing, and none are sent.
-        let (held, bodies) = window.as_ref().map(hold_window).unwrap_or_default();
-        subscriber.threads.insert(connection, held);
-        subscriber.held_bodies.insert(connection, bodies);
         match &mut window {
-            Some(window) => {
-                let copy = CopyLog::new();
-                window.copy = copy.id;
-                subscriber.copies.insert(connection, copy);
-            }
+            Some(window) => subscriber.hold(connection, window),
             None => {
+                subscriber.threads.insert(connection, ThreadView::default());
+                subscriber
+                    .held_bodies
+                    .insert(connection, Default::default());
                 subscriber.copies.remove(&connection);
             }
         }
@@ -60,15 +82,7 @@ impl Server {
             subscriber.subscribing.remove(&connection)
         };
         if let Some(replaced) = replaced {
-            send_to(
-                &subscriber.outgoing,
-                ServerMessage::Response {
-                    id: replaced,
-                    result: Err(agentz_protocol::ErrorResponse {
-                        message: "subscribed to the thread again".to_string(),
-                    }),
-                },
-            );
+            subscriber.answer_replaced_subscription(replaced);
         }
         self.sweep_drafts();
         Ok(window)
@@ -87,22 +101,12 @@ impl Server {
         let mut answers = Vec::new();
         for (client_id, client) in &self.clients {
             for (&connection, &id) in &client.subscribing {
-                let view = match connection {
-                    ConnectionId::Thread(thread_id) => self
-                        .threads
-                        .get(&thread_id)
-                        .map(|thread| (thread.is_transcript_pending(), &**thread)),
-                    ConnectionId::LoginSession(login_session_id) => self
-                        .login_sessions
-                        .get(&login_session_id)
-                        .map(|session| (false, &*session.thread)),
-                };
-                match view {
-                    Some((true, _)) => {}
-                    Some((false, view)) => {
-                        answers.push((*client_id, connection, id, Some(view.window())))
+                match self.connection_thread(connection) {
+                    Some(thread) if thread.is_transcript_pending() => {}
+                    thread => {
+                        let window = thread.map(|thread| thread.window());
+                        answers.push((*client_id, connection, id, window));
                     }
-                    None => answers.push((*client_id, connection, id, None)),
                 }
             }
         }
@@ -113,12 +117,7 @@ impl Server {
             client.subscribing.remove(&connection);
             let result = match view {
                 Some(mut window) => {
-                    let (held, bodies) = hold_window(&window);
-                    client.threads.insert(connection, held);
-                    client.held_bodies.insert(connection, bodies);
-                    let copy = CopyLog::new();
-                    window.copy = copy.id;
-                    client.copies.insert(connection, copy);
+                    client.hold(connection, &mut window);
                     Ok(Response::Thread(window))
                 }
                 None => {

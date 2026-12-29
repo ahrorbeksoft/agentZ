@@ -32,17 +32,6 @@ impl AgentThread {
         self.mark_message(id, None, false);
     }
 
-    /// A message held for the agent won't go (its agent stopped): its client shows it as not
-    /// sent, to send again.
-    pub(crate) fn drop_held_message(&mut self, id: Option<u64>) {
-        if let Some(id) = id {
-            self.view
-                .state
-                .message_marks
-                .retain(|mark| mark.id != id || mark.entry.is_some());
-        }
-    }
-
     /// The messages the conversation shows have gone to the agent, or failed where the thread
     /// shows why.
     pub(crate) fn read_shown_messages(&mut self) {
