@@ -16,8 +16,8 @@ use agentz_protocol::{ConnectionId, Request, Response};
 use projects::{ThreadId, ThreadSection, order_key};
 
 use super::{
-    CatalogAction, Failure, Server, Tool, arg, bare, failure, invalid, request, request_then,
-    via_app,
+    CatalogAction, Failure, Server, Start, Tool, arg, bare, failure, invalid, request,
+    request_then, via_app,
 };
 
 /// The threads tools' [`CatalogAction`], or `None` for another area's.
@@ -458,34 +458,27 @@ fn thread_mode(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
     ))
 }
 
-/// `scope` as a `DiffScope`: "latest_turn" (default), "all", "turn" (`turn` gives which),
-/// "working_tree", "branch", "against_base".
-fn scope(arguments: &Map<String, Value>) -> Result<DiffScope, Failure> {
-    match arg::text(arguments, "scope").as_str() {
-        "" | "latest_turn" => Ok(DiffScope::LatestTurn),
-        "all" => Ok(DiffScope::All),
-        "turn" => Ok(DiffScope::Turn(arg::int(arguments, "turn") as u32)),
-        "working_tree" => Ok(DiffScope::WorkingTree),
-        "branch" => Ok(DiffScope::Branch),
-        "against_base" => Ok(DiffScope::AgainstBase),
-        other => Err(invalid(format!("scope can't be {other}."))),
-    }
-}
-
 fn thread_restore(
     server: &Server,
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let scope = scope(arguments)?;
     let title = thread_title(server, thread_id);
+    let (scope, summary) = match arg::text(arguments, "scope").as_str() {
+        "latest_turn" => (
+            DiffScope::LatestTurn,
+            format!("Revert the latest turn's changes in \"{title}\""),
+        ),
+        "all" => (DiffScope::All, format!("Revert all changes in \"{title}\"")),
+        other => return Err(invalid(format!("scope can't be {other}."))),
+    };
     Ok(bare(
-        format!("Restore the thread \"{title}\"'s checkpoint"),
-        vec!["The folder's files go back to it; Undo Revert takes that back.".to_string()],
+        summary,
+        vec!["Undo Revert brings them back until its next turn.".to_string()],
         format!("agentz_thread_restore:{thread_id:?}"),
-        request(
+        files_request(
             Request::RestoreCheckpoint { thread_id, scope },
-            json!({"restored": true}),
+            json!({"reverted": true}),
         ),
     ))
 }
@@ -495,17 +488,43 @@ fn thread_undo_revert(
     arguments: &Map<String, Value>,
 ) -> Result<CatalogAction, Failure> {
     let thread_id = thread(server, arguments)?;
-    let scope = scope(arguments)?;
     let title = thread_title(server, thread_id);
     Ok(bare(
-        format!("Undo the thread \"{title}\"'s last revert"),
+        format!("Undo the last revert in \"{title}\""),
         Vec::new(),
         format!("agentz_thread_undo_revert:{thread_id:?}"),
-        request(
-            Request::UndoRevert { thread_id, scope },
-            json!({"reverted": true}),
+        files_request(
+            Request::UndoRevert {
+                thread_id,
+                scope: DiffScope::LatestTurn,
+                discard_changes: false,
+            },
+            json!({"undone": true}),
         ),
     ))
+}
+
+/// A revert's or its undo's start, answered with `value` in place of the thread's changes.
+fn files_request(request: Request, value: Value) -> Start {
+    request_then(request, move |server, result, finish| {
+        let answer = match result {
+            Ok(Response::ThreadDiff(_)) => Ok(value),
+            Ok(Response::ChangedFiles(files)) => Err(failure(
+                "operation_failed",
+                format!(
+                    "Files changed since the revert, and undoing it would discard that: {}. The \
+                     user can still undo it, in Changes.",
+                    files.join(", ")
+                ),
+            )),
+            Ok(_) => Err(failure(
+                "orchestration_error",
+                "the request answered with an unexpected response kind".to_string(),
+            )),
+            Err(error) => Err(failure("orchestration_error", error.to_string())),
+        };
+        finish(server, answer);
+    })
 }
 
 fn thread_switch_branch(

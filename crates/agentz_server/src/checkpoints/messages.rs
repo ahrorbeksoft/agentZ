@@ -4,38 +4,19 @@
 //! checkpoint with a ref of its own, `refs/agentz/messages/<machine>/<thread>/<entry>`, which
 //! also keeps the commit after Revert drops its turn's ref.
 
-use anyhow::Result;
-
-use crate::git::{git, is_repository};
+use anyhow::{Context as _, Result};
 
 use super::Checkpoints;
+use super::refs::RefChanges;
+use crate::git::git;
 
 impl Checkpoints {
-    fn message_ref(&self, entry: usize) -> String {
+    pub(super) fn message_ref(&self, entry: usize) -> String {
         format!("{}/{entry}", self.message_prefix)
     }
 
-    /// Marks the newest checkpoint, taken by the time the turn of the message at `entry`
-    /// starts, as the one it started from.
-    pub(super) async fn mark_message(&self, entry: usize) -> Result<()> {
-        if !is_repository(&self.cwd).await {
-            return Ok(());
-        }
-        let Some(latest) = self.latest().await? else {
-            return Ok(());
-        };
-        self.update_ref(
-            &self.message_ref(entry),
-            &format!("{}^{{commit}}", self.turn_ref(latest)),
-        )
-        .await
-    }
-
-    /// The checkpoint the turn of the message at `entry` started from, if it was marked.
-    async fn message_commit(&self, entry: usize) -> Result<Option<String>> {
-        if !is_repository(&self.cwd).await {
-            return Ok(None);
-        }
+    /// The checkpoint the turn of the message at `entry` started from.
+    pub(super) async fn message_commit(&self, entry: usize) -> Result<String> {
         let commit = git(
             &self.cwd,
             &[
@@ -46,144 +27,70 @@ impl Checkpoints {
             ],
             &[],
         )
-        .await;
-        Ok(commit
-            .ok()
-            .map(|commit| commit.trim().to_string())
-            .filter(|commit| !commit.is_empty()))
+        .await
+        .ok()
+        .context("there's no checkpoint from before that message")?;
+        Ok(commit.trim().to_string())
     }
 
     /// The files that differ now, untracked ones included, from the checkpoint the message at
     /// `entry` started from, relative to the folder. None without one.
     pub(crate) async fn changed_since_message(&self, entry: usize) -> Result<Vec<String>> {
-        let Some(commit) = self.message_commit(entry).await? else {
+        let Ok(commit) = self.message_commit(entry).await else {
             return Ok(Vec::new());
         };
-        let Some(tree) = self.snapshot_tree().await? else {
-            return Ok(Vec::new());
-        };
-        let names = git(
-            &self.cwd,
-            &[
-                "-c",
-                "core.quotePath=false",
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                &commit,
-                &tree,
-            ],
-            &[],
-        )
-        .await?;
-        Ok(names
-            .split('\0')
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
-            .collect())
+        match self.snapshot(None).await? {
+            Some(snapshot) => self.changed_files(&commit, &snapshot).await,
+            None => Ok(Vec::new()),
+        }
     }
 
-    /// Puts the folder back as it was when the message at `entry` was sent, and drops the
-    /// checkpoints taken after that one, as Revert does, with the marks of the later messages.
-    pub(crate) async fn restore_message(&self, entry: usize) -> Result<()> {
-        let commit = self
-            .message_commit(entry)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("there's no checkpoint from before that message"))?;
-        self.put_back(&commit).await?;
-        let refs = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname) %(objectname)",
-                &format!("{}/", self.prefix),
-            ],
-            &[],
-        )
-        .await?;
-        let turns: Vec<(u32, &str)> = refs
-            .lines()
-            .filter_map(|line| {
-                let (name, object) = line.split_once(' ')?;
-                Some((name.rsplit('/').next()?.parse::<u32>().ok()?, object))
-            })
-            .collect();
-        // A Revert since may have dropped its turn's ref, and then the later ones stay.
-        if let Some(restored) = turns
-            .iter()
-            .find(|(_, object)| *object == commit)
-            .map(|(number, _)| *number)
-        {
-            for (number, _) in turns.iter().filter(|(number, _)| *number > restored) {
-                self.delete_ref(&self.turn_ref(*number)).await?;
-            }
-            for (_, name) in self.turn_starts_after(restored).await? {
-                self.delete_ref(&name).await?;
-            }
-        }
-        self.forget_messages_from(entry).await
+    /// Whether the files can go back to the checkpoint of the message at `entry`, to ask before
+    /// the agent goes back to it.
+    pub(crate) async fn ensure_message_restores(&self, entry: usize) -> Result<()> {
+        self.message_commit(entry).await?;
+        anyhow::ensure!(
+            !self.is_sparse().await,
+            "a sparse checkout can't go back to a checkpoint"
+        );
+        Ok(())
     }
 
     /// Drops the marks of the messages from `entry` on, which an edit replaced.
     pub(crate) async fn forget_messages_from(&self, entry: usize) -> Result<()> {
-        if !is_repository(&self.cwd).await {
+        if self.repository().await.is_err() {
             return Ok(());
         }
-        let refs = git(
-            &self.cwd,
-            &[
-                "for-each-ref",
-                "--format=%(refname)",
-                &format!("{}/", self.message_prefix),
-            ],
-            &[],
-        )
-        .await?;
-        for name in refs.lines() {
-            let marked = name
+        let refs = self.refs(&[&self.message_prefix]).await?;
+        let mut changes = RefChanges::default();
+        for reference in &refs {
+            let marked = reference
+                .name
                 .rsplit('/')
                 .next()
                 .and_then(|entry| entry.parse::<usize>().ok());
             if marked.is_some_and(|marked| marked >= entry) {
-                self.delete_ref(name).await?;
+                changes.delete_all(&[reference]);
             }
         }
-        Ok(())
+        self.update_refs(&changes).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use agent_thread::TurnPoint;
     use projects::ThreadId;
 
+    use super::super::tests::repository;
     use super::*;
 
     /// A message's turn marks the checkpoint it started from: what changed since lists, and
-    /// restoring puts the files back, drops the later turns' checkpoints and the later
-    /// messages' marks.
+    /// restoring puts the files back and drops the later turns' checkpoints.
     #[tokio::test]
     async fn messages_restore_the_checkpoint_their_turn_started_from() {
-        if git(Path::new("/"), &["--version"], &[]).await.is_err() {
-            return;
-        }
-        let dir = tempfile::tempdir().expect("a temporary directory");
-        let cwd = dir.path();
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &["config", "user.name", "Test"],
-            &["config", "user.email", "test@example.com"],
-        ] {
-            git(cwd, args, &[]).await.expect("git runs");
-        }
-        std::fs::write(cwd.join("README.md"), "one\n").expect("a file");
-        git(cwd, &["add", "."], &[]).await.expect("git runs");
-        git(cwd, &["commit", "-q", "-m", "first"], &[])
-            .await
-            .expect("git runs");
+        let repository = repository().await;
+        let cwd = repository.path();
         let checkpoints = Checkpoints::new(cwd.to_path_buf(), "machine-1", ThreadId(9));
         // The first message's turn edits README.md, the second's adds a file.
         checkpoints

@@ -891,24 +891,19 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_thread_restore",
             Tier::Asks,
-            "Revert a thread's changes: its uncommitted work or all of its last turn's goes back.",
+            "Put a thread's files back as they were before its latest turn, or before its first (`all`). For a thread alone in its worktree or pasture.",
             json!({
                 "threadId": thread_id(),
-                "scope": str_enum(&["latest_turn", "all", "turn", "working_tree", "branch", "against_base"]),
-                "turn": integer(),
+                "scope": str_enum(&["latest_turn", "all"]),
             }),
             &["threadId", "scope"],
         ),
         tool(
             "agentz_thread_undo_revert",
             Tier::Runs,
-            "Undo a revert, getting the discarded changes back.",
-            json!({
-                "threadId": thread_id(),
-                "scope": str_enum(&["latest_turn", "all", "turn", "working_tree", "branch", "against_base"]),
-                "turn": integer(),
-            }),
-            &["threadId", "scope"],
+            "Undo a thread's last revert, getting the reverted changes back. Works until its next turn.",
+            json!({"threadId": thread_id()}),
+            &["threadId"],
         ),
         tool(
             "agentz_thread_switch_branch",

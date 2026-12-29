@@ -138,8 +138,13 @@ impl Server {
             Input::Request {
                 client,
                 id,
-                request: Request::UndoRevert { thread_id, scope },
-            } => self.undo_revert(client, id, thread_id, scope),
+                request:
+                    Request::UndoRevert {
+                        thread_id,
+                        scope,
+                        discard_changes,
+                    },
+            } => self.undo_revert(client, id, thread_id, scope, discard_changes),
             Input::Request {
                 client,
                 id,

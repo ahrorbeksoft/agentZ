@@ -10,6 +10,7 @@ mod always_allowed;
 mod app_calls;
 mod interactive;
 mod mappings;
+mod reverts;
 
 /// A server whose agents get agentZ's tools: the mock agent and an agent-control descriptor
 /// (its bridge and socket are never used: the calls here run as the session's own).

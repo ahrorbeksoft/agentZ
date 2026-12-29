@@ -1,7 +1,7 @@
 //! Running git for checkpoints and workspaces.
 
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 use anyhow::{Context as _, Result, anyhow};
 use tokio::process::Command;
@@ -71,9 +71,42 @@ pub(crate) fn command(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Comman
 
 /// Runs git and returns what it printed, or an error with its message.
 pub(crate) async fn git(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
-    let output = child_process::output(&mut command(cwd, args, env))
-        .await
-        .context("running git")?;
+    let output = succeeded(args, git_output(cwd, args, env, None).await?)?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// [`git`], given `input` and returning the bytes it printed: file names needn't be text.
+pub(crate) async fn git_with_input(
+    cwd: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    input: &[u8],
+) -> Result<Vec<u8>> {
+    Ok(succeeded(args, git_output(cwd, args, env, Some(input)).await?)?.stdout)
+}
+
+/// Runs git and returns how it ended, for a command whose failures aren't all errors.
+pub(crate) async fn git_output(
+    cwd: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    input: Option<&[u8]>,
+) -> Result<Output> {
+    let mut command = command(cwd, args, env);
+    let output = match input {
+        None => child_process::output(&mut command).await,
+        Some(input) => {
+            let child = command
+                .stdin(child_process::input(input)?)
+                .spawn()
+                .context("running git")?;
+            child_process::wait_with_output(child).await
+        }
+    };
+    output.context("running git")
+}
+
+fn succeeded(args: &[&str], output: Output) -> Result<Output> {
     if !output.status.success() {
         return Err(anyhow!(
             "git {} failed: {}",
@@ -83,7 +116,7 @@ pub(crate) async fn git(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Resu
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(output)
 }
 
 /// Like [`git`], stopping after `limit` bytes. Returns whether the output was cut short.

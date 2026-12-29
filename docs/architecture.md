@@ -4073,7 +4073,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   opens to the replaced messages, read from the server then (`ReplacedEntries`), dimmed and
   read-only above the edited message. Editing the message again replaces the earlier edit's
   part. The files go back to the checkpoint the message's turn started from (Diffs, below);
-  messages sent before these marks have none, so they offer no box.
+  messages sent before these marks have none, so they offer no box. They go back once the agent
+  has agreed to rewind, or before the new session, and again as they were if a turn started
+  meanwhile and the edit can't be made; while a subthread works in the folder it's refused, as
+  Revert is.
 - **Subchats** (`Request::ForkSubchat`, `Server::fork_subchat`, `projects::Thread::subchat`,
   `agentz_client::Connection::fork_subchat`; t3code's side chat, `useSideChat.ts` and
   `prepareSideChatContext`): a thread on the same agent and account, in the same folder, beside
@@ -5930,18 +5933,34 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   start. Terminal agents' turns take none: they're seen only once working, so a start could
   take in their first edits. Revert, Edit from Here and the All scope still go by turn ends;
   the start refs are dropped, kept for Undo Revert and deleted along with their turns'.
-  Revert keeps the folder as it was just before it, with the reverted turns' refs, under
-  `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's next turn starts; Undo Revert
-  (`Request::UndoRevert`) puts both the files and those turn refs back. Each user message's turn
+  Revert (`checkpoints/reverts.rs`) keeps the folder as it was just before it, with the
+  reverted turns' refs, under `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's
+  next turn starts; Undo Revert (`Request::UndoRevert`) puts both the files and those turn refs
+  back. The folder as the revert left it is kept there too (`reverted`): files changed since are
+  in no checkpoint, so Undo Revert asks before it discards them (`discard_changes`), and the
+  agents' `agentz_thread_undo_revert` is refused. Each user message's turn
   also marks the checkpoint it started from,
   `refs/agentz/messages/<machine>/<thread>/<entry>` (`checkpoints/messages.rs`), since Revert
   and the agent's own turns shift turn numbers: Edit from Here puts the files back to it, and
-  drops the later turns' checkpoints as Revert does.
+  drops the later turns' checkpoints as Revert does. A thread's refs are read together and
+  written in one `git update-ref --stdin`, all or none (`checkpoints/refs.rs`).
   Folders outside git get none. Git's output is read only 200 ms past its exit
   (`child_process`), so a pipe another process holds can't stall a checkpoint or a task's
   changes, and with them the task's result.
   `checkpoints/file_changes.rs` compares one file as it is now with turn 0's, for the lines an
   opened file marks (`Request::FileChanges`).
+- **Putting files back** (`checkpoints/put_back.rs`, for Revert, Undo Revert and Edit from
+  Here): the folder's tree now is compared with the checkpoint's, and only what differs is
+  deleted or written (`git checkout-index` from a private index), so files the turns left alone
+  keep their dates and line endings. Left alone are files git ignored by the checkpoint's own
+  `.gitignore` files, those above the folder included, however the turn staged or committed them
+  since (t3code's `listIgnoredAtCheckpoint`); submodules' and nested repositories' files, of
+  which a checkpoint has only the commit; and what git couldn't add to either tree (a
+  repository with no commit yet, a file the server may not read), which a checkpoint's message
+  names ("Left out: …") while the rest of the folder still gets one. A file git has come to
+  ignore goes in the pre-revert checkpoint all the same, since its old version is written over
+  it. When a file can't be written, those changed so far go back, and if that fails too, Undo
+  Revert is offered for them.
 - **Terminal agents' turns** (`terminal_requests/agent_detection.rs`, `folders.rs` there): an agent CLI in a terminal thread is
   checkpointed in the folder its shell is in, with turns read by agent detection: the baseline
   once the agent is seen or starts working, then a turn each time working ends. The thread
@@ -5969,6 +5988,8 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   or pasture; ACP can't rewind a conversation, so only files go back. A bottom toast offers Undo
   (⌘Z) for 10 seconds, longer while hovered, and the header button reads Undo Revert until the
   thread's next turn drops the server's pre-revert checkpoint (`diff_panel/undo.rs`).
+  Its key works while Changes shows one of them, not behind another tab or Settings. Loads wait
+  for a revert on its way, whose answer they'd otherwise replace.
 - The diff button shows a dot while the panel is hidden and the thread has changed files.
 - Diffs are parsed on the server (`agentz_protocol::diff`), capped at 10 MB of patch.
 - **Changes vs base** (`DiffScope::AgainstBase`, for the thread inspector's "Changes vs
