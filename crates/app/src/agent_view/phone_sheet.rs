@@ -53,6 +53,7 @@ impl AgentView {
         self.phone_sheet = Some(sheet);
         self.phone_sheets_opened += 1;
         self.phone_sheet_scroll = ScrollHandle::new();
+        self.phone_sheet_drag = Default::default();
         window.dismiss_virtual_keyboard();
         cx.notify();
     }
@@ -167,6 +168,7 @@ impl AgentView {
             })
             .child(
                 div()
+                    .debug_selector(|| "sheet-grabber".into())
                     .w(px(36.))
                     .h(px(5.))
                     .rounded(px(3.))
@@ -263,7 +265,8 @@ impl AgentView {
                     .position(gpui::point(px(0.), px(0.)))
                     .child(scrim),
             )
-            .with_priority(2)
+            // Under the menus and popovers its rows open, which are at 1.
+            .with_priority(0)
             .into_any_element(),
         )
     }

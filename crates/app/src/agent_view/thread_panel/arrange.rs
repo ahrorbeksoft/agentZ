@@ -16,7 +16,7 @@ use gpui::{
     MouseDownEvent, Pixels, Point, Render, Subscription, Window, anchored, canvas, deferred, point,
     px,
 };
-use ui::{ScrollAxes, prelude::*};
+use ui::{ScrollAxes, prelude::*, utils::has_touch_sizes};
 
 use super::blocks::{self, BlockGroup, BlockInputs, PANEL_BLOCKS, PanelBlock, Part, Place};
 use crate::agent_view::{AgentView, with_scrollbar};
@@ -257,7 +257,9 @@ impl AgentView {
         // The icon a block's first row leads with drags it too. It takes the press, so letting
         // go where it started doesn't click the row (and open the editor), but not the
         // pointer, so the row still lights under it.
-        let icon_handle = block.leads_with_icon.then(|| {
+        // A finger drags none, and its taps on the icon are the row's.
+        let takes_drags = !has_touch_sizes(cx);
+        let icon_handle = (block.leads_with_icon && takes_drags).then(|| {
             div()
                 .id(("panel-block-icon-handle", id_index(id)))
                 .debug_selector(move || format!("panel-block-icon-handle-{id}"))
@@ -300,7 +302,7 @@ impl AgentView {
             )
             .child(content)
             .children(icon_handle)
-            .child(grip)
+            .when(takes_drags, |frame| frame.child(grip))
             .children(line.map(|place| drop_line(place, cx)))
             .into_any_element()
     }

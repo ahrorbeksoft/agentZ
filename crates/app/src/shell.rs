@@ -65,6 +65,8 @@ mod mobile_pages;
 #[cfg(test)]
 mod mobile_route_tests;
 #[cfg(test)]
+mod mobile_sheet_tests;
+#[cfg(test)]
 mod mobile_tests;
 mod mobile_thread_header;
 #[cfg(test)]
@@ -777,7 +779,7 @@ impl Render for Shell {
             self.sync_badge(cx);
         }
         self.sync_window(window, cx);
-        ui::utils::set_touch_sizes(crate::responsive::is_touch_layout(window), cx);
+        ui::utils::set_touch_sizes(crate::responsive::has_phone_chrome(window), cx);
         let background = cx.theme().colors().background;
         let text_color = cx.theme().colors().text;
         let main_background = cx.theme().colors().editor_background;

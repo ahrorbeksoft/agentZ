@@ -334,6 +334,8 @@ pub struct AgentView {
     /// The phone composer's expanded card: the pill grows once tapped and only collapses
     /// back on a tap on the conversation while it's empty (`design/mobile-view`, topic 8 A).
     phone_composer_open: bool,
+    /// Whether something waited on a phone's dock when last drawn.
+    had_phone_dock: bool,
     /// The bottom sheet open over the window (topic 9): the phone's replacement for the
     /// desktop's popover menus.
     phone_sheet: Option<phone_sheet::PhoneSheet>,
@@ -798,6 +800,7 @@ impl AgentView {
             thread_place: None,
             touch_layout: false,
             phone_composer_open: false,
+            had_phone_dock: false,
             phone_sheet: None,
             phone_sheet_scroll: ScrollHandle::new(),
             phone_sheet_drag: Default::default(),

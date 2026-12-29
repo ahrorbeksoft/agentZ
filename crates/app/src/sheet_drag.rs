@@ -57,6 +57,7 @@ impl SheetDrag {
         if is_start {
             self.can_drag = is_at_top || self.pan.start().y < top + HANDLE_HEIGHT;
             self.claimed = false;
+            self.offset = px(0.);
         }
         match step {
             PanStep::Moved => {
@@ -119,12 +120,24 @@ pub fn render_draggable(
     on_pan: impl Fn(&ScrollEvent, Pixels, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let top = std::rc::Rc::new(std::cell::Cell::new(px(0.)));
-    div()
+    let moved = div()
         .relative()
         .w_full()
         .when(fills_height, |sheet| sheet.h_full())
         .top(offset)
         .child(sheet)
+        .with_animation(
+            id,
+            Animation::new(RISE_DURATION).with_easing(ease_out_quint()),
+            move |sheet, delta| sheet.top(offset + RISE * (1. - delta)),
+        );
+    // The layer stays where the sheet was: a touch counts as where it started all the way, which
+    // a layer that moved down with the sheet would leave.
+    div()
+        .relative()
+        .w_full()
+        .when(fills_height, |place| place.h_full())
+        .child(moved)
         .child(
             gpui::canvas(
                 {
@@ -138,14 +151,8 @@ pub fn render_draggable(
         )
         .child(touch_pan_layer(
             DispatchPhase::Capture,
-            // Where the sheet is without the drag.
-            move |event, window, cx| on_pan(event, top.get() - offset, window, cx),
+            move |event, window, cx| on_pan(event, top.get(), window, cx),
         ))
-        .with_animation(
-            id,
-            Animation::new(RISE_DURATION).with_easing(ease_out_quint()),
-            move |sheet, delta| sheet.top(offset + RISE * (1. - delta)),
-        )
         .into_any_element()
 }
 

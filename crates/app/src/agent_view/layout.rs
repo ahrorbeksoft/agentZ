@@ -427,6 +427,7 @@ impl Render for AgentView {
             self.drop_drawer(cx);
         }
         self.refocus_after_drawer(window, cx);
+        self.show_new_phone_dock(window, cx);
         self.refocus_after_files(window, cx);
         // The panel comes and goes with its button and with the room there is.
         self.tell_explorer_if_shown(cx);

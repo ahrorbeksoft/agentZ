@@ -49,6 +49,16 @@ impl AgentView {
             )
     }
 
+    /// What just began to wait takes the message box's place, unless something is typed there.
+    pub(super) fn show_new_phone_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_dock = self.has_phone_dock(cx);
+        let is_new = has_dock && !self.had_phone_dock;
+        self.had_phone_dock = has_dock;
+        if is_new && self.phone_composer_open && self.composer.read(cx).text().trim().is_empty() {
+            self.put_phone_keyboard_away(window, cx);
+        }
+    }
+
     /// Whether an answer is being typed on the dock, over the keyboard: the card then has the
     /// room the composer rests in.
     pub(super) fn is_typing_in_dock(&self, window: &Window, cx: &App) -> bool {

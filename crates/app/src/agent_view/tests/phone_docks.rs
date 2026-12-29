@@ -247,6 +247,41 @@ fn questions_elicitation(tool_call_id: &str) -> agentz_protocol::thread::Elicita
     }
 }
 
+/// A message box opened and left empty gives way to what the agent then asks; one being
+/// written in stays, with a line over it that brings the request back.
+#[gpui::test]
+fn a_request_shows_unless_a_message_is_being_written(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    pending_approval(&view, Vec::new(), cx);
+    phone_size(cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let ask = |asks: bool, cx: &mut VisualTestContext| {
+        if asks {
+            pending_approval(&view, plain_options(), cx);
+        } else {
+            thread.update(cx, |thread, cx| {
+                thread.set_permission_requests_for_test(Vec::new(), cx)
+            });
+            cx.run_until_parked();
+        }
+    };
+
+    ask(false, cx);
+    click("phone-composer-pill", cx);
+    assert!(cx.debug_bounds("phone-composer-card").is_some());
+    ask(true, cx);
+    assert!(cx.debug_bounds("phone-dock").is_some());
+
+    ask(false, cx);
+    click("phone-composer-pill", cx);
+    cx.simulate_input("wait");
+    cx.run_until_parked();
+    ask(true, cx);
+    assert!(cx.debug_bounds("phone-dock").is_none());
+    click("phone-dock-line", cx);
+    assert!(cx.debug_bounds("phone-dock").is_some());
+}
+
 #[gpui::test]
 fn a_phone_docks_the_question(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);

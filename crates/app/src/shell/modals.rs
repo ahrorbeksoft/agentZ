@@ -32,6 +32,7 @@ use crate::{AddProject, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProject
 
 impl Shell {
     pub(super) fn dismiss_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal_drag = Default::default();
         // A confirmation over the account dialog gives it back.
         if let Some((dialog, _)) = &self.account_dialog
             && self.confirm_dialog.take().is_some()

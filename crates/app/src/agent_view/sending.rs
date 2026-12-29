@@ -219,6 +219,10 @@ impl AgentView {
             return;
         }
         self.send_message(cx);
+        // What the agent then says or asks has the room, as in other chats with agents.
+        if self.composer.read(cx).plain_text().trim().is_empty() {
+            self.put_phone_keyboard_away(window, cx);
+        }
     }
 
     /// The key that queued a message, pressed again in the focused, empty composer, steers the

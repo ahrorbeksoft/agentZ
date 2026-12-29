@@ -11,6 +11,7 @@ use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable as _, Subscri
 use text_input::ChipPreview;
 use ui::prelude::*;
 
+use super::phone_sheet::PhoneSheet;
 use super::thread_panel::blocks::BlockInputs;
 use super::{AgentView, AgentViewEvent};
 use crate::file_explorer::{FileExplorer, FileExplorerEvent};
@@ -140,10 +141,15 @@ impl AgentView {
         self.tell_explorer_if_shown(cx);
     }
 
+    /// Whether the thread's panel is in sight: beside the thread or over it, or a phone's sheet.
+    fn shows_details(&self) -> bool {
+        self.shows_inspector() || matches!(self.phone_sheet, Some(PhoneSheet::Details))
+    }
+
     /// The explorer lists the folder again as the agent changes it only while it's shown, in the
     /// panel or beside a file.
     pub(super) fn tell_explorer_if_shown(&self, cx: &mut Context<Self>) {
-        let is_in_panel = self.file_explorer.is_shown && self.shows_inspector();
+        let is_in_panel = self.file_explorer.is_shown && self.shows_details();
         let is_shown = !self.is_kept && (is_in_panel || self.file_explorer.is_beside_file);
         if let Some(explorer) = &self.file_explorer.explorer
             && explorer.read(cx).is_shown() != is_shown
@@ -162,7 +168,7 @@ impl AgentView {
     /// Gives the composer the focus of the explorer's field, gone with the panel as the side
     /// panel took its room: no key would reach the app from there.
     pub(super) fn refocus_after_files(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_out_of_sight = !self.shows_inspector() && !self.file_explorer.is_beside_file;
+        let is_out_of_sight = !self.shows_details() && !self.file_explorer.is_beside_file;
         if is_out_of_sight
             && let Some(explorer) = &self.file_explorer.explorer
             && explorer.focus_handle(cx).is_focused(window)

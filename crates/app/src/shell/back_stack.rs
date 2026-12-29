@@ -77,12 +77,24 @@ pub(super) fn next_step(entries: &[BackEntry], wanted: &[BackEntry]) -> Option<H
     wanted.get(same).copied().map(HistoryStep::Push)
 }
 
+/// The pickers that open as menus do, with keys of their own, Escape as `menu::Cancel` among
+/// them, around a field that has the focus.
+const PICKER_CONTEXTS: [&str; 2] = [
+    crate::project_switcher::KEY_CONTEXT,
+    crate::branch_picker::KEY_CONTEXT,
+];
+
 /// Whether a menu has the focus: every menu's own keys are in this context.
 fn is_menu_focused(window: &Window) -> bool {
-    window
-        .context_stack()
+    let contexts = window.context_stack();
+    contexts
         .last()
         .is_some_and(|context| context.contains("menu"))
+        || contexts.iter().any(|context| {
+            PICKER_CONTEXTS
+                .iter()
+                .any(|picker| context.contains(picker))
+        })
 }
 
 impl Shell {
