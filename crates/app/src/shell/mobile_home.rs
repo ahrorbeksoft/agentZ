@@ -32,6 +32,7 @@ impl Shell {
             return;
         }
         self.mobile_showing_thread = false;
+        self.phone_file = None;
         self.active_thread = None;
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_active_thread(None, cx));
@@ -57,12 +58,17 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Whether the home page has its list, rather than Welcome or a machine to wait for.
+    pub(super) fn shows_mobile_list(&self, cx: &App) -> bool {
+        let machines = self.machines.read(cx);
+        !machines.project_groups(cx).is_empty() || machines.has_threads(cx)
+    }
+
     /// The thread list page's body: Welcome before there's a machine, or a project or a thread in
     /// none, else the sidebar, which draws the phone home itself. While a machine that may have
     /// some hasn't answered, it says so in place of Welcome.
     pub(super) fn render_mobile_home_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let machines = self.machines.read(cx);
-        if !machines.project_groups(cx).is_empty() || machines.has_threads(cx) {
+        if self.shows_mobile_list(cx) {
             return self.sidebar.clone().into_any_element();
         }
         match self.unanswered_machine(cx) {

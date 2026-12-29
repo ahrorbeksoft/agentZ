@@ -17,6 +17,7 @@ use crate::terminal_mouse::SelectionSide;
 
 mod find;
 mod input;
+mod key_bar;
 mod menu;
 mod mouse;
 
@@ -211,6 +212,10 @@ pub struct TerminalView {
     is_hidden: bool,
     /// Drawn on the tabbed panel's own background instead of the theme's for terminals.
     is_on_panel: bool,
+    /// The key bar's Ctrl, for the next key.
+    is_ctrl_held: bool,
+    /// Whether the key bar last brought the keyboard up rather than put it away.
+    is_keyboard_wanted: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -258,6 +263,8 @@ impl TerminalView {
             menu: None,
             is_hidden: false,
             is_on_panel: false,
+            is_ctrl_held: false,
+            is_keyboard_wanted: false,
             _subscriptions: subscriptions,
         }
     }
@@ -343,6 +350,7 @@ impl Render for TerminalView {
         };
         let scrollable = self.mode == TerminalMode::Scrollable;
         let find_bar = self.render_find_bar(window, cx);
+        let key_bar = scrollable.then(|| self.render_key_bar(cx)).flatten();
         let screen = div()
             .id("terminal-view")
             .w_full()
@@ -387,6 +395,7 @@ impl Render for TerminalView {
             .when(scrollable, |this| this.h_full())
             .children(find_bar)
             .child(screen)
+            .children(key_bar)
             .children(self.render_menu())
     }
 }

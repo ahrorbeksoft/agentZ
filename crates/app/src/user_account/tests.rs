@@ -235,10 +235,7 @@ async fn a_page_in_place_of_an_answer_reads_as_what_it_is(_: &mut gpui::TestAppC
 
     for (status, said) in [
         (StatusCode::FORBIDDEN, "turned this connection away"),
-        (
-            StatusCode::BAD_GATEWAY,
-            "agentZ's servers have a problem (HTTP 502)",
-        ),
+        (StatusCode::BAD_GATEWAY, "servers have a problem (HTTP 502)"),
     ] {
         let http = FakeHttpClient::create(move |_| async move {
             Ok(Response::builder()

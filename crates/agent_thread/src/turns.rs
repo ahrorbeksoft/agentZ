@@ -1,5 +1,5 @@
 //! Sending messages, the user's and other agents', as prompts, and the turns they start:
-//! queued until the session opens, held until a turn ends, cancelled, failed and sent again.
+//! queued until the session opens, held until a turn ends, cancelled and sent again.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,39 +12,14 @@ use agentz_protocol::thread::{
 };
 
 use crate::antigravity_outcome::AntigravityOutcomeWatcher;
+use crate::last_message::LastMessage;
 use crate::message_parts::{MessagePart, message_markdown, message_title, trim_message};
 use crate::modes::is_antigravity;
 use crate::{
-    AfterTurn, AgentThread, AgentThreadEvent, MessageKind, SentMessage, TaskNotice, TurnPoint,
+    AfterTurn, AgentThread, AgentThreadEvent, MessageKind, TaskNotice, TurnPoint, error_message,
 };
 
 impl AgentThread {
-    /// The user's last message didn't get through: it waits for their Retry
-    /// ([`Self::retry_message`]).
-    pub(crate) fn message_failed(&mut self, reason: FailedMessage) {
-        if self.last_message.is_some() {
-            self.view.state.failed_message = Some(reason);
-            self.emit(AgentThreadEvent::MessageFailed);
-        }
-        // The thread shows why it didn't get through: it isn't waiting to be read.
-        self.read_shown_messages();
-    }
-
-    /// The message waiting for the session can't go to it: the agent asked for a login before
-    /// its session opened (and the message fails as one the agent asks for a login at does), or
-    /// the session has lost the conversation. It's marked failed until the user logs in, and
-    /// then goes ([`Self::send_message_that_needed_login`]), or until they retry it.
-    pub(crate) fn fail_queued_prompts(&mut self, reason: FailedMessage) {
-        // Only one waits: the thread works while it does, and takes no other.
-        let Some(parts) = self.queued_prompts.pop() else {
-            return;
-        };
-        self.queued_prompts.clear();
-        // The handoffs it would have brought wait in `ThreadState::pending_handoffs` still.
-        self.last_message = Some(SentMessage { parts });
-        self.message_failed(reason);
-    }
-
     /// Sends the message that didn't get through ([`ThreadState::failed_message`]) again, as it
     /// went, once the agent is ready for it. The thread shows it once. One that failed for the
     /// lost conversation goes to the new session, with the conversation when the server has
@@ -80,8 +55,7 @@ impl AgentThread {
         self.new_message_due = true;
         self.retrying = true;
         if agent_stopped {
-            self.queued_prompts.push(message.parts);
-            self.start_waiting_turn();
+            self.wait_for_session(message.parts);
         } else {
             self.send_to_agent(message.parts);
         }
@@ -105,10 +79,15 @@ impl AgentThread {
     }
 
     /// [`Self::send_message`], of a message its client gave the id `message_id`.
-    pub(crate) fn send_message_as(&mut self, parts: Vec<MessagePart>, message_id: Option<u64>) {
+    pub fn send_message_as(&mut self, parts: Vec<MessagePart>, message_id: Option<u64>) {
         let parts = trim_message(parts);
         if parts.is_empty() || self.is_working() || self.runs_in_parent {
             return;
+        }
+        // An agent that stopped starts again to take it, as at Retry. Before the thread shows
+        // the message, as starting again drops what a loading session replayed.
+        if self.has_failed() {
+            self.reload();
         }
         if !self
             .view
@@ -116,7 +95,13 @@ impl AgentThread {
             .iter()
             .any(|entry| matches!(entry, Entry::UserMessage(_)))
         {
-            self.emit(AgentThreadEvent::FirstPrompt(message_title(&parts)));
+            let title = message_title(&parts);
+            // The conversation the server is still reading may have earlier ones.
+            if self.transcript_pending {
+                self.first_prompt = Some(title);
+            } else if !self.awaits_history() {
+                self.emit(AgentThreadEvent::FirstPrompt(title));
+            }
         }
         self.view
             .state
@@ -148,9 +133,18 @@ impl AgentThread {
     /// again as a restart cut its turn short before the agent answered it, which shows once.
     /// Sent as [`Self::send_from`] sends it when the thread doesn't show it last.
     pub fn send_again_from(&mut self, text: String, from: projects::ThreadCreator) {
-        let shown = self.view.entries.len().checked_sub(1).is_some_and(|last| {
+        let last = self
+            .view
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::UserMessage(_)));
+        // The user's own is their `/compact`, which can have what was done of it after it.
+        let shown = last.is_some_and(|last| {
             matches!(&self.view.entries[last], Entry::UserMessage(shown) if *shown == text)
-                && self.view.prompt_sender(last) == Some(from)
+                && self
+                    .view
+                    .prompt_sender(last)
+                    .is_none_or(|sender| sender == from)
         });
         if !shown {
             self.send_from(text, from);
@@ -163,47 +157,33 @@ impl AgentThread {
     }
 
     /// Sends a message the conversation shows.
-    fn send_shown_message(&mut self, parts: Vec<MessagePart>) {
+    pub(crate) fn send_shown_message(&mut self, parts: Vec<MessagePart>) {
+        // A new message takes the place of one that didn't get through.
+        let parts = self.with_unsent_before(parts);
+        self.view.state.failed_message = None;
         self.view.state.turn_error = None;
         self.view.state.verification_url = None;
-        // A new message takes the place of one that didn't get through.
-        self.view.state.failed_message = None;
-        self.last_message = None;
         match self.view.state.status {
             ConnectionStatus::Ready if self.view.state.lost_history.is_some() => {
-                self.last_message = Some(SentMessage { parts });
+                self.last_message = Some(LastMessage::unsent(parts));
                 self.message_failed(FailedMessage::LostHistory);
             }
             ConnectionStatus::Ready => self.send_to_agent(parts),
-            ConnectionStatus::Connecting => {
-                self.queued_prompts.push(parts);
-                self.start_waiting_turn();
-            }
+            ConnectionStatus::Connecting => self.wait_for_session(parts),
             // As if the agent had asked for the login at it: the user retries it once logged in.
             ConnectionStatus::AuthRequired => {
-                self.last_message = Some(SentMessage { parts });
+                self.last_message = Some(LastMessage::unsent(parts));
                 self.message_failed(FailedMessage::NeedsLogin);
             }
-            ConnectionStatus::Failed(_) => self.read_shown_messages(),
+            // The agent can't start again by itself ([`Self::can_reload`]).
+            ConnectionStatus::Failed(_) => {
+                self.last_message = Some(LastMessage::unsent(parts));
+                self.message_failed(FailedMessage::TurnFailed);
+            }
         }
     }
 
     /// Sends a message once no turn is running.
-    pub fn send_after_turn(&mut self, parts: Vec<MessagePart>) {
-        self.send_after_turn_as(parts, None);
-    }
-
-    /// [`Self::send_after_turn`], of the user's message its client gave the id `message_id`.
-    pub fn send_after_turn_as(&mut self, parts: Vec<MessagePart>, message_id: Option<u64>) {
-        self.send_after(AfterTurn {
-            parts,
-            steering: None,
-            from: None,
-            notice: None,
-            message_id,
-        });
-    }
-
     pub(crate) fn send_after(&mut self, mut message: AfterTurn) {
         // A steering message keeps its client's id while the queue shows it.
         message.message_id = message
@@ -240,18 +220,6 @@ impl AgentThread {
         }
         if let Some(message) = self.after_turn.pop_front() {
             self.send_after(message);
-        }
-    }
-
-    /// Drops the messages waiting for the turn to end, with the agent they were for. Tasks'
-    /// notices among them, and those sent into the turn, are the server's to tell again.
-    pub(crate) fn clear_after_turn(&mut self) {
-        self.steers_before_prompt_after_turn();
-        for message in std::mem::take(&mut self.after_turn) {
-            self.drop_held_message(message.message_id);
-            if let Some(id) = message.steering {
-                self.steering_ended(id);
-            }
         }
     }
 
@@ -368,12 +336,14 @@ impl AgentThread {
     pub(crate) fn send_to_agent(&mut self, parts: Vec<MessagePart>) {
         // It goes once the session has the thread's settings, so its turn runs on them.
         if self.choices_run.is_some() {
-            self.queued_prompts.push(parts);
-            self.start_waiting_turn();
+            self.wait_for_session(parts);
             return;
         }
         self.remember_session();
         if self.session.is_none() {
+            // A thread made to show its conversation only ([`Self::without_agent`]).
+            self.last_message = Some(LastMessage::unsent(parts));
+            self.message_failed(FailedMessage::TurnFailed);
             return;
         }
         self.read_shown_messages();
@@ -401,7 +371,10 @@ impl AgentThread {
         prompt.splice(0..0, blocks);
         self.wrap_in_instructions(&parts, &mut prompt);
         self.handoff_in_flight = handoffs;
-        self.last_message = Some(SentMessage { parts });
+        self.last_message = Some(LastMessage {
+            parts,
+            reached_agent: true,
+        });
         let Some(session) = &self.session else {
             return;
         };
@@ -487,39 +460,45 @@ impl AgentThread {
         if let Some(cancelled) = &self.turn_cancelled {
             cancelled.store(true, Ordering::SeqCst);
         }
-        if let Some(session) = &self.session {
-            if let Err(error) = session
+        let has_session = self.session.is_some();
+        if let Some(session) = &self.session
+            && let Err(error) = session
                 .connection
                 .send_notification(acp::CancelNotification::new(session.session_id.clone()))
-            {
-                log::error!("failed to cancel the agent's turn: {error:?}");
-            }
-            if let Some(prompt) = self.prompt_in_flight {
-                // An agent that doesn't answer (Claude Agent retrying a request while the
-                // network is down) would keep the turn running for as long as it likes.
-                self.spawn(async move {
-                    tokio::time::sleep(crate::STOP_TIMEOUT).await;
-                    MessageKind::StopOverdue { prompt }
-                });
-            } else if !self.queued_prompts.is_empty() {
-                // Its prompt waits for the session's settings and hasn't gone: it never will.
-                self.queued_prompts.clear();
-                self.turn_outcome = TurnOutcome::Stopped;
-                self.set_working(false);
-                self.send_next_after_turn();
-            }
-        } else {
-            self.queued_prompts.clear();
-            self.set_working(false);
-            self.send_next_after_turn();
+        {
+            log::error!("failed to cancel the agent's turn: {error:?}");
+        }
+        match self.prompt_in_flight.filter(|_| has_session) {
+            // An agent that doesn't answer (Claude Agent retrying a request while the network
+            // is down) would keep the turn running for as long as it likes.
+            Some(prompt) => self.spawn(async move {
+                tokio::time::sleep(crate::STOP_TIMEOUT).await;
+                MessageKind::StopOverdue { prompt }
+            }),
+            // Its prompt waits for the session, or for the session's settings.
+            None if self.waiting_prompt.is_some() || !has_session => self.end_unsent_turn(),
+            None => {}
         }
         self.cancel_permission_requests();
         self.cancel_compactions();
         // No prompt's answer will end it, so it ends now. The agent reports what it does next.
         if self.working_on_its_own {
-            self.turn_outcome = TurnOutcome::Stopped;
+            self.end_turn_as_asked();
             self.end_own_work();
         }
+    }
+
+    /// Notes how the turn ends that [`Self::cancel`] ends with no answer to its prompt: stopped,
+    /// or failed with the reason the server gave ([`Self::fail_turn`]).
+    pub(crate) fn end_turn_as_asked(&mut self) {
+        let Some(reason) = self.failing_turn.take() else {
+            self.turn_outcome = TurnOutcome::Stopped;
+            self.view.state.last_stop_reason = Some(acp::StopReason::Cancelled);
+            return;
+        };
+        let error = agent_client_protocol::Error::new(-32603, reason);
+        self.view.state.turn_error = Some(error_message(&error).into());
+        self.turn_fails(crate::failures::failed_turn(&error));
     }
 
     /// How the agent ended its prompt, for the turn's record: stopped, refused, or cut at its
@@ -551,6 +530,8 @@ impl AgentThread {
             self.view.state.prompt_suggestion = None;
         }
         if !working {
+            // A reason the turn ended without isn't the next one's.
+            self.failing_turn = None;
             self.working_on_its_own = false;
             self.own_work_ending = false;
             self.turn_waits_for_session = false;
@@ -658,7 +639,7 @@ impl AgentThread {
     }
 
     /// Starts the turn of a prompt that waits for the session ([`Self::name_waiting_turn`]).
-    fn start_waiting_turn(&mut self) {
+    pub(crate) fn start_waiting_turn(&mut self) {
         if !self.is_working() {
             self.turn_waits_for_session = true;
         }

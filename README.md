@@ -129,7 +129,7 @@ permission than the thread that calls it.
 - **The keyboard** reaches everything: the command palette (Cmd-Shift-P), Go To (Cmd-P) for
   every thread, and the shortcuts sheet (Cmd-/). On Linux, Ctrl stands
   for Cmd.
-- **Themes**: four dark and two light surfaces and five accent colors.
+- **Themes**: fourteen dark and six light, with five accent colors or each theme's own.
 
 ## Install
 

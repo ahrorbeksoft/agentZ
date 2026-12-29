@@ -16,10 +16,9 @@ use crate::{AgentThread, AgentThreadEvent};
 /// What the ids of subagents' cards start with, before the subagent's session.
 const CARD_PREFIX: &str = "subagent:";
 
-/// One of the agent's own subagents, which it runs in a session under the thread's: ACP's
-/// subagent sessions, or the earlier draft of them Claude Agent sends JetBrains AIR
-/// (`nativeSubagentSessions`). The agent sends its steps to that session, and hears of its
-/// end itself.
+/// One of the agent's own subagents, which it runs in a session under the thread's (ACP's
+/// subagent sessions). The agent sends its steps to that session, and hears of its end itself.
+/// What it's asked follows ([`AgentThreadEvent::SubagentPrompted`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subagent {
     /// The subagent's session.
@@ -27,10 +26,6 @@ pub struct Subagent {
     /// The subagent that started it, by its session; `None` for the thread's own.
     pub parent_session: Option<String>,
     pub name: String,
-    /// What it was asked, when the agent says so as it starts it (AIR's draft): its prompt,
-    /// or else its description. Otherwise its prompt follows
-    /// ([`AgentThreadEvent::SubagentPrompted`]).
-    pub task: Option<String>,
     /// Its agent lets agentZ stop it ([`AgentThread::stop_subagent`]).
     pub stoppable: bool,
 }
@@ -149,7 +144,7 @@ impl AgentThread {
                     MaybeUndefined::Value(title) => Some(title),
                     _ => None,
                 };
-                self.start_subagent_session(session, parent_session, name, None);
+                self.start_subagent_session(session, parent_session, name);
             }
             MaybeUndefined::Value(acp::StateUpdate::Idle(idle)) if running => {
                 self.subagent_sessions.insert(session.clone(), false);
@@ -189,7 +184,7 @@ impl AgentThread {
         }
         self.subagent_messages.insert(session.clone(), message_id);
         if self.subagent_sessions.get(&session) != Some(&true) {
-            self.start_subagent_session(session.clone(), None, None, None);
+            self.start_subagent_session(session.clone(), None, None);
         }
         self.emit(AgentThreadEvent::SubagentPrompted { session, prompt });
     }
@@ -207,7 +202,6 @@ impl AgentThread {
         session: String,
         parent_session: Option<String>,
         name: Option<String>,
-        task: Option<String>,
     ) {
         self.subagent_sessions.insert(session.clone(), true);
         // It has no history to replay: what comes in it is what it does now.
@@ -219,7 +213,6 @@ impl AgentThread {
             stoppable: self.stoppable_subagents.contains(&session),
             session,
             parent_session,
-            task,
         }));
     }
 

@@ -388,13 +388,12 @@ impl AgentView {
             return;
         }
         if let Some(id) = self.editing_queued_message(cx) {
+            let edit = self.held_draft(cx);
             self.composer
                 .update(cx, |composer, cx| composer.set_text("", cx));
             self.attachment_error = None;
             self.editing_queued = None;
-            self.thread.update(cx, |thread, cx| {
-                thread.update_queued_message(id, prompt, cx)
-            });
+            self.send_queued_edit(id, prompt, edit, cx);
             cx.notify();
             return;
         }

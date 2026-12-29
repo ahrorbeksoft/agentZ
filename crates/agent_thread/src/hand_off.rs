@@ -26,10 +26,7 @@ use crate::client_handlers::{client_connection, stderr_reporter};
 #[cfg(unix)]
 use crate::connection::transport;
 #[cfg(unix)]
-use crate::modes::{
-    antigravity_steers_with_prompt, current_mode, has_synthetic_yolo_entry, is_antigravity,
-    is_showing_yolo,
-};
+use crate::modes::current_mode;
 use crate::wire::{PAUSE_MARKER_SESSION, Wire, marker_line};
 use crate::{AgentProcess, AgentThread, MessageKind, PauseSlot};
 #[cfg(unix)]
@@ -105,13 +102,26 @@ impl AgentThread {
         self.view.state.status == ConnectionStatus::Ready
             && self.session.is_some()
             && (self.process.is_some() || self.adopted_process.is_some())
-            && self.queued_prompts.is_empty()
+            && self.waiting_prompt.is_none()
             && self.after_turn.is_empty()
             && self.steers_before_prompt.is_empty()
             && self.wire.as_ref().is_some_and(|wire| {
                 wire.prompt_in_flight()
-                    .is_ok_and(|prompt| prompt.is_some() == self.is_working())
+                    .is_ok_and(|prompt| self.works_on(prompt.is_some()))
             })
+    }
+
+    /// Whether the thread's turn is one another server can go on with, by whether a prompt is in
+    /// flight: that prompt's, which its answer ends, or with none, the agent's work of its own
+    /// ([`Self::working_on_its_own`]), or no turn. A turn that starts or ends is neither.
+    fn works_on(&self, prompt_in_flight: bool) -> bool {
+        if !prompt_in_flight {
+            return self.is_working() == self.working_on_its_own;
+        }
+        // Carried on under a message sent into it, which the agent has taken in, the turn is
+        // that one's as if it had started on it.
+        let carried_on = self.steers_with_prompts && !self.has_message_to_take();
+        self.is_working() && (!self.working_on_its_own || carried_on)
     }
 
     /// What another server needs to take over the paused agent with [`Self::adopt`]. Fails
@@ -135,7 +145,7 @@ impl AgentThread {
             .context("the agent isn't connected")?
             .hand_off()?;
         anyhow::ensure!(
-            wire.prompt_id.is_some() == (self.is_working() && !self.working_on_its_own),
+            self.works_on(wire.prompt_id.is_some()),
             "the turn is starting or ending"
         );
         let mut view = self.view.clone();
@@ -162,11 +172,14 @@ impl AgentThread {
                 pid: process.pid,
                 mark: process.mark,
                 first_prompt_at: self.first_prompt_at,
+                working_on_its_own: self.working_on_its_own && wire.prompt_id.is_none(),
+                quiet_since: self.quiet_since,
+                reopened_turn: self.reopened_turn.clone(),
                 prompt_id: wire.prompt_id,
-                working_on_its_own: self.working_on_its_own,
                 subagent_sessions: self.subagent_sessions.clone(),
                 stoppable_subagents: self.stoppable_subagents.clone(),
                 handoff_in_flight: self.handoff_in_flight.clone(),
+                last_message: self.last_message.clone(),
                 instructions_delivered: self.instructions_delivered.clone(),
                 agent: self.agent.clone(),
                 agent_version: self.agent_version.clone(),
@@ -246,8 +259,11 @@ impl AgentThread {
         for card in &mut this.view.state.mcp_sign_in_cards {
             card.notify_on_sign_in |= std::mem::take(&mut card.waiting);
         }
-        // The message to retry stayed with the server it came from.
-        this.view.state.failed_message = None;
+        this.last_message = snapshot.last_message;
+        if this.last_message.is_none() {
+            // A server from before it was handed over kept it.
+            this.view.state.failed_message = None;
+        }
         this.has_conversation = true;
         // Ready once the new connection is.
         this.view.state.status = ConnectionStatus::Connecting;
@@ -285,24 +301,16 @@ impl AgentThread {
             .map(|notice| notice.id + 1)
             .max()
             .unwrap_or_default();
-        this.synthesizes_yolo = snapshot.synthesizes_yolo
-            || (is_antigravity(this.view.state.agent_info.as_ref())
-                && has_synthetic_yolo_entry(
-                    this.view.state.modes.as_ref(),
-                    &this.view.state.config_options,
-                ));
-        this.synthetic_yolo = snapshot.synthetic_yolo
-            || (this.synthesizes_yolo
-                && is_showing_yolo(
-                    this.view.state.modes.as_ref(),
-                    &this.view.state.config_options,
-                ));
+        this.synthesizes_yolo = snapshot.synthesizes_yolo;
+        this.synthetic_yolo = snapshot.synthetic_yolo;
         this.terminal_host = terminal_host.clone();
         this.mcp_host = mcp_host.clone();
-        if is_working {
+        this.working_on_its_own = snapshot.working_on_its_own;
+        this.quiet_since = snapshot.quiet_since;
+        this.reopened_turn = snapshot.reopened_turn;
+        if is_working && !this.is_quiet_work() {
             this.emit(AgentThreadEvent::WorkingChanged(true));
         }
-        this.working_on_its_own = snapshot.working_on_its_own;
 
         let sender = this.sender();
         let (incoming, incoming_lines) = mpsc::unbounded();
@@ -317,7 +325,6 @@ impl AgentThread {
             })
         };
         let mut wire = Wire::new(
-            &runtime,
             crate::wire::OutputPipe::from_fd(stdin)?,
             crate::wire::InputPipe::from_fd(stdout)?,
             crate::wire::InputPipe::from_fd(stderr)?,
@@ -327,10 +334,8 @@ impl AgentThread {
             on_stderr,
             Some(on_exit),
             snapshot.translator,
-        )?;
-        this.steers_with_prompts = snapshot.steers_with_prompts
-            || (!wire.is_v2()
-                && antigravity_steers_with_prompt(this.view.state.agent_info.as_ref()));
+        );
+        this.steers_with_prompts = snapshot.steers_with_prompts;
         if this.steers_with_prompts {
             wire.steer_with_prompts();
         }
@@ -381,9 +386,7 @@ impl AgentThread {
             session_id,
         });
         self.view.state.status = ConnectionStatus::Ready;
-        for prompt in std::mem::take(&mut self.queued_prompts) {
-            self.send_to_agent(prompt);
-        }
+        self.send_waiting_prompt();
     }
 }
 

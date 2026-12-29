@@ -16,12 +16,17 @@ use gpui::{
     SharedString, Subscription, Window, div,
 };
 use text_input::TextInput;
-use ui::{CopyButton, Tooltip, prelude::*};
+use ui::{
+    CopyButton, Tooltip,
+    prelude::*,
+    utils::{WithRemSize, has_touch_sizes, touch_rem_size},
+};
 
 use crate::agent_login::login_elicitation;
 use crate::agent_view::FocusMessageEditor;
 use crate::controls::{
-    ActionButton, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host, pressable,
+    ActionButton, ActionSize, ActionStyle, CONTROL_TEXT_SIZE, fold_arrow, key_hint, link_host,
+    pressable,
 };
 use crate::form_fields::tabs_within;
 use crate::project_store::ThreadStatus;
@@ -116,6 +121,8 @@ pub struct ElicitationCard {
     drawn_step: usize,
     /// The "Other" fields opened from their folded line.
     opened_others: HashSet<String>,
+    /// How high the card may be on a phone's dock: its choices scroll over their buttons then.
+    phone_room: Option<gpui::Pixels>,
     /// The URL's whole address, folded behind its host.
     shows_address: bool,
     /// The card's own, which tells whether something in it has the keys.
@@ -155,6 +162,7 @@ impl ElicitationCard {
             step: 0,
             drawn_step: 0,
             opened_others: HashSet::default(),
+            phone_room: None,
             shows_address: false,
             focus_handle: cx.focus_handle(),
             _blur_subscriptions: None,
@@ -360,6 +368,26 @@ impl ElicitationCard {
             .collect()
     }
 
+    pub(crate) fn set_phone_room(&mut self, room: gpui::Pixels) {
+        self.phone_room = Some(room);
+    }
+
+    /// Whether an answer of the user's own is typed over a phone's keyboard, which leaves the
+    /// card little room.
+    fn is_typing_on_phone(&self, window: &Window, cx: &App) -> bool {
+        self.phone_room.is_some_and(|room| room < px(400.)) && self.is_typing(window, cx)
+    }
+
+    /// Whether one of its text fields has the keyboard.
+    pub(crate) fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        self.form.as_ref().is_some_and(|form| {
+            form.fields.values().any(|field| match field {
+                Field::Text(input) => input.focus_handle(cx).is_focused(window),
+                _ => false,
+            })
+        })
+    }
+
     fn watch_blurs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self._blur_subscriptions.is_some() {
             return;
@@ -524,6 +552,21 @@ impl ElicitationCard {
             .on_click(
                 cx.listener(|this, _, _, cx| this.respond(acp::ElicitationAction::Decline, cx)),
             );
+        // On a phone the answers share the card's width, as an approval's do.
+        let touch = crate::responsive::is_touch_layout(window);
+        let fills = has_touch_sizes(cx);
+        let size = if fills {
+            ActionSize::Sheet
+        } else {
+            ActionSize::Default
+        };
+        let decline = if fills {
+            div()
+                .flex_1()
+                .child(decline.style(ActionStyle::Outline).size(size))
+        } else {
+            div().child(decline)
+        };
         let Some(url) = url else {
             let is_last_step = self.is_last_step();
             // Submit stays dim until every required field has something in it.
@@ -535,14 +578,12 @@ impl ElicitationCard {
             };
             // No keyboard to press ⏎ on (audit 7): touch hides the hint. So does the message
             // editor having the keys, which ⏎ then goes to.
-            let takes_keys = !crate::responsive::is_touch_layout(window)
-                && self.focus_handle.contains_focused(window, cx);
+            let takes_keys = !touch && self.focus_handle.contains_focused(window, cx);
             return footer
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .gap_1()
-                        .when(is_last_step && takes_keys, |this| {
+                .when(!fills, |footer| {
+                    footer.child(h_flex().flex_1().gap_1().when(
+                        is_last_step && takes_keys,
+                        |this| {
                             this.child(
                                 div()
                                     .debug_selector(move || format!("elicitation-hint-{id}"))
@@ -553,20 +594,24 @@ impl ElicitationCard {
                                     .size(LabelSize::Small)
                                     .color(Color::Muted),
                             )
-                        }),
-                )
+                        },
+                    ))
+                })
                 .child(decline)
                 .child(
                     div()
                         .debug_selector(move || format!("elicitation-submit-{id}"))
+                        .when(fills, |this| this.flex_1())
                         .child(if is_last_step {
                             ActionButton::new(("elicitation-submit", id), "Submit")
                                 .style(ActionStyle::Primary)
+                                .size(size)
                                 .disabled(lacks_required)
                                 .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                         } else {
                             ActionButton::new(("elicitation-submit", id), "Next")
                                 .style(ActionStyle::Primary)
+                                .size(size)
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
                         }),
                 )
@@ -589,7 +634,7 @@ impl ElicitationCard {
         }
         let open_label = link_host(&url).map_or("Open".to_string(), |host| format!("Open {host}"));
         footer
-            .child(div().flex_1())
+            .when(!fills, |this| this.child(div().flex_1()))
             .child(
                 div()
                     .debug_selector(move || format!("elicitation-copy-link-{id}"))
@@ -601,10 +646,13 @@ impl ElicitationCard {
             )
             .child(decline)
             .child(
-                ActionButton::new(("elicitation-open", id), open_label)
-                    .style(ActionStyle::Primary)
-                    .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
-                    .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                div().when(fills, |this| this.flex_1().min_w_0()).child(
+                    ActionButton::new(("elicitation-open", id), open_label)
+                        .style(ActionStyle::Primary)
+                        .size(size)
+                        .end_icon(Icon::new(IconName::ArrowUpRight).size(IconSize::XSmall))
+                        .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+                ),
             )
             .into_any_element()
     }
@@ -677,33 +725,45 @@ impl Render for ElicitationCard {
             .bg(background)
             .overflow_hidden()
             .child(
-                h_flex()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .gap_2()
-                    .child(render_status_icon(ThreadStatus::AwaitingInput))
+                WithRemSize::new(touch_rem_size(window.rem_size(), cx))
+                    .flex()
+                    .flex_col()
+                    .w_full()
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Label::new(title)
-                                .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
-                                .truncate(),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .on_action(
-                                cx.listener(|this, _: &menu::Confirm, _, cx| this.cancel(cx)),
-                            )
+                        h_flex()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .gap_2()
+                            .child(render_status_icon(ThreadStatus::AwaitingInput))
                             .child(
-                                IconButton::new(("elicitation-cancel", id), IconName::Close)
-                                    .icon_size(IconSize::Small)
-                                    .tab_index(0isize)
-                                    .tooltip(Tooltip::text("Cancel"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                                div().flex_1().min_w_0().child(
+                                    Label::new(title)
+                                        .size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
+                                        .truncate(),
+                                ),
+                            )
+                            // ACP's third answer, Cancel: the request goes away unanswered.
+                            .child(
+                                div()
+                                    .on_action(
+                                        cx.listener(|this, _: &menu::Confirm, _, cx| {
+                                            this.cancel(cx)
+                                        }),
+                                    )
+                                    .child(
+                                        IconButton::new(
+                                            ("elicitation-cancel", id),
+                                            IconName::Close,
+                                        )
+                                        .icon_size(IconSize::Small)
+                                        .tab_index(0isize)
+                                        .tooltip(Tooltip::text("Cancel"))
+                                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                                    ),
                             ),
-                    ),
+                    )
+                    .child(body),
             )
-            .child(body)
             .child(self.render_footer(window, cx))
             .into_any_element()
     }

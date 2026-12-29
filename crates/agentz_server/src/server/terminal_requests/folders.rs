@@ -52,19 +52,23 @@ impl Server {
             }
             return;
         };
-        let queue = self.terminals.checkpoint_queue.get_or_insert_with(|| {
-            let (queue, mut jobs) = mpsc::unbounded::<CheckpointJob>();
-            let inputs = self.inputs.clone();
-            self.runtime.spawn(async move {
-                while let Some(job) = jobs.next().await {
-                    job.checkpoints.on_turn(job.point).await;
-                    if let Some(then) = job.then {
-                        inputs.unbounded_send(Input::Run(then)).ok();
+        let queue = self
+            .terminals
+            .checkpoint_queues
+            .entry(thread_id)
+            .or_insert_with(|| {
+                let (queue, mut jobs) = mpsc::unbounded::<CheckpointJob>();
+                let inputs = self.inputs.clone();
+                self.runtime.spawn(async move {
+                    while let Some(job) = jobs.next().await {
+                        job.checkpoints.on_turn(job.point).await;
+                        if let Some(then) = job.then {
+                            inputs.unbounded_send(Input::Run(then)).ok();
+                        }
                     }
-                }
+                });
+                queue
             });
-            queue
-        });
         let job = CheckpointJob {
             checkpoints,
             point,

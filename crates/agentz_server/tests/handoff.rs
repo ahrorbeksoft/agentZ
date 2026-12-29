@@ -21,29 +21,28 @@ use agentz_protocol::agents::AgentId;
 use agentz_protocol::mcp_servers::{McpServer, McpTransport};
 use agentz_protocol::terminal::{TerminalCommand, TerminalInput, TerminalKey};
 use agentz_protocol::thread::{Entry, SecretAnswer, SecretValue, ThreadView};
-use agentz_protocol::{CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response};
+use agentz_protocol::{
+    CAPABILITY_HAND_OFF, ClientKind, ConnectionId, Event, Request, Response, ToolCaller,
+};
 
 #[path = "support/client.rs"]
 mod client;
 use client::{connect_app, wait_for_thread};
 
+#[path = "support/server_dir.rs"]
+mod server_dir;
+use server_dir::{ServerDir, server_command};
+
 #[cfg(target_os = "linux")]
 #[path = "support/processes.rs"]
 mod processes;
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+#[path = "handoff/failed.rs"]
+mod failed;
+#[path = "handoff/messages.rs"]
+mod messages;
 
-/// The server's binary on a data directory: never the server of the agent running the tests,
-/// nor this machine's Tailscale.
-fn server_command(data_dir: &Path, argument: &str) -> std::process::Command {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_agentz-server"));
-    command
-        .arg(argument)
-        .env("AGENTZ_DATA_DIR", data_dir)
-        .env_remove("AGENTZ_SOCKET")
-        .env(agentz_client::tailscale::TAILSCALE_ENV_VAR, "");
-    command
-}
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 async fn connect(socket: &Path) -> anyhow::Result<Connection> {
     let (connection, mut events) = agentz_client::connect_local(
@@ -111,11 +110,7 @@ fn type_line(connection: &Connection, key: &TerminalKey, line: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hands_terminals_to_a_new_server() {
-    // `server.sock`'s path must fit in `SUN_LEN`.
-    let data_dir = tempfile::Builder::new()
-        .prefix("az")
-        .tempdir_in("/tmp")
-        .expect("temp dir");
+    let data_dir = ServerDir::new();
     let socket = data_dir.path().join("server.sock");
     let status = server_command(data_dir.path(), "start")
         .status()
@@ -148,8 +143,6 @@ async fn hands_terminals_to_a_new_server() {
     assert_eq!(wait_for_line(&connection, &key, "before-").await, shell);
     type_line(&connection, &key, "echo after-$$");
     assert_eq!(wait_for_line(&connection, &key, "after-").await, shell);
-
-    shut_down(connection, &socket).await;
 }
 
 async fn open_terminal(connection: &Connection, folder: &Path) -> TerminalKey {
@@ -261,10 +254,7 @@ fn send_fd(connection: &UnixStream, fd: BorrowedFd<'_>) {
 /// them, go on as the terminal threads of a server without it. This test is that server.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_workspaces_shells_run_on_as_terminal_threads() {
-    let data_dir = tempfile::Builder::new()
-        .prefix("az")
-        .tempdir_in("/tmp")
-        .expect("temp dir");
+    let data_dir = ServerDir::new();
     let folder = data_dir.path().canonicalize().expect("canonical path");
     let work = folder.join("work");
     std::fs::create_dir(&work).expect("folder");
@@ -391,10 +381,7 @@ async fn a_workspaces_shells_run_on_as_terminal_threads() {
 /// mark, or it and its terminals would end with the agent, as what the agent left running.
 #[tokio::test(flavor = "multi_thread")]
 async fn leaves_out_an_account_folder_it_inherited() {
-    let data_dir = tempfile::Builder::new()
-        .prefix("az")
-        .tempdir_in("/tmp")
-        .expect("temp dir");
+    let data_dir = ServerDir::new();
     let socket = data_dir.path().join("server.sock");
     let status = server_command(data_dir.path(), "start")
         .env(
@@ -438,8 +425,6 @@ async fn leaves_out_an_account_folder_it_inherited() {
         wait_for_line(&connection, &key, "inherited-").await,
         "[]-kept"
     );
-
-    shut_down(connection, &socket).await;
 }
 
 /// A server an agent runs itself, not through `start`, isn't shown as what that agent left
@@ -447,10 +432,7 @@ async fn leaves_out_an_account_folder_it_inherited() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_server_an_agent_runs_shows_no_mark() {
-    let data_dir = tempfile::Builder::new()
-        .prefix("az")
-        .tempdir_in("/tmp")
-        .expect("temp dir");
+    let data_dir = ServerDir::new();
     let socket = data_dir.path().join("server.sock");
     let mut server = server_command(data_dir.path(), "run")
         .env(agentz_protocol::agents::LAUNCH_VARIABLE, "an-agents")
@@ -486,7 +468,7 @@ fn agent_text(view: &ThreadView) -> String {
 
 /// A server running the mock agent, by its data directory. `env` is the mock's. `None` without
 /// python3 to run it.
-fn start_with_the_mock(env: serde_json::Value) -> Option<tempfile::TempDir> {
+fn start_with_the_mock(env: serde_json::Value) -> Option<ServerDir> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Some(python) = std::env::split_paths(&path)
         .map(|dir| dir.join("python3"))
@@ -497,10 +479,7 @@ fn start_with_the_mock(env: serde_json::Value) -> Option<tempfile::TempDir> {
     };
     let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../agent_thread/test_support/mock_agent.py");
-    let data_dir = tempfile::Builder::new()
-        .prefix("az")
-        .tempdir_in("/tmp")
-        .expect("temp dir");
+    let data_dir = ServerDir::new();
     std::fs::create_dir_all(data_dir.path().join("agents")).expect("agents dir");
     std::fs::write(
         data_dir.path().join("agents/custom.json"),
@@ -611,16 +590,6 @@ async fn hand_off(
     (connection, events, window.into_view())
 }
 
-/// Ends the server, and waits for it.
-async fn shut_down(connection: Connection, socket: &Path) {
-    drop(connection.request(Request::Shutdown));
-    let deadline = Instant::now() + TIMEOUT;
-    while socket.exists() {
-        assert!(Instant::now() < deadline, "the new server didn't stop");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-}
-
 /// What an agent left running goes on in the new server, which ends it as it stops.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
@@ -729,8 +698,6 @@ async fn hands_agents_to_a_new_server() {
         agent_text(view).contains("Secret: saved, 4 characters")
     })
     .await;
-
-    shut_down(connection, &socket).await;
 }
 
 /// A remote MCP server that opens session `upstream-1` for whoever asks, by its address.
@@ -856,13 +823,11 @@ async fn an_agents_remote_mcp_session_goes_on_in_the_new_server() {
     let opened = relayed(url, authorization, None).await;
     assert!(opened.contains("mcp-session-id: upstream-1"), "{opened}");
 
-    let (connection, _events, _view) = hand_off(connection, &socket, thread).await;
+    let (_connection, _events, _view) = hand_off(connection, &socket, thread).await;
     let answer = relayed(url, authorization, Some("upstream-1")).await;
     assert!(answer.starts_with("http/1.1 200"), "{answer}");
     let foreign = relayed(url, authorization, Some("upstream-2")).await;
     assert!(foreign.starts_with("http/1.1 404"), "{foreign}");
-
-    shut_down(connection, &socket).await;
 }
 
 /// On the agent's ACP connection, as Claude Agent takes agentZ's tools, a `request_secret` that
@@ -912,7 +877,6 @@ async fn a_secret_call_on_the_acp_connection_waits_on_in_the_new_server() {
         view.entries()
     );
     assert_eq!(view.secret_requests().len(), 1);
-    shut_down(connection, &socket).await;
 }
 
 /// A secret card for a setting holds what the change is, so the new server makes it once the
@@ -1097,8 +1061,6 @@ async fn a_message_waiting_for_its_worktree_goes_over() {
     assert!(view.entries().iter().any(|entry| {
         matches!(entry, Entry::UserMessage(text) if text.as_str() == message.as_str())
     }));
-
-    shut_down(connection, &socket).await;
 }
 
 /// What a card would do stays in the server that raised it, so in the new one the card is
@@ -1210,6 +1172,4 @@ async fn a_setup_card_left_open_folds_in_the_new_server() {
     })
     .await;
     assert_eq!(open_card(&view), None);
-
-    shut_down(connection, &socket).await;
 }

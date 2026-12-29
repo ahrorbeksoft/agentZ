@@ -309,6 +309,7 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     })
     .await;
     let exit = terminal.wait_for_exit();
+    let child = terminal.child_pid.expect("the terminal's process");
     terminal.kill();
     tokio::time::timeout(Duration::from_secs(10), exit)
         .await
@@ -317,8 +318,10 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
     assert!(terminal.frame().exited.is_some());
     assert!(terminal.screen_text().contains("\nstarted"));
 
+    // Its process id is another program's to have from here: closing the terminal names none.
+    assert_eq!(terminal.child_pid, None);
+
     // Dropping the PTY removes its handler before it collects the process.
-    let child = terminal.child_pid.expect("the terminal's process");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while process_exists(child) {
         assert!(
@@ -327,6 +330,28 @@ async fn a_killed_terminal_keeps_its_screen_and_lets_go_of_its_pty() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// An agent is told when a command printed more than the history holds: what it reads then
+/// starts somewhere in the middle.
+#[tokio::test]
+async fn a_full_history_lacks_what_was_printed_first() {
+    let (mut terminal, mut inbox) = start_sh(TerminalSize::default());
+    terminal.input(TerminalInput::Bytes(b"seq 100; echo so''me\n".to_vec()));
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().contains("\nsome")
+    })
+    .await;
+    assert!(!terminal.is_history_full());
+    terminal.input(TerminalInput::Bytes(
+        format!("seq {}; echo a''ll\n", SCROLLBACK_LINES + 100).into_bytes(),
+    ));
+    wait_for(&mut terminal, &mut inbox, |terminal| {
+        terminal.screen_text().contains("\nall")
+    })
+    .await;
+    assert!(terminal.is_history_full());
+    assert!(!terminal.text().contains("some"));
 }
 
 #[tokio::test]

@@ -143,7 +143,6 @@ async fn a_subagents_blocked_action_is_said_and_asks_for_nothing() {
                 session: session.clone(),
                 parent_session: None,
                 name: "Run the installer".into(),
-                task: None,
                 stoppable: false,
             },
             projects::ThreadId(7),

@@ -771,6 +771,24 @@ async fn lists_an_agents_sessions() {
     assert!(matches!(logged_out, SessionListing::LoggedOut));
 }
 
+/// An agent that can't start says why as it exits, rather than once listing takes too long.
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_says_why_the_agent_exited() {
+    let Some(mut command) = mock_agent(&[]) else {
+        return;
+    };
+    command.args = vec![
+        "-c".into(),
+        "import sys; sys.exit('no such module: agent')".into(),
+    ];
+    let listing =
+        tokio::time::timeout(Duration::from_secs(10), list_sessions(ready(command), true))
+            .await
+            .expect("an answer as the agent exits");
+    let error = format!("{:#}", listing.expect_err("the agent exited"));
+    assert!(error.contains("no such module: agent"), "{error}");
+}
+
 /// An agent that deletes sessions is asked to, on ACP v1 and v2, and a session it no longer
 /// has counts as deleted, as Zed takes it. Agents that can't delete sessions say so.
 #[tokio::test(flavor = "multi_thread")]

@@ -8,7 +8,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agentz_protocol::network::{
-    Device, DeviceKind, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus,
+    Device, DeviceId, DeviceKind, NetworkRequest, NetworkResponse, NetworkSettings, NetworkStatus,
     PairingOffer,
 };
 use gpui::{
@@ -24,7 +24,8 @@ use super::rows::{
 };
 use super::search::{always_kept, is_only_matching, wrap_section};
 use super::skills::render_error;
-use super::{SettingsPage, render_section};
+use super::{SettingsPage, SettingsPageEvent, account_tag, render_section};
+use crate::confirm_dialog::ConfirmRequest;
 use crate::controls::code_boxes;
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
@@ -49,6 +50,10 @@ pub(super) struct SharingPage {
     waiting: Option<gpui::Task<()>>,
     /// The device that used the last code.
     paired: Option<(MachineId, SharedString)>,
+    /// Which of the machine's devices this one is, and the devices it had as that was read.
+    own_device: Option<DeviceId>,
+    own_device_among: Option<(MachineId, Vec<DeviceId>)>,
+    _reading_own_device: Option<gpui::Task<()>>,
     /// Why the last change failed, and which part of the page it was made in, which says so.
     error: Option<(SharingPart, SharedString)>,
 }
@@ -57,8 +62,8 @@ pub(super) struct SharingPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SharingPart {
     CloudRelay,
-    HttpsExit,
     ConnectedApps,
+    HttpsExit,
     Pairing,
     Devices,
     Machines,
@@ -87,6 +92,7 @@ impl SettingsPage {
     /// switches machines and closes. A code shown for another machine is withdrawn.
     pub(super) fn sync_network_watch(&mut self, cx: &mut Context<Self>) {
         let shown = (self.section == super::Section::Sharing).then_some(self.agents_machine);
+        self.sync_own_device(shown, cx);
         if shown == self.sharing_page.watched {
             return;
         }
@@ -112,6 +118,36 @@ impl SettingsPage {
         if let Some(client) = shown.and_then(|machine| self.machines.read(cx).client(machine, cx)) {
             client.update(cx, |client, cx| client.watch_network(true, cx));
         }
+    }
+
+    /// Finds this device among those of the machine shown, again whenever they change: it may
+    /// have just been let in.
+    fn sync_own_device(&mut self, shown: Option<MachineId>, cx: &mut Context<Self>) {
+        let client = shown.and_then(|machine| self.machines.read(cx).client(machine, cx));
+        let among = shown.zip(client.as_ref()).map(|(machine, client)| {
+            let devices = client.read(cx).network().map(|status| &status.devices);
+            let ids = devices
+                .into_iter()
+                .flatten()
+                .map(|device| device.id.clone());
+            (machine, ids.collect::<Vec<_>>())
+        });
+        if among == self.sharing_page.own_device_among {
+            return;
+        }
+        self.sharing_page.own_device = None;
+        self.sharing_page.own_device_among = among;
+        self.sharing_page._reading_own_device = client.map(|client| {
+            let own_device = client.read(cx).own_device(cx);
+            cx.spawn(async move |this, cx| {
+                let own_device = own_device.await;
+                this.update(cx, |this, cx| {
+                    this.sharing_page.own_device = own_device;
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
     }
 
     pub(super) fn unwatch_network(&self, machine: Option<MachineId>, cx: &mut App) {
@@ -449,7 +485,11 @@ impl SettingsPage {
             DeviceKind::Browser => IconName::Public,
         };
         let id = device.id.clone();
-        let page = cx.entity().downgrade();
+        let is_this_device = self.sharing_page.own_device.as_ref() == Some(&id);
+        let this_device = is_this_device.then(|| {
+            account_tag("This device", Color::Accent, cx)
+                .debug_selector(move || format!("sharing-this-device-{index}"))
+        });
         let client = client.clone();
         h_flex()
             .debug_selector(move || format!("sharing-device-{index}"))
@@ -463,9 +503,15 @@ impl SettingsPage {
                     .gap_0p5()
                     .child(
                         h_flex()
+                            .min_w_0()
                             .gap_1p5()
                             .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-                            .child(Label::new(device.name.clone())),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(Label::new(device.name.clone()).truncate()),
+                            )
+                            .children(this_device),
                     )
                     .child(
                         Label::new(device_line(device, crate::clock::now()))
@@ -476,17 +522,33 @@ impl SettingsPage {
             .child(
                 div()
                     .debug_selector(move || format!("sharing-revoke-{index}"))
-                    .child(row_button(("sharing-revoke", index), "Revoke").on_click(
-                        move |_, _, cx| {
-                            set_network(
-                                &page,
-                                &client,
-                                SharingPart::Devices,
-                                NetworkRequest::Revoke(id.clone()),
-                                cx,
-                            )
-                        },
-                    )),
+                    .child(
+                        row_button(("sharing-revoke", index), "Revoke").on_click(cx.listener(
+                            move |_, _, _, cx| {
+                                let page = cx.entity().downgrade();
+                                let (client, id) = (client.clone(), id.clone());
+                                let label = client.read(cx).label().clone();
+                                let revoke = move |cx: &mut App| {
+                                    set_network(
+                                        &page,
+                                        &client,
+                                        SharingPart::Devices,
+                                        NetworkRequest::Revoke(id.clone()),
+                                        cx,
+                                    )
+                                };
+                                if is_this_device {
+                                    cx.emit(SettingsPageEvent::Confirm(
+                                        ConfirmRequest::revoke_this_device(&label, move |_, cx| {
+                                            revoke(cx)
+                                        }),
+                                    ));
+                                } else {
+                                    revoke(cx);
+                                }
+                            },
+                        )),
+                    ),
             )
             .into_any_element()
     }

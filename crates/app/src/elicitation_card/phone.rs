@@ -5,7 +5,10 @@
 
 use agent_client_protocol::v1::schema as acp;
 use gpui::{AnyElement, Context, SharedString, Window, div, px};
-use ui::prelude::*;
+use ui::{
+    prelude::*,
+    utils::{WithRemSize, touch_rem_size},
+};
 
 use super::ElicitationCard;
 use super::fields::render_recommended;
@@ -144,23 +147,40 @@ impl ElicitationCard {
         });
 
         let error = form.errors.get(name).cloned();
-        let choices = self.render_phone_choices(name, property, field, window, cx);
+        // Over the keyboard the answer being typed has the room.
+        let choices = (!self.is_typing_on_phone(window, cx))
+            .then(|| self.render_phone_choices(name, property, field, window, cx))
+            .map(|choices| {
+                div()
+                    .id(("elicitation-choices", id))
+                    .flex_shrink(1.)
+                    .min_h(px(96.))
+                    .overflow_y_scroll()
+                    .child(choices)
+            });
         let other_field = self.render_phone_other(schema, form, other, window, cx);
-        let footer = self.render_phone_footer(schema, form, other, cx);
+        let footer = self.render_phone_footer(schema, form, name, other, cx);
 
         v_flex()
             .debug_selector(move || format!("elicitation-card-{id}"))
+            .key_context(super::KEY_CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &menu::Confirm, window, cx| {
+                    this.go_on_from_phone(window, cx)
+                }),
+            )
+            .when_some(self.phone_room, |card, room| card.max_h(room))
             .w_full()
             .rounded(px(14.))
             .border_1()
             .border_color(purple.opacity(0.5))
             .bg(panel_background)
             .overflow_hidden()
-            .child(header)
+            .child(header.flex_none())
             .children(asker)
             .children(stepper)
             .children(field_header)
-            .child(choices)
+            .children(choices)
             .children(error.map(|error| {
                 div()
                     .px(px(14.))
@@ -172,6 +192,17 @@ impl ElicitationCard {
             .children(other_field)
             .child(footer)
             .into_any_element()
+    }
+
+    /// The next question, or the answers sent. The next one's choices need the room of the
+    /// keyboard an answer was typed on.
+    fn go_on_from_phone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_typing = self.is_typing(window, cx);
+        self.confirm(cx);
+        if was_typing {
+            window.dismiss_virtual_keyboard();
+            window.blur(cx);
+        }
     }
 
     /// The question's choices as rows: the same ids, selectors and answers as the desktop's
@@ -347,7 +378,11 @@ impl ElicitationCard {
                 .py(px(8.))
                 .border_t_1()
                 .border_color(colors.border)
-                .child(text_field(input, error.is_some(), window, cx))
+                .child(
+                    WithRemSize::new(touch_rem_size(window.rem_size(), cx))
+                        .w_full()
+                        .child(text_field(input, error.is_some(), window, cx).w_full()),
+                )
                 .children(error.map(|error| {
                     div()
                         .pt(px(4.))
@@ -364,6 +399,7 @@ impl ElicitationCard {
         &self,
         schema: &acp::ElicitationSchema,
         form: &FormState,
+        question: &str,
         other: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -371,9 +407,15 @@ impl ElicitationCard {
         let is_last_step = self.is_last_step();
         let lacks_required = form.lacks_required(schema, cx);
         // "Other…" only while the question has its Other field closed.
-        let is_closed = self
-            .other_field(form, other, cx)
-            .is_some_and(|(_, is_open)| !is_open);
+        let other_field = self.other_field(form, other, cx);
+        let is_closed = other_field.as_ref().is_some_and(|(_, is_open)| !is_open);
+        let is_answered = match form.fields.get(question) {
+            Some(Field::SingleSelect(picked)) => picked.is_some(),
+            Some(Field::MultiSelect(picked)) => !picked.is_empty(),
+            _ => true,
+        } || other_field
+            .as_ref()
+            .is_some_and(|(input, _)| !input.read(cx).text().trim().is_empty());
         let name = other.to_string();
         let other_button = if is_closed {
             Some(
@@ -415,12 +457,13 @@ impl ElicitationCard {
         } else {
             touch_button(
                 SharedString::from(format!("elicitation-submit-{id}")),
-                "Next",
-                true,
+                // Nothing picked yet, it goes on without an answer.
+                if is_answered { "Next" } else { "Skip" },
+                is_answered,
                 cx,
             )
             .debug_selector(move || format!("elicitation-submit-{id}"))
-            .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.go_on_from_phone(window, cx)))
             .into_any_element()
         };
         h_flex()

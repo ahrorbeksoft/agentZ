@@ -10,6 +10,7 @@ use std::path::Path;
 
 use agentz_protocol::diff::FileChange;
 use gpui::{AnyElement, Context, uniform_list};
+use ui::utils::{TOUCH_HEIGHT, has_touch_sizes};
 use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
 use super::DiffPanel;
@@ -101,6 +102,7 @@ impl DiffPanel {
                     }
                 })
                 .h(ROW_HEIGHT)
+                .when(has_touch_sizes(cx), |row| row.h(TOUCH_HEIGHT))
                 .w_full()
                 .px(LEFT_PADDING)
                 .gap_1p5()

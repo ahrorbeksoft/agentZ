@@ -17,6 +17,7 @@ use agentz_protocol::{ConnectionId, Event, ServerMessage};
 use collections::HashMap;
 
 use super::client_updates::send_to;
+use super::key_logins::connection_thread;
 use super::{Client, Input, Server};
 
 /// How often a client is sent what only streams in its threads.
@@ -39,78 +40,77 @@ impl Server {
         let changed: Vec<(ConnectionId, usize)> = std::mem::take(&mut self.changed_connections)
             .into_iter()
             .map(|connection| {
-                let changed_from = match connection {
-                    ConnectionId::Thread(thread_id) => self
-                        .threads
-                        .get_mut(&thread_id)
-                        .and_then(AgentThread::take_entries_changed_from),
-                    ConnectionId::LoginSession(login_session_id) => self
-                        .login_sessions
-                        .get_mut(&login_session_id)
-                        .and_then(|login_session| login_session.thread.take_entries_changed_from()),
-                };
+                let changed_from = self
+                    .connection_thread_mut(connection)
+                    .and_then(AgentThread::take_entries_changed_from);
                 (connection, changed_from.unwrap_or(usize::MAX))
             })
             .collect();
         let now = Instant::now();
         let mut next_frame: Option<Instant> = None;
         for client in self.clients.values_mut() {
-            let mut connections = client.thread_frames.held.clone();
-            for (connection, changed_from) in &changed {
-                connections
-                    .entry(*connection)
-                    .and_modify(|from| *from = (*from).min(*changed_from))
-                    .or_insert(*changed_from);
-            }
+            let mut held = std::mem::take(&mut client.thread_frames.held);
+            let due_at = client
+                .thread_frames
+                .sent_at
+                .map(|sent_at| sent_at + FRAME_INTERVAL);
+            let update_of = |client: &mut Client, connection, changed_from| {
+                let thread = connection_thread(&self.threads, &self.login_sessions, connection);
+                thread_update(client, connection, thread, changed_from)
+            };
             let mut updates = Vec::new();
-            let mut urgent = false;
-            for (connection, changed_from) in connections {
-                let view = match connection {
-                    ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
-                    ConnectionId::LoginSession(login_session_id) => self
-                        .login_sessions
-                        .get(&login_session_id)
-                        .map(|login_session| &login_session.thread),
+            let mut goes_now = due_at.is_none_or(|due_at| due_at <= now);
+            for (connection, changed_from) in &changed {
+                let changed_from = match held.remove(connection) {
+                    Some(from) => from.min(*changed_from),
+                    None => *changed_from,
                 };
-                if let Some((update, now_urgent)) =
-                    thread_update(client, connection, view, changed_from)
-                {
-                    urgent |= now_urgent;
+                if let Some((update, urgent)) = update_of(client, *connection, changed_from) {
+                    goes_now |= urgent;
+                    updates.push((*connection, changed_from, update));
+                }
+            }
+            if !goes_now {
+                // What only this pass's threads changed says nothing of the others: they're
+                // worked out once something goes.
+                held.extend(
+                    updates
+                        .into_iter()
+                        .map(|(connection, changed_from, _)| (connection, changed_from)),
+                );
+                if !held.is_empty() {
+                    next_frame = match (next_frame, due_at) {
+                        (Some(next_frame), Some(due_at)) => Some(next_frame.min(due_at)),
+                        (next_frame, due_at) => next_frame.or(due_at),
+                    };
+                }
+                client.thread_frames.held = held;
+                continue;
+            }
+            for (connection, changed_from) in held {
+                if let Some((update, _)) = update_of(client, connection, changed_from) {
                     updates.push((connection, changed_from, update));
                 }
             }
-            let frames = &mut client.thread_frames;
-            frames.held.clear();
             if updates.is_empty() {
                 continue;
             }
-            let due_at = frames.sent_at.map(|sent_at| sent_at + FRAME_INTERVAL);
-            if urgent || due_at.is_none_or(|due_at| due_at <= now) {
-                frames.sent_at = Some(now);
-                for (connection, _, mut update) in updates {
-                    if let Some(copy) = client.copies.get_mut(&connection) {
-                        copy.note_update(&mut update);
-                    }
-                    if let Some(sent) = client.threads.get_mut(&connection) {
-                        hold_update(
-                            sent,
-                            client.held_bodies.entry(connection).or_default(),
-                            &update,
-                        );
-                    }
-                    send_to(
-                        &client.outgoing,
-                        ServerMessage::Event(Event::Thread { connection, update }),
+            client.thread_frames.sent_at = Some(now);
+            for (connection, _, mut update) in updates {
+                if let Some(copy) = client.copies.get_mut(&connection) {
+                    copy.note_update(&mut update);
+                }
+                if let Some(sent) = client.threads.get_mut(&connection) {
+                    hold_update(
+                        sent,
+                        client.held_bodies.entry(connection).or_default(),
+                        &update,
                     );
                 }
-            } else {
-                for (connection, changed_from, _) in updates {
-                    frames.held.insert(connection, changed_from);
-                }
-                next_frame = match (next_frame, due_at) {
-                    (Some(next_frame), Some(due_at)) => Some(next_frame.min(due_at)),
-                    (next_frame, due_at) => next_frame.or(due_at),
-                };
+                send_to(
+                    &client.outgoing,
+                    ServerMessage::Event(Event::Thread { connection, update }),
+                );
             }
         }
         if let Some(next_frame) = next_frame {

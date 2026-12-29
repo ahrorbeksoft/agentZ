@@ -81,7 +81,29 @@ async fn a_compaction_retires_the_sessions_from_before_it() {
             .wait_until(|client| record(client).account == Some(account))
             .await;
     };
+    // How full its context was says nothing of the new account's session.
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text("background-task 0"),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && thread.state.usage.is_some()
+        })
+        .await;
     switch(&mut client, work).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            thread.status() == &ConnectionStatus::Ready
+                && !thread.entries().is_empty()
+                && thread.state.usage.is_none()
+        })
+        .await;
     prompt(&mut client, "next").await;
     prompt(&mut client, "/compact").await;
     prompt(&mut client, "after").await;

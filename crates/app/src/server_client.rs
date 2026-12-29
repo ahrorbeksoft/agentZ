@@ -996,6 +996,13 @@ impl ServerClient {
         self.restore_local_copy(copy, cx);
     }
 
+    /// Whether the thread is open here, shown or kept.
+    pub(crate) fn has_open_thread(&self, connection: ConnectionId) -> bool {
+        self.threads
+            .get(&connection)
+            .is_some_and(|thread| thread.upgrade().is_some())
+    }
+
     pub(crate) fn unsent_messages_folder(&self) -> Option<&std::path::Path> {
         self.unsent_messages_folder.as_deref()
     }
@@ -1036,6 +1043,12 @@ impl ServerClient {
     #[cfg(test)]
     pub fn hold_unanswered_for_test(&mut self) {
         self.holds_unanswered_for_test = true;
+    }
+
+    /// Fails them again, as unconnected.
+    #[cfg(test)]
+    pub fn fail_unanswered_for_test(&mut self) {
+        self.holds_unanswered_for_test = false;
     }
 
     /// Fails every request from now on, as unconnected.
@@ -1098,6 +1111,13 @@ impl ServerClient {
     #[cfg(test)]
     pub fn set_online_for_test(&mut self, cx: &mut Context<Self>) {
         self.status = MachineStatus::Online;
+        cx.notify();
+    }
+
+    /// Reads as disconnected, for the reason given.
+    #[cfg(test)]
+    pub fn set_offline_for_test(&mut self, reason: &str, cx: &mut Context<Self>) {
+        self.status = MachineStatus::Reconnecting(reason.to_string().into());
         cx.notify();
     }
 

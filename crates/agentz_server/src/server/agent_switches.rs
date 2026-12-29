@@ -191,6 +191,10 @@ impl Server {
             self.pending_session_choices
                 .insert(thread_id, config_options);
         }
+        // The new session starts with an empty context.
+        if let Some(running) = self.threads.get_mut(&thread_id) {
+            running.forget_context_usage();
+        }
         self.stop_agent(thread_id);
         self.tool_sessions
             .retain(|_, session_thread| *session_thread != thread_id);

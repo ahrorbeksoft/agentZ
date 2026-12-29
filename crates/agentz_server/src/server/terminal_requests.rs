@@ -68,6 +68,33 @@ pub(super) struct RunningTerminal {
     agent_watch: AgentWatch,
 }
 
+impl RunningTerminal {
+    /// A terminal that nothing has been seen of yet, in its run `serial`.
+    fn new(serial: u64, terminal: Terminal, key: &TerminalKey) -> Self {
+        let tracker = match key {
+            TerminalKey::Thread(_) => Some(AgentTracker::default()),
+            TerminalKey::Drawer(_)
+            | TerminalKey::DrawerTerminal { .. }
+            | TerminalKey::Agent { .. }
+            | TerminalKey::Login(_)
+            | TerminalKey::LongLivedLogin { .. } => None,
+        };
+        Self {
+            serial,
+            terminal,
+            output_byte_limit: None,
+            released: false,
+            content: 0,
+            tracker,
+            foreground_group: None,
+            activity_recorded_at: None,
+            redraw_until: None,
+            folder: None,
+            agent_watch: AgentWatch::default(),
+        }
+    }
+}
+
 /// The server's terminal bookkeeping.
 #[derive(Default)]
 pub(super) struct Terminals {
@@ -86,9 +113,11 @@ pub(super) struct Terminals {
     frames_sent_at: Option<Instant>,
     tick_scheduled: bool,
     detection_scheduled: bool,
-    /// Takes terminal threads' checkpoints one after another, so a turn's end follows its
-    /// start. Started with the first.
-    checkpoint_queue: Option<mpsc::UnboundedSender<CheckpointJob>>,
+    /// Takes each terminal thread's checkpoints one after another, so a turn's end follows its
+    /// start. Not one for all: a finished agent CLI shows as working until its checkpoint is
+    /// taken, which would then wait for another thread's large folder. Started with a thread's
+    /// first.
+    checkpoint_queues: HashMap<ThreadId, mpsc::UnboundedSender<CheckpointJob>>,
     /// The session each terminal thread's agent CLI runs, to resume it after a
     /// restart ([`crate::agent_resume`]).
     pub(super) sessions: AgentSessions,
@@ -369,31 +398,14 @@ impl Server {
             .get(&key)
             .and_then(|running| running.output_byte_limit);
         // Whatever ran before is gone with its terminal.
-        let tracker = match key {
-            TerminalKey::Thread(thread_id) => {
-                self.publish_terminal_agent(thread_id, None, AgentState::Unknown);
-                Some(AgentTracker::default())
-            }
-            TerminalKey::Drawer(_)
-            | TerminalKey::DrawerTerminal { .. }
-            | TerminalKey::Agent { .. }
-            | TerminalKey::Login(_)
-            | TerminalKey::LongLivedLogin { .. } => None,
-        };
+        if let TerminalKey::Thread(thread_id) = key {
+            self.publish_terminal_agent(thread_id, None, AgentState::Unknown);
+        }
         self.terminals.running.insert(
             key.clone(),
             RunningTerminal {
-                serial,
-                terminal,
                 output_byte_limit,
-                released: false,
-                content: 0,
-                tracker,
-                foreground_group: None,
-                activity_recorded_at: None,
-                redraw_until: None,
-                folder: None,
-                agent_watch: AgentWatch::default(),
+                ..RunningTerminal::new(serial, terminal, &key)
             },
         );
         self.drawer_terminal_started(&key);
@@ -523,28 +535,13 @@ impl Server {
                         continue;
                     }
                 };
-            let tracker = match key {
-                TerminalKey::Thread(_) => Some(AgentTracker::default()),
-                TerminalKey::Drawer(_)
-                | TerminalKey::DrawerTerminal { .. }
-                | TerminalKey::Agent { .. }
-                | TerminalKey::Login(_)
-                | TerminalKey::LongLivedLogin { .. } => None,
-            };
             self.terminals.running.insert(
                 key.clone(),
                 RunningTerminal {
-                    serial,
-                    terminal,
                     output_byte_limit: handed.output_byte_limit,
                     released: handed.released,
-                    content: 0,
-                    tracker,
-                    foreground_group: None,
-                    activity_recorded_at: None,
-                    redraw_until: None,
                     folder: handed.folder.clone(),
-                    agent_watch: AgentWatch::default(),
+                    ..RunningTerminal::new(serial, terminal, &key)
                 },
             );
             // Agent detection looks a folder up only as the shell moves to another.
@@ -681,22 +678,43 @@ impl Server {
     /// Whether a terminal still running is in the folder: one whose shell was last seen there,
     /// or one of a thread that works there.
     pub(super) fn has_terminal_in(&self, folder: &Path) -> bool {
-        self.terminals.running.iter().any(|(key, running)| {
-            let in_folder = running
-                .folder
-                .as_ref()
-                .is_some_and(|seen| seen.starts_with(folder))
-                || key.thread_id().is_some_and(|thread_id| {
-                    self.projects
-                        .thread_folder(thread_id)
-                        .is_some_and(|thread_folder| thread_folder.starts_with(folder))
-                });
-            in_folder && running.terminal.exit().is_none()
+        self.terminals_in(folder).next().is_some()
+    }
+
+    /// Whether a command runs in a terminal in the folder, rather than only a shell waiting
+    /// for one.
+    pub(super) fn has_command_in(&self, folder: &Path) -> bool {
+        self.terminals_in(folder).any(|running| {
+            agent_detection::foreground_program(running.terminal.foreground_process_group_id())
+                .is_some()
         })
+    }
+
+    /// The terminals still running whose shell, or whose thread, is in the folder.
+    fn terminals_in(&self, folder: &Path) -> impl Iterator<Item = &RunningTerminal> {
+        self.terminals
+            .running
+            .iter()
+            .filter_map(move |(key, running)| {
+                let in_folder = running
+                    .folder
+                    .as_ref()
+                    .is_some_and(|seen| seen.starts_with(folder))
+                    || key.thread_id().is_some_and(|thread_id| {
+                        self.projects
+                            .thread_folder(thread_id)
+                            .is_some_and(|thread_folder| thread_folder.starts_with(folder))
+                    });
+                (in_folder && running.terminal.exit().is_none()).then_some(running)
+            })
     }
 
     /// Closes the terminals of threads that are gone.
     pub(super) fn close_orphaned_terminals(&mut self) {
+        // What's queued is still taken: the queue ends with its last job.
+        self.terminals
+            .checkpoint_queues
+            .retain(|thread_id, _| self.projects.thread(*thread_id).is_some());
         let orphaned: Vec<TerminalKey> = self
             .terminals
             .running
@@ -719,7 +737,19 @@ impl Server {
         }
     }
 
-    /// Sends watchers what changed on their terminals, at most once per [`FRAME_INTERVAL`].
+    /// Sends the client the newest screens of the terminals it was too slow for, now that it
+    /// has taken the ones before.
+    pub(crate) fn draw_late_terminals(&mut self, client: ClientId) {
+        let Some(client) = self.clients.get_mut(&client) else {
+            return;
+        };
+        for key in std::mem::take(&mut client.late_terminals) {
+            self.terminal_changed(key);
+        }
+    }
+
+    /// Sends watchers what changed on their terminals, at most once per [`FRAME_INTERVAL`], and
+    /// a client that can't keep up the newest screen once it has taken the ones before.
     pub(super) fn send_terminal_frames(&mut self) {
         if self.terminals.dirty.is_empty() {
             return;
@@ -750,20 +780,19 @@ impl Server {
                 continue;
             };
             running.terminal.take_wakeup();
-            if !self
-                .clients
-                .values()
-                .any(|client| client.terminals.contains_key(&key))
-            {
-                continue;
-            }
-            let frame = running.terminal.frame();
+            let mut frame = None;
             for client in self.clients.values_mut() {
                 let Some(sent) = client.terminals.get_mut(&key) else {
                     continue;
                 };
-                if let Some(changes) = frame_changes(sent, &frame) {
+                if client.screens.is_full() {
+                    client.late_terminals.insert(key.clone());
+                    continue;
+                }
+                let frame = frame.get_or_insert_with(|| running.terminal.frame());
+                if let Some(changes) = frame_changes(sent, frame) {
                     *sent = frame.clone();
+                    client.screens.sent();
                     send_to(
                         &client.outgoing,
                         ServerMessage::Event(Event::TerminalFrame {

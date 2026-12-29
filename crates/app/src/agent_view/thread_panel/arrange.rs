@@ -16,7 +16,7 @@ use gpui::{
     Focusable as _, MouseDownEvent, Pixels, Point, Render, Subscription, Window, anchored, canvas,
     deferred, point, px,
 };
-use ui::{ScrollAxes, prelude::*};
+use ui::{ScrollAxes, prelude::*, utils::has_touch_sizes};
 
 use super::blocks::{self, BlockGroup, BlockInputs, PANEL_BLOCKS, PanelBlock, Part, Place};
 use crate::agent_view::{AgentView, with_scrollbar};
@@ -99,7 +99,7 @@ impl Render for DraggedBlockView {
 
 /// The panel's blocks, drawn: those above, those at its foot, and whether any takes the room
 /// left.
-pub(super) struct ArrangedBlocks {
+pub(in crate::agent_view) struct ArrangedBlocks {
     pub body: Vec<AnyElement>,
     pub foot: Vec<AnyElement>,
     pub fills: bool,
@@ -107,7 +107,7 @@ pub(super) struct ArrangedBlocks {
 
 impl AgentView {
     /// Draws the blocks the user shows, in their parts and order.
-    pub(super) fn arrange_panel_blocks(
+    pub(in crate::agent_view) fn arrange_panel_blocks(
         &self,
         inputs: &BlockInputs,
         window: &mut Window,
@@ -256,8 +256,9 @@ impl AgentView {
             .on_drag(dragged.clone(), drag_view);
         // The icon a block's first row leads with drags it too. It takes neither the pointer nor
         // the press, so the row still lights and clicks under it; once a drag starts GPUI drops
-        // the row's press, so letting go where it started doesn't click it.
-        let icon_handle = block.leads_with_icon.then(|| {
+        // the row's press, so letting go where it started doesn't click it. A finger drags none.
+        let takes_drags = !has_touch_sizes(cx);
+        let icon_handle = (block.leads_with_icon && takes_drags).then(|| {
             div()
                 .id(("panel-block-icon-handle", id_index(id)))
                 .debug_selector(move || format!("panel-block-icon-handle-{id}"))
@@ -299,7 +300,7 @@ impl AgentView {
             )
             .child(content)
             .children(icon_handle)
-            .child(grip)
+            .when(takes_drags, |frame| frame.child(grip))
             .children(line.map(|place| drop_line(place, cx)))
             .into_any_element()
     }

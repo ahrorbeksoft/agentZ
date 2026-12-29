@@ -22,7 +22,7 @@ use crate::dialog_layout::picker_search_row;
 use crate::fixed_rows::fixed_rows;
 use crate::quick_loading::ask_again_icon;
 
-const KEY_CONTEXT: &str = "BranchPicker";
+pub(crate) const KEY_CONTEXT: &str = "BranchPicker";
 const PICKER_WIDTH: Rems = rems(20.);
 const LIST_PADDING: Rems = rems(0.25);
 /// Above and below the line before origin's branches.

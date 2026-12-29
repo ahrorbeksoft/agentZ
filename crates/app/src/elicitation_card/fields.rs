@@ -4,7 +4,11 @@
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::thread::recommended_choice;
 use gpui::{AnyElement, App, ClickEvent, Context, Role, SharedString, Window, div};
-use ui::{Checkbox, ChoiceCard, ToggleState, prelude::*};
+use ui::{
+    Checkbox, ChoiceCard, ToggleState,
+    prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
+};
 
 use super::ElicitationCard;
 use super::form::{
@@ -296,6 +300,7 @@ impl ElicitationCard {
                     .mx(px(-4.))
                     .px(px(4.))
                     .gap_2()
+                    .when(has_touch_sizes(cx), |this| this.min_h(TOUCH_HEIGHT))
                     .cursor_pointer()
                     .rounded_sm()
                     .focus_visible(move |this| this.shadow(focus_ring))

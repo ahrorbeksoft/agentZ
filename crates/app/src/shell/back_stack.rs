@@ -10,7 +10,8 @@
 use gpui::{Context, Window};
 
 use super::Shell;
-use crate::tabbed_panel::PanelTab;
+use super::mobile_layers::MobileLayer;
+use crate::machines::{Machines, Scope};
 use crate::web_routes::Route;
 
 /// One thing going back leaves.
@@ -25,10 +26,20 @@ pub(super) enum BackEntry {
 /// What can be over a page, from the bottom up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layer {
+    /// The list of one project or of the chats, picked in place of all.
+    Scope,
     /// The list's search.
     Search,
+    /// A thread's name being typed in the list.
+    Rename,
+    /// The thread's terminals in its place.
+    Terminals,
     /// The thread's Changes in its place.
     Changes,
+    /// A file over the thread, or over its changes.
+    File,
+    /// The thread's find bar.
+    Find,
     /// A page of Settings pushed over its list, or over another of its pages.
     SettingsPage,
     /// The thread's own sheet: its menu, its settings, what to add, a message's actions.
@@ -73,25 +84,61 @@ pub(super) fn next_step(entries: &[BackEntry], wanted: &[BackEntry]) -> Option<H
     wanted.get(same).copied().map(HistoryStep::Push)
 }
 
+/// The pickers that open as menus do, with keys of their own, Escape as `menu::Cancel` among
+/// them, around a field that has the focus.
+const PICKER_CONTEXTS: [&str; 2] = [
+    crate::project_switcher::KEY_CONTEXT,
+    crate::branch_picker::KEY_CONTEXT,
+];
+
 /// Whether a menu has the focus: every menu's own keys are in this context.
 fn is_menu_focused(window: &Window) -> bool {
-    window
-        .context_stack()
+    let contexts = window.context_stack();
+    contexts
         .last()
         .is_some_and(|context| context.contains("menu"))
+        || contexts.iter().any(|context| {
+            PICKER_CONTEXTS
+                .iter()
+                .any(|picker| context.contains(picker))
+        })
 }
 
 impl Shell {
     /// What's shown on a phone, from the list up.
     pub(super) fn back_stack(&self, window: &Window, cx: &gpui::App) -> Vec<BackEntry> {
         let mut stack = vec![BackEntry::Page(Route::Home)];
+        if self.machines.read(cx).scope(cx) != Scope::All {
+            stack.push(BackEntry::Layer(Layer::Scope));
+        }
         if self.mobile_showing_thread
             && let Some(thread) = self.active_thread
         {
-            stack.push(BackEntry::Page(Route::Thread(thread)));
-            if self.shows_phone_changes(cx) {
-                stack.push(BackEntry::Layer(Layer::Changes));
+            // A subthread's thread is under it, as Back goes there.
+            let ancestors = self.mobile_ancestors(cx);
+            stack.extend(
+                ancestors
+                    .into_iter()
+                    .rev()
+                    .chain([thread])
+                    .map(|thread| BackEntry::Page(Route::Thread(thread))),
+            );
+            match self.mobile_layer_under_file(cx) {
+                Some(MobileLayer::Changes(_)) => stack.push(BackEntry::Layer(Layer::Changes)),
+                Some(MobileLayer::Terminals(_)) => stack.push(BackEntry::Layer(Layer::Terminals)),
+                Some(MobileLayer::File(_)) | None => {}
             }
+            if self.mobile_file().is_some() {
+                stack.push(BackEntry::Layer(Layer::File));
+            } else if self.mobile_layer(cx).is_none()
+                && self
+                    .phone_thread_view()
+                    .is_some_and(|view| view.read(cx).is_finding())
+            {
+                stack.push(BackEntry::Layer(Layer::Find));
+            }
+        } else if self.sidebar.read(cx).is_renaming() {
+            stack.push(BackEntry::Layer(Layer::Rename));
         } else if self.sidebar.read(cx).is_searching_on_phone(window, cx) {
             stack.push(BackEntry::Layer(Layer::Search));
         }
@@ -125,13 +172,6 @@ impl Shell {
             stack.push(BackEntry::Layer(Layer::Menu));
         }
         stack
-    }
-
-    fn shows_phone_changes(&self, cx: &gpui::App) -> bool {
-        self.diff_panel.is_some()
-            && self
-                .shown_panel(cx)
-                .is_some_and(|(_, tabs)| tabs.shows(&PanelTab::Changes))
     }
 
     /// The thread's view a phone shows.
@@ -175,14 +215,22 @@ impl Shell {
                 self.sidebar
                     .update(cx, |sidebar, cx| sidebar.leave_phone_search(window, cx));
             }
-            Some(BackEntry::Layer(Layer::Changes)) => {
-                self.toggle_diff(&crate::ToggleDiff, window, cx);
+            Some(BackEntry::Layer(Layer::Scope)) => Machines::set_scope(Scope::All, cx),
+            Some(BackEntry::Layer(Layer::Rename)) => {
+                self.sidebar
+                    .update(cx, |sidebar, cx| sidebar.leave_phone_rename(window, cx));
             }
+            Some(BackEntry::Layer(Layer::Find)) => {
+                if let Some(view) = self.phone_thread_view() {
+                    view.update(cx, |view, cx| view.close_find(window, cx));
+                }
+            }
+            Some(BackEntry::Layer(Layer::Changes | Layer::Terminals | Layer::File))
+            | Some(BackEntry::Page(Route::Thread(_))) => self.mobile_back(window, cx),
             Some(BackEntry::Page(Route::Settings)) => self.close_settings(window, cx),
             Some(BackEntry::Page(Route::Usage | Route::Stats)) => {
                 self.close_usage_sheet(window, cx);
             }
-            Some(BackEntry::Page(Route::Thread(_))) => self.mobile_go_back(window, cx),
             Some(BackEntry::Page(Route::Home)) | None => return false,
         }
         cx.notify();

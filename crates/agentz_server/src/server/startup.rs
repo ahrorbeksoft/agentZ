@@ -176,6 +176,8 @@ impl Server {
             pending_hand_off: None,
             #[cfg(unix)]
             pausing_threads: HashSet::default(),
+            #[cfg(unix)]
+            held_messages: Vec::new(),
             handed_off,
             restart: Default::default(),
             restarts_to_update: config.restarts_to_update,
@@ -423,70 +425,29 @@ impl Server {
             server.machine_icon.detected = detected;
         });
         server.find_title_providers();
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(REPOSITORY_SWEEP_INTERVAL).await;
-                let sweep = Input::Run(Box::new(|server: &mut Server| {
-                    server.refresh_repositories();
-                    // An icon put in a project's folder, while an app shows them. A new
-                    // project or a chosen icon is looked at at once.
-                    if server.has_session_subscribers() {
-                        server.refresh_favicons();
-                    }
-                }));
-                if inputs.unbounded_send(sweep).is_err() {
-                    break;
-                }
+        server.every(REPOSITORY_SWEEP_INTERVAL, |server| {
+            server.refresh_repositories();
+            // An icon put in a project's folder, while an app shows them. A new project or a
+            // chosen icon is looked at at once.
+            if server.has_session_subscribers() {
+                server.refresh_favicons();
             }
         });
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(GIT_HEAD_INTERVAL).await;
-                let refresh = Input::Run(Box::new(|server: &mut Server| {
-                    server.refresh_git_heads();
-                    server.refresh_copy_statuses();
-                    server.refresh_terminal_folders();
-                }));
-                if inputs.unbounded_send(refresh).is_err() {
-                    break;
-                }
-            }
+        server.every(GIT_HEAD_INTERVAL, |server| {
+            server.refresh_git_heads();
+            server.refresh_copy_statuses();
+            server.refresh_terminal_folders();
         });
         server.trim_log();
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(storage_reads::LOG_CHECK_INTERVAL).await;
-                let trim = Input::Run(Box::new(|server: &mut Server| server.trim_log()));
-                if inputs.unbounded_send(trim).is_err() {
-                    break;
-                }
-            }
+        server.every(storage_reads::LOG_CHECK_INTERVAL, |server| {
+            server.trim_log()
         });
         server.sweep_secret_files();
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(crate::secret_files::SWEEP_INTERVAL).await;
-                let sweep = Input::Run(Box::new(|server: &mut Server| server.sweep_secret_files()));
-                if inputs.unbounded_send(sweep).is_err() {
-                    break;
-                }
-            }
+        server.every(crate::secret_files::SWEEP_INTERVAL, |server| {
+            server.sweep_secret_files()
         });
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(auto_archive::AUTO_ARCHIVE_INTERVAL).await;
-                let sweep = Input::Run(Box::new(|server: &mut Server| {
-                    server.archive_stale_threads()
-                }));
-                if inputs.unbounded_send(sweep).is_err() {
-                    break;
-                }
-            }
+        server.every(auto_archive::AUTO_ARCHIVE_INTERVAL, |server| {
+            server.archive_stale_threads()
         });
         let inputs = server.inputs.clone();
         let data_dir = server.data_dir.clone();
@@ -502,35 +463,14 @@ impl Server {
                 tokio::time::sleep(workspace_cleanup::CLEANUP_INTERVAL).await;
             }
         });
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(local_server_scans::SCAN_INTERVAL).await;
-                let scan = Input::Run(Box::new(|server: &mut Server| server.scan_local_servers()));
-                if inputs.unbounded_send(scan).is_err() {
-                    break;
-                }
-            }
+        server.every(local_server_scans::SCAN_INTERVAL, |server| {
+            server.scan_local_servers()
         });
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(storage_reads::STORAGE_CHECK_INTERVAL).await;
-                let refresh = Input::Run(Box::new(|server: &mut Server| server.refresh_storage()));
-                if inputs.unbounded_send(refresh).is_err() {
-                    break;
-                }
-            }
+        server.every(storage_reads::STORAGE_CHECK_INTERVAL, |server| {
+            server.refresh_storage()
         });
-        let inputs = server.inputs.clone();
-        server.runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(tools::REMOTE_TASK_POLL_INTERVAL).await;
-                let poll = Input::Run(Box::new(|server: &mut Server| server.poll_remote_tasks()));
-                if inputs.unbounded_send(poll).is_err() {
-                    break;
-                }
-            }
+        server.every(tools::REMOTE_TASK_POLL_INTERVAL, |server| {
+            server.poll_remote_tasks()
         });
         server.refresh_git_heads();
         server.refresh_favicons();

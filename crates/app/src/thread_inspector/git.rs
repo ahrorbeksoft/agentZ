@@ -6,7 +6,11 @@ use std::ops::Range;
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
 use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
-use ui::{Tooltip, prelude::*};
+use ui::{
+    Tooltip,
+    prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
+};
 use util::ResultExt as _;
 
 use super::{
@@ -46,6 +50,14 @@ fn git_error(id: &'static str, text: &SharedString) -> impl IntoElement {
                 .child(Label::new(first).size(LabelSize::Small).color(Color::Error)),
         )
         .when(says_more, |row| row.tooltip(Tooltip::text(text.clone())))
+}
+
+fn branch_row_height(cx: &App) -> Pixels {
+    if has_touch_sizes(cx) {
+        TOUCH_HEIGHT
+    } else {
+        BRANCH_ROW_HEIGHT
+    }
 }
 
 impl ThreadInspector {
@@ -118,8 +130,9 @@ impl ThreadInspector {
         });
     }
 
-    /// The changes are asked for again: after a commit or a switch of branch.
-    fn reload_base_changes(&mut self, cx: &mut Context<Self>) {
+    /// The changes are asked for again: after a commit or a switch of branch, and as a phone
+    /// opens its details, since when a revert may have taken some back.
+    pub(crate) fn reload_base_changes(&mut self, cx: &mut Context<Self>) {
         self.base_changes_asked_for = None;
         self.load_base_changes(cx);
     }
@@ -341,7 +354,7 @@ impl ThreadInspector {
                 .id(("inspector-branch", index))
                 .debug_selector(move || format!("inspector-branch-{index}"))
                 .w_full()
-                .h(BRANCH_ROW_HEIGHT)
+                .h(branch_row_height(cx))
                 .px_1()
                 .gap_1p5()
                 .rounded_sm()
@@ -372,6 +385,7 @@ impl ThreadInspector {
 
     pub(super) fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
+        let is_touch = has_touch_sizes(cx);
         v_flex()
             .debug_selector(|| "inspector-branch-menu".into())
             .mx_1()
@@ -395,6 +409,10 @@ impl ThreadInspector {
                 ),
                 Some(Ok(branches)) => {
                     let count = branches.branches.len();
+                    let row_height = branch_row_height(cx);
+                    // As many rows where a finger needs them taller, or nearly.
+                    let list_height =
+                        BRANCH_LIST_HEIGHT * (row_height / BRANCH_ROW_HEIGHT).min(1.6);
                     menu.child(
                         // Only the rows in view: a repository can have thousands of branches.
                         uniform_list(
@@ -406,7 +424,7 @@ impl ThreadInspector {
                                     .collect::<Vec<_>>()
                             }),
                         )
-                        .h((BRANCH_ROW_HEIGHT * count as f32).min(BRANCH_LIST_HEIGHT))
+                        .h((row_height * count as f32).min(list_height))
                         .track_scroll(&self.branch_scroll),
                     )
                 }
@@ -428,6 +446,7 @@ impl ThreadInspector {
                     .border_t_1()
                     .border_color(colors.border)
                     .pt_1()
+                    .when(is_touch, |row| row.h(TOUCH_HEIGHT).pt_0())
                     .child(
                         Icon::new(IconName::GitBranchPlus)
                             .size(IconSize::XSmall)

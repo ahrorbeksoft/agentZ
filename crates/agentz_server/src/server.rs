@@ -112,6 +112,7 @@ use tokio::task::JoinSet;
 use crate::accounts::AccountStore;
 use crate::agent_settings::AgentSettingsStore;
 use crate::artifacts::ArtifactStore;
+use crate::connection::WaitingScreens;
 use crate::folder_git::{FolderGit, GitDirHead};
 use crate::keep_awake::KeepAwake;
 use crate::pages::{self, Pages};
@@ -136,6 +137,7 @@ pub(crate) enum Input {
     Connected {
         client: ClientId,
         outgoing: mpsc::UnboundedSender<ServerMessage>,
+        screens: Arc<WaitingScreens>,
         /// Who the client said it is, for `agentz-server status`.
         hello: agentz_protocol::server_status::ConnectedClient,
     },
@@ -219,6 +221,10 @@ struct Client {
     subscribing: HashMap<ConnectionId, u64>,
     /// And of each terminal it watches.
     terminals: HashMap<TerminalKey, TerminalFrame>,
+    /// The screens on their way to it.
+    screens: Arc<WaitingScreens>,
+    /// The terminals whose newest screen it's sent once those are.
+    late_terminals: HashSet<TerminalKey>,
     /// It's sent the machine's load ([`Request::SubscribeMachineLoad`]).
     machine_load: bool,
     /// When it was last sent its threads' changes, and which it was held back.
@@ -245,6 +251,8 @@ impl Client {
             catching_up: Default::default(),
             subscribing: Default::default(),
             terminals: Default::default(),
+            screens: Default::default(),
+            late_terminals: Default::default(),
             machine_load: false,
             thread_frames: Default::default(),
             copies: Default::default(),
@@ -301,6 +309,9 @@ pub(crate) struct Server {
     /// Threads whose connections are pausing to hand their agents over.
     #[cfg(unix)]
     pausing_threads: HashSet<ThreadId>,
+    /// The user's messages that came during the handoff ([`Self::hold_for_hand_off`]).
+    #[cfg(unix)]
+    held_messages: Vec<Input>,
     /// Set once it's done, as the server stops.
     handed_off: Arc<AtomicBool>,
     /// A restart to update, for a server that can't hand off: set as the server stops, and

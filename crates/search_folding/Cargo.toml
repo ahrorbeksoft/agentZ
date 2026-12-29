@@ -15,4 +15,5 @@ workspace = true
 [dependencies]
 # Folding accents out of what's searched, as t3code's `foldSearchText` does.
 icu_normalizer.workspace = true
+regex.workspace = true
 unicode-script.workspace = true

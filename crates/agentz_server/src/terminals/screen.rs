@@ -65,6 +65,12 @@ impl Terminal {
         rows_text(&term, term.topmost_line(), term.bottommost_line())
     }
 
+    /// Whether the history holds as many rows as it can, so [`Self::text`] may lack what was
+    /// printed first.
+    pub(crate) fn is_history_full(&self) -> bool {
+        self.term.lock().history_size() >= super::SCROLLBACK_LINES
+    }
+
     /// The visible screen's text, as herdr's `pane read --source visible` gives it.
     pub(crate) fn screen_text(&self) -> String {
         self.frame().text()

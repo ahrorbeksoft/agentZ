@@ -1,6 +1,10 @@
 use gpui::{BorderStyle, ClickEvent, Corners, Edges, Hsla, Role, Toggled, canvas, quad};
 
-use crate::{Checkbox, ToggleState, prelude::*};
+use crate::{
+    Checkbox, ToggleState,
+    prelude::*,
+    utils::{TOUCH_HEIGHT, has_touch_sizes},
+};
 
 enum ChoiceCardKind {
     Radio,
@@ -223,6 +227,10 @@ impl RenderOnce for ChoiceCard {
             .bg(background)
             .px_2()
             .py_1()
+            // agentZ: a finger's target, its label in the middle of it.
+            .when(has_touch_sizes(cx), |this| {
+                this.min_h(TOUCH_HEIGHT).items_center().px_3()
+            })
             .hover(move |this| this.bg(hover_background))
             // agentZ: keyboard focus is a neutral 2 px ring inside the card, as t3code's
             // (`focus-visible:ring-2 ring-inset`), so it never reads as a second pick.

@@ -206,14 +206,17 @@ fn phone_header_buttons_stay_in_the_window_at_touch_size(cx: &mut TestAppContext
             .unwrap_or_else(|| panic!("{selector} is shown"))
     };
     let switcher = bounds("mobile-project-switcher", cx);
+    let usage = bounds("mobile-usage", cx);
+    let settings = bounds("mobile-avatar", cx);
     let new = bounds("mobile-new-button", cx);
-    let avatar = bounds("mobile-avatar", cx);
-    for target in [switcher, new, avatar] {
+    for target in [switcher, usage, settings, new] {
         assert!(target.size.width >= px(44.) && target.size.height >= px(44.));
     }
-    assert!(switcher.right() <= new.left());
-    assert!(new.right() <= avatar.left());
-    assert!(avatar.right() <= px(390.));
+    assert!(switcher.right() <= usage.left());
+    assert!(usage.right() <= settings.left());
+    assert!(settings.right() <= px(390.));
+    // New Thread is at the page's end, where the thumb is.
+    assert!(new.top() > px(700.) && new.bottom() <= px(844.) && new.right() <= px(390.));
 }
 
 /// Until its machine answers, the list says it's connecting, or that it can't be reached, in
@@ -250,4 +253,31 @@ fn phone_waits_for_its_machine_before_welcome(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("welcome-Add Project…").is_some());
+}
+
+/// A tap beside an open menu closes it, and never opens the thread it landed on.
+#[gpui::test]
+fn a_tap_beside_an_open_menu_only_closes_it(cx: &mut TestAppContext) {
+    init_shell_with_thread(cx);
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
+    cx.run_until_parked();
+    let switcher = cx
+        .debug_bounds("mobile-project-switcher")
+        .expect("the header has the project switcher");
+    let row = cx
+        .debug_bounds("phone-row-local-10")
+        .expect("the thread is listed");
+    cx.simulate_click(switcher.center(), Modifiers::none());
+    cx.run_until_parked();
+
+    let beside = row.bottom_right() - gpui::point(px(12.), px(8.));
+    cx.simulate_click(beside, Modifiers::none());
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.active_thread.is_none()));
+
+    // The menu is gone, so the same tap now reaches the row.
+    cx.simulate_click(beside, Modifiers::none());
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.active_thread.is_some()));
 }

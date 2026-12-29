@@ -75,12 +75,15 @@ mod quick_loading;
 mod registry_store;
 mod responsive;
 mod secret_card;
+#[cfg(target_family = "wasm")]
+mod selectable_text;
 mod server_client;
 mod settings_page;
 mod setup_card;
 mod shared_settings;
 #[cfg(not(target_family = "wasm"))]
 mod shared_ssh;
+mod sheet_drag;
 mod sheet_header;
 mod shell;
 mod shortcut_sheet;

@@ -27,6 +27,9 @@ impl AgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.is_typing_in_dock(window, cx) {
+            return gpui::Empty.into_any_element();
+        }
         self.composer_dock(cx)
             .debug_selector(|| "phone-composer-dock".into())
             .child(
@@ -86,29 +89,40 @@ impl AgentView {
         // Reading: one line (mock composer-A). Not "the composer isn't focused": the shell
         // focuses the composer as it opens a thread, and a thread still opens on the pill —
         // only a tap on the pill opens the card.
+        // Under what waits for the user it's one line too, whatever is typed in it.
+        let has_dock = self.has_phone_dock(cx);
         let rests = style == ComposerStyle::Thread
             && !needs_login
             && !self.phone_composer_open
-            && self.composer.read(cx).text().is_empty()
+            && (self.composer.read(cx).text().is_empty() || has_dock)
             && self.editing.is_none()
             && !has_chips;
         if rests {
             let open = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                 this.open_phone_composer(window, cx);
             });
-            let placeholder = self.composer.read(cx).placeholder().clone();
+            let typed = self.composer.read(cx).text().trim().to_string();
+            let (line, line_color): (SharedString, _) = if typed.is_empty() {
+                let placeholder = self.composer.read(cx).placeholder().clone();
+                (placeholder, placeholder_color)
+            } else {
+                (
+                    super::format::one_line(&typed).into(),
+                    cx.theme().colors().text,
+                )
+            };
             return h_flex()
                 .debug_selector(|| "phone-composer-rest".into())
                 .w_full()
                 .gap(px(6.))
-                .child(self.render_phone_add_button(px(40.), true, cx))
+                .child(self.render_phone_add_button(px(44.), true, cx))
                 .child(
                     h_flex()
                         .id("phone-composer-pill")
                         .debug_selector(|| "phone-composer-pill".into())
                         .flex_1()
                         .min_w_0()
-                        .h(px(40.))
+                        .h(px(44.))
                         .rounded_full()
                         .border_1()
                         .border_color(outline)
@@ -125,13 +139,13 @@ impl AgentView {
                                 .min_w_0()
                                 .truncate()
                                 .text_size(rems_from_px(16_f32))
-                                .text_color(placeholder_color)
-                                .child(placeholder),
+                                .text_color(line_color)
+                                .child(line),
                         )
-                        .child(self.render_phone_mic(px(32.), cx))
+                        .child(self.render_phone_mic(px(36.), cx))
                         .children(self.render_send_controls_styled(
                             SendButtonStyle {
-                                size: px(32.),
+                                size: px(36.),
                                 phone: true,
                             },
                             cx,
@@ -187,14 +201,14 @@ impl AgentView {
                             .ml(px(-6.))
                             .gap(px(4.))
                             .items_center()
-                            .child(self.render_phone_add_button(px(36.), false, cx))
+                            .child(self.render_phone_add_button(px(40.), false, cx))
                             .child(self.render_phone_model_chip(style, cx))
                             .children(plan_pill)
                             .child(div().flex_1())
-                            .child(self.render_phone_mic(px(36.), cx))
+                            .child(self.render_phone_mic(px(40.), cx))
                             .children(self.render_send_controls_styled(
                                 SendButtonStyle {
-                                    size: px(36.),
+                                    size: px(40.),
                                     phone: true,
                                 },
                                 cx,
@@ -310,7 +324,7 @@ impl AgentView {
             .debug_selector(|| "phone-model-chip".into())
             .flex_shrink_1()
             .min_w_0()
-            .h(px(32.))
+            .h(px(40.))
             .px(px(10.))
             .gap(px(5.))
             .items_center()

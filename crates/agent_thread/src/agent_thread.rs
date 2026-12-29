@@ -8,6 +8,7 @@
 //! owner should hear about queues up as [`AgentThreadEvent`]s.
 
 mod acp_v2;
+mod agent_process;
 mod antigravity_outcome;
 mod attachments;
 mod background_work;
@@ -21,6 +22,7 @@ mod hand_off;
 mod inbox;
 mod instructions;
 mod interrupted_sessions;
+mod last_message;
 #[cfg(unix)]
 mod left_running;
 #[cfg(windows)]
@@ -51,13 +53,13 @@ pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
 pub use client_handlers::without_terminal_escapes;
 pub use instructions::DeliveredInstructions;
+pub use last_message::{LastMessage, ReturnedMessage};
 #[cfg(unix)]
 pub use left_running::end_left_running;
 pub use message_parts::MessagePart;
 pub use modes::never_asks;
 pub use permissions::REMOVAL_CHECK_VARIABLE;
 pub use quota::{QUOTA_EXCEEDED, QuotaExceeded, parse_time as parse_quota_time};
-pub use secret_requests::{HIDDEN, names_request_secret};
 pub use session_listing::{
     SessionDeletion, SessionListing, agent_info, delete_sessions, list_sessions,
 };
@@ -82,9 +84,9 @@ pub use agentz_protocol::thread::{
     AgentUpdate, AuthStatus, BackgroundTask, BackgroundTaskKind, Compaction, ConnectionStatus,
     ContextUsage, Elicitation, Entry, FailedMessage, FailedTurn, FileDiff, HandoffMark,
     HandoffSource, ImageSize, KeyedPlan, LoginIdentity, LostHistory, MadeSkill, ModeSwitch,
-    PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem, QueuedMessage,
-    ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent, ThreadState,
-    ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
+    PendingHandoff, PermissionOption, PermissionRequest, PlanContent, PlanItem, QueueRefusal,
+    QueuedMessage, ReplacedPart, SessionDefaults, SessionNotice, SessionRestore, ThreadAgent,
+    ThreadState, ThreadView, ToolAnswer, ToolCall, TurnOutcome, TurnTime,
 };
 use anyhow::Result;
 use futures::channel::{mpsc, oneshot};
@@ -97,6 +99,7 @@ use serde_json::Value;
 use tokio::task::JoinSet;
 
 use crate::acp_v2::Translator;
+use crate::agent_process::{AgentProcess, ProcessGuard};
 use crate::blocked_actions::BlockedAction;
 use crate::interrupted_sessions::InterruptedSession;
 // `background_work` names subagents' cards by `crate::subagent_card_id`.
@@ -198,6 +201,9 @@ pub enum AgentThreadEvent {
     },
     /// The agent pushed a snapshot of its account's quota (`quota/status_update`).
     QuotaUpdated(Vec<acp::QuotaPool>),
+    /// The agent went away before it took in these messages sent into its turn, oldest first:
+    /// they're the owner's to send again.
+    MessagesReturned(Vec<ReturnedMessage>),
 }
 
 /// Work the owner does around every turn, such as taking checkpoints. The turn waits for it:
@@ -343,6 +349,11 @@ enum MessageKind {
         state: AgentState,
         background: Option<Vec<Value>>,
     },
+    /// The agent answered a request to cancel a tool call.
+    ToolCallCancelled {
+        tool_call: acp::ToolCallId,
+        result: std::result::Result<(), agent_client_protocol::Error>,
+    },
     /// [`BACKGROUND_RESULT_GRACE`] passed since the background work with this count ended.
     BackgroundResultOverdue(u64),
     /// The agent took in a message sent into its turn, in the session given: the one of this
@@ -469,10 +480,6 @@ struct Session {
     session_id: acp::SessionId,
 }
 
-struct SentMessage {
-    parts: Vec<MessagePart>,
-}
-
 /// Each thread's connections are counted from a number of their own, so what a stopped
 /// thread's agent sent can't pass for a message to the thread that took its place.
 fn next_generation() -> u64 {
@@ -501,7 +508,9 @@ pub struct AgentThread {
     session_login: Option<LoginIdentity>,
     session: Option<Session>,
     pending_title: Option<String>,
-    queued_prompts: Vec<Vec<MessagePart>>,
+    /// The message, shown in the conversation, that waits for the session to open or to take
+    /// the thread's settings.
+    waiting_prompt: Option<Vec<MessagePart>>,
     /// Messages sent into a turn that the agent didn't take, sent one a turn as turns end.
     after_turn: VecDeque<AfterTurn>,
     /// Messages sent into the turn before the agent worked on its prompt, which go once it
@@ -535,7 +544,13 @@ pub struct AgentThread {
     pending_rewind: Option<PendingRewind>,
     /// The user's last message, as it went to the agent, to send again if it doesn't get
     /// through ([`ThreadState::failed_message`]).
-    last_message: Option<SentMessage>,
+    last_message: Option<LastMessage>,
+    /// The last message kept unsent goes once the conversation is read
+    /// ([`Self::resend_kept_message`]).
+    resends_kept_message: bool,
+    /// The first message sent while the server reads the conversation, which may have earlier
+    /// ones ([`AgentThreadEvent::FirstPrompt`]).
+    first_prompt: Option<String>,
     /// Given to the agent with every session it opens.
     mcp_servers: Vec<acp::McpServer>,
     /// What each session is told with its first prompt ([`Self::set_instructions`]).
@@ -750,107 +765,6 @@ pub struct AgentThread {
     config_changes: u64,
 }
 
-/// The agent's process id, and whether stopping the thread stops it.
-#[derive(Clone)]
-struct AgentProcess {
-    pid: u32,
-    armed: Arc<AtomicBool>,
-    /// What it and all it starts carry in their environment ([`left_running`]). None for one
-    /// that an older server started.
-    #[cfg(unix)]
-    mark: Option<String>,
-    /// Keeps the job object alive for as long as the process can be stopped through it.
-    #[cfg(windows)]
-    job: Option<Arc<util::process::JobObject>>,
-}
-
-/// Kills the agent when dropped, unless disarmed: once it exited (its id may be reused) or
-/// was handed to another server.
-struct ProcessGuard(AgentProcess);
-
-impl ProcessGuard {
-    /// The agent exited by itself: its id may be reused now, so there's only what it left
-    /// running to end.
-    fn exited(&self) {
-        if self.0.armed.swap(false, Ordering::SeqCst) {
-            #[cfg(unix)]
-            self.0.end_left_running();
-        }
-    }
-}
-
-impl Drop for ProcessGuard {
-    fn drop(&mut self) {
-        if self.0.armed.swap(false, Ordering::SeqCst) {
-            kill(&self.0);
-            #[cfg(unix)]
-            self.0.end_left_running();
-        }
-    }
-}
-
-/// Kills the agent with what it started (Zed's `util::process::Child::kill`): agents start
-/// tools and MCP servers.
-#[cfg(unix)]
-fn kill(process: &AgentProcess) {
-    let Ok(pid) = libc::pid_t::try_from(process.pid) else {
-        return;
-    };
-    // SAFETY: only sends a signal to the agent's process group, which it leads.
-    if unsafe { libc::killpg(pid, libc::SIGKILL) } == 0 {
-        return;
-    }
-    // An agent started by an older server, handed off from it, shares that server's group.
-    // SAFETY: only sends a signal to the agent's process.
-    if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
-        log::warn!(
-            "failed to stop the agent (pid {pid}): {}",
-            std::io::Error::last_os_error()
-        );
-    }
-}
-
-/// Stops the agent's process tree through its job object; taskkill is only the fallback
-/// when the process couldn't be assigned to one as it spawned.
-#[cfg(windows)]
-fn kill(process: &AgentProcess) {
-    if let Some(job) = &process.job {
-        match job.terminate() {
-            Ok(()) => return,
-            Err(error) => {
-                log::warn!(
-                    "failed to stop the agent's job (pid {}): {error:#}",
-                    process.pid
-                )
-            }
-        }
-    }
-    let pid = process.pid;
-    match run_taskkill(pid) {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => log::warn!(
-            "failed to stop the agent (pid {pid}): {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-        Err(error) => log::warn!("failed to stop the agent (pid {pid}): {error}"),
-    }
-}
-
-/// The fallback runs in a drop, where there is no async runtime to wait on; it is reachable
-/// only when job-object assignment already failed.
-#[cfg(windows)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a drop can't await a child process"
-)]
-fn run_taskkill(pid: u32) -> std::io::Result<std::process::Output> {
-    std::process::Command::new("taskkill")
-        .arg("/PID")
-        .arg(pid.to_string())
-        .args(["/T", "/F"])
-        .output()
-}
-
 #[derive(Default)]
 struct PauseSlot {
     parked: Option<Parked>,
@@ -889,6 +803,12 @@ pub struct AgentSnapshot {
     /// The agent works without a prompt ([`AgentThread::working_on_its_own`]).
     #[serde(default)]
     working_on_its_own: bool,
+    /// [`AgentThread::quiet_since`].
+    #[serde(default)]
+    quiet_since: Option<usize>,
+    /// [`AgentThread::reopened_turn`].
+    #[serde(default)]
+    reopened_turn: Option<TurnTime>,
     /// [`AgentThread::subagent_sessions`].
     #[serde(default)]
     subagent_sessions: HashMap<String, bool>,
@@ -898,6 +818,9 @@ pub struct AgentSnapshot {
     /// [`AgentThread::handoff_in_flight`].
     #[serde(default)]
     handoff_in_flight: Vec<PendingHandoff>,
+    /// [`AgentThread::last_message`].
+    #[serde(default)]
+    last_message: Option<LastMessage>,
     /// [`AgentThread::instructions_delivered`].
     #[serde(default)]
     instructions_delivered: Option<DeliveredInstructions>,
@@ -1000,7 +923,7 @@ impl AgentThread {
             session_login: None,
             session: None,
             pending_title: None,
-            queued_prompts: Vec::new(),
+            waiting_prompt: None,
             after_turn: VecDeque::new(),
             steers_before_prompt: Vec::new(),
             prompt_started: true,
@@ -1015,6 +938,8 @@ impl AgentThread {
             cursors: SessionCursors::default(),
             pending_rewind: None,
             last_message: None,
+            resends_kept_message: false,
+            first_prompt: None,
             mcp_servers: Vec::new(),
             instructions: None,
             instructions_delivered: None,
@@ -1121,10 +1046,17 @@ impl AgentThread {
         self.attachments = Some(attachments);
     }
 
-    /// The thread's queue, which its owner keeps, for clients to see.
-    pub fn set_queued_messages(&mut self, messages: Vec<QueuedMessage>, steering: bool) {
+    /// The thread's queue, which its owner keeps, for clients to see, with why one of its
+    /// messages couldn't be sent.
+    pub fn set_queued_messages(
+        &mut self,
+        messages: Vec<QueuedMessage>,
+        steering: bool,
+        refusal: Option<QueueRefusal>,
+    ) {
         self.view.state.queued_messages = messages;
         self.view.state.steering_queued = steering;
+        self.view.state.queue_refusal = refusal;
     }
 
     /// The thread's new worktree or pasture being made, which its owner does, for clients to

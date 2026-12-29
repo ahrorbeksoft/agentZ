@@ -152,7 +152,7 @@ pub(crate) fn sheet_frame(full_height: bool, cx: &App) -> gpui::Div {
         .pb(SafeAreaInsets::current().bottom)
 }
 
-/// The grabber a sheet shows at its top (decorative; sheets don't drag).
+/// The grabber at a sheet's top, by which it's dragged down to close (`sheet_drag.rs`).
 pub(crate) fn sheet_grabber(cx: &App) -> gpui::Div {
     div()
         .debug_selector(|| "sheet-grabber".into())

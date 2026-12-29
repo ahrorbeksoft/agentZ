@@ -257,6 +257,53 @@ async fn keeps_an_agent_that_works_after_its_turn() {
     assert!(closed.exists(), "the agent kept running once it went quiet");
 }
 
+/// A new thread's first message is the server's once it says so, while what it mentions is
+/// still read too: the thread is no draft any more, which would go as the user leaves it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_whose_message_is_still_read_is_a_thread() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    // Reading it waits for something to write to it.
+    let pipe = server.project_dir.path().join("plan");
+    child_process::output(tokio::process::Command::new("mkfifo").arg(&pipe))
+        .await
+        .expect("a pipe");
+    let mut client = server.connect().await;
+    client.ok(Request::SubscribeSession).await;
+    let thread_id = client.create_thread(&server).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.subscribe_thread(connection).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: vec![
+                PromptPart::Text("Go by ".into()),
+                PromptPart::Path(pipe.clone()),
+            ],
+            message_id: None,
+        })
+        .await;
+    // Answered once what the message changed was sent.
+    client.ok(Request::Ping).await;
+    let is_draft = client
+        .project_thread(thread_id)
+        .map(|thread| thread.is_draft);
+    let shown = client.user_messages(thread_id);
+    // First, as one still being read keeps the test from ending.
+    tokio::task::spawn_blocking(move || {
+        std::fs::OpenOptions::new().write(true).open(pipe).map(drop)
+    })
+    .await
+    .expect("opened")
+    .expect("the pipe");
+    assert_eq!((is_draft, shown.len()), (Some(false), 0));
+    client
+        .wait_until(|client| client.user_messages(thread_id).len() == 1)
+        .await;
+}
+
 /// A new thread is a draft until its first message, as in t3code: one left with nothing typed
 /// is removed, and one with typed text stays until that's cleared.
 #[tokio::test(flavor = "multi_thread")]
@@ -688,4 +735,111 @@ async fn threads_left_alone_are_archived_when_asked() {
     let kept = std::fs::read_to_string(server.data_dir.path().join("auto-archive.json"))
         .expect("the setting is kept");
     assert_eq!(kept.trim(), "3");
+}
+
+/// A new thread's message outlives an agent that can't start: it's in the conversation, not
+/// sent, also once the server was started again, and Retry or the next message sends it once the
+/// agent can start.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_an_agent_that_cant_start_is_kept_for_retry() {
+    let Some(mock) = mock_agent() else {
+        return;
+    };
+    let tools = tempfile::tempdir().expect("temp dir");
+    let launcher = tools.path().join("agent");
+    let install = || {
+        use std::os::unix::fs::PermissionsExt as _;
+        let script = format!(
+            "#!/bin/sh\nexec '{}' '{}' \"$@\"\n",
+            mock.path.display(),
+            mock.args[0]
+        );
+        std::fs::write(&launcher, script).expect("written");
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
+            .expect("runnable");
+    };
+    let command = AgentCommand {
+        path: launcher.clone(),
+        args: Vec::new(),
+        ..mock.clone()
+    };
+    let Some(server) = TestServer::start_with_agent(
+        tempfile::tempdir().expect("temp dir"),
+        tempfile::tempdir().expect("temp dir"),
+        command.clone(),
+    ) else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        let thread_id = client.create_thread_in(project_id).await;
+        let connection = ConnectionId::Thread(thread_id);
+        client.subscribe_thread(connection).await;
+        client
+            .ok(Request::Prompt {
+                connection,
+                prompt: PromptPart::text("a long message"),
+                message_id: None,
+            })
+            .await;
+        threads.push(thread_id);
+    }
+    let is_kept = |client: &TestClient, thread_id| {
+        let thread = client.thread(ConnectionId::Thread(thread_id));
+        thread.failed_message() == Some(FailedMessage::TurnFailed)
+            && matches!(thread.status(), ConnectionStatus::Failed(_))
+            && client.user_messages(thread_id) == ["a long message"]
+            && !thread.is_working()
+    };
+    client
+        .wait_until(|client| threads.iter().all(|thread_id| is_kept(client, *thread_id)))
+        .await;
+
+    client.ok(Request::Shutdown).await;
+    tokio::time::timeout(TIMEOUT, server.handle.stopped())
+        .await
+        .expect("the server stops");
+    drop(client);
+    let Some(server) = TestServer::start_with_agent(server.data_dir, server.project_dir, command)
+    else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let [retried, messaged] = threads[..] else {
+        unreachable!()
+    };
+    for thread_id in [retried, messaged] {
+        client
+            .subscribe_thread(ConnectionId::Thread(thread_id))
+            .await;
+        client.wait_until(|client| is_kept(client, thread_id)).await;
+    }
+
+    install();
+    client
+        .ok(Request::RetryMessage(ConnectionId::Thread(retried)))
+        .await;
+    client
+        .ok(Request::Prompt {
+            connection: ConnectionId::Thread(messaged),
+            prompt: PromptPart::text("and more"),
+            message_id: None,
+        })
+        .await;
+    for (thread_id, answer) in [
+        (retried, "Echo: a long message"),
+        (messaged, "Echo: a long message\n\nand more"),
+    ] {
+        let connection = ConnectionId::Thread(thread_id);
+        client
+            .wait_until(|client| {
+                !client.thread(connection).is_working()
+                    && agent_text(client.thread(connection)) == answer
+            })
+            .await;
+        assert_eq!(client.thread(connection).failed_message(), None);
+    }
 }

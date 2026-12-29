@@ -4,14 +4,19 @@
 
 use std::time::SystemTime;
 
+use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::mcp_sign_in::McpSignInCard;
 use agentz_protocol::thread::{
-    AgentUpdate, ConnectionStatus, ContextUsage, EditMark, Entry, HandoffMark, KeyedPlan, PlanItem,
-    ReplacedPart, SecretRequest, SessionDefaults, TurnTime, replaced_message_count,
+    AgentUpdate, ConnectionStatus, ContextUsage, EditMark, Entry, FailedTurn, HandoffMark,
+    KeyedPlan, PlanItem, ReplacedPart, SecretRequest, SessionDefaults, ThreadState, TurnOutcome,
+    TurnTime, replaced_message_count,
 };
+use projects::TurnFailure;
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentThread, DeliveredInstructions};
+use crate::last_message::LastMessage;
+use crate::message_parts::MessagePart;
+use crate::{AgentThread, AgentThreadEvent, DeliveredInstructions};
 
 /// A thread's conversation as its server keeps it, as t3code keeps each thread's messages, so
 /// the thread opens with all of it: an agent's `session/load` may replay only the end of a long
@@ -41,6 +46,9 @@ pub struct Transcript {
     pub instructions: Option<DeliveredInstructions>,
     /// The secrets asked for (`request_secret`), with their outcomes and files, never values.
     pub secret_requests: Vec<SecretRequest>,
+    /// The user's last message, while the agent hasn't got it or its turn failed: Retry sends
+    /// it, also once the thread or its server started again.
+    pub last_message: Option<LastMessage>,
 }
 
 /// A [`Transcript`] borrowed from its thread, which saves in the same form. The server saves
@@ -64,6 +72,7 @@ pub struct TranscriptRef<'a> {
     pub edits: &'a [ReplacedPart],
     pub instructions: Option<&'a DeliveredInstructions>,
     pub secret_requests: &'a [SecretRequest],
+    pub last_message: Option<LastMessage<&'a [MessagePart]>>,
 }
 
 impl From<TranscriptRef<'_>> for Transcript {
@@ -85,7 +94,126 @@ impl From<TranscriptRef<'_>> for Transcript {
             edits: transcript.edits.to_vec(),
             instructions: transcript.instructions.cloned(),
             secret_requests: transcript.secret_requests.to_vec(),
+            last_message: transcript.last_message.map(|message| LastMessage {
+                parts: message.parts.to_vec(),
+                reached_agent: message.reached_agent,
+            }),
         }
+    }
+}
+
+impl Transcript {
+    /// The server stopped in the middle of the conversation's last turn, which nothing goes on
+    /// with: the turn's record says so, or that it was `stopped` when the user had asked for
+    /// that. Nothing says when the server stopped, so the turn took as long as its last step
+    /// is known to.
+    pub fn cut_last_turn(&mut self, stopped: bool) {
+        let recorded = self
+            .finished_turns
+            .last()
+            .map_or(0, |turn| turn.entries_end);
+        let sent_at = |message: usize| {
+            self.sent_times
+                .iter()
+                .find_map(|(index, time)| (*index == message).then_some(*time))
+        };
+        // The first message sent here since: those after it were sent into its turn, and an
+        // agent's history, whose turns have no records, has no times either.
+        let mut messages = (recorded..self.entries.len())
+            .filter(|index| matches!(self.entries[*index], Entry::UserMessage(_)));
+        let Some(message) = messages
+            .clone()
+            .find(|index| sent_at(*index).is_some())
+            .or_else(|| messages.next_back())
+        else {
+            return;
+        };
+        let sent_at = sent_at(message);
+        let last_step = self.entries[message..]
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::ToolCall(tool_call) => {
+                    Some(tool_call.started_at? + tool_call.duration.unwrap_or_default())
+                }
+                _ => None,
+            })
+            .max();
+        let duration = sent_at
+            .zip(last_step)
+            .and_then(|(sent_at, last_step)| last_step.duration_since(sent_at).ok())
+            .unwrap_or_default();
+        self.finished_turns.push(TurnTime {
+            entries_start: message + 1,
+            entries_end: self.entries.len(),
+            duration,
+            agent: None,
+            model: None,
+            effort: None,
+            model_changes: Vec::new(),
+            ended_at: None,
+            outcome: if stopped {
+                TurnOutcome::Stopped
+            } else {
+                TurnOutcome::Failed
+            },
+            failure: (!stopped).then(|| FailedTurn {
+                kind: TurnFailure::AgentStopped,
+                message: "agentZ's server stopped.".to_string(),
+                verification_url: None,
+            }),
+        });
+    }
+}
+
+/// Puts what was kept before what came since.
+fn put_before<T>(current: &mut Vec<T>, mut kept: Vec<T>) {
+    kept.append(current);
+    *current = kept;
+}
+
+/// Moves what the state says of the conversation's entries, by their index, to where `to` puts
+/// them, dropping what's of an entry it gives no place. The running turn's own are among them.
+pub(crate) fn move_entries(
+    state: &mut ThreadState,
+    is_working: bool,
+    to: impl Fn(usize) -> Option<usize>,
+) {
+    fn keep_moved<T>(items: &mut Vec<T>, mut moved: impl FnMut(&mut T) -> Option<()>) {
+        items.retain_mut(|item| moved(item).is_some());
+    }
+    let move_index = |index: &mut usize| {
+        *index = to(*index)?;
+        Some(())
+    };
+    keep_moved(&mut state.finished_turns, |turn| {
+        move_index(&mut turn.entries_start)?;
+        move_index(&mut turn.entries_end)?;
+        keep_moved(&mut turn.model_changes, |change| {
+            move_index(&mut change.entry)
+        });
+        Some(())
+    });
+    keep_moved(&mut state.prompts_from_agents, |(entry, _)| {
+        move_index(entry)
+    });
+    keep_moved(&mut state.task_notices, move_index);
+    keep_moved(&mut state.announced_tasks, |(entry, _)| move_index(entry));
+    keep_moved(&mut state.sent_times, |(entry, _)| move_index(entry));
+    keep_moved(&mut state.handoffs, |mark| move_index(&mut mark.entry));
+    keep_moved(&mut state.agent_updates, |mark| move_index(&mut mark.entry));
+    keep_moved(&mut state.mcp_sign_in_cards, |card| {
+        move_index(&mut card.entry)
+    });
+    // One held for the agent has no entry yet.
+    keep_moved(&mut state.message_marks, |mark| match &mut mark.entry {
+        Some(entry) => move_index(entry),
+        None => Some(()),
+    });
+    keep_moved(&mut state.turn_model_changes, |change| {
+        move_index(&mut change.entry)
+    });
+    if is_working {
+        state.turn_started_entries = to(state.turn_started_entries).unwrap_or_default();
     }
 }
 
@@ -101,6 +229,12 @@ impl AgentThread {
         self.transcript_pending
     }
 
+    /// Whether the conversation is only in the agent's history still, which it replays as the
+    /// session opens: an imported thread's, or one whose transcript is lost.
+    pub(crate) fn awaits_history(&self) -> bool {
+        !self.has_conversation && self.previous_session.is_some()
+    }
+
     /// Puts in what the server read, and opens the session if the agent connected meanwhile.
     /// `None` is a thread with nothing kept, or nothing that could be read, which the server
     /// says in a notice ([`Self::add_notice`]).
@@ -109,164 +243,104 @@ impl AgentThread {
             return;
         }
         self.transcript_pending = false;
-        if let Some(transcript) = transcript {
-            self.restore_transcript_over_new_entries(transcript);
+        let has_earlier_message = match &transcript {
+            Some(transcript) => transcript
+                .entries
+                .iter()
+                .any(|entry| matches!(entry, Entry::UserMessage(_))),
+            None => self.awaits_history(),
+        };
+        if let Some(title) = self.first_prompt.take()
+            && !has_earlier_message
+        {
+            self.emit(AgentThreadEvent::FirstPrompt(title));
         }
+        if let Some(transcript) = transcript {
+            self.restore_transcript(transcript);
+        }
+        // With no session to load there's no history to come: a new thread's first message is
+        // kept from now on, whether or not its agent starts.
+        self.has_conversation |= self.previous_session.is_none();
         for update in std::mem::take(&mut self.pending_agent_updates) {
             self.mark_agent_updated(&update.agent_id, &update.name, &update.version);
+        }
+        if std::mem::take(&mut self.resends_kept_message) {
+            self.resend_kept_message();
         }
         if self.view.state.status == ConnectionStatus::Connecting {
             self.open_session();
         }
     }
 
-    /// [`Self::restore_transcript`], with what was added while the read was in flight kept as
-    /// newer entries. The session doesn't open before the read, so those can only be prompts
-    /// and server marks appended after the conversation the file holds.
-    fn restore_transcript_over_new_entries(&mut self, transcript: Transcript) {
-        if transcript.entries.is_empty() && transcript.edits.is_empty() {
-            return;
-        }
-        let offset = transcript.entries.len();
-        let current_entries = std::mem::take(&mut self.view.entries);
-        let current_plan = std::mem::take(&mut self.view.state.plan);
-        let current_plans = std::mem::take(&mut self.view.state.plans);
-        let current_finished_turns = std::mem::take(&mut self.view.state.finished_turns);
-        let current_prompts = std::mem::take(&mut self.view.state.prompts_from_agents);
-        let current_notices = std::mem::take(&mut self.view.state.task_notices);
-        let current_announced = std::mem::take(&mut self.view.state.announced_tasks);
-        let current_sent_times = std::mem::take(&mut self.view.state.sent_times);
-        let current_handoffs = std::mem::take(&mut self.view.state.handoffs);
-        let current_updates = std::mem::take(&mut self.view.state.agent_updates);
-        let current_cards = std::mem::take(&mut self.view.state.mcp_sign_in_cards);
-        let current_usage = self.view.state.usage.take();
-        let current_edits = std::mem::take(&mut self.replaced);
-        let current_choices = self.choices.take();
-        let current_instructions = self.instructions_delivered.take();
-
-        self.view.entries = transcript.entries;
-        self.view.entries.extend(current_entries);
-        self.view.state.plan = if current_plan.is_empty() {
-            transcript.plan
-        } else {
-            current_plan
-        };
-        self.view.state.plans = if current_plans.is_empty() {
-            transcript.plans
-        } else {
-            current_plans
-        };
-        self.view.state.finished_turns = transcript.finished_turns;
-        self.view
-            .state
-            .finished_turns
-            .extend(current_finished_turns.into_iter().map(|mut turn| {
-                turn.entries_start += offset;
-                turn.entries_end += offset;
-                turn
-            }));
-        self.view.state.prompts_from_agents = transcript.prompts_from_agents;
-        self.view.state.prompts_from_agents.extend(
-            current_prompts
-                .into_iter()
-                .map(|(index, creator)| (index + offset, creator)),
-        );
-        self.view.state.task_notices = transcript.task_notices;
-        self.view
-            .state
-            .task_notices
-            .extend(current_notices.into_iter().map(|index| index + offset));
-        self.view.state.announced_tasks = transcript.announced_tasks;
-        self.view.state.announced_tasks.extend(
-            current_announced
-                .into_iter()
-                .map(|(index, tasks)| (index + offset, tasks)),
-        );
-        self.view.state.sent_times = transcript.sent_times;
-        self.view.state.sent_times.extend(
-            current_sent_times
-                .into_iter()
-                .map(|(index, time)| (index + offset, time)),
-        );
-        self.view.state.handoffs = transcript.handoffs;
-        self.view
-            .state
-            .handoffs
-            .extend(current_handoffs.into_iter().map(|mut mark| {
-                mark.entry += offset;
-                mark
-            }));
-        self.view.state.agent_updates = transcript.agent_updates;
-        self.view
-            .state
-            .agent_updates
-            .extend(current_updates.into_iter().map(|mut update| {
-                update.entry += offset;
-                update
-            }));
-        // A card the file kept can no longer hold a call's wait — its waiter died with
-        // the last server — so it comes back quiet, still offering the sign-in. The
-        // cards the live thread made since keep their waiting.
-        self.view.state.mcp_sign_in_cards = transcript.mcp_sign_in_cards;
-        for card in &mut self.view.state.mcp_sign_in_cards {
-            card.waiting = false;
-        }
-        self.view
-            .state
-            .mcp_sign_in_cards
-            .extend(current_cards.into_iter().map(|mut card| {
-                card.entry += offset;
-                card
-            }));
-        self.choices = current_choices.or(transcript.choices);
-        self.show_opening_choices();
-        self.view.state.usage = current_usage.or(transcript.usage);
-        self.replaced = transcript.edits;
-        self.replaced
-            .extend(current_edits.into_iter().map(|mut part| {
-                part.mark.entry += offset;
-                part
-            }));
-        self.view.state.edits = self.replaced.iter().map(|part| part.mark).collect();
-        self.instructions_delivered = current_instructions.or(transcript.instructions);
-        let current_secrets = std::mem::take(&mut self.view.state.secret_requests);
-        self.view.state.secret_requests =
-            crate::secret_requests::restored(transcript.secret_requests);
-        self.view.state.secret_requests.extend(current_secrets);
-        self.entry_changed(0);
-        self.has_conversation = true;
-    }
-
-    /// Starts with the conversation the server kept ([`Self::transcript`]). Set it right after
-    /// starting: the session opens once the agent has connected.
-    pub fn restore_transcript(&mut self, transcript: Transcript) {
+    /// Puts the conversation the server kept ([`Self::transcript`]) before what the thread has:
+    /// the session doesn't open before the read, so that can only be prompts and server marks
+    /// added while it was in flight. What still ran as it was kept ended with its agent.
+    pub fn restore_transcript(&mut self, mut transcript: Transcript) {
         // An edit of the first message leaves no entries, only what it replaced.
         if transcript.entries.is_empty() && transcript.edits.is_empty() {
             return;
         }
-        self.view.entries = transcript.entries;
-        self.view.state.plan = transcript.plan;
-        self.view.state.plans = transcript.plans;
-        self.view.state.finished_turns = transcript.finished_turns;
-        self.view.state.prompts_from_agents = transcript.prompts_from_agents;
-        self.view.state.task_notices = transcript.task_notices;
-        self.view.state.announced_tasks = transcript.announced_tasks;
-        self.view.state.sent_times = transcript.sent_times;
-        self.view.state.handoffs = transcript.handoffs;
-        self.view.state.agent_updates = transcript.agent_updates;
-        self.view.state.mcp_sign_in_cards = transcript.mcp_sign_in_cards;
-        // No wait survives a restart — the cards come back quiet, still actionable.
-        for card in &mut self.view.state.mcp_sign_in_cards {
+        for entry in &mut transcript.entries {
+            match entry {
+                // A subagent's card ends with its subthread (`Self::end_subagent_card`).
+                Entry::ToolCall(tool_call)
+                    if tool_call.is_running() && tool_call.subthread.is_none() =>
+                {
+                    tool_call.stopped = true;
+                }
+                Entry::Compaction(compaction)
+                    if compaction.status == acp::CompactionStatus::InProgress =>
+                {
+                    compaction.status = acp::CompactionStatus::Cancelled;
+                }
+                _ => {}
+            }
+        }
+        // A card the file kept can no longer hold a call's wait — its waiter died with
+        // the last server — so it comes back quiet, still offering the sign-in. The
+        // cards the live thread made since keep their waiting.
+        for card in &mut transcript.mcp_sign_in_cards {
             card.waiting = false;
         }
-        self.choices = transcript.choices;
+        self.restore_last_message(transcript.last_message);
+        let offset = transcript.entries.len();
+        let is_working = self.is_working();
+        let state = &mut self.view.state;
+        move_entries(state, is_working, |entry| Some(entry + offset));
+        for part in &mut self.replaced {
+            part.mark.entry += offset;
+        }
+        put_before(&mut self.view.entries, transcript.entries);
+        if state.plan.is_empty() {
+            state.plan = transcript.plan;
+        }
+        if state.plans.is_empty() {
+            state.plans = transcript.plans;
+        }
+        put_before(&mut state.finished_turns, transcript.finished_turns);
+        put_before(
+            &mut state.prompts_from_agents,
+            transcript.prompts_from_agents,
+        );
+        put_before(&mut state.task_notices, transcript.task_notices);
+        put_before(&mut state.announced_tasks, transcript.announced_tasks);
+        put_before(&mut state.sent_times, transcript.sent_times);
+        put_before(&mut state.handoffs, transcript.handoffs);
+        put_before(&mut state.agent_updates, transcript.agent_updates);
+        put_before(&mut state.mcp_sign_in_cards, transcript.mcp_sign_in_cards);
+        put_before(
+            &mut state.secret_requests,
+            crate::secret_requests::restored(transcript.secret_requests),
+        );
+        put_before(&mut self.replaced, transcript.edits);
+        state.edits = self.replaced.iter().map(|part| part.mark).collect();
+        state.usage = state.usage.take().or(transcript.usage);
+        self.choices = self.choices.take().or(transcript.choices);
         self.show_opening_choices();
-        self.view.state.usage = transcript.usage;
-        self.view.state.edits = transcript.edits.iter().map(|part| part.mark).collect();
-        self.replaced = transcript.edits;
-        self.instructions_delivered = transcript.instructions;
-        self.view.state.secret_requests =
-            crate::secret_requests::restored(transcript.secret_requests);
+        self.instructions_delivered = self
+            .instructions_delivered
+            .take()
+            .or(transcript.instructions);
         self.entry_changed(0);
         self.has_conversation = true;
     }
@@ -302,6 +376,7 @@ impl AgentThread {
             edits: &self.replaced,
             instructions: self.instructions_delivered.as_ref(),
             secret_requests: &self.view.state.secret_requests,
+            last_message: self.kept_last_message(),
         })
     }
 
@@ -550,10 +625,26 @@ impl AgentThread {
         state.edits.push(mark);
         // The new session's context holds none of it.
         state.usage = None;
+        // A plan made there goes with it. One made before stays as it is now.
+        if entries.contains(&Entry::Plan) {
+            state.plan.clear();
+            state.plans.clear();
+        }
+        // The edited message goes in place of the last one, which may have waited for a Retry.
+        state.failed_message = None;
+        self.last_message = None;
         self.replaced.retain(|part| part.mark.entry < entry);
         self.replaced.push(ReplacedPart { mark, entries });
         self.entry_changed(entry);
         Some(mark)
+    }
+
+    /// The thread's next session is another agent's or account's: how full the last one's
+    /// context was says nothing of it.
+    pub fn forget_context_usage(&mut self) {
+        if self.view.state.usage.take().is_some() {
+            self.conversation_revision += 1;
+        }
     }
 
     /// What the edit made at `made_at` replaced.

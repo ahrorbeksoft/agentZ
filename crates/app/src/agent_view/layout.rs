@@ -270,9 +270,18 @@ impl AgentView {
                             // says why in its place; the others' conversations run to the
                             // bottom. On a phone a waiting request takes the bar's place,
                             // as t3code's pending-approval panel takes the composer's.
-                            if let Some(dock) = self.render_phone_dock(&mut notices, window, cx) {
-                                return this.child(dock);
+                            // Its composer rests under it, where it has one.
+                            let has_composer = !is_read_only
+                                && !self.is_archived
+                                && !self.client.read(cx).shows_offline();
+                            if let Some(dock) =
+                                self.render_phone_dock(&mut notices, !has_composer, window, cx)
+                            {
+                                return this.child(dock).when(has_composer, |this| {
+                                    this.child(self.render_thread_composer(notices, window, cx))
+                                });
                             }
+                            let this = this.children(self.render_phone_dock_line(cx));
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
                             } else if self.client.read(cx).shows_offline() {
@@ -440,6 +449,7 @@ impl Render for AgentView {
             self.drop_drawer(cx);
         }
         self.refocus_after_drawer(window, cx);
+        self.show_new_phone_dock(window, cx);
         self.refocus_after_files(window, cx);
         self.refocus_after_cards(window, cx);
         // The panel comes and goes with its button and with the room there is.
@@ -457,8 +467,9 @@ impl Render for AgentView {
 
         let parent = self.parent(cx);
         let is_subthread = self.is_subthread(cx);
-        let is_drawer_full_screen =
-            self.drawer_full_screen && self.is_drawer_open && self.drawer.is_some();
+        let is_drawer_full_screen = (self.drawer_full_screen || self.in_mobile_shell)
+            && self.is_drawer_open
+            && self.drawer.is_some();
         // A thread that never had a session has no history to load, so it shows the new
         // thread screen while its agent starts too, and so does a draft (but a fork's), which
         // has had nothing sent: one made in another's place, with another agent, takes its

@@ -11,9 +11,13 @@ use ui::prelude::*;
 
 use super::agent_picker::PickerFor;
 use super::{AgentView, composer::ComposerStyle};
+use crate::sheet_drag;
 
 mod add;
+mod details;
 mod message_actions;
+mod select_text;
+mod snooze;
 mod thread_menu;
 mod thread_settings;
 
@@ -26,11 +30,23 @@ pub(crate) enum PhoneSheet {
     Add,
     /// The thread's own menu (what the desktop's toolbar buttons and title menu offer).
     ThreadMenu,
+    /// The thread's panel: where it works, its branch, commit and push, its subthreads,
+    /// servers and terminals, its files, its context and its account's limits.
+    Details,
+    /// Until when to snooze the thread.
+    Snooze,
     /// A message's actions, opened by its long press or the reply footer's More.
     MessageActions {
         entry: usize,
     },
+    /// A message's text, to select part of.
+    SelectText {
+        entry: usize,
+    },
 }
+
+/// A sheet on a phone held sideways, in the middle.
+const MAX_SHEET_WIDTH: gpui::Pixels = px(560.);
 
 impl AgentView {
     pub(crate) fn open_phone_sheet(
@@ -40,7 +56,9 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) {
         self.phone_sheet = Some(sheet);
+        self.phone_sheets_opened += 1;
         self.phone_sheet_scroll = ScrollHandle::new();
+        self.phone_sheet_drag = Default::default();
         window.dismiss_virtual_keyboard();
         cx.notify();
     }
@@ -62,7 +80,12 @@ impl AgentView {
     }
 
     pub(crate) fn close_phone_sheet(&mut self, cx: &mut Context<Self>) {
+        // Its Files opens from its row again, not in the panel's place the next time.
+        if matches!(self.phone_sheet, Some(PhoneSheet::Details)) {
+            self.leave_files();
+        }
         self.phone_sheet = None;
+        self.drop_selectable_text();
         cx.notify();
     }
 
@@ -91,16 +114,20 @@ impl AgentView {
         let viewport = window.viewport_size();
         let insets = crate::responsive::SafeAreaInsets::current();
         // A sheet whose message is gone (edited away, the thread reloaded) closes.
-        if let PhoneSheet::MessageActions { entry } = sheet
+        if let PhoneSheet::MessageActions { entry } | PhoneSheet::SelectText { entry } = sheet
             && !self.has_message_actions(entry, cx)
         {
-            self.phone_sheet = None;
+            self.close_phone_sheet(cx);
             return None;
         }
         let (title, has_done) = match sheet {
             PhoneSheet::ThreadSettings { .. } => ("Thread settings", true),
             PhoneSheet::Add => ("Add", false),
             PhoneSheet::ThreadMenu => ("Thread", false),
+            PhoneSheet::Details if self.shown_file_explorer().is_some() => ("Files", true),
+            PhoneSheet::Details => ("Thread details", true),
+            PhoneSheet::Snooze => ("Snooze until", false),
+            PhoneSheet::SelectText { .. } => ("Select text", true),
             PhoneSheet::MessageActions { entry } => (self.message_actions_title(entry, cx), false),
         };
         let content = match sheet {
@@ -109,6 +136,9 @@ impl AgentView {
                 .into_any_element(),
             PhoneSheet::Add => self.render_add_sheet(cx).into_any_element(),
             PhoneSheet::ThreadMenu => self.render_thread_menu_sheet(cx).into_any_element(),
+            PhoneSheet::Details => self.render_details_sheet(window, cx),
+            PhoneSheet::Snooze => self.render_snooze_sheet(cx).into_any_element(),
+            PhoneSheet::SelectText { .. } => self.render_select_text_sheet(window, cx),
             PhoneSheet::MessageActions { entry } => self
                 .render_message_actions_sheet(entry, cx)
                 .into_any_element(),
@@ -120,7 +150,9 @@ impl AgentView {
         let panel = v_flex()
             .debug_selector(|| "phone-sheet".into())
             .w_full()
-            .max_h(viewport.height * 0.8)
+            .max_w(MAX_SHEET_WIDTH)
+            .mx_auto()
+            .max_h((viewport.height * 0.85).min(viewport.height - insets.top - px(12.)))
             .bg(panel_background)
             .rounded_tl(px(18.))
             .rounded_tr(px(18.))
@@ -136,6 +168,7 @@ impl AgentView {
             })
             .child(
                 div()
+                    .debug_selector(|| "sheet-grabber".into())
                     .w(px(36.))
                     .h(px(5.))
                     .rounded(px(3.))
@@ -192,6 +225,7 @@ impl AgentView {
                     .child(content),
             )
             .child(div().h(px(16.).max(insets.bottom)).flex_none());
+        let view = cx.entity().downgrade();
         let scrim = div()
             .id("phone-sheet-scrim")
             .debug_selector(|| "phone-sheet-scrim".into())
@@ -203,14 +237,36 @@ impl AgentView {
             .flex_col()
             .justify_end()
             .on_mouse_down(gpui::MouseButton::Left, close)
-            .child(panel);
+            .child(sheet_drag::render_draggable(
+                ("phone-sheet-rise", self.phone_sheets_opened),
+                panel,
+                self.phone_sheet_drag.offset(),
+                false,
+                move |event, top, window, cx| {
+                    view.update(cx, |view, cx| {
+                        let is_at_top = view.phone_sheet_scroll.offset().y >= px(0.);
+                        sheet_drag::drag(
+                            view,
+                            |view| &mut view.phone_sheet_drag,
+                            |view, _, cx| view.close_phone_sheet(cx),
+                            top,
+                            is_at_top,
+                            event,
+                            window,
+                            cx,
+                        )
+                    })
+                    .ok();
+                },
+            ));
         Some(
             deferred(
                 anchored()
                     .position(gpui::point(px(0.), px(0.)))
                     .child(scrim),
             )
-            .with_priority(2)
+            // Under the menus and popovers its rows open, which are at 1.
+            .with_priority(0)
             .into_any_element(),
         )
     }

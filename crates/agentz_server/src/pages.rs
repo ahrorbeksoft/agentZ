@@ -16,7 +16,7 @@
 
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use agentz_protocol::artifacts::{
@@ -83,12 +83,10 @@ pub(crate) enum PageEvent {
 #[derive(Clone)]
 pub(crate) struct Pages {
     pub address: String,
+    pub port: u16,
     pub token: String,
     theme: Arc<RwLock<PageTheme>>,
     events: tokio::sync::broadcast::Sender<PageEvent>,
-    /// Where the app keeps its copies of the picture behind its window, in the data
-    /// directory it shares with this server.
-    backgrounds: PathBuf,
     /// The listening socket, kept to hand over to the next server.
     #[cfg(unix)]
     listener: Arc<OwnedFd>,
@@ -185,7 +183,7 @@ pub(crate) fn start(
     }
     let listener = listener.or_else(|| std::net::TcpListener::bind(("127.0.0.1", 0)).ok())?;
     let address = match listener.local_addr() {
-        Ok(address) => address.to_string(),
+        Ok(address) => address,
         Err(error) => {
             log::error!("the pages listener has no address: {error}");
             return None;
@@ -210,13 +208,9 @@ pub(crate) fn start(
             return None;
         }
     };
-    if config.port.to_string() != address.rsplit(':').next().unwrap_or_default() {
+    if config.port != address.port() {
         let config = PagesConfig {
-            port: address
-                .rsplit(':')
-                .next()
-                .and_then(|port| port.parse().ok())
-                .unwrap_or_default(),
+            port: address.port(),
             token: config.token.clone(),
         };
         if let Err(error) = config.save(data_dir) {
@@ -225,11 +219,11 @@ pub(crate) fn start(
     }
     let (events, _) = tokio::sync::broadcast::channel(64);
     let pages = Pages {
-        address,
+        address: address.to_string(),
+        port: address.port(),
         token: config.token,
         theme: Arc::new(RwLock::new(artifacts::load_theme(data_dir))),
         events,
-        backgrounds: data_dir.join("backgrounds"),
         #[cfg(unix)]
         listener: kept,
         handed_off: Arc::new(tokio::sync::Notify::new()),
@@ -354,9 +348,6 @@ async fn serve(
     if at(&[]) {
         let project = query.get("p").filter(|project| !project.is_empty());
         return html_reply(&mut writing, home(&pages, project.as_deref())).await;
-    }
-    if segments.len() == 2 && segments[0] == "background" {
-        return background(&mut writing, &pages, &segments[1]).await;
     }
     if at(&["api", "artifacts"]) {
         return json_reply(&mut writing, &everything(&inputs).await).await;
@@ -822,7 +813,6 @@ async fn events(writing: &mut Writing, pages: &Pages) -> Result<()> {
                     "type": "theme",
                     "dark": theme.dark,
                     "variables": theme.variables,
-                    "picture": picture_link(pages, &theme),
                     "chats": theme.chats,
                 })
             }
@@ -934,60 +924,6 @@ fn esc(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The picture behind the app's window, which only the theme names, so no other file of the
-/// data directory is served.
-async fn background(writing: &mut Writing, pages: &Pages, name: &str) -> Result<()> {
-    let theme = pages.theme();
-    let Some(picture) = theme.picture.as_deref().filter(|picture| *picture == name) else {
-        return text_reply(writing, "404 Not Found", "no such picture").await;
-    };
-    let Some(path) = picture_file(&pages.backgrounds, picture) else {
-        return text_reply(writing, "404 Not Found", "no such picture").await;
-    };
-    match tokio::fs::read(&path).await {
-        // Each picture's copy has a name of its own, so it never changes.
-        Ok(bytes) => {
-            let headers = [("cache-control", "private, max-age=86400".to_string())];
-            let content_type = shown_as(picture).unwrap_or("application/octet-stream");
-            reply(writing, "200 OK", content_type, bytes, &headers).await
-        }
-        Err(error) => {
-            log::debug!("couldn't read {}: {error}", path.display());
-            text_reply(writing, "404 Not Found", "no such picture").await
-        }
-    }
-}
-
-/// The picture's copy in `backgrounds`, for a name that's only a file's.
-fn picture_file(backgrounds: &Path, name: &str) -> Option<PathBuf> {
-    let plain = !name.is_empty()
-        && !name.starts_with('.')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    plain.then(|| backgrounds.join(name))
-}
-
-/// Where agentZ's own pages load the picture behind the window from. It carries the token, so
-/// it's never given to what an agent made.
-fn picture_link(pages: &Pages, theme: &PageTheme) -> Option<String> {
-    let picture = theme.picture.as_deref()?;
-    picture_file(&pages.backgrounds, picture)?;
-    Some(format!("/background/{picture}?t={}", pages.token))
-}
-
-/// The picture behind the window as the `--picture` the pages' background draws.
-fn picture_style(pages: &Pages, theme: &PageTheme) -> String {
-    picture_link(pages, theme)
-        // Only what can't end the rule it's in reaches the page's style.
-        .filter(|link| {
-            link.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_./?=".contains(c))
-        })
-        .map(|link| format!(":root{{--picture:url(\"{link}\");}}"))
-        .unwrap_or_default()
-}
-
 /// One of agentZ's own pages: the shared styles and helpers, the theme, and what the page's
 /// script starts from.
 fn own_page(template: &str, pages: &Pages, data: Value) -> String {
@@ -997,10 +933,7 @@ fn own_page(template: &str, pages: &Pages, data: Value) -> String {
     let theme = pages.theme();
     template
         .replace("__SHARED_CSS__", SHARED_CSS)
-        .replace(
-            "__VARS__",
-            &(theme.root_style() + &picture_style(pages, &theme)),
-        )
+        .replace("__VARS__", &theme.root_style())
         .replace("__SHARED_JS__", SHARED_JS)
         .replace("__DATA__", &format!("const DATA = {data};"))
 }
@@ -1041,9 +974,8 @@ fn artifact_page(
 fn message_page(pages: &Pages, message: &str) -> String {
     let theme = pages.theme();
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>agentZ</title><style>{SHARED_CSS}{}{}</style></head><body><div class=\"message\">{}</div></body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>agentZ</title><style>{SHARED_CSS}{}</style></head><body><div class=\"message\">{}</div></body></html>",
         theme.root_style(),
-        picture_style(pages, &theme),
         esc(message)
     )
 }

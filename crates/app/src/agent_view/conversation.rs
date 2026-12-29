@@ -457,12 +457,13 @@ impl AgentView {
         let (row, status) = self.first_waiting(cx)?;
         let is_above = Self::waiting_out_of_view(&self.list_state, Some(row))?;
         let color = status.color().color(cx);
-        // Opaque, as the thread's background is see-through over a picture and the text
-        // behind the pill would show through.
-        let mut thread_background = cx.theme().colors().editor_background;
-        thread_background.a = 1.;
         const TINT: f32 = 0.16;
-        let background = thread_background.blend(color.opacity(TINT));
+        // Over the thread's own color, so the text behind the pill doesn't show through.
+        let background = cx
+            .theme()
+            .colors()
+            .editor_background
+            .blend(color.opacity(TINT));
         let words = words_on_tint(color, TINT, cx);
         Some(
             h_flex()
@@ -478,14 +479,14 @@ impl AgentView {
                         // it still scrolls the conversation.
                         .block_mouse_except_scroll()
                         .debug_selector(|| "waiting-pill".into())
-                        .h(px(26.))
+                        .h(self.pill_height())
                         .px_3()
                         .gap_1p5()
                         .rounded_full()
                         .border_1()
                         .border_color(color.opacity(0.4))
                         .bg(background)
-                        .text_size(rems_from_px(12_f32))
+                        .text_size(rems_from_px(if self.is_phone() { 14_f32 } else { 12_f32 }))
                         .text_color(words)
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -566,7 +567,7 @@ impl AgentView {
                         // it still scrolls the conversation.
                         .block_mouse_except_scroll()
                         .debug_selector(|| "scroll-to-end".into())
-                        .h(px(26.))
+                        .h(self.pill_height())
                         .pl_2()
                         .pr_3()
                         .gap_1()
@@ -575,7 +576,7 @@ impl AgentView {
                         .border_color(colors.border)
                         .bg(background)
                         .shadow_md()
-                        .text_size(rems_from_px(12_f32))
+                        .text_size(rems_from_px(if self.is_phone() { 14_f32 } else { 12_f32 }))
                         .text_color(colors.text)
                         .cursor_pointer()
                         .hover(move |style| style.bg(hovered))

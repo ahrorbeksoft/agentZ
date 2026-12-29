@@ -659,3 +659,63 @@ fn patches_each_sessions_context_counts_for_v1() {
         (json!(3000), json!(0), Value::Null)
     );
 }
+
+/// A command left running stays cancelable by its terminal however many calls come after it, and
+/// its output still shows: only the calls that are over are forgotten.
+#[test]
+fn keeps_a_cancelable_terminals_call_past_later_calls() {
+    let mut translator = on_v2();
+    let call = |id: &str, terminal: &str| {
+        update(
+            "s",
+            json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": id, "kind": "execute",
+                "content": [{"type": "terminal", "terminalId": terminal}],
+            }),
+        )
+    };
+    translator.incoming(call("dev", "dev-terminal"));
+    translator.incoming(update(
+        "s",
+        json!({
+            "sessionUpdate": "terminal_update", "terminalId": "dev-terminal",
+            "capabilities": {"cancel": {}},
+        }),
+    ));
+    for index in 0..TOOL_CALLS_KEPT + 6 {
+        let terminal = format!("terminal-{index}");
+        translator.incoming(call(&format!("call-{index}"), &terminal));
+        translator.incoming(update(
+            "s",
+            json!({
+                "sessionUpdate": "terminal_update", "terminalId": terminal,
+                "output": {"data": "b2s="},
+            }),
+        ));
+    }
+    assert_eq!(translator.tool_calls.len(), TOOL_CALLS_KEPT);
+    assert_eq!(translator.terminals.len(), TERMINALS_KEPT);
+    let (method, params) = translator.cancel_request("s", "dev").expect("cancelable");
+    assert_eq!(method, "terminal/cancel");
+    assert_eq!(params["terminalId"], "dev-terminal");
+    let shown = parse(&translator.incoming(update(
+        "s",
+        json!({
+            "sessionUpdate": "terminal_update", "terminalId": "dev-terminal",
+            "output": {"data": "cmVhZHk="},
+        }),
+    )));
+    assert_eq!(shown[0]["params"]["update"]["toolCallId"], "dev");
+
+    // The agent takes it back once the command ends, and it goes with the others.
+    translator.incoming(update(
+        "s",
+        json!({
+            "sessionUpdate": "terminal_update", "terminalId": "dev-terminal",
+            "capabilities": {"cancel": null},
+        }),
+    ));
+    translator.incoming(call("last", "last-terminal"));
+    assert_eq!(translator.cancel_request("s", "dev"), None);
+    assert!(translator.tool_calls.iter().all(|call| call.id != "dev"));
+}

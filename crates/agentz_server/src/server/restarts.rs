@@ -11,11 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use agent_thread::AgentThread;
+use agent_client_protocol::v1::schema as acp;
+use agent_thread::{AgentThread, Transcript};
 use agentz_protocol::thread::{BackgroundTaskKind, ConnectionStatus, Entry};
 use agentz_protocol::{ConnectionId, Event};
 use anyhow::{Context as _, Result};
-use projects::{Saver, ThreadCreator, ThreadId, load_state};
+use projects::{Saver, ThreadCreator, ThreadId, TurnFailure, load_state};
 use serde::{Deserialize, Serialize};
 use util::ResultExt as _;
 
@@ -83,6 +84,27 @@ pub(crate) struct UnfinishedWork {
     /// continuation goes as that message again rather than as another one.
     #[serde(default)]
     pub unanswered_continuation: bool,
+    /// The turn's message still waits for the agent, which has none of it to continue: it's
+    /// sent once the agent starts, as the thread keeps it.
+    #[serde(default)]
+    pub unsent: bool,
+    /// A restart cut the turn short and nothing goes on with it, which the conversation says
+    /// once the thread is opened.
+    #[serde(default)]
+    pub cut: bool,
+    /// The turn only has the agent compact its context: going on with it would start work
+    /// nobody asked for.
+    #[serde(default)]
+    pub compaction: Option<CutCompaction>,
+}
+
+/// A turn whose message is `/compact`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CutCompaction {
+    /// Sent again as it was.
+    pub message: String,
+    /// The context was compacted already, so nothing is.
+    pub is_done: bool,
 }
 
 impl UnfinishedWork {
@@ -97,7 +119,18 @@ impl UnfinishedWork {
             continuing: false,
             continued_at: Vec::new(),
             unanswered_continuation: false,
+            unsent: false,
+            cut: false,
+            compaction: None,
         }
+    }
+}
+
+impl UnfinishedWork {
+    fn is_compacted(&self) -> bool {
+        self.compaction
+            .as_ref()
+            .is_some_and(|compaction| compaction.is_done)
     }
 }
 
@@ -145,6 +178,15 @@ pub(crate) struct Restarts {
     active: bool,
     /// Threads whose continuation, waiting to be sent, the thread shows already.
     shown_continuations: BTreeSet<ThreadId>,
+    /// Threads whose turn a restart cut short for good, until their conversation says so
+    /// ([`UnfinishedWork::cut`]), and whether the user had asked the turn to stop.
+    cut_turns: BTreeMap<ThreadId, bool>,
+    /// Threads to be continued whose last message may never have got to an agent
+    /// ([`UnfinishedWork::unsent`]), until their conversation says.
+    unsent: BTreeSet<ThreadId>,
+    /// Threads whose agent had their last message as the server stopped, until their
+    /// conversation is read: saved less often, it can say the message still waited.
+    sent: BTreeSet<ThreadId>,
 }
 
 impl Restarts {
@@ -157,7 +199,25 @@ impl Restarts {
             saved: None,
             active: false,
             shown_continuations: BTreeSet::new(),
+            cut_turns: BTreeMap::new(),
+            unsent: BTreeSet::new(),
+            sent: BTreeSet::new(),
         }
+    }
+
+    /// Settles the conversation, as it was kept, with what the server before noted last. Whether
+    /// that changed it.
+    pub(super) fn settle_transcript(
+        &mut self,
+        thread_id: ThreadId,
+        transcript: &mut Transcript,
+    ) -> bool {
+        let was_sent = self.sent.remove(&thread_id) && transcript.last_message.take().is_some();
+        let cut_turn = self.cut_turns.remove(&thread_id);
+        if let Some(stopped) = cut_turn {
+            transcript.cut_last_turn(stopped);
+        }
+        was_sent || cut_turn.is_some()
     }
 
     /// The restart left the thread's work to continue, which it hasn't been yet.
@@ -218,10 +278,22 @@ impl Server {
                 self.restarts.work.insert(thread_id, work);
                 continue;
             }
-            if !self.restarts.enabled {
-                continue;
+            let continuation = self
+                .restarts
+                .enabled
+                .then(|| self.continuation(&work, now))
+                .flatten();
+            let in_turn = work.turn_running || work.continuing || work.cut;
+            // One whose message no agent got waits for Retry with it.
+            if in_turn && !work.unsent {
+                self.restarts.sent.insert(thread_id);
+                if continuation.is_none() && !work.is_compacted() {
+                    self.restarts
+                        .cut_turns
+                        .insert(thread_id, work.stop_requested);
+                }
             }
-            if let Some(text) = self.continuation(&work, now) {
+            if let Some(text) = continuation {
                 let mut lost = work.lost;
                 for piece in work.background {
                     if !lost.contains(&piece) {
@@ -233,10 +305,12 @@ impl Server {
                 continuations.push(Continuation {
                     thread_id,
                     text,
-                    shown: work.unanswered_continuation,
+                    shown: work.unanswered_continuation || work.compaction.is_some(),
                     work: UnfinishedWork {
                         lost,
                         continuing: true,
+                        unsent: work.unsent,
+                        compaction: work.compaction,
                         continued_at,
                         ..UnfinishedWork::new(thread_id)
                     },
@@ -302,8 +376,14 @@ impl Server {
         if work.stop_requested {
             return skip("it was asked to stop");
         }
+        if work.cut {
+            return skip("an earlier restart cut its turn short");
+        }
         if work.waits_on_user {
             return skip("it waits on the user");
+        }
+        if work.is_compacted() {
+            return skip("its context was compacted already");
         }
         if thread.task.as_ref().is_some_and(|task| {
             task.outcome.is_some() || task.is_agents_own() || task.runs_on.is_some()
@@ -330,6 +410,13 @@ impl Server {
         #[cfg(unix)]
         self.tell_of_unanswered_cards();
         self.restarts.active = true;
+        // The thread's conversation says so only once it's opened.
+        for (thread_id, stopped) in &self.restarts.cut_turns {
+            if !stopped {
+                self.projects
+                    .set_thread_failure(*thread_id, Some(TurnFailure::AgentStopped));
+            }
+        }
         let Some(pending) = self.restarts.pending.take() else {
             return;
         };
@@ -341,6 +428,9 @@ impl Server {
         } in pending.continuations
         {
             log::info!("continuing thread {} after the restart", thread_id.0);
+            if work.unsent {
+                self.restarts.unsent.insert(thread_id);
+            }
             self.restarts.work.insert(thread_id, work);
             if shown {
                 self.restarts.shown_continuations.insert(thread_id);
@@ -378,6 +468,23 @@ impl Server {
         })
     }
 
+    /// The thread's conversation was read again. When it has the message no agent got before the
+    /// restart, that goes in place of the continuation: there's nothing to go on with.
+    pub(super) fn send_unsent_instead(&mut self, thread_id: ThreadId) {
+        if !self.restarts.unsent.remove(&thread_id) {
+            return;
+        }
+        let Some(thread) = self
+            .threads
+            .get_mut(&thread_id)
+            .filter(|thread| thread.keeps_unsent_message())
+        else {
+            return;
+        };
+        thread.resend_kept_message();
+        self.drop_continuation(thread_id);
+    }
+
     /// The user or the task's parent stopped the thread's turn: a restart before it has
     /// stopped doesn't continue it, and a continuation not sent yet doesn't go. What the user
     /// did about a call still does, as nothing else tells the agent.
@@ -385,6 +492,11 @@ impl Server {
         if let Some(work) = self.restarts.work.get_mut(&thread_id) {
             work.stop_requested = true;
         }
+        self.drop_continuation(thread_id);
+    }
+
+    /// Drops the continuation the thread hasn't been sent yet.
+    fn drop_continuation(&mut self, thread_id: ThreadId) {
         if let Some(queue) = self.follow_ups.get_mut(&thread_id) {
             queue.retain(|follow_up| {
                 follow_up.from != ThreadCreator::Server || follow_up.mcp_notice
@@ -418,9 +530,10 @@ impl Server {
             {
                 continue;
             }
-            // While its workspace is made no turn runs: its message is kept to be sent then.
-            let working =
-                self.projects.is_thread_working(thread_id) && !self.has_workspace_setup(thread_id);
+            // While its workspace is made, or what its message mentions is read after that, no turn
+            // runs: the message is kept to be sent then.
+            let working = self.projects.is_thread_working(thread_id)
+                && (thread.is_working() || !self.has_waiting_prompt(thread_id));
             let previous = self.restarts.work.get(&thread_id);
             let continuing = !working
                 && previous.is_some_and(|work| work.continuing)
@@ -447,13 +560,32 @@ impl Server {
             }
             next.continuing = continuing;
             next.turn_running = working;
+            // Noted a moment before the message goes, it's settled by the conversation as it's
+            // read again ([`Self::send_unsent_instead`]).
+            next.unsent = thread.has_unsent_message() || (continuing && next.unsent);
             next.unanswered_continuation = working && ends_with_continuation(thread);
+            if working {
+                next.compaction = running_compaction(thread);
+            } else if !continuing {
+                next.compaction = None;
+            }
             next.background = background;
             next.waits_on_user = !thread.state.permission_requests.is_empty()
                 || thread.is_held_by_input()
                 || thread.state.authenticating.is_some()
                 || *thread.status() == ConnectionStatus::AuthRequired;
             work.insert(thread_id, next);
+        }
+        let projects = &self.projects;
+        self.restarts
+            .cut_turns
+            .retain(|thread_id, _| projects.thread(*thread_id).is_some());
+        for (thread_id, stopped) in &self.restarts.cut_turns {
+            work.entry(*thread_id).or_insert_with(|| UnfinishedWork {
+                cut: true,
+                stop_requested: *stopped,
+                ..UnfinishedWork::new(*thread_id)
+            });
         }
         self.restarts.work = work;
         let saved = SavedWork {
@@ -523,6 +655,32 @@ fn ends_with_continuation(thread: &AgentThread) -> bool {
     })
 }
 
+/// The running turn's compaction, when its message is `/compact`, with or without words on what
+/// to keep. What the agent does on its own after one is work to go on with.
+fn running_compaction(thread: &AgentThread) -> Option<CutCompaction> {
+    if thread.works_on_its_own() {
+        return None;
+    }
+    let entries = thread.entries();
+    let index = entries
+        .iter()
+        .rposition(|entry| matches!(entry, Entry::UserMessage(_)))?;
+    let Entry::UserMessage(message) = &entries[index] else {
+        return None;
+    };
+    let rest = message.trim_start().strip_prefix("/compact")?;
+    if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+        return None;
+    }
+    Some(CutCompaction {
+        message: message.clone(),
+        is_done: entries[index..].iter().any(|entry| {
+            matches!(entry, Entry::Compaction(compaction)
+                if compaction.status != acp::CompactionStatus::InProgress)
+        }),
+    })
+}
+
 /// t3code's message, after the note of the background work the restart stopped. Work that
 /// only ran in the background after the turn (most often a dev server) is told once the agent
 /// waited for some of it.
@@ -534,6 +692,10 @@ fn continuation_message(work: &UnfinishedWork) -> Option<String> {
         }
     }
     let turn = work.turn_running || work.continuing;
+    // With a note before it, it would be no command any more.
+    if turn && let Some(compaction) = &work.compaction {
+        return Some(compaction.message.clone());
+    }
     if !turn && !lost.iter().any(|piece| piece.awaited) {
         return None;
     }

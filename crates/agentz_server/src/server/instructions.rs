@@ -130,12 +130,11 @@ fn contents(
 }
 
 /// Writes `target` to carry the machine's instructions, or removes a file of agentZ's when
-/// there's nothing for it to say. An unmarked file or a link is left alone and warned of.
-/// `Some(true)` when agentZ manages the file, `Some(false)` when it warned, `None` when
-/// nothing was needed.
-fn sync_account_file(target: &Path, managed: Option<String>) -> Result<Option<bool>> {
+/// there's nothing for it to say. An unmarked file or a link that stands in the way is left
+/// alone, which it returns true for.
+fn sync_account_file(target: &Path, managed: Option<String>) -> Result<bool> {
     let existing = match std::fs::symlink_metadata(target) {
-        Ok(metadata) if metadata.is_symlink() => return Ok(Some(false)),
+        Ok(metadata) if metadata.is_symlink() => return Ok(true),
         Ok(_) => Some(
             std::fs::read_to_string(target)
                 .with_context(|| format!("reading {}", target.display()))?,
@@ -148,12 +147,12 @@ fn sync_account_file(target: &Path, managed: Option<String>) -> Result<Option<bo
     {
         // Its own file: agentZ's text is never written over it, and it's warned of only
         // when agentZ had something to write there.
-        return Ok(managed.as_ref().map(|_| false));
+        return Ok(managed.is_some());
     }
     match managed {
         Some(contents) => {
             if existing.as_deref() == Some(contents.as_str()) {
-                return Ok(Some(true));
+                return Ok(false);
             }
             if let Some(folder) = target.parent() {
                 std::fs::create_dir_all(folder)
@@ -165,9 +164,9 @@ fn sync_account_file(target: &Path, managed: Option<String>) -> Result<Option<bo
         // Nothing to say any more: a file agentZ wrote goes, the user's stays.
         None if existing.is_some() => std::fs::remove_file(target)
             .with_context(|| format!("removing {}", target.display()))?,
-        None => return Ok(None),
+        None => {}
     }
-    Ok(Some(true))
+    Ok(false)
 }
 
 impl Server {
@@ -291,8 +290,8 @@ impl Server {
 
     /// Every installed agent's accounts' instructions files brought in step with the
     /// machine's instructions, `instructions_warnings` naming each account whose own file
-    /// agentZ left alone. Runs on every [`Self::send_changes`] since accounts and agents
-    /// change without a request of their own.
+    /// agentZ left alone. Runs as they're set, as an agent starts, and as the installed agents
+    /// or accounts change ([`Self::sync_instructions_changed`]).
     pub(crate) fn sync_instructions(&mut self) {
         let settings = self.instructions.clone();
         let text_file = text_path(&self.data_dir);
@@ -360,12 +359,11 @@ impl Server {
                             own_file.as_deref(),
                         )
                     });
-                match sync_account_file(&target, managed).log_err() {
-                    Some(Some(false)) => warnings.push(AgentAccount {
+                if sync_account_file(&target, managed).log_err() == Some(true) {
+                    warnings.push(AgentAccount {
                         agent_id: agent_id.clone(),
                         account: Some(account.id),
-                    }),
-                    _ => {}
+                    });
                 }
             }
         }

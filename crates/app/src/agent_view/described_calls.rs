@@ -150,10 +150,11 @@ impl AgentView {
         };
         // An agent names what it left running at its answer's start; a long output is no such.
         let names = |other: &ToolCall, id: &str| {
-            other
-                .text
-                .iter()
-                .any(|text| text.len() < 4_096 && text.contains(id))
+            other.task_id.as_deref() == Some(id)
+                || other
+                    .text
+                    .iter()
+                    .any(|text| text.len() < 4_096 && text.contains(id))
         };
         match reference {
             Reference::Task { id, command } => {

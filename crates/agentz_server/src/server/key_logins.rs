@@ -9,9 +9,11 @@ use agentz_protocol::accounts::AccountId;
 use agentz_protocol::agents::{AgentCommand, AgentId};
 use agentz_protocol::{ConnectionId, Response};
 use anyhow::{Context as _, Result, anyhow};
+use collections::HashMap;
+use projects::ThreadId;
 use util::ResultExt as _;
 
-use super::{ClientId, Server};
+use super::{ClientId, LoginSession, Server};
 use crate::accounts::{self, KeyLogin};
 
 impl Server {
@@ -185,13 +187,34 @@ impl Server {
     }
 
     pub(super) fn connection_thread(&self, connection: ConnectionId) -> Option<&AgentThread> {
+        connection_thread(&self.threads, &self.login_sessions, connection)
+    }
+
+    pub(super) fn connection_thread_mut(
+        &mut self,
+        connection: ConnectionId,
+    ) -> Option<&mut AgentThread> {
         match connection {
-            ConnectionId::Thread(thread_id) => self.threads.get(&thread_id),
+            ConnectionId::Thread(thread_id) => self.threads.get_mut(&thread_id),
             ConnectionId::LoginSession(login_session_id) => self
                 .login_sessions
-                .get(&login_session_id)
-                .map(|login_session| &login_session.thread),
+                .get_mut(&login_session_id)
+                .map(|login_session| &mut login_session.thread),
         }
+    }
+}
+
+/// [`Server::connection_thread`], where the rest of the server is borrowed.
+pub(super) fn connection_thread<'a>(
+    threads: &'a HashMap<ThreadId, AgentThread>,
+    login_sessions: &'a HashMap<u64, LoginSession>,
+    connection: ConnectionId,
+) -> Option<&'a AgentThread> {
+    match connection {
+        ConnectionId::Thread(thread_id) => threads.get(&thread_id),
+        ConnectionId::LoginSession(login_session_id) => login_sessions
+            .get(&login_session_id)
+            .map(|login_session| &login_session.thread),
     }
 }
 

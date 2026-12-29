@@ -419,7 +419,8 @@ async fn api_key_and_gateway_logins_pass_what_the_user_entered() {
         .await;
 }
 
-/// Zed's Log Out and Reload Agent on a thread, against `test_support/mock_agent.py`.
+/// Zed's Log Out and Reload Agent on a thread, against `test_support/mock_agent.py`. Logged out
+/// while it starts, the agent never gets a message sent meanwhile: that waits for the login.
 #[tokio::test(flavor = "multi_thread")]
 async fn logs_out_and_reloads_a_thread() {
     let Some(command) = mock_agent(&[]) else {
@@ -444,6 +445,24 @@ async fn logs_out_and_reloads_a_thread() {
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;
+
+    thread.update(|thread| {
+        thread.reload();
+        thread.send("hello".into());
+        thread.logout();
+    });
+    thread
+        .wait_until(|thread| {
+            thread.logged_in() == Some(false)
+                && !thread.is_working()
+                && thread.failed_message() == Some(FailedMessage::NeedsLogin)
+        })
+        .await;
+    thread.update(|thread| thread.authenticate(acp::AuthMethodId::new("mock-login"), None));
+    thread
+        .wait_until(|thread| !thread.is_working() && agent_text(thread).contains("Echo: hello"))
+        .await;
+    assert_eq!(user_messages(&thread.thread), ["hello"]);
 }
 
 /// An `auth/status_update` (or `auth/status` probe answer) that arrives while `connect` is still

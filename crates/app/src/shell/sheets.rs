@@ -10,6 +10,7 @@ use gpui::{
     size,
 };
 use ui::prelude::*;
+use ui::utils::{WithRemSize, touch_rem_size};
 
 use super::Shell;
 use super::title_bar::TITLE_BAR_HEIGHT;
@@ -129,16 +130,23 @@ impl Shell {
                 .debug_selector(move || format!("{name}-sheet-backdrop"))
                 .absolute()
                 .inset_0()
-                .bg(cx.theme().colors().editor_background)
+                // The header's color runs on under the status bar.
+                .bg(cx.theme().colors().panel_background)
                 .occlude()
                 .pt(insets.top)
-                .pb(insets.bottom)
+                .pl(insets.left)
+                .pr(insets.right)
                 .child(
                     div()
                         .id(SharedString::from(format!("{name}-sheet")))
                         .debug_selector(move || format!("{name}-sheet"))
                         .size_full()
-                        .child(content),
+                        .bg(cx.theme().colors().editor_background)
+                        .child(
+                            WithRemSize::new(touch_rem_size(window.rem_size(), cx))
+                                .size_full()
+                                .child(content),
+                        ),
                 )
                 .into_any_element();
         }

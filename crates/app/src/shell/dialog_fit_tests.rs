@@ -272,6 +272,8 @@ fn assert_narrow(shell_window: &mut ShellWindow, width: Pixels) {
 
 #[gpui::test]
 fn dialogs_fit_the_phone_width(cx: &mut TestAppContext) {
+    // Sheets are in place at once rather than risen into it.
+    cx.simulate_system_reduce_motion(true);
     init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));
@@ -281,6 +283,8 @@ fn dialogs_fit_the_phone_width(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn dialogs_fit_the_narrow_desktop_width(cx: &mut TestAppContext) {
+    // Sheets are in place at once rather than risen into it.
+    cx.simulate_system_reduce_motion(true);
     init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(600.), px(844.)));
@@ -290,6 +294,8 @@ fn dialogs_fit_the_narrow_desktop_width(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
+    // Sheets are in place at once rather than risen into it.
+    cx.simulate_system_reduce_motion(true);
     init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(1200.), px(800.)));
@@ -349,6 +355,8 @@ fn dialogs_keep_their_width_on_desktop(cx: &mut TestAppContext) {
 /// A FullSheet closes from its header's Cancel.
 #[gpui::test]
 fn the_sheet_header_cancel_closes_a_full_sheet(cx: &mut TestAppContext) {
+    // Sheets are in place at once rather than risen into it.
+    cx.simulate_system_reduce_motion(true);
     init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(390.), px(844.)));

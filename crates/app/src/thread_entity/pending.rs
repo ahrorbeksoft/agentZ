@@ -58,7 +58,7 @@ pub struct PendingMessage {
     /// A second has passed without the server's answer.
     slow: bool,
     /// Its connection closed, or there was none, before the server answered.
-    cut_off: bool,
+    pub(super) cut_off: bool,
     _request: Task<()>,
 }
 
@@ -115,9 +115,14 @@ impl PendingMessage {
         }
     }
 
+    /// The server isn't known to have it.
+    pub(super) fn is_unsent(&self) -> bool {
+        self.state != PendingState::Delivered
+    }
+
     /// To keep on this device while the server doesn't have it.
     pub(super) fn unsent(&self) -> Option<UnsentMessage> {
-        (self.state != PendingState::Delivered).then(|| UnsentMessage {
+        self.is_unsent().then(|| UnsentMessage {
             id: self.id,
             prompt: self.prompt.clone(),
             text: self.text.clone(),

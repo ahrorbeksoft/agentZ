@@ -4,13 +4,10 @@
   --hover: rgba(255, 255, 255, .06); --accent: #548af7; --accent-foreground: #1e1f22;
   --success: #73bd79; --warning: #f2c55c;
   --font-sans: system-ui, -apple-system, sans-serif; --font-mono: ui-monospace, monospace;
-  /* With a picture behind the app's window, the pages show it too, under the editor's color at
-     the user's opacity (--tint), and --background is clear over it. What needs the color itself
-     takes --solid-background: text on a fill, and a cover over a thumbnail. Menus are --elevated. */
-  --solid-background: #1e1f22; --elevated: #2b2d30; --tint: transparent; --picture: none;
+  /* Menus. */
+  --elevated: #2b2d30;
 }
 * { box-sizing: border-box; }
-html { background: linear-gradient(var(--tint), var(--tint)), var(--picture) center / cover no-repeat fixed, var(--solid-background); }
 html, body { margin: 0; height: 100%; color: var(--text); font: 13px var(--font-sans); }
 body { background: var(--background); }
 button, input, textarea { font: inherit; color: inherit; }

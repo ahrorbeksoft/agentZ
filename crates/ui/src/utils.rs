@@ -12,6 +12,7 @@ mod focus_ring;
 mod format_distance;
 mod retained_focus;
 mod search_input;
+mod touch_sizes;
 mod with_rem_size;
 
 pub use apca_contrast::*;
@@ -23,6 +24,7 @@ pub use focus_ring::focus_ring;
 pub use format_distance::*;
 pub use retained_focus::*;
 pub use search_input::*;
+pub use touch_sizes::*;
 pub use with_rem_size::*;
 
 /// Returns true if the current theme is light or vibrant light.

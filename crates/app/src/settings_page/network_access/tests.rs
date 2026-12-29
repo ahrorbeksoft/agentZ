@@ -484,3 +484,70 @@ fn a_relay_turned_off_goes_with_settings_closed(cx: &mut TestAppContext) {
         assert_eq!(settings.machines[0].addresses, ["10.0.0.4:7400"]);
     });
 }
+
+/// The device the app is itself is marked, and Revoke asks there first.
+#[gpui::test]
+fn this_device_is_marked_and_asked_about(cx: &mut TestAppContext) {
+    let machine_id = "machine-of-this-test";
+    crate::server_client::network::update_tokens(|tokens| {
+        tokens.insert(
+            machine_id.into(),
+            crate::server_client::network::KeptToken {
+                device: DeviceId("d2".into()),
+                token: "token".into(),
+                fingerprint: "ab".repeat(32),
+                issued_at: 1,
+            },
+        );
+    })
+    .expect("keeps the token");
+    let requests: Requests = Rc::default();
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        let client = sharing_client(MachineId::Local, "devbox1", &requests, None, cx);
+        client.update(cx, |client, _| {
+            client.set_machine_id(Some(machine_id.into()))
+        });
+        crate::machines::init_for_test(vec![client.clone()], cx);
+        client
+    });
+    let (page, cx) = cx.add_window_view(|_, cx| SettingsPage::new(cx));
+    cx.simulate_resize(gpui::size(px(1100.), px(1600.)));
+    let asked: Rc<std::cell::Cell<bool>> = Rc::default();
+    cx.update(|_, cx| {
+        let asked = asked.clone();
+        cx.subscribe(&page, move |_, event, _| {
+            if let SettingsPageEvent::Confirm(_) = event {
+                asked.set(true);
+            }
+        })
+        .detach();
+    });
+    page.update_in(cx, |page, window, cx| {
+        page.select(Section::Sharing, window, cx)
+    });
+    let mut status = status(true, Some(7400));
+    status.devices.push(Device {
+        id: DeviceId("d2".into()),
+        ..device()
+    });
+    client.update(cx, |client, cx| client.set_network_for_test(status, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sharing-this-device-0").is_none());
+    assert!(cx.debug_bounds("sharing-this-device-1").is_some());
+
+    let revokes = |requests: &Requests| {
+        requests
+            .borrow()
+            .iter()
+            .filter(|request| matches!(request, NetworkRequest::Revoke(_)))
+            .count()
+    };
+    click("sharing-revoke-1", cx);
+    assert!(asked.get());
+    assert_eq!(revokes(&requests), 0);
+    asked.set(false);
+    click("sharing-revoke-0", cx);
+    assert!(!asked.get());
+    assert_eq!(revokes(&requests), 1);
+}

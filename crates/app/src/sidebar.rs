@@ -207,6 +207,10 @@ pub struct Sidebar {
     /// Raised when Machines or the app settings say the threads may have changed.
     threads_data_revision: u64,
     archived_shown: usize,
+    /// The phone's Archived is open: folded each time the app starts, as Snoozed is.
+    phone_archived_expanded: bool,
+    /// Whether the phone's text is too large for a title and its status on one line.
+    phone_rows_are_tight: bool,
     /// Whether the Terminals shelf is open. This window's alone.
     shells_expanded: bool,
     /// Whether the Working group is open. This window's alone.
@@ -297,10 +301,10 @@ impl Sidebar {
                     }
                     MachinesEvent::Refused(machine) => {
                         let machine = this.machines.read(cx).label(*machine, cx);
-                        this.show_refusal(format!("{machine} is offline, so nothing changed"), cx)
+                        this.show_note(format!("{machine} is offline, so nothing changed"), cx)
                     }
                     MachinesEvent::TitleFailed(reason) => {
-                        this.show_refusal(format!("Couldn't title the thread: {reason}"), cx)
+                        this.show_note(format!("Couldn't title the thread: {reason}"), cx)
                     }
                     _ => {}
                 },
@@ -341,6 +345,8 @@ impl Sidebar {
             search_results_cache: std::cell::RefCell::new(None),
             threads_data_revision: 0,
             archived_shown: ARCHIVED_INITIAL_COUNT,
+            phone_archived_expanded: false,
+            phone_rows_are_tight: false,
             shells_expanded: true,
             working_expanded: true,
             snoozed_expanded: false,
@@ -462,7 +468,7 @@ impl Render for Sidebar {
             .child(self.render_header(window, cx))
             .child(self.render_threads(has_projects, window, cx))
             .children(self.render_held_thread(window, cx))
-            .children(self.render_card_menu())
+            .children(self.render_card_menu(window, cx))
             .children(self.render_refusal_notice(cx))
             .children(self.render_undo_notice(cx, false))
             .child(render_sidebar_foot(cx))

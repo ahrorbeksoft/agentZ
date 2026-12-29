@@ -6,7 +6,7 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::{DynamicSpacing, ElevationIndex, prelude::*};
+use crate::{DynamicSpacing, ElevationIndex, prelude::*, utils::has_touch_sizes};
 
 /// A trait for buttons that can be Selected. Enables setting the [`ButtonStyle`] of a button when it is selected.
 pub trait SelectableButton: Toggleable {
@@ -516,7 +516,29 @@ pub struct ButtonLike {
     focus_handle: Option<FocusHandle>,
 }
 
+/// What a small button measures at least where fingers press it: short of a list row's height,
+/// as buttons sit in rows and headers of their own.
+const TOUCH_BUTTON_SIZE: Pixels = px(36.);
+
 impl ButtonLike {
+    /// An icon alone, wide enough for a finger, unless its size was chosen to touch nothing
+    /// around it.
+    pub(super) fn touch_sized(mut self, cx: &App) -> Self {
+        if has_touch_sizes(cx) && self.size != ButtonSize::None {
+            self.width = Some(TOUCH_BUTTON_SIZE.into());
+            self.height = Some(TOUCH_BUTTON_SIZE.into());
+        }
+        self
+    }
+
+    /// Words in a button, tall enough for a finger, unless its height was chosen.
+    pub(super) fn touch_tall(mut self, cx: &App) -> Self {
+        if has_touch_sizes(cx) && self.size != ButtonSize::None && self.height.is_none() {
+            self.height = Some(TOUCH_BUTTON_SIZE.into());
+        }
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             base: div(),

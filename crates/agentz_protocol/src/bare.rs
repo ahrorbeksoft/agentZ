@@ -92,11 +92,15 @@ pub enum UpdateStep {
     Restarting,
 }
 
-/// Why an update didn't happen. The server keeps running the old binary.
+/// Why an update didn't happen. The server keeps running the old binary, unless it's `stopping`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateFailure {
     pub stage: UpdateStage,
     pub message: String,
+    /// The server was on its way out as it was asked, stopped or handed off to another: ask
+    /// whichever runs next, if any does.
+    #[serde(default)]
+    pub stopping: bool,
 }
 
 impl std::fmt::Display for UpdateFailure {

@@ -43,13 +43,13 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .card:hover { border-color: var(--accent); }
 .thumb { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #111214; border-bottom: 1px solid var(--border); }
 .thumb .state { position: absolute; left: 8px; top: 8px; }
-.thumb .state .tag { background: var(--solid-background); }
+.thumb .state .tag { background: var(--background); }
 .mosaic { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; }
 .mosaic.one { grid-template-columns: 1fr; grid-template-rows: 1fr; }
 .mosaic.two { grid-template-rows: 1fr; }
 .mosaic img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
-.blank { position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); background: var(--solid-background); }
-.doc { position: absolute; inset: 0; background: var(--solid-background); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; overflow: hidden; }
+.blank { position: absolute; inset: 0; display: grid; place-items: center; color: var(--placeholder); background: var(--background); }
+.doc { position: absolute; inset: 0; background: var(--background); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; overflow: hidden; }
 .doc b { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .doc p { margin: 0 0 3px; font-size: 10px; line-height: 1.45; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; flex: none; }
 .doc i { height: 5px; border-radius: 3px; background: var(--hover); display: block; flex: none; }
