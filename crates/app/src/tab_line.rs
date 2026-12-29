@@ -428,6 +428,8 @@ impl RenderOnce for LineTab {
                         let name = name.clone();
                         move || format!("{name}-title")
                     })
+                    // Kept by its id, the hover is known as the text takes its color.
+                    .id("title")
                     .flex_1()
                     .min_w_0()
                     .text_size(title_size())
