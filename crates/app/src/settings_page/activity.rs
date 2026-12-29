@@ -17,7 +17,8 @@ use gpui::{AnyElement, App, Context, Entity, EntityId, Subscription, Task, WeakE
 use ui::{Switch, Tooltip, prelude::*};
 
 use super::rows::{
-    ContentRow, on_page, render_row, render_section_title, render_section_with_note, row_button,
+    CardRow, ContentRow, divided_rows, on_page, render_row, render_section_title,
+    render_section_with_note, row_button,
 };
 use super::search::{searched_section, section_rows};
 use super::sharing::MachineScope;
@@ -291,7 +292,6 @@ impl SettingsPage {
             );
         }
         rows.extend(self.render_unread_logs(cx));
-        let count = rows.len();
         let mut content = Vec::new();
         if let Some(rows) = section_rows(CHANGES_TITLE, rows, cx) {
             let title = h_flex()
@@ -301,11 +301,8 @@ impl SettingsPage {
             content.push(ContentRow::section(searched_section(Some(title), cx)));
             // The log can have thousands of changes, so each is a row of the page's list,
             // drawn as part of one card.
-            content.extend(rows.into_iter().enumerate().map(|(index, row)| {
-                let row = render_card_row(row, index == 0, index + 1 == count, cx);
-                let space_above = if index == 0 { TITLE_SPACING } else { rems(0.) };
-                ContentRow::new(searched_section(Some(row), cx), space_above)
-            }));
+            let rows = rows.into_iter().map(CardRow::from).collect();
+            content.extend(divided_rows(rows, TITLE_SPACING, cx).map(|row| row.searched(cx)));
         }
         content.push(ContentRow::section(self.render_always_allowed(cx)));
         content
@@ -482,21 +479,6 @@ impl ActivityPage {
         self.changes
             .sort_by_key(|change| std::cmp::Reverse(change.activity.at));
     }
-}
-
-/// A row of a card whose rows are each laid out on their own, framed as `render_rows` frames
-/// them together.
-fn render_card_row(row: AnyElement, is_first: bool, is_last: bool, cx: &App) -> AnyElement {
-    let colors = cx.theme().colors();
-    div()
-        .border_x_1()
-        .border_b_1()
-        .border_color(colors.border)
-        .bg(colors.panel_background)
-        .when(is_first, |row| row.border_t_1().rounded_t_lg())
-        .when(is_last, |row| row.rounded_b_lg())
-        .child(row)
-        .into_any_element()
 }
 
 /// A change's row. It's built as it's laid out, so the many out of view cost next to nothing.

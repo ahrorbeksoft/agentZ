@@ -518,6 +518,14 @@ impl ContentRow {
         is_kept(&mut self.element, cx)
     }
 
+    /// One of a section the search went through itself.
+    pub(super) fn searched(self, cx: &App) -> Self {
+        Self {
+            element: searched_section(Some(self.element), cx),
+            ..self
+        }
+    }
+
     pub(super) fn height(&self) -> Option<RowHeight> {
         self.height
     }
