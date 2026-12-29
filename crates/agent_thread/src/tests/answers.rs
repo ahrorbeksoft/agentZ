@@ -214,6 +214,46 @@ async fn two_questions_keep_both_answers() {
     assert!(reply.contains("question_1"), "{reply}");
 }
 
+/// A tool call the agent shows only to ask permission for, and says nothing more of, ends with
+/// its turn rather than counting on under it: done, or failed once denied.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_shown_only_to_ask_ends_with_its_turn() {
+    for (option, status) in [
+        ("allow", acp::ToolCallStatus::Completed),
+        ("deny", acp::ToolCallStatus::Failed),
+    ] {
+        let Some(command) = mock_agent(&[]) else {
+            return;
+        };
+        let mut thread = start(command, None);
+        thread
+            .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+            .await;
+        thread.update(|thread| thread.send("permission".into()));
+        thread
+            .wait_until(|thread| !thread.state.permission_requests.is_empty())
+            .await;
+        let tool_call_id = thread.thread.state.permission_requests[0]
+            .tool_call_id
+            .clone();
+        thread.update(|thread| {
+            thread.respond_to_permission(&tool_call_id, acp::PermissionOptionId::new(option))
+        });
+        thread.wait_until(|thread| !thread.is_working()).await;
+        let tool_call = thread
+            .thread
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                Entry::ToolCall(tool_call) if tool_call.id == tool_call_id => Some(tool_call),
+                _ => None,
+            })
+            .expect("the tool call");
+        assert_eq!(tool_call.status, status, "{option}");
+        assert_eq!(tool_call.duration, None);
+    }
+}
+
 /// The permission option chosen stays on its tool call, and a No ends it failed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_permissions_answer_stays_on_its_tool_call() {

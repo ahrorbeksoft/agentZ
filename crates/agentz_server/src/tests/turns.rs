@@ -574,6 +574,27 @@ async fn images_are_kept_for_the_thread() {
     assert_eq!(file.mime_type, "image/png");
     assert_eq!(base64.decode(file.data).expect("base64"), png);
 
+    // A file sent to the thread is read back for the one made in its place; no other is.
+    let Response::UploadedFile(uploaded) = client
+        .ok(Request::UploadFile {
+            thread_id,
+            name: "pasted-text.txt".into(),
+            data: base64.encode("a long paste"),
+        })
+        .await
+    else {
+        panic!("expected where the file is");
+    };
+    for (path, expected) in [
+        (uploaded, Some(base64.encode("a long paste"))),
+        (cart, None),
+    ] {
+        let response = client
+            .ok(Request::ReadUploadedFile { thread_id, path })
+            .await;
+        assert_eq!(response, Response::UploadedFileData(expected));
+    }
+
     // Only well-formed ids name an image, and deleting the thread forgets its images.
     let attachments = server
         .data_dir

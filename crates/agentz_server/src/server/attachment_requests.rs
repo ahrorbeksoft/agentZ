@@ -29,7 +29,8 @@ impl Server {
             Request::AddAttachment { thread_id, .. }
             | Request::Attachment { thread_id, .. }
             | Request::ImageFile { thread_id, .. }
-            | Request::UploadFile { thread_id, .. } => *thread_id,
+            | Request::UploadFile { thread_id, .. }
+            | Request::ReadUploadedFile { thread_id, .. } => *thread_id,
             _ => {
                 return self.respond(
                     client,
@@ -62,6 +63,12 @@ impl Server {
                 attachments
                     .add_file(&name, &bytes)
                     .map(Response::UploadedFile)
+            }
+            Request::ReadUploadedFile { path, .. } => {
+                let bytes = attachments.read_file(&path)?;
+                Ok(Response::UploadedFileData(bytes.map(|bytes| {
+                    base64::engine::general_purpose::STANDARD.encode(bytes)
+                })))
             }
             _ => Err(anyhow!("not an attachment request")),
         };

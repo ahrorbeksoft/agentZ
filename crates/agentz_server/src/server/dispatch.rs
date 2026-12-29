@@ -263,7 +263,8 @@ impl Server {
                     request @ (Request::AddAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
-                    | Request::UploadFile { .. }),
+                    | Request::UploadFile { .. }
+                    | Request::ReadUploadedFile { .. }),
             } => self.attachment_request(client, id, request),
             Input::Request {
                 client,
@@ -685,7 +686,10 @@ impl Server {
             Request::AddAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
-            | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
+            | Request::UploadFile { .. }
+            | Request::ReadUploadedFile { .. } => {
+                Err(anyhow!("attachments are handled separately"))
+            }
             Request::RespondToPermission {
                 connection,
                 tool_call_id,

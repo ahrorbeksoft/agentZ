@@ -56,6 +56,7 @@ impl ProjectStore {
             terminal: None,
             forked_from: None,
             subchat: None,
+            mode_before_plan: None,
             is_draft: false,
             unsent_text: None,
             unsent_mentions: Vec::new(),

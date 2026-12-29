@@ -636,6 +636,34 @@ async fn update_steps_works_live_and_across_history_replay() {
     );
 }
 
+/// An image attached before the agent said it takes none reaches it as the file it's kept in.
+#[test]
+fn an_agent_that_takes_no_images_gets_the_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let attachments =
+        crate::attachments::Attachments::for_thread(dir.path(), projects::ThreadId(1));
+    let id = attachments.add("image/png", b"a picture").expect("kept");
+    let kept = attachments.path(&id);
+    let mut thread = AgentThread::failed("Mock".into(), "not started");
+    thread.set_attachments(attachments);
+    let image = crate::message_parts::MessagePart::Image {
+        id,
+        data: "YSBwaWN0dXJl".into(),
+    };
+    let blocks = thread.content_blocks(vec![image.clone()]);
+    let [acp::ContentBlock::ResourceLink(link)] = blocks.as_slice() else {
+        panic!("expected a link, got {blocks:?}");
+    };
+    assert_eq!(
+        link.uri,
+        url::Url::from_file_path(&kept).expect("a URL").as_str()
+    );
+
+    thread.view.state.capabilities.prompt_capabilities.image = true;
+    let blocks = thread.content_blocks(vec![image]);
+    assert!(matches!(blocks.as_slice(), [acp::ContentBlock::Image(_)]));
+}
+
 #[test]
 fn devin_tool_calls_keep_input_read_raw_output_and_attach_viewed_images() {
     let dir = tempfile::tempdir().expect("temp dir");

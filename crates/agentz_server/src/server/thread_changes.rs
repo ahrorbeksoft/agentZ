@@ -304,6 +304,9 @@ impl Server {
                         });
                     }
                 }
+                (ConnectionId::Thread(thread_id), AgentThreadEvent::ModeBeforePlan(mode)) => {
+                    self.projects.set_mode_before_plan(thread_id, mode)
+                }
                 // What agentZ logged in, until the agent is logged out or in again elsewhere.
                 (_, AgentThreadEvent::LoggedIn(method)) => {
                     logged_in_or_out = true;

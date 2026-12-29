@@ -170,6 +170,8 @@ impl ProjectStore {
         thread.next_agent = None;
         // Filled in once the agent's session opens.
         thread.model = None;
+        // Its modes are its own, even one of the same name.
+        thread.mode_before_plan = None;
         self.changed();
         returning
     }
@@ -214,6 +216,16 @@ impl ProjectStore {
             && thread.model.as_deref() != Some(model.as_str())
         {
             thread.model = Some(model);
+            self.changed();
+        }
+    }
+
+    /// The thread entered Plan mode from `mode`, or left it (`None`).
+    pub fn set_mode_before_plan(&mut self, id: ThreadId, mode: Option<String>) {
+        if let Some(thread) = self.threads.iter_mut().find(|thread| thread.id == id)
+            && thread.mode_before_plan != mode
+        {
+            thread.mode_before_plan = mode;
             self.changed();
         }
     }

@@ -346,6 +346,20 @@ impl AgentThread {
         parts
             .into_iter()
             .filter_map(|part| {
+                let part = match part {
+                    // Attached before the agent said it takes none, or for another agent: it
+                    // gets the file the image is kept in.
+                    MessagePart::Image { id, data } if !capabilities.image => {
+                        match &self.attachments {
+                            Some(attachments) => MessagePart::File {
+                                path: attachments.path(&id),
+                                contents: None,
+                            },
+                            None => MessagePart::Image { id, data },
+                        }
+                    }
+                    part => part,
+                };
                 part.into_content_block(capabilities.embedded_context, capabilities.image)
             })
             .collect()
@@ -546,6 +560,9 @@ impl AgentThread {
             return;
         }
         let outcome = std::mem::take(&mut self.turn_outcome);
+        if !working {
+            self.end_pending_tool_calls(outcome);
+        }
         // One that failed before it was stopped is a stopped one.
         let failure = self
             .turn_failure

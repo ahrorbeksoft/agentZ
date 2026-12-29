@@ -88,9 +88,11 @@ pub use projects::LoginIdentity;
 pub enum SessionRestore {
     /// A brand-new conversation.
     New,
-    /// The previous session was loaded and the agent replayed its history.
+    /// The previous session goes on with its conversation shown: the agent replayed it, or
+    /// agentZ had kept it.
     Loaded,
-    /// The previous session continues, but the agent can't show its earlier messages.
+    /// The previous session continues, but the agent can't show its earlier messages, and
+    /// agentZ has none of them.
     ResumedWithoutHistory,
     /// The previous session couldn't be restored, so a new one was started.
     Unavailable,

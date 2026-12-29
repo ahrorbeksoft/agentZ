@@ -2,8 +2,8 @@
 //! the YOLO mode agentZ offers for Antigravity (`agy acp`), which has none of its own.
 
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::agents::select_offers;
-use agentz_protocol::thread::{Entry, ModeSwitch, ToolAnswer};
+use agentz_protocol::agents::{select_choices_of, select_offers};
+use agentz_protocol::thread::{Entry, ModeSwitch, SessionDefaults, ToolAnswer};
 
 use crate::{AgentThread, AgentThreadEvent, MessageKind};
 
@@ -252,6 +252,63 @@ impl AgentThread {
     pub(crate) fn mode_option_reported(&mut self) {
         let mode = chosen_mode(&self.view.state.config_options);
         self.agent_mode_reported(mode);
+    }
+
+    /// Tells the thread's owner the mode it leaves as it enters Plan mode, and that it left
+    /// Plan, as its settings go from [`Self::choices`] to `choices`.
+    pub(crate) fn note_plan_mode(&mut self, choices: &SessionDefaults) {
+        let before = self
+            .choices
+            .as_ref()
+            .and_then(|choices| self.mode_among(choices));
+        let (Some(before), Some(now)) = (before, self.mode_among(choices)) else {
+            return;
+        };
+        match (self.is_plan_mode(&before), self.is_plan_mode(&now)) {
+            (false, true) => self.emit(AgentThreadEvent::ModeBeforePlan(Some(before))),
+            (true, false) => self.emit(AgentThreadEvent::ModeBeforePlan(None)),
+            _ => {}
+        }
+    }
+
+    /// The mode `choices` has, by the agent's mode selector or, without one, its modes.
+    fn mode_among(&self, choices: &SessionDefaults) -> Option<String> {
+        let options = &self.view.state.config_options;
+        let Some(selector) = options.iter().find(|option| is_mode_option(option)) else {
+            return choices.mode.as_ref().map(|mode| mode.0.to_string());
+        };
+        choices
+            .config_options
+            .iter()
+            .find_map(|(id, value)| match value {
+                acp::SessionConfigOptionValue::ValueId { value } if *id == selector.id => {
+                    Some(value.0.to_string())
+                }
+                _ => None,
+            })
+    }
+
+    /// Whether `mode` is Plan by its id or its name, as the app tells it.
+    fn is_plan_mode(&self, mode: &str) -> bool {
+        let state = &self.view.state;
+        let of_selector = state
+            .config_options
+            .iter()
+            .filter(|option| is_mode_option(option))
+            .filter_map(|option| match &option.kind {
+                acp::SessionConfigKind::Select(select) => Some(select_choices_of(select)),
+                _ => None,
+            })
+            .flatten();
+        let of_modes = state
+            .modes
+            .iter()
+            .flat_map(|modes| &modes.available_modes)
+            .map(|offered| (offered.id.0.to_string(), offered.name.clone()));
+        mode.to_ascii_lowercase().contains("plan")
+            || of_selector
+                .chain(of_modes)
+                .any(|(id, name)| id == mode && name.to_ascii_lowercase().contains("plan"))
     }
 
     /// Notes a change of the agent's mode from `before` on the tool call this turn that asked
