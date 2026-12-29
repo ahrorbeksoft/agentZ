@@ -150,7 +150,10 @@ impl AgentView {
         } else {
             MIN_AGENT_PANEL_WIDTH
         };
-        !self.is_panel_undocked && !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
+        // A phone held sideways is wide enough, but has the panel as a sheet either way.
+        !self.in_mobile_shell
+            && !self.is_panel_undocked
+            && !self.is_narrower_than(MIN_INSPECTOR_CONVERSATION_WIDTH + beside)
     }
 
     /// What the panel takes beside the conversation until it's dragged, docked or as a card,

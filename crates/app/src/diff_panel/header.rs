@@ -292,7 +292,7 @@ impl DiffPanel {
         }
     }
 
-    pub(super) fn render_summary(&self, diff: &ThreadDiff) -> Option<AnyElement> {
+    pub(super) fn render_summary(&self, diff: &ThreadDiff, cx: &App) -> Option<AnyElement> {
         if diff.files.is_empty() {
             return None;
         }
@@ -314,29 +314,54 @@ impl DiffPanel {
                 None => String::new(),
             },
         };
+        // Fingers get no tooltip to say why Revert is off.
+        let no_revert = match &diff.restore {
+            RestoreAvailability::Unavailable(reason)
+                if has_touch_sizes(cx)
+                    && self.can_revert_scope(diff)
+                    && !self.shows_undo_revert(diff) =>
+            {
+                Some(SharedString::from(reason.clone()))
+            }
+            _ => None,
+        };
+        let summary = h_flex()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .flex_none()
+            .child(
+                Label::new(if count == 1 {
+                    "1 file".to_string()
+                } else {
+                    format!("{count} files")
+                })
+                .size(LabelSize::Small),
+            )
+            .child(line_stat(additions, deletions))
+            .child(div().flex_1())
+            .child(
+                div().debug_selector(|| "diff-summary-end".into()).child(
+                    Label::new(compared)
+                        .size(LabelSize::Small)
+                        .color(Color::Muted),
+                ),
+            );
         Some(
-            h_flex()
-                .px_2()
-                .py_1()
-                .gap_2()
+            v_flex()
                 .flex_none()
-                .child(
-                    Label::new(if count == 1 {
-                        "1 file".to_string()
-                    } else {
-                        format!("{count} files")
-                    })
-                    .size(LabelSize::Small),
-                )
-                .child(line_stat(additions, deletions))
-                .child(div().flex_1())
-                .child(
-                    div().debug_selector(|| "diff-summary-end".into()).child(
-                        Label::new(compared)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    ),
-                )
+                .child(summary)
+                .children(no_revert.map(|reason| {
+                    div()
+                        .debug_selector(|| "diff-no-revert".into())
+                        .px_2()
+                        .pb_1p5()
+                        .child(
+                            Label::new(reason)
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
+                        )
+                }))
                 .into_any_element(),
         )
     }

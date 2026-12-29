@@ -8,6 +8,10 @@ use super::Shell;
 use super::mobile_layers::MobileLayer;
 use crate::edge_swipe::{self, edge_swipe_layer, render_edge_swipe};
 use crate::machines::ThreadKey;
+use crate::responsive::SafeAreaInsets;
+
+/// A page lower than this keeps its height for the conversation.
+const LOW_PAGE_HEIGHT: Pixels = px(480.);
 
 impl Shell {
     /// One phone page at a time: the home list, or the pushed thread (or what covers it
@@ -19,11 +23,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let showing_thread = self.mobile_showing_thread && self.active_thread.is_some();
+        // Held sideways, the page stays clear of the notch and the rounded corners.
+        let insets = SafeAreaInsets::current();
         if !showing_thread {
             return div()
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                .bg(cx.theme().colors().panel_background)
+                .pl(insets.left)
+                .pr(insets.right)
                 .child(self.render_mobile_home_page(cx))
                 .into_any_element();
         }
@@ -31,16 +40,16 @@ impl Shell {
         let layer = self.mobile_layer(cx);
         let covers_thread = layer.is_some();
         let has_file = matches!(layer, Some(MobileLayer::File(_)));
-        let page = self.render_mobile_thread_page(layer, main_background, cx);
+        let page = self.render_mobile_thread_page(layer, main_background, window, cx);
         let width = window.viewport_size().width;
         let border = cx.theme().colors().border;
         let swiping = !self.edge_swipe.is_idle();
         let content = if swiping {
             let under_page = if has_file {
                 let under = self.mobile_layer_under_file(cx);
-                self.render_mobile_thread_page(under, main_background, cx)
+                self.render_mobile_thread_page(under, main_background, window, cx)
             } else if covers_thread {
-                self.render_mobile_thread_page(None, main_background, cx)
+                self.render_mobile_thread_page(None, main_background, window, cx)
             } else if let Some(parent) = self.mobile_parent(cx) {
                 self.render_mobile_parent_page(parent, main_background, cx)
             } else {
@@ -68,6 +77,9 @@ impl Shell {
             .min_h_0()
             .w_full()
             .relative()
+            .bg(cx.theme().colors().panel_background)
+            .pl(insets.left)
+            .pr(insets.right)
             .child(content)
             .child(edge_swipe_layer(move |event, window, cx| {
                 shell
@@ -105,9 +117,12 @@ impl Shell {
         &self,
         layer: Option<MobileLayer>,
         main_background: Hsla,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let covers_thread = layer.is_some();
+        // Sideways or over a keyboard there's no height for it.
+        let is_low = window.viewport_size().height < LOW_PAGE_HEIGHT;
         let header = self.render_mobile_thread_header(layer.as_ref(), cx);
         let content = match layer {
             Some(MobileLayer::File(viewer)) => div()
@@ -138,7 +153,7 @@ impl Shell {
             }
         };
         // What covers a thread, or a message being written, has the page to itself.
-        let banner = if covers_thread || self.is_mobile_typing(cx) {
+        let banner = if covers_thread || is_low || self.is_mobile_typing(cx) {
             None
         } else {
             self.render_mobile_attention_banner(cx)

@@ -544,7 +544,7 @@ impl Render for DiffPanel {
             .diff
             .as_ref()
             .filter(|_| notice.is_none())
-            .and_then(|diff| self.render_summary(diff));
+            .and_then(|diff| self.render_summary(diff, cx));
 
         let body = match (notice, self.diff.clone()) {
             (None, Some(diff)) => {

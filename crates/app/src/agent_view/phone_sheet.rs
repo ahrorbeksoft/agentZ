@@ -40,6 +40,9 @@ pub(crate) enum PhoneSheet {
     },
 }
 
+/// A sheet on a phone held sideways, in the middle.
+const MAX_SHEET_WIDTH: gpui::Pixels = px(560.);
+
 impl AgentView {
     pub(crate) fn open_phone_sheet(
         &mut self,
@@ -132,7 +135,9 @@ impl AgentView {
         let panel = v_flex()
             .debug_selector(|| "phone-sheet".into())
             .w_full()
-            .max_h(viewport.height * 0.85)
+            .max_w(MAX_SHEET_WIDTH)
+            .mx_auto()
+            .max_h((viewport.height * 0.85).min(viewport.height - insets.top - px(12.)))
             .bg(panel_background)
             .rounded_tl(px(18.))
             .rounded_tr(px(18.))
