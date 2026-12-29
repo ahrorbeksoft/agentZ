@@ -46,7 +46,9 @@ impl Server {
         }
         if matches!(
             request,
-            Request::AddAttachment { .. } | Request::UploadFile { .. }
+            Request::AddAttachment { .. }
+                | Request::CopyAttachment { .. }
+                | Request::UploadFile { .. }
         ) {
             self.attachment_kept_for_draft(thread_id);
         }
