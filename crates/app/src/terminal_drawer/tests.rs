@@ -172,7 +172,7 @@ fn tabs_name_what_runs_and_switch_shells(cx: &mut TestAppContext) {
     let names = drawer.read_with(cx, |drawer, cx| {
         [1, 2].map(|number| drawer.listed_terminal(number, cx).name().to_string())
     });
-    assert_eq!(names, ["Shell", "npm run dev"]);
+    assert_eq!(names, ["Terminal", "npm run dev"]);
 
     let second = tab(cx, 2);
     cx.simulate_click(second.center(), gpui::Modifiers::none());

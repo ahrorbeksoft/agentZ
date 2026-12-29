@@ -471,7 +471,7 @@ pub(super) async fn maintain_connection(
                         let Ok((registry_hash, projects)) = this.read_with(cx, |this, cx| {
                             (
                                 this.registry.read(cx).known_hash(),
-                                this.projects_revision(),
+                                this.resumed_projects_revision(),
                             )
                         }) else {
                             return;

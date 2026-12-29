@@ -15,8 +15,8 @@ use ui::prelude::*;
 
 use super::held_thread::{DraggedThread, HeldShape};
 use super::thread_list_rows::{ThreadListRowKey, is_working_card};
-use super::{ARCHIVED_ROW_HEIGHT, Sidebar, SidebarEvent};
-use crate::machines::{MachineId, ThreadKey, by_latest_activity};
+use super::{ARCHIVED_ROW_HEIGHT, Shelf, Sidebar, SidebarEvent};
+use crate::machines::{MachineId, Scope, ThreadKey, by_latest_activity};
 use crate::slide_drag::{
     DRAG_SCROLL_STEP, SlideDrag, drag_scroll_direction, eased_progress, scroll_while_held,
 };
@@ -415,6 +415,55 @@ impl Sidebar {
         })
     }
 
+    /// Where the first card is, or would be, from the row of a card of the Working group or an
+    /// archived thread, with no other card measured.
+    fn first_card_place(
+        &self,
+        picked: ThreadKey,
+        rem: Pixels,
+        cx: &App,
+    ) -> Option<gpui::Bounds<Pixels>> {
+        let shows_all = self.machines.read(cx).scope(cx) == Scope::All;
+        let card = ThreadListRowKey::Card(picked);
+        let (index, row) = self
+            .thread_list_row_keys
+            .iter()
+            .enumerate()
+            .find(|(_, row)| {
+                **row == card || **row == ThreadListRowKey::Slim(Shelf::Archived, picked)
+            })?;
+        let bounds = self.thread_list_content_bounds(index)?;
+        let height = if *row == card {
+            bounds.size.height
+        } else {
+            self.estimated_row_height(card, rem, shows_all)
+        };
+        // The drafts are all there is above the cards.
+        let above = self
+            .thread_list_row_keys
+            .iter()
+            .enumerate()
+            .take_while(|(_, row)| {
+                matches!(
+                    row,
+                    ThreadListRowKey::Draft(_) | ThreadListRowKey::DraftDivider
+                )
+            })
+            .map(|(index, row)| {
+                self.thread_list_content_bounds(index).map_or_else(
+                    || self.estimated_row_height(*row, rem, shows_all),
+                    |bounds| bounds.size.height,
+                )
+            })
+            .fold(px(0.), |sum, height| sum + height);
+        // The list's padding, where its first row starts.
+        let top = self.thread_list.viewport_bounds().top() + rem * 0.25 + above;
+        Some(gpui::Bounds::new(
+            gpui::point(bounds.left(), top),
+            gpui::size(bounds.size.width, height),
+        ))
+    }
+
     /// Picks up a thread's card, or an archived thread's row held `row_grab` down from its
     /// top, as the list last drew them.
     pub(super) fn start_thread_drag(
@@ -484,16 +533,23 @@ impl Sidebar {
                     .enumerate()
                     .find_map(|(index, bounds)| bounds.map(|bounds| (index, bounds)))
             });
-        let Some((reference_index, reference)) = reference else {
-            return;
-        };
-        let first = gpui::Bounds::new(
-            gpui::point(
-                reference.left(),
-                reference.top() - reference.size.height * reference_index as f32,
+        let first = match reference {
+            Some((index, reference)) => gpui::Bounds::new(
+                gpui::point(
+                    reference.left(),
+                    reference.top() - reference.size.height * index as f32,
+                ),
+                reference.size,
             ),
-            reference.size,
-        );
+            // None in view, as where every thread is at work or archived, or the list is
+            // scrolled down to its shelves: the picked up row stands in for them.
+            None => {
+                let Some(first) = self.first_card_place(key, rem, cx) else {
+                    return;
+                };
+                first
+            }
+        };
         let mut lengths = HashMap::default();
         let mut pinned = Vec::new();
         let mut active = Vec::new();
@@ -501,7 +557,7 @@ impl Sidebar {
             let height = card_bounds
                 .get(index)
                 .and_then(|bounds| *bounds)
-                .map_or(reference.size.height, |bounds| bounds.size.height);
+                .map_or(first.size.height, |bounds| bounds.size.height);
             lengths.insert(DragItem::Thread(*card_key), height);
             if card.is_pinned() {
                 pinned.push(*card_key);

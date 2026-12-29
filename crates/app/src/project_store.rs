@@ -12,7 +12,7 @@ use agentz_protocol::skills::ProjectSkill;
 use agentz_protocol::terminal::TerminalCommand;
 use agentz_protocol::workspace::{ProjectGit, WorkspaceChoice, WorkspaceRemoval};
 use agentz_protocol::{Request, Response};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use gpui::{App, AppContext as _, Context, EventEmitter, Task, WeakEntity};
@@ -63,6 +63,8 @@ pub enum ProjectStoreEvent {
     /// The user snoozed, archived or unpinned the thread from this app, which offers to undo
     /// it for a moment.
     Undoable(ThreadId, ThreadUndo),
+    /// The user changed something of a machine that isn't connected, which was left as it was.
+    Refused,
 }
 
 /// What the user did to a thread from this app that Undo takes back (t3code's thread undo).
@@ -234,6 +236,30 @@ impl ProjectStore {
         }
     }
 
+    /// Sends a change this copy shows already.
+    fn send_change(&self, request: Request, cx: &mut App) {
+        if let Some(client) = self.client.upgrade() {
+            ServerClient::send_change(&client, request, cx);
+        }
+    }
+
+    /// Whether the machine is there to take a change. One made here while it isn't would look
+    /// done, and be undone as the machine came back.
+    pub fn takes_changes(&self, cx: &App) -> bool {
+        self.client
+            .upgrade()
+            .is_some_and(|client| client.read(cx).is_online())
+    }
+
+    /// [`Self::takes_changes`], which tells the user when it doesn't.
+    pub fn take_change(&self, cx: &mut Context<Self>) -> bool {
+        let takes = self.takes_changes(cx);
+        if !takes {
+            cx.emit(ProjectStoreEvent::Refused);
+        }
+        takes
+    }
+
     fn server_request(&self, request: Request, cx: &App) -> BoxFuture<'static, Result<Response>> {
         match self.client.upgrade() {
             Some(client) => client.read(cx).request(request),
@@ -242,21 +268,21 @@ impl ProjectStore {
     }
 
     pub fn toggle_archived_expanded(&mut self, cx: &mut Context<Self>) {
-        self.send(Request::ToggleArchivedExpanded, cx)
+        self.store.toggle_archived_expanded();
+        cx.notify();
+        self.send_change(Request::ToggleArchivedExpanded, cx)
     }
 
     pub fn toggle_workspaces_expanded(&mut self, cx: &mut Context<Self>) {
-        self.send(Request::ToggleWorkspacesExpanded, cx)
+        self.store.toggle_workspaces_expanded();
+        cx.notify();
+        self.send_change(Request::ToggleWorkspacesExpanded, cx)
     }
 
     /// Makes a Workspaces thread one of the project its folder is in, adding the folder as a
     /// project when it's in none.
     pub fn move_to_agents(&mut self, id: ThreadId, cx: &mut Context<Self>) -> Task<Result<()>> {
-        self.request(
-            Request::MoveToAgents(id),
-            |response| matches!(response, Response::Ok).then_some(()),
-            cx,
-        )
+        self.request(Request::MoveToAgents(id), ok_response, cx)
     }
 
     /// The limit notice's Continue at <reset>, or with `on: false` its cancel.
@@ -268,13 +294,18 @@ impl ProjectStore {
     ) -> Task<Result<()>> {
         self.request(
             Request::ContinueAtReset { thread_id: id, on },
-            |response| matches!(response, Response::Ok).then_some(()),
+            ok_response,
             cx,
         )
     }
 
     pub fn set_thread_order(&mut self, order: ThreadOrder, cx: &mut Context<Self>) {
-        self.send(Request::SetThreadOrder(order), cx)
+        if !self.take_change(cx) {
+            return;
+        }
+        self.store.set_thread_order(order);
+        cx.notify();
+        self.send_change(Request::SetThreadOrder(order), cx)
     }
 
     /// Resolves once the project is in this copy.
@@ -283,13 +314,14 @@ impl ProjectStore {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) -> Task<Result<ProjectId>> {
-        let response = self.server_request(Request::AddProject { path }, cx);
-        cx.background_spawn(async move {
-            match response.await? {
-                Response::ProjectAdded(project_id) => Ok(project_id),
-                response => Err(anyhow!("unexpected response: {response:?}")),
-            }
-        })
+        self.request(
+            Request::AddProject { path },
+            |response| match response {
+                Response::ProjectAdded(project_id) => Some(project_id),
+                _ => None,
+            },
+            cx,
+        )
     }
 
     pub fn set_project_name(&mut self, id: ProjectId, name: &str, cx: &mut Context<Self>) {
@@ -362,21 +394,9 @@ impl ProjectStore {
     }
 
     /// Resolves once the thread is in this copy, after any new workspace is made. The server
-    /// starts its agent right away.
+    /// starts its agent right away, its first session with the model and effort in
+    /// `config_options`.
     pub fn create_thread(
-        &mut self,
-        project_id: ProjectId,
-        agent_id: AgentId,
-        workspace: WorkspaceChoice,
-        account: AccountChoice,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<ThreadId>> {
-        self.create_thread_with_options(project_id, agent_id, workspace, account, Vec::new(), cx)
-    }
-
-    /// [`Self::create_thread`], with the model and effort the thread's first session starts
-    /// with.
-    pub fn create_thread_with_options(
         &mut self,
         project_id: ProjectId,
         agent_id: AgentId,
@@ -393,10 +413,7 @@ impl ProjectStore {
                 account,
                 config_options,
             },
-            |response| match response {
-                Response::ThreadCreated(thread_id) => Some(thread_id),
-                _ => None,
-            },
+            thread_response,
             cx,
         )
     }
@@ -416,10 +433,7 @@ impl ProjectStore {
                 command,
                 workspace,
             },
-            |response| match response {
-                Response::ThreadCreated(thread_id) => Some(thread_id),
-                _ => None,
-            },
+            thread_response,
             cx,
         )
     }
@@ -444,10 +458,7 @@ impl ProjectStore {
                 account,
                 config_options,
             },
-            |response| match response {
-                Response::ThreadCreated(thread_id) => Some(thread_id),
-                _ => None,
-            },
+            thread_response,
             cx,
         )
     }
@@ -470,7 +481,7 @@ impl ProjectStore {
                 account,
                 config_options,
             },
-            |response| matches!(response, Response::Ok).then_some(()),
+            ok_response,
             cx,
         )
     }
@@ -485,10 +496,7 @@ impl ProjectStore {
     ) -> Task<Result<ThreadId>> {
         self.request(
             Request::ForkThread { thread_id, entry },
-            |response| match response {
-                Response::ThreadCreated(thread_id) => Some(thread_id),
-                _ => None,
-            },
+            thread_response,
             cx,
         )
     }
@@ -511,7 +519,7 @@ impl ProjectStore {
                 prompt,
                 put_files_back,
             },
-            |response| matches!(response, Response::Ok).then_some(()),
+            ok_response,
             cx,
         )
     }
@@ -553,11 +561,7 @@ impl ProjectStore {
 
     /// Merges a fork back into the thread it was forked from, for that thread's next message.
     pub fn merge_back(&mut self, thread_id: ThreadId, cx: &mut Context<Self>) -> Task<Result<()>> {
-        self.request(
-            Request::MergeBack(thread_id),
-            |response| matches!(response, Response::Ok).then_some(()),
-            cx,
-        )
+        self.request(Request::MergeBack(thread_id), ok_response, cx)
     }
 
     /// The conversations the agent keeps on this machine for the account (`None` being the
@@ -649,11 +653,7 @@ impl ProjectStore {
     ) -> Task<Result<()>> {
         self.store.set_planned_workspace(thread_id, plan.clone());
         cx.notify();
-        self.request(
-            Request::PlanWorkspace { thread_id, plan },
-            |response| matches!(response, Response::Ok).then_some(()),
-            cx,
-        )
+        self.request(Request::PlanWorkspace { thread_id, plan }, ok_response, cx)
     }
 
     /// Removes a worktree or pasture; without `force`, work it would lose is reported first.
@@ -726,12 +726,16 @@ impl ProjectStore {
 
     // Archiving, pinning and arranging show at once, as the server will have them, so a
     // dropped card stays where it was let go until the server's snapshot replaces this copy.
+    // Without the machine they're refused.
 
     pub fn archive_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
         let placement = self.placement(id);
         self.store.archive_thread(id);
         cx.notify();
-        self.send(Request::ArchiveThread(id), cx);
+        self.send_change(Request::ArchiveThread(id), cx);
         cx.emit(ProjectStoreEvent::Archiving(id));
         cx.emit(ProjectStoreEvent::Undoable(
             id,
@@ -740,15 +744,21 @@ impl ProjectStore {
     }
 
     pub fn unarchive_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
         self.store.unarchive_thread(id);
         cx.notify();
-        self.send(Request::UnarchiveThread(id), cx)
+        self.send_change(Request::UnarchiveThread(id), cx)
     }
 
     pub fn pin_thread(&mut self, id: ThreadId, order_key: Option<String>, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
         self.store.pin_thread(id, order_key.clone()).log_err();
         cx.notify();
-        self.send(
+        self.send_change(
             Request::PinThread {
                 thread_id: id,
                 order_key,
@@ -758,10 +768,13 @@ impl ProjectStore {
     }
 
     pub fn unpin_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
         let placement = self.placement(id);
         self.store.unpin_thread(id);
         cx.notify();
-        self.send(Request::UnpinThread(id), cx);
+        self.send_change(Request::UnpinThread(id), cx);
         if placement.pinned.is_some() {
             cx.emit(ProjectStoreEvent::Undoable(
                 id,
@@ -850,10 +863,13 @@ impl ProjectStore {
         until: SystemTime,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if !self.take_change(cx) {
+            bail!("its machine is offline");
+        }
         self.store.snooze_thread(id, until)?;
         self.schedule_wake(cx);
         cx.notify();
-        self.send(
+        self.send_change(
             Request::SnoozeThread {
                 thread_id: id,
                 until,
@@ -872,9 +888,12 @@ impl ProjectStore {
         {
             return;
         }
+        if !self.take_change(cx) {
+            return;
+        }
         self.store.wake_thread(id);
         cx.notify();
-        self.send(Request::WakeThread(id), cx)
+        self.send_change(Request::WakeThread(id), cx)
     }
 
     pub fn reorder_threads(
@@ -883,12 +902,12 @@ impl ProjectStore {
         keys: Vec<(ThreadId, String)>,
         cx: &mut Context<Self>,
     ) {
-        if keys.is_empty() {
+        if keys.is_empty() || !self.take_change(cx) {
             return;
         }
         self.store.set_order_keys(section, keys.clone()).log_err();
         cx.notify();
-        self.send(Request::ReorderThreads { section, keys }, cx)
+        self.send_change(Request::ReorderThreads { section, keys }, cx)
     }
 
     /// The worktree or pasture that deleting the thread removes too, by its machine's cleanup
@@ -908,9 +927,12 @@ impl ProjectStore {
     /// deleted right after, and its row would otherwise flash above the cards until the server
     /// answers.
     pub fn delete_thread(&mut self, id: ThreadId, cx: &mut Context<Self>) {
+        if !self.take_change(cx) {
+            return;
+        }
         self.store.delete_thread(id);
         cx.notify();
-        self.send(Request::DeleteThread(id), cx)
+        self.send_change(Request::DeleteThread(id), cx)
     }
 
     /// Keeps what's typed in the thread's composer, and the mentions in it, on its machine;
@@ -932,14 +954,31 @@ impl ProjectStore {
         )
     }
 
+    /// Renames the thread, at once here too. An empty title goes back to the automatic one.
     pub fn set_custom_title(&mut self, id: ThreadId, title: String, cx: &mut Context<Self>) {
-        self.send(
+        if !self.take_change(cx) {
+            return;
+        }
+        self.store.set_custom_title(id, title.clone());
+        cx.notify();
+        self.send_change(
             Request::RenameThread {
                 thread_id: id,
                 title,
             },
             cx,
         )
+    }
+}
+
+fn ok_response(response: Response) -> Option<()> {
+    matches!(response, Response::Ok).then_some(())
+}
+
+fn thread_response(response: Response) -> Option<ThreadId> {
+    match response {
+        Response::ThreadCreated(thread_id) => Some(thread_id),
+        _ => None,
     }
 }
 
@@ -951,175 +990,4 @@ fn message_response(response: Response) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::TestAppContext;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use super::*;
-
-    #[gpui::test]
-    fn a_thread_waiting_for_input_asks_for_attention(cx: &mut TestAppContext) {
-        let client = cx.update(|cx| {
-            crate::init_for_test(cx);
-            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
-        });
-        let project_store = client.read_with(cx, |client, _| client.projects().clone());
-        let attention = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let attention = attention.clone();
-            cx.subscribe(&project_store, move |_, event: &ProjectStoreEvent, _| {
-                if let ProjectStoreEvent::NeedsAttention(id, status) = event {
-                    attention.borrow_mut().push((*id, *status));
-                }
-            })
-            .detach();
-        });
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let mut store = projects::ProjectStore::load(None).expect("loads");
-        let project = store.add_project(dir.path().to_path_buf());
-        let thread = store.add_thread(project, "Thread", None).expect("thread");
-        let show = |store: &projects::ProjectStore, cx: &mut TestAppContext| {
-            project_store.update(cx, |project_store, cx| {
-                project_store.set_snapshot(store.snapshot(), cx);
-                project_store.thread_status(thread)
-            })
-        };
-        assert_eq!(show(&store, cx), None);
-
-        store.set_thread_awaiting_input(thread, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::AwaitingInput));
-
-        // A permission request is more pressing than a question.
-        store.set_thread_blocked(thread, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::PendingApproval));
-
-        store.set_thread_blocked(thread, false);
-        store.set_thread_awaiting_input(thread, false);
-        assert_eq!(show(&store, cx), None);
-        assert_eq!(
-            *attention.borrow(),
-            vec![
-                (thread, ThreadStatus::AwaitingInput),
-                (thread, ThreadStatus::PendingApproval),
-            ]
-        );
-    }
-
-    /// A turn that left work in the background shows the thread waiting, and asks for
-    /// attention only once that work is over.
-    #[gpui::test]
-    fn a_waiting_thread_asks_for_attention_once_done(cx: &mut TestAppContext) {
-        let client = cx.update(|cx| {
-            crate::init_for_test(cx);
-            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
-        });
-        let project_store = client.read_with(cx, |client, _| client.projects().clone());
-        let attention = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let attention = attention.clone();
-            cx.subscribe(&project_store, move |_, event: &ProjectStoreEvent, _| {
-                if let ProjectStoreEvent::NeedsAttention(id, status) = event {
-                    attention.borrow_mut().push((*id, *status));
-                }
-            })
-            .detach();
-        });
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let mut store = projects::ProjectStore::load(None).expect("loads");
-        let project = store.add_project(dir.path().to_path_buf());
-        let thread = store.add_thread(project, "Thread", None).expect("thread");
-        let show = |store: &projects::ProjectStore, cx: &mut TestAppContext| {
-            project_store.update(cx, |project_store, cx| {
-                project_store.set_snapshot(store.snapshot(), cx);
-                project_store.thread_status(thread)
-            })
-        };
-        assert_eq!(show(&store, cx), None);
-
-        store.set_thread_working(thread, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::Working));
-        store.set_thread_waiting(thread, true);
-        store.set_thread_working(thread, false);
-        // Its work goes on after the turn, so it isn't complete: it shows as Waiting, as in
-        // t3code, with only the soft sound for it.
-        assert_eq!(show(&store, cx), Some(ThreadStatus::Waiting));
-        assert_eq!(*attention.borrow(), vec![(thread, ThreadStatus::Waiting)]);
-
-        store.set_thread_waiting(thread, false);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::Completed));
-        assert_eq!(
-            *attention.borrow(),
-            vec![
-                (thread, ThreadStatus::Waiting),
-                (thread, ThreadStatus::Completed)
-            ]
-        );
-    }
-
-    /// A subthread never asks for attention: its request shows on its parent, silently, and
-    /// its end is the parent's to hear.
-    #[gpui::test]
-    fn subthreads_ask_for_no_attention(cx: &mut TestAppContext) {
-        let client = cx.update(|cx| {
-            crate::init_for_test(cx);
-            ServerClient::new_for_test(MachineId::Local, "This Mac".into(), cx)
-        });
-        let project_store = client.read_with(cx, |client, _| client.projects().clone());
-        let attention = Rc::new(RefCell::new(Vec::new()));
-        cx.update(|cx| {
-            let attention = attention.clone();
-            cx.subscribe(&project_store, move |_, event: &ProjectStoreEvent, _| {
-                if let ProjectStoreEvent::NeedsAttention(id, status) = event {
-                    attention.borrow_mut().push((*id, *status));
-                }
-            })
-            .detach();
-        });
-
-        let dir = tempfile::tempdir().expect("temp dir");
-        let mut store = projects::ProjectStore::load(None).expect("loads");
-        let project = store.add_project(dir.path().to_path_buf());
-        let parent = store.add_thread(project, "Parent", None).expect("thread");
-        let child = store
-            .add_subthread(
-                projects::Task {
-                    parent,
-                    prompt: "Look into it".into(),
-                    client_request_id: None,
-                    outcome: None,
-                    delivered: false,
-                    agent_session: None,
-                    runs_on: None,
-                    parent_machine: None,
-                    stoppable: false,
-                    can_delegate: false,
-                    changes: None,
-                },
-                None,
-            )
-            .expect("subthread");
-        let show = |store: &projects::ProjectStore, cx: &mut TestAppContext| {
-            project_store.update(cx, |project_store, cx| {
-                project_store.set_snapshot(store.snapshot(), cx);
-                project_store.thread_status(parent)
-            })
-        };
-        assert_eq!(show(&store, cx), None);
-
-        store.set_thread_working(child, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::Working));
-        store.set_thread_blocked(child, true);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::PendingApproval));
-        store.set_thread_awaiting_input(child, true);
-        show(&store, cx);
-        store.set_thread_blocked(child, false);
-        assert_eq!(show(&store, cx), Some(ThreadStatus::AwaitingInput));
-        store.set_thread_awaiting_input(child, false);
-        store.set_thread_working(child, false);
-        show(&store, cx);
-        assert!(attention.borrow().is_empty());
-    }
-}
+mod tests;

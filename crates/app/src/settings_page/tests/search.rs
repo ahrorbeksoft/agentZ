@@ -132,6 +132,7 @@ fn reset_to_default_puts_a_changed_setting_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!is_drawn("reset-to-default-Thread order", cx));
     let client = cx.update(|_, cx| Machines::local(cx));
+    client.update(cx, |client, cx| client.set_online_for_test(cx));
     cx.update(|_, cx| {
         let store = client.read(cx).projects().clone();
         store.update(cx, |store, cx| {

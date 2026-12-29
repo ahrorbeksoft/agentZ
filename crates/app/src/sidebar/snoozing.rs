@@ -4,12 +4,10 @@
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use gpui::{
-    Anchor, AnyElement, App, Context, DismissEvent, Entity, Focusable as _, Point, Subscription,
-    Window, anchored, deferred,
-};
+use gpui::{App, Context, Point, Window};
 use ui::{ContextMenu, prelude::*};
 
+use super::card_menus::CardMenuKind;
 use super::{Sidebar, SidebarEvent};
 use crate::machines::ThreadKey;
 use crate::snooze;
@@ -20,14 +18,6 @@ use crate::snooze;
 pub(super) enum SnoozeItem {
     Snooze(Option<SystemTime>),
     WakeNow,
-}
-
-/// The snooze menu a card's alarm clock opened, where it was clicked.
-pub(super) struct SnoozeMenu {
-    pub(super) thread: ThreadKey,
-    menu: Entity<ContextMenu>,
-    position: Point<Pixels>,
-    _subscription: Subscription,
 }
 
 impl Sidebar {
@@ -59,9 +49,8 @@ impl Sidebar {
         }
     }
 
-    /// Opens the snooze menu from a card's alarm clock, where it was clicked (t3code's
-    /// `SnoozeMenuButton`).
-    pub(super) fn deploy_snooze_menu(
+    /// Opens the snooze menu under a card's alarm clock (t3code's `SnoozeMenuButton`).
+    pub(super) fn open_snooze_menu(
         &mut self,
         thread: ThreadKey,
         position: Point<Pixels>,
@@ -80,44 +69,6 @@ impl Sidebar {
                     .ok();
             })
         });
-        let previous_focus = window.focused(cx);
-        let subscription = cx.subscribe_in(
-            &menu,
-            window,
-            move |this, menu, _: &DismissEvent, window, cx| {
-                // Custom…'s dialog takes the focus from the menu, and keeps it.
-                if menu.focus_handle(cx).contains_focused(window, cx)
-                    && let Some(previous_focus) = &previous_focus
-                {
-                    window.focus(previous_focus, cx);
-                }
-                this.snooze_menu = None;
-                cx.notify();
-            },
-        );
-        window.focus(&menu.focus_handle(cx), cx);
-        self.hide_details(cx);
-        self.snooze_menu = Some(SnoozeMenu {
-            thread,
-            menu,
-            position,
-            _subscription: subscription,
-        });
-        cx.notify();
-    }
-
-    pub(super) fn render_snooze_menu(&self) -> Option<AnyElement> {
-        let snooze_menu = self.snooze_menu.as_ref()?;
-        Some(
-            deferred(
-                anchored()
-                    .position(snooze_menu.position)
-                    .anchor(Anchor::TopRight)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(snooze_menu.menu.clone()),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+        self.open_card_menu(CardMenuKind::Snooze, thread, menu, position, window, cx);
     }
 }

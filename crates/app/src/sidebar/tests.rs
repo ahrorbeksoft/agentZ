@@ -1,45 +1,40 @@
-//! Unit tests of the sidebar's labels: lineage, subthread counts, branches and relative times.
+//! Unit tests of the sidebar's labels: lineage, subthread counts.
 
-use super::parts::{lineage_label, repository_branch, subthreads_label};
+use super::parts::{lineage_label, subthreads_tooltip};
+use crate::subthread_state::SubthreadState::{AwaitingInput, Completed, PendingApproval, Working};
 
 #[test]
 fn the_lineage_counts_subthreads_and_subchats() {
-    assert_eq!(lineage_label(0, 0, 0), None);
-    assert_eq!(lineage_label(0, 0, 1).as_deref(), Some("1 subchat"));
+    assert_eq!(lineage_label(&[], 0), None);
+    assert_eq!(lineage_label(&[], 1).as_deref(), Some("1 subchat"));
     assert_eq!(
-        lineage_label(2, 1, 0).as_deref(),
+        lineage_label(&[Working, Completed], 0).as_deref(),
         Some("2 subthreads, 1 working")
     );
     assert_eq!(
-        lineage_label(1, 0, 3).as_deref(),
+        lineage_label(&[Completed], 3).as_deref(),
         Some("1 subthread · 3 subchats")
     );
 }
 
+/// Those that wait for the user aren't counted as working.
 #[test]
-fn subthreads_are_counted_with_those_at_work() {
-    assert_eq!(subthreads_label(0, 0), None);
-    assert_eq!(subthreads_label(1, 0).as_deref(), Some("1 subthread"));
-    assert_eq!(subthreads_label(3, 0).as_deref(), Some("3 subthreads"));
+fn a_badge_tells_the_subthreads_that_need_the_user_from_those_at_work() {
+    assert_eq!(subthreads_tooltip(&[]), None);
     assert_eq!(
-        subthreads_label(3, 1).as_deref(),
-        Some("3 subthreads, 1 working")
+        subthreads_tooltip(&[Completed]).as_deref(),
+        Some("1 subthread")
+    );
+    assert_eq!(
+        subthreads_tooltip(&[Working]).as_deref(),
+        Some("1 subthread: 1 working")
+    );
+    assert_eq!(
+        subthreads_tooltip(&[AwaitingInput, PendingApproval, Working, Completed]).as_deref(),
+        Some("4 subthreads: 2 need you, 1 working")
     );
 }
 
-#[test]
-fn a_branch_names_its_repository_under_another_title() {
-    assert_eq!(
-        repository_branch(Some("agentZ"), Some("agentZ"), "main"),
-        "main"
-    );
-    assert_eq!(
-        repository_branch(Some("Claude Code"), Some("agentZ"), "main"),
-        "agentZ/main"
-    );
-    assert_eq!(repository_branch(None, Some("agentZ"), "main"), "main");
-    assert_eq!(repository_branch(Some("app"), None, "main"), "main");
-}
 use crate::machines::project_at;
 use projects::{Project, ProjectId, Workspace, WorkspaceKind};
 use std::path::{Path, PathBuf};
