@@ -23,6 +23,7 @@ use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_input, dialog_surface,
     dialog_title, footer_button,
 };
+use crate::form_fields::tabs_within;
 use crate::page_callback::PageCallback;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
@@ -40,6 +41,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
+    crate::form_fields::bind_keys(KEY_CONTEXT, cx);
 }
 
 /// Where the dialog's attempt at signing in stands.
@@ -64,6 +66,9 @@ pub(crate) struct McpSignInDialog {
     /// registered themselves: kept only here, for Retry.
     client_secret: Option<String>,
     attempt: Attempt,
+    /// The attempt got its page: a sign-in the server reports from then on is its own, also
+    /// after a status meanwhile read as the attempt's end.
+    got_page: bool,
     /// The page opened here, and the browser's way back from it.
     page_callback: Entity<PageCallback>,
     /// The paste field was given the keys as it appeared.
@@ -110,6 +115,7 @@ impl McpSignInDialog {
             server,
             client_secret,
             attempt: Attempt::Starting,
+            got_page: false,
             page_callback,
             focused_field: false,
             finished: false,
@@ -125,6 +131,7 @@ impl McpSignInDialog {
     /// Asks the server for a page to sign in on, and opens it. Again after one that failed.
     fn start(&mut self, cx: &mut Context<Self>) {
         self.attempt = Attempt::Starting;
+        self.got_page = false;
         self.focused_field = false;
         self.page_callback
             .update(cx, |callback, cx| callback.close(cx));
@@ -142,6 +149,7 @@ impl McpSignInDialog {
                     Ok(agentz_protocol::Response::McpSignInStarted { authorization_url }) => {
                         let page = SharedString::from(authorization_url);
                         this.attempt = Attempt::Waiting(page.clone());
+                        this.got_page = true;
                         // A browser blocks a page the web app opens by itself: its button does.
                         if cfg!(not(target_family = "wasm")) {
                             this.open_page(page, cx);
@@ -190,17 +198,19 @@ impl McpSignInDialog {
     /// Follows the server's sign-in while its page waits: signed in, the dialog closes, and an
     /// attempt that failed or ran out says so. Before that what the server says is older.
     fn status_changed(&mut self, cx: &mut Context<Self>) {
-        if self.finished || !matches!(self.attempt, Attempt::Waiting(_)) {
+        if self.finished || !self.got_page {
             return;
         }
         let Some(status) = self.status(cx) else {
             return;
         };
+        let is_waiting = matches!(self.attempt, Attempt::Waiting(_));
         match status.state {
             McpSignInState::SignedIn => {
                 self.finished = true;
                 cx.emit(DismissEvent);
             }
+            _ if !is_waiting => {}
             McpSignInState::Error(error) => self.failed(error, cx),
             // The attempt's expiry landed: it never completed.
             McpSignInState::NeedsSignIn if !self.page_callback.read(cx).is_submitting() => {
@@ -387,7 +397,8 @@ impl Render for McpSignInDialog {
                 window,
             ));
         }
-        dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx)
+        let surface = dialog_surface(DialogFrame::Card, DIALOG_WIDTH, window, cx);
+        tabs_within(surface, &self.focus_handle)
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .debug_selector(|| "mcp-sign-in-dialog".into())

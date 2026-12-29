@@ -316,7 +316,8 @@ impl PageCallback {
         }
     }
 
-    /// The login is over: its forwarded ports and its listener go.
+    /// The login is over: its forwarded ports and its listener go, and a page whose ports are
+    /// still being forwarded isn't opened any more.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         self.forget_page(cx);
         if self.failed.take().is_some() {
@@ -324,6 +325,7 @@ impl PageCallback {
         }
         #[cfg(not(target_family = "wasm"))]
         {
+            self._forwarding = Task::ready(());
             self.forwards.clear();
             self.listening = None;
         }

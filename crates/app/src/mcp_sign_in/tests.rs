@@ -104,3 +104,72 @@ fn a_sign_in_that_fails_is_tried_again_and_one_starting_is_cancelled(cx: &mut Te
     });
     assert_eq!(sent(cx), [start.clone(), start, cancel]);
 }
+
+/// While the server keeps the sign-in it has for others, this one's may read as over just before
+/// it lands: the dialog closes then all the same. Tab goes round what's in it.
+#[gpui::test]
+fn a_sign_in_that_lands_after_all_closes_the_dialog(cx: &mut TestAppContext) {
+    use agentz_protocol::mcp_servers::{McpServer, McpTransport};
+    use agentz_protocol::mcp_sign_in::McpSignInStatus;
+
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        super::init(cx);
+        let client = ServerClient::new_for_test(MachineId::Local, "Studio".into(), cx);
+        client.update(cx, |client, _| {
+            client.answer_for_test(|request| {
+                matches!(request, Request::McpSignIn(McpSignInRequest::Start { .. })).then(|| {
+                    Response::McpSignInStarted {
+                        authorization_url: "https://linear.app/oauth".into(),
+                    }
+                })
+            })
+        });
+        client
+    });
+    let (dialog, cx) = cx.add_window_view(|window, cx| {
+        let dialog = McpSignInDialog::new(client.clone(), "linear".into(), None, cx);
+        window.focus(&dialog.focus_handle, cx);
+        dialog
+    });
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    cx.update(|_, cx| {
+        let closed = closed.clone();
+        cx.subscribe(&dialog, move |_, _: &DismissEvent, _| closed.set(true))
+            .detach();
+    });
+    let report = |state: McpSignInState, cx: &mut gpui::VisualTestContext| {
+        client.update(cx, |client, cx| {
+            let server = McpServer {
+                name: "linear".into(),
+                enabled: true,
+                transport: McpTransport::Remote {
+                    url: "https://mcp.linear.app/mcp".into(),
+                    headers: Vec::new(),
+                    oauth: None,
+                },
+                kept_off: Vec::new(),
+                sign_in: Some(McpSignInStatus::new(state)),
+                missing_environment: Vec::new(),
+            };
+            client.set_mcp_servers_for_test(vec![server], cx)
+        });
+        cx.run_until_parked();
+    };
+    report(McpSignInState::Authenticating, cx);
+    let is_on_dialog = |cx: &mut gpui::VisualTestContext| {
+        dialog.update_in(cx, |dialog, window, _| {
+            dialog.focus_handle.is_focused(window)
+        })
+    };
+    assert!(is_on_dialog(cx));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert!(!is_on_dialog(cx));
+
+    report(McpSignInState::NeedsSignIn, cx);
+    assert!(cx.debug_bounds("mcp-sign-in-failed").is_some());
+    assert!(!closed.get());
+    report(McpSignInState::SignedIn, cx);
+    assert!(closed.get());
+}
