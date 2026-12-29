@@ -249,7 +249,7 @@ fn open_picture_of(
         .expect("the thread's view");
     view.update(cx, |view, cx| {
         view.set_entries_for_test(
-            vec![agentz_protocol::thread::Entry::AgentMessage(reply.into())],
+            vec![agentz_protocol::thread::Entry::AgentMessage(reply)],
             cx,
         )
     });
