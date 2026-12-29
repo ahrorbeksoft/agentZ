@@ -217,6 +217,11 @@ fn phone_back_goes_through_what_is_open(cx: &mut TestAppContext) {
     });
 
     tap(cx, "mobile-avatar");
+    // A menu takes the focus once it has been drawn.
+    for _ in 0..2 {
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
     assert_eq!(top(cx), BackEntry::Layer(Layer::Menu));
     assert!(back(cx));
     assert_eq!(top(cx), BackEntry::Page(Route::Home));
