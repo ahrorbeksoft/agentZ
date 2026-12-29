@@ -358,6 +358,12 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
     if handoff {
         bail!("Windows servers restart instead of taking over a live handoff");
     }
+    if restarted {
+        log::info!("starting in place of the server before, to update it");
+    }
+    // Held until this server listens.
+    #[cfg(unix)]
+    let mut starting = None;
     #[cfg(unix)]
     let handoff = if handoff {
         let connection = std::io::stdin()
@@ -372,6 +378,7 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
             takeover,
         })
     } else {
+        starting = Some(lock_start()?);
         prepare_socket_path(&socket)?;
         None
     };
@@ -388,7 +395,13 @@ fn run(handoff: bool, restarted: bool) -> Result<()> {
         .enable_all()
         .build()
         .context("starting the runtime")?;
-    let result = runtime.block_on(serve(&socket, handoff, custom_agents, restarted));
+    let result = runtime.block_on(serve(
+        &socket,
+        handoff,
+        custom_agents,
+        #[cfg(unix)]
+        starting,
+    ));
     // The agents still running stop with the runtime, and what they left running after them:
     // nothing would look for it once this process is gone. Those another server took over go
     // on.
@@ -402,7 +415,7 @@ async fn serve(
     socket: &Path,
     handoff: Option<Handoff>,
     custom_agents: BTreeMap<AgentId, CustomAgent>,
-    restarted: bool,
+    #[cfg(unix)] starting: Option<std::fs::File>,
 ) -> Result<()> {
     #[cfg(unix)]
     let (mut listener, handed_over, takeover) = match handoff {
@@ -428,6 +441,7 @@ async fn serve(
                 .inspect_err(|_| remove_own_pid_file())?;
             std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))
                 .with_context(|| format!("restricting {}", socket.display()))?;
+            drop(starting);
             (LocalListener::Unix(listener), None, None)
         }
     };
@@ -438,13 +452,10 @@ async fn serve(
     #[cfg(windows)]
     let (mut listener, _takeover) = {
         write_pid_file()?;
-        let listener = if restarted {
-            local_ipc::LocalListener::bind_after_restart(socket).await
-        } else {
-            local_ipc::LocalListener::bind(socket)
-        }
-        .with_context(|| format!("listening on {}", socket.display()))
-        .inspect_err(|_| remove_own_pid_file())?;
+        let listener = local_ipc::LocalListener::bind_when_free(socket)
+            .await
+            .with_context(|| format!("listening on {}", socket.display()))
+            .inspect_err(|_| remove_own_pid_file())?;
         (LocalListener::Windows(listener), None::<()>)
     };
 
@@ -536,9 +547,6 @@ async fn serve(
     };
     #[cfg(windows)]
     let mut terminate = futures::future::pending::<()>().boxed().fuse();
-    if restarted {
-        log::info!("started in place of the server before, to update it");
-    }
     let mut connections = local_connections::LocalConnections::new();
     loop {
         tokio::select! {
@@ -569,7 +577,9 @@ async fn serve(
         remove_own_pid_file();
         restart.answer_restarting();
         drop(clients_held);
-        connections.close_all().await;
+        connections
+            .close_all(local_connections::HANG_UP_GRACE)
+            .await;
         restart_command::carry_out(restart, socket).await;
         log::info!("stopped");
         return Ok(());
@@ -588,6 +598,10 @@ async fn serve(
         listener.close().await;
         remove_own_pid_file();
         drop(clients_held);
+        // The client that asked for the stop hears that it worked: exiting drops what the
+        // connections still had to write. Only briefly for the rest, as the agents stop with
+        // this process, and a new server may have started already.
+        connections.close_all(local_connections::LAST_ANSWERS).await;
     }
     log::info!("stopped");
     Ok(())
@@ -610,6 +624,25 @@ fn remove_own_pid_file() {
     if std::fs::read_to_string(&pid_file).ok().as_deref() == Some(&std::process::id().to_string()) {
         std::fs::remove_file(&pid_file).log_err();
     }
+}
+
+/// Taken by a server from before it looks for another one until it listens: two that found the
+/// socket of one that died would each remove it and listen, the later one having removed the
+/// other's, and both would run on the same data.
+#[cfg(unix)]
+fn lock_start() -> Result<std::fs::File> {
+    let path = paths::data_dir().join("server.lock");
+    std::fs::create_dir_all(paths::data_dir())
+        .with_context(|| format!("creating {}", paths::data_dir().display()))?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("locking {}", path.display()))?;
+    Ok(file)
 }
 
 /// Removes a socket left behind by a server that died, and refuses to start next to a live one

@@ -196,8 +196,13 @@ fn a_database_is_scanned_again_after_a_row_arrives() {
     assert_eq!(inputs(&scanned.cache), BTreeSet::from([10]));
     assert_eq!(scanned.sources[0].status, SourceStatus::Read);
 
-    // The row lands in the WAL first. Even before a checkpoint changes the main database,
-    // its fingerprint must make the scan read the store again.
+    // The row lands in the WAL, as a running agent's does: the main database stays as it was
+    // until a checkpoint, which the last connection's close makes.
+    let main_file = || {
+        let metadata = std::fs::metadata(&database).expect("the database");
+        (metadata.len(), metadata.modified().expect("a time"))
+    };
+    let scanned_file = main_file();
     let connection = Connection::open(&database).expect("the test database");
     connection
         .execute(
@@ -205,9 +210,10 @@ fn a_database_is_scanned_again_after_a_row_arrives() {
             params![1, proto_bytes(9, &proto_number(2, 20))],
         )
         .expect("the new row");
-    drop(connection);
+    assert_eq!(main_file(), scanned_file);
     let again = scan(sources, &scanned.cache);
     assert_eq!(inputs(&again.cache), BTreeSet::from([10, 20]));
+    drop(connection);
 }
 
 /// Reading a conversation leaves nothing beside it, which would also read as a change, and

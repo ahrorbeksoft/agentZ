@@ -59,7 +59,8 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   (Windows; Updating by restarting, under Machines); `agentz-server stop` stops it for good.
   A server that stops cuts its clients off only once nothing answers on its socket any more
   (`ServerHandle::hold_clients`): an app connects again as soon as it's cut off, and reached
-  the server that was going, which hung up on it.
+  the server that was going, which hung up on it. A server that starts holds `server.lock`
+  until it listens, so of two that start at once one finds the other.
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
@@ -658,7 +659,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`, or the user added to a message), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
-| `server.sock`, `server.pid`, `machine-id`, `logs/server.log` | server | The running server |
+| `server.sock`, `server.pid`, `server.lock`, `machine-id`, `logs/server.log` | server | The running server |
 | `server/launcher.json`, `server/.service-stopping` | server | The boot service's running launcher, and a stop asked of it (Keep running) |
 | `network/settings.json`, `network/identity.key`, `network/devices.json` | server | Network access: its switches, port and served port, the server's TLS key, and paired devices with their tokens' hashes (Settings › Sharing) |
 | `network/exit-machines.json`, `network/exit-routes.json` | server | The Agent HTTPS exit's machines with their credentials' hashes (Settings › Sharing), and the exits this machine's accounts go through, with their credentials and the loopback route's port (Agent HTTPS exit) |
@@ -6847,7 +6848,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   while any instance of it is open, a connection the old server holds included, so no client
   can stay to hear how it went. Then it starts the new binary at the same path (or the one the
   client named, the app's for This Mac) as `start` does, with `run --restarted`, which retries
-  binding the pipe for 15 seconds (`LocalListener::bind_after_restart`), waits up to 30
+  binding the pipe for 15 seconds (`LocalListener::bind_when_free`), waits up to 30
   seconds for it to listen, and records how it went in `server/restart.json`
   (`restart_update::{write_outcome, read_outcome}`: the old pid, the pid that runs now, and
   the failure). `agentz-server update` hangs up at once and waits for that record (two
@@ -7089,7 +7090,8 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   is the machine's tailnet DNS name/IP with the port (as does plain `agentz-server pair` when
   Tailscale is the only switch on); otherwise the address is this network's first address with
   the port. A code for browsers with nothing served by Tailscale names `127.0.0.1`, and `pair
-  --browsers` says that only a browser on this computer can use it. In the desktop app (`machine_modal.rs`,
+  --browsers` and the card an agent raises say that only a browser on that computer can use it
+  (`PairingOffer::only_here`). In the desktop app (`machine_modal.rs`,
   `machine_modal/pairing.rs`), Add Machine reuses `pairing.rs` and the decided Pair layout (9 A
   and 13 B): pasting the link or printed line into any field switches to Pair, fills Address and
   Code, pairs directly over TLS, keeps the device token and pinned certificate fingerprint, and

@@ -22,9 +22,9 @@ use agentz_protocol::{ClientHello, ClientKind, PROTOCOL_VERSION, ServerWelcome};
 
 #[path = "support/processes.rs"]
 mod processes;
-#[cfg(unix)]
-use processes::is_running;
 use processes::listening;
+#[cfg(unix)]
+use processes::{is_running, release_asset, server_copy, when_not_busy};
 
 fn server(data_dir: &Path, argument: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentz-server"));
@@ -280,15 +280,6 @@ fn a_failed_update_keeps_the_old_server() {
     wait_for_exit(&old_pid);
 }
 
-/// A copy of the server in a folder of its own.
-#[cfg(unix)]
-fn server_copy() -> (tempfile::TempDir, std::path::PathBuf) {
-    let bin_dir = tempfile::tempdir().expect("temp dir");
-    let installed = bin_dir.path().join("agentz-server");
-    std::fs::copy(env!("CARGO_BIN_EXE_agentz-server"), &installed).expect("copies the server");
-    (bin_dir, installed)
-}
-
 /// The copy, and gzipped as a release publishes it.
 #[cfg(unix)]
 fn compressed_server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) {
@@ -300,12 +291,6 @@ fn compressed_server_copy() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>) 
         .expect("gzip");
     assert!(compressed.status.success());
     (bin_dir, installed, compressed.stdout)
-}
-
-#[cfg(unix)]
-fn release_asset() -> String {
-    let platform = agentz_client::ssh::RemotePlatform::current().expect("a published platform");
-    releases::server_asset_name(platform.rust_target())
 }
 
 #[cfg(unix)]
@@ -325,25 +310,6 @@ fn run_installed(
             .output()
     })
     .expect("runs")
-}
-
-/// Runs a binary a test just wrote. On Linux a child another test's thread forks while the
-/// file is still open for writing keeps that descriptor until it execs, and running the file
-/// meanwhile fails with "Text file busy".
-#[cfg(unix)]
-fn when_not_busy<T>(mut run: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match run() {
-            Err(error)
-                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            result => return result,
-        }
-    }
 }
 
 /// `update --latest <version>` has the server download that release's server from a fake
@@ -541,6 +507,52 @@ fn stale_socket(data_dir: &Path) {
     let (stale, code) = status(data_dir);
     assert_eq!(code, Some(1));
     assert_eq!(stale["problems"][0]["name"], "socket-stale");
+}
+
+/// Of servers started at once over the socket of one that died, as an app, an SSH proxy and the
+/// launcher do after a crash, one runs: two would load and save the same data.
+#[cfg(unix)]
+#[test]
+fn of_servers_started_at_once_only_one_runs() {
+    for _ in 0..5 {
+        let data_dir = tempfile::tempdir().expect("temp dir");
+        drop(
+            std::os::unix::net::UnixListener::bind(data_dir.path().join("server.sock"))
+                .expect("binds"),
+        );
+        let mut started: Vec<_> = (0..4)
+            .map(|_| {
+                server(data_dir.path(), "run")
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .expect("run")
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let running = loop {
+            let mut running = Vec::new();
+            for server in &mut started {
+                if server.try_wait().expect("waits").is_none() {
+                    running.push(server.id().to_string());
+                }
+            }
+            if running.len() <= 1 || Instant::now() > deadline {
+                break running;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let named = std::fs::read_to_string(data_dir.path().join("server.pid"));
+        for mut server in started {
+            server.kill().expect("kills");
+            server.wait().expect("ends");
+        }
+        assert_eq!(running.len(), 1, "{running:?} run on the same data");
+        assert_eq!(
+            named.ok().as_ref(),
+            running.first(),
+            "the pid file names it"
+        );
+    }
 }
 
 /// The boot service's launcher (`service run`) adopts the server that's running, follows it

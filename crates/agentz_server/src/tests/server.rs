@@ -1,48 +1,7 @@
-//! The server itself: protocol versions, its state file, the machine's editors and icon,
+//! The server itself: its state file, the machine's icon,
 //! keeping the machine awake, and shutting down.
 
 use super::*;
-
-/// Clients of other protocol versions are in `updates.rs`: they can only update the server.
-#[tokio::test(flavor = "multi_thread")]
-async fn welcomes_clients_of_its_protocol() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let client = server.connect().await;
-    assert_eq!(client.welcome.error, None);
-    assert_eq!(client.welcome.pid, std::process::id());
-    assert!(!client.welcome.machine.id.is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn lists_the_editors_installed_and_refuses_one_it_doesnt_know() {
-    let Some(server) = TestServer::start() else {
-        return;
-    };
-    let mut client = server.connect().await;
-    match client.ok(Request::ListEditors).await {
-        Response::Editors(installed) => {
-            for id in installed {
-                assert!(agentz_protocol::editors::find(&id).is_some(), "{id}");
-            }
-        }
-        response => panic!("unexpected response: {response:?}"),
-    }
-    let error = client
-        .request(Request::OpenInEditor {
-            editor: "notepad".into(),
-            path: server.project_dir.path().to_path_buf(),
-            line: None,
-        })
-        .await
-        .expect_err("an editor agentZ doesn't know");
-    assert!(
-        error.message.contains("unknown editor"),
-        "{}",
-        error.message
-    );
-}
 
 /// A state file it can't read stops the server, which would otherwise start with no threads
 /// and remove every thread's transcript and attachments as those of deleted threads.

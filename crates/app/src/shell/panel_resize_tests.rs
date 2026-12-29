@@ -7,6 +7,7 @@ use gpui::{Decorations, Modifiers, MouseButton, TestAppContext, Tiling, VisualTe
 use projects::{ProjectsSnapshot, ThreadId};
 
 use super::modal_tests::demo_project;
+use super::panel_tests::support::{bounds, click, key, open_tab};
 use super::panel_tests::{double_click, drag, open_beside, open_shell, width};
 use super::terminal_tests::{list, terminal};
 use super::*;
@@ -18,31 +19,6 @@ use crate::tabbed_panel::layout::Direction;
 
 fn resize(width: f32, cx: &mut VisualTestContext) {
     cx.simulate_resize(gpui::size(px(width), px(800.)));
-    cx.run_until_parked();
-}
-
-fn bounds(selector: &'static str, cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is shown"))
-}
-
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let center = bounds(selector, cx).center();
-    cx.simulate_click(center, Modifiers::none());
-    cx.run_until_parked();
-}
-
-fn key(thread: u64) -> ThreadKey {
-    ThreadKey {
-        machine: MachineId::Local,
-        thread: ThreadId(thread),
-    }
-}
-
-fn open_tab(shell: &Entity<Shell>, thread: u64, cx: &mut VisualTestContext) {
-    shell.update_in(cx, |shell, window, cx| {
-        shell.open_in_panel(PanelTab::thread(key(thread)), window, cx)
-    });
     cx.run_until_parked();
 }
 
@@ -121,7 +97,7 @@ fn the_thread_panel_follows_its_edge_beside_a_squeezed_panel(cx: &mut TestAppCon
 fn dragging_a_thread_panel_leaves_the_thread_in_a_tab_alone(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open_beside(&shell, 5, cx);
-    open_tab(&shell, 6, cx);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
     drag("thread-panel-resize-edge", -60., cx);
     assert_eq!(width("thread-inspector", cx), Some(px(340.)));
     let other = cx.update(|_, cx| PanelLayouts::width(key(6), ThreadPanel::Agent, cx));
@@ -247,14 +223,14 @@ fn the_selected_tab_stays_whole_in_a_narrow_bar(cx: &mut TestAppContext) {
     open_beside(&shell, 5, cx);
     with_long_titles(&shell, cx);
     cx.dispatch_action(ToggleDiff);
-    open_tab(&shell, 6, cx);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
     assert_tab_is_whole("panel-tab-local-6", cx);
 
     resize(1440., cx);
     drag("tabbed-panel-resize-edge", 400., cx);
     assert_eq!(width("tabbed-panel", cx), Some(px(360.)));
     assert_tab_is_whole("panel-tab-local-6", cx);
-    open_tab(&shell, 7, cx);
+    open_tab(&shell, PanelTab::thread(key(7)), cx);
     assert_tab_is_whole("panel-tab-local-7", cx);
 
     let bar = bounds("panel-tab-local-7", cx).center();
@@ -284,8 +260,8 @@ fn a_tab_dropped_in_a_scrolled_bar_goes_where_it_was_aimed(cx: &mut TestAppConte
     cx.run_until_parked();
     // Too narrow for its tabs once split.
     drag("tabbed-panel-resize-edge", 195., cx);
-    open_tab(&shell, 6, cx);
-    open_tab(&shell, 7, cx);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
+    open_tab(&shell, PanelTab::thread(key(7)), cx);
     list(5, &[(1, None)], cx);
     shell.update_in(cx, |shell, window, cx| {
         shell.open_in_panel(terminal(5, 1), window, cx)
@@ -330,7 +306,7 @@ fn groups_above_one_another_keep_a_height(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
     open_beside(&shell, 5, cx);
     cx.dispatch_action(ToggleDiff);
-    open_tab(&shell, 6, cx);
+    open_tab(&shell, PanelTab::thread(key(6)), cx);
     list(5, &[(1, None)], cx);
     shell.update(cx, |shell, cx| shell.open_terminal(key(5), Some(1), cx));
     cx.simulate_resize(gpui::size(px(1440.), px(1400.)));

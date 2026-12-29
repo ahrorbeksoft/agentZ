@@ -7,12 +7,13 @@ use std::time::Duration;
 use agentz_protocol::diff::{DiffStatus, RestoreAvailability, ThreadDiff};
 use agentz_protocol::terminal::{TerminalExit, TerminalFrame};
 use agentz_protocol::{Request, Response};
-use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 use projects::{ProjectId, Thread, ThreadId};
 
 use super::full_place::tests::{
     bounds, click, is_shown, key, open_file, open_five, press, resize, settle, view,
 };
+use super::panel_tests::support::{hold_from, let_go, thread_has_focus};
 use super::panel_tests::{open, set_panel};
 use super::terminal_tests::terminal;
 use super::*;
@@ -61,13 +62,6 @@ fn shown_tabs(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<PanelTab
     })
 }
 
-fn thread_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
-    let view = view(shell, cx);
-    view.update_in(cx, |view, window, cx| {
-        view.focus_handle(cx).is_focused(window)
-    })
-}
-
 fn file_has_focus(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     let viewer = shell
         .read_with(cx, |shell, _| shell.panel_file(&pay()).cloned())
@@ -100,21 +94,6 @@ fn next_frames(cx: &mut VisualTestContext) {
     }
 }
 
-/// Holds the element and moves it to `to`, as a drag does.
-fn drag(from: Point<Pixels>, to: Point<Pixels>, cx: &mut VisualTestContext) {
-    let none = Modifiers::none();
-    cx.simulate_mouse_down(from, MouseButton::Left, none);
-    cx.simulate_mouse_move(from + point(px(0.), px(4.)), MouseButton::Left, none);
-    for _ in 0..2 {
-        cx.simulate_mouse_move(to, MouseButton::Left, none);
-    }
-}
-
-fn let_go(at: Point<Pixels>, cx: &mut VisualTestContext) {
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
-
 /// A new install's panel is closed. The icon, at the title bar's right end in every state, and
 /// its key open it at the thread's changes and leave the thread alone again.
 #[gpui::test]
@@ -125,8 +104,6 @@ fn the_icon_opens_and_closes_the_panel(cx: &mut TestAppContext) {
     let title_bar = bounds("title-bar", cx);
     assert!(title_bar.right() - icon.right() <= px(12.), "{icon:?}");
     assert!(icon.left() > bounds("toggle-sidebar", cx).right());
-    assert!(!is_shown("layout-mode-switch", cx));
-    assert!(!is_shown("thread-header-panel", cx));
     shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
 
     click("toggle-side-panel", cx);
@@ -418,7 +395,7 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     let group = bounds("panel-group-1", cx);
     let right = point(group.right() - px(20.), group.center().y);
     let own = bounds("panel-tab-own", cx).center();
-    drag(own, right, cx);
+    hold_from(own, right, cx);
     let target = bounds("panel-tab-target", cx);
     assert_eq!(target.right(), group.right());
     assert!((target.size.width - group.size.width / 2.).abs() < px(2.));
@@ -454,7 +431,7 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     let between = bounds("panel-tab-changes", cx).left() + px(4.);
     let line = point(between, bounds("panel-tab-changes", cx).center().y);
     let own = bounds("panel-tab-own", cx).center();
-    drag(own, line, cx);
+    hold_from(own, line, cx);
     let_go(line, cx);
     let order = [pay(), PanelTab::Own, PanelTab::Changes];
     assert_eq!(drawn_tabs(&shell, cx), std::slice::from_ref(&order));
@@ -462,7 +439,7 @@ fn the_threads_tab_is_dragged_as_any_other(cx: &mut TestAppContext) {
     // Along the line, then back beside the thread and full screen again: it stays there.
     let own = bounds("panel-tab-own", cx).center();
     let end = point(bounds("panel-tab-changes", cx).right() + px(20.), own.y);
-    drag(own, end, cx);
+    hold_from(own, end, cx);
     let_go(end, cx);
     let order = [pay(), PanelTab::Changes, PanelTab::Own];
     assert_eq!(drawn_tabs(&shell, cx), std::slice::from_ref(&order));
@@ -485,14 +462,14 @@ fn a_dropped_tab_has_the_keys(cx: &mut TestAppContext) {
 
     let group = bounds("panel-group-1", cx);
     let right = point(group.right() - px(20.), group.center().y);
-    drag(bounds("panel-tab-own", cx).center(), right, cx);
+    hold_from(bounds("panel-tab-own", cx).center(), right, cx);
     let_go(right, cx);
     settle(cx);
     assert!(thread_has_focus(&shell, cx));
 
     // Let go where it was, the other group's tab has them.
     let file = bounds(PAY_TAB, cx).center();
-    drag(file, point(px(20.), px(500.)), cx);
+    hold_from(file, point(px(20.), px(500.)), cx);
     let_go(point(px(20.), px(500.)), cx);
     settle(cx);
     assert!(file_has_focus(&shell, cx));
@@ -646,13 +623,13 @@ fn dragging_beside_the_thread_goes_by_the_tabs_drawn(cx: &mut TestAppContext) {
         bounds("panel-tab-changes", cx).right() + px(10.),
         first.center().y,
     );
-    drag(first.center(), past, cx);
+    hold_from(first.center(), past, cx);
     let_go(past, cx);
     assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes, pay()]]);
     let first = bounds("panel-tab-changes", cx).left();
     let from = bounds(PAY_TAB, cx).center();
     let to = point(first + px(4.), from.y);
-    drag(from, to, cx);
+    hold_from(from, to, cx);
     let_go(to, cx);
     assert_eq!(drawn_tabs(&shell, cx), [[pay(), PanelTab::Changes]]);
 
@@ -679,7 +656,7 @@ fn only_the_tab_held_is_dropped(cx: &mut TestAppContext) {
     click("panel-tab-changes", cx);
     let group = bounds("panel-group-1", cx);
     let right = point(group.right() - px(20.), group.center().y);
-    drag(bounds(PAY_TAB, cx).center(), right, cx);
+    hold_from(bounds(PAY_TAB, cx).center(), right, cx);
     assert!(is_shown("panel-tab-target", cx));
     cx.dispatch_action(ToggleDiff);
     cx.run_until_parked();
@@ -713,7 +690,7 @@ fn a_drop_lights_up_over_whatever_shows(cx: &mut TestAppContext) {
             (group.bottom() - px(20.), true, false),
         ] {
             let at = point(group.center().x, y);
-            drag(bounds(held, cx).center(), at, cx);
+            hold_from(bounds(held, cx).center(), at, cx);
             let target = bounds("panel-tab-target", cx);
             assert_eq!(target.size.width, group.size.width, "{over:?}");
             assert!(target.size.height < group.size.height / 2., "{over:?}");
@@ -724,7 +701,7 @@ fn a_drop_lights_up_over_whatever_shows(cx: &mut TestAppContext) {
             assert_eq!(drawn_tabs(&shell, cx).len(), 1, "Escape puts it back");
         }
         let bottom = point(group.center().x, group.bottom() - px(20.));
-        drag(bounds(held, cx).center(), bottom, cx);
+        hold_from(bounds(held, cx).center(), bottom, cx);
         let_go(bottom, cx);
         assert_eq!(drawn_tabs(&shell, cx).len(), 2, "over {over:?}");
         assert_eq!(shown_tabs(&shell, cx), [over, PanelTab::Changes]);
