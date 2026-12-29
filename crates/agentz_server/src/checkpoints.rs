@@ -63,6 +63,8 @@ pub(crate) struct Checkpoints {
     undo_prefix: String,
     /// Whether turns take start checkpoints ([`turn_starts`]).
     turn_starts: bool,
+    /// The thread is alone in a worktree or pasture made for it.
+    own_workspace: bool,
 }
 
 /// A diff between two checkpoints, as git prints it.
@@ -92,7 +94,14 @@ impl Checkpoints {
             message_prefix: format!("{MESSAGE_REF_ROOT}/{machine}/{}", thread_id.0),
             undo_prefix: format!("{REVERT_UNDO_REF_ROOT}/{machine}/{}", thread_id.0),
             turn_starts: true,
+            own_workspace: false,
         }
+    }
+
+    /// For a thread alone in a worktree or pasture of its own.
+    pub(crate) fn in_own_workspace(mut self) -> Self {
+        self.own_workspace = true;
+        self
     }
 
     /// For turns seen only once they've started, a terminal agent's: a start checkpoint taken
@@ -155,7 +164,12 @@ impl Checkpoints {
             self.clear_revert_undo().await?;
         }
         match (point, self.latest().await?) {
-            (TurnPoint::Starting { .. }, None) => self.capture(&self.turn_ref(0)).await,
+            (TurnPoint::Starting { .. }, None) => {
+                if self.own_workspace {
+                    self.settle_index().await;
+                }
+                self.capture(&self.turn_ref(0)).await
+            }
             (TurnPoint::Starting { .. }, Some(latest)) if self.turn_starts => {
                 self.capture_turn_start(latest + 1).await
             }
@@ -163,6 +177,19 @@ impl Checkpoints {
             // Without a baseline (it failed, or the folder wasn't a repository yet) a turn's
             // checkpoint would have nothing to compare with.
             (TurnPoint::Starting { .. }, Some(_)) | (TurnPoint::Ended, None) => Ok(()),
+        }
+    }
+
+    /// Has git note the files as they are. In a worktree or pasture just made they're as new
+    /// as its index, or newer, so git can't trust what the index says of them and hashes every
+    /// one at each checkpoint, until something writes the index again. agentZ's own reads never
+    /// do, so a plain `git status` does it once, before the agent works there and may be using
+    /// git itself.
+    async fn settle_index(&self) {
+        let mut status = Vec::from(NO_HOOKS);
+        status.extend(["status", "--porcelain"]);
+        if let Err(error) = git(&self.cwd, &status, &[]).await {
+            log::warn!("failed to read {}'s files: {error:#}", self.cwd.display());
         }
     }
 
@@ -774,6 +801,27 @@ mod tests {
         run(cwd, &["commit", "-q", "--allow-empty", "-m", "theirs"]).await;
         let ran = std::fs::read_to_string(&log).expect("the user's hooks run");
         assert!(ran.contains("reference-transaction"), "{ran}");
+    }
+
+    /// Every checkpoint of a thread in a new worktree hashed all its files again.
+    #[tokio::test]
+    async fn a_new_workspaces_files_are_noted_once() {
+        let repository = repository().await;
+        let cwd = repository.path();
+        // Newer than the index has it, as a copied file is.
+        std::fs::File::options()
+            .write(true)
+            .open(cwd.join("README.md"))
+            .and_then(|file| file.set_modified(SystemTime::now() - Duration::from_secs(60)))
+            .expect("the file's time");
+        let to_hash = async || run(cwd, &["diff-files", "--name-only"]).await;
+        let start = TurnPoint::Starting { message: None };
+        let shared = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(1));
+        shared.on_turn(start).await;
+        assert_eq!(to_hash().await, "README.md\n", "the user's index is theirs");
+        let alone = Checkpoints::new(cwd.to_path_buf(), "mac", ThreadId(2)).in_own_workspace();
+        alone.on_turn(start).await;
+        assert_eq!(to_hash().await, "");
     }
 
     fn files(patch: &str) -> Vec<(String, u32, u32)> {

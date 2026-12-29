@@ -12,6 +12,7 @@ mod workspaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -82,6 +83,7 @@ impl ProjectStore {
             revision: 0,
             saved_revision: 0,
             saver: state_path.map(|path| Saver::new(path, "projects-saver")),
+            has_unsaved_activity: AtomicBool::new(false),
             index: OnceLock::new(),
         };
         let highest_id = this
@@ -497,6 +499,9 @@ impl ProjectStore {
 
     /// Writes the state now, and returns once it's written: whether it reached the disk.
     pub fn flush_saves(&self) -> bool {
+        if self.has_unsaved_activity.load(Ordering::Relaxed) {
+            self.queue_save();
+        }
         self.saver.as_ref().is_none_or(Saver::flush)
     }
 
@@ -524,6 +529,11 @@ impl ProjectStore {
         self.revision += 1;
         self.saved_revision += 1;
         self.threads_changed();
+        self.queue_save();
+    }
+
+    fn queue_save(&self) {
+        self.has_unsaved_activity.store(false, Ordering::Relaxed);
         let Some(saver) = &self.saver else {
             return;
         };

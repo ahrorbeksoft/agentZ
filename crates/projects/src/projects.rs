@@ -354,6 +354,9 @@ pub struct ProjectStore {
     /// Counts changes to what's saved ([`ProjectStore::saved_revision`]).
     saved_revision: u64,
     saver: Option<Saver<PersistedState>>,
+    /// A terminal's activity was recorded since the state was last given to be saved
+    /// ([`ProjectStore::record_terminal_activity`]).
+    has_unsaved_activity: std::sync::atomic::AtomicBool,
     /// Made when first needed after the threads change.
     index: OnceLock<store::ThreadIndex>,
 }

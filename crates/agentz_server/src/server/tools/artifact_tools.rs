@@ -519,7 +519,8 @@ impl Server {
     }
 }
 
-/// Publishes once the files are read off the server's task.
+/// Publishes once the files are read off the server's task, and answers once they're on the
+/// disk, where the agent and other threads read them by path. Pages show it at once.
 fn publish_then(
     thread_id: ThreadId,
     update: Option<ArtifactId>,
@@ -552,7 +553,15 @@ fn publish_then(
                     })
                     .map_err(|error| invalid(format!("{error:#}")))?;
                 server.artifacts_changed(Some(id.clone()));
-                Ok(Step::Done(server.published_json(&id, version)))
+                let answer = server.published_json(&id, version);
+                let landed = server.artifacts.landed();
+                Ok(Step::Then(
+                    async move {
+                        landed.await;
+                        Box::new(move |_: &mut Server| Ok(Step::Done(answer))) as Continuation
+                    }
+                    .boxed(),
+                ))
             }) as Continuation
         }
         .boxed(),

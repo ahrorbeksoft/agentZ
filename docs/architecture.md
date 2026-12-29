@@ -2587,12 +2587,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{restore_transcript,
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
-  each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
-  its agent stops, and before the server exits or hands off. Saves are serialized when they're
-  due and written by one saver thread in each thread's order; opening a thread waits for any
-  queued write of it and reads it off the server's task, and the session doesn't open until
-  that read lands, so replayed messages can't be added underneath it. While
-  its session loads the replayed messages, tool calls and plan are dropped. The session opens
+  each thread's conversation in `transcripts/`, saved at most 2 seconds after the user's
+  message or a turn's end, when its agent stops, and before the server exits or hands off.
+  What a turn adds as it runs is saved every 2 seconds too, and less often in a conversation
+  over 1 MB, up to every 30 seconds (`turn_save_delay`), as each save writes all of it. Saves
+  are serialized when they're due and written by one saver thread in each thread's order;
+  opening a thread waits for any queued write of it and reads it off the server's task, and
+  the session doesn't open until that read lands, so replayed messages can't be added
+  underneath it. While its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
   (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
@@ -5925,6 +5927,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   start. Terminal agents' turns take none: they're seen only once working, so a start could
   take in their first edits. Revert, Edit from Here and the All scope still go by turn ends;
   the start refs are dropped, kept for Undo Revert and deleted along with their turns'.
+  The private index starts from the user's, so git hashes only what it can't tell is unchanged:
+  in a worktree or pasture just made that's every file, until a `git status` there notes them,
+  which the thread's first checkpoint runs when it's alone in it (`settle_index`).
   Revert keeps the folder as it was just before it, with the reverted turns' refs, under
   `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's next turn starts; Undo Revert
   (`Request::UndoRevert`) puts both the files and those turn refs back. Each user message's turn

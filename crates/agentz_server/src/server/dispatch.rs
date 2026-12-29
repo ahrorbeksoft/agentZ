@@ -38,6 +38,8 @@ impl Server {
             self.save_transcripts();
             self.transcript_saver.flush();
             self.attachment_writer.flush();
+            // Terminals' last activity isn't saved by itself.
+            self.projects.flush_saves();
             self.accounts.flush_saves();
             self.queues.flush_saves();
             self.artifacts.flush_writes();

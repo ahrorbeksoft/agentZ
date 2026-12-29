@@ -686,8 +686,16 @@ impl Server {
             "agentz_artifact_read" => self.artifact_read(caller, &arguments),
             _ => Err(invalid(format!("There is no tool named {name}."))),
         }?;
-        Ok(match (request_key, step) {
-            (Some(key), Step::Done(value)) => {
+        Ok(match request_key {
+            Some(key) => self.keeping_result(key, sent, step),
+            None => step,
+        })
+    }
+
+    /// Keeps the call's result under its request key, once the work it takes is done.
+    fn keeping_result(&mut self, key: String, sent: Option<(Value, Value)>, step: Step) -> Step {
+        match step {
+            Step::Done(value) => {
                 let result = KeptResult {
                     sent,
                     value: value.clone(),
@@ -695,26 +703,18 @@ impl Server {
                 self.tool_results.insert(key, result);
                 Step::Done(value)
             }
-            // Remembered once the work is done.
-            (Some(key), Step::Then(work)) => Step::Then(
+            Step::Then(work) => Step::Then(
                 async move {
                     let then = work.await;
                     Box::new(move |server: &mut Server| {
-                        let outcome = then(server);
-                        if let Ok(Step::Done(value)) = &outcome {
-                            let result = KeptResult {
-                                sent,
-                                value: value.clone(),
-                            };
-                            server.tool_results.insert(key, result);
-                        }
-                        outcome
+                        let step = then(server)?;
+                        Ok(server.keeping_result(key, sent, step))
                     }) as Continuation
                 }
                 .boxed(),
             ),
-            (_, step) => step,
-        })
+            step => step,
+        }
     }
 
     /// The project a chat's call names with `project`, which `required` calls must.

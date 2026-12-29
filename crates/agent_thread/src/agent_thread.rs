@@ -647,6 +647,8 @@ pub struct AgentThread {
     /// Counts changes to what [`Self::transcript`] gives, so the server saves it only when it
     /// changed.
     conversation_revision: u64,
+    /// The [`Self::conversation_revision`] the user's last message made.
+    user_message_revision: u64,
     /// The agent works without a prompt, as it reports on ACP v2 (`state_update`): going on
     /// once background work it started ended, or past its prompt's answer. It ends at `idle`.
     working_on_its_own: bool,
@@ -1048,6 +1050,7 @@ impl AgentThread {
             opening_session: false,
             interrupted_session: None,
             conversation_revision: 0,
+            user_message_revision: 0,
             working_on_its_own: false,
             own_work_ending: false,
             quiet_since: None,

@@ -132,6 +132,11 @@ impl ArtifactStore {
             .write(self.folder.clone(), "theme.json".into(), bytes)
     }
 
+    /// Done once what was published by now is on the disk, where agents read its files.
+    pub fn landed(&self) -> impl Future<Output = ()> + Send + use<> {
+        self.writes.landed()
+    }
+
     /// Waits until every queued artifact write has landed, for a server taking over.
     pub fn flush_writes(&self) {
         self.writes.flush();
@@ -215,8 +220,19 @@ impl ArtifactStore {
                 });
                 let picks = match before {
                     Some((id, version, old, picks)) => {
-                        let old_files = |name: &str| self.read_file(&id, version, name).ok();
-                        carry_over(&old, &picks, version, &mut design, &files, old_files)
+                        // Read only when it's as long: a round's pictures are megabytes each.
+                        let is_same_file = |name: &str, bytes: &[u8]| {
+                            self.get(&id)
+                                .and_then(|artifact| artifact.version(version))
+                                .and_then(|version| {
+                                    version.files.iter().find(|file| file.name == name)
+                                })
+                                .is_some_and(|file| file.bytes == bytes.len() as u64)
+                                && self
+                                    .read_file(&id, version, name)
+                                    .is_ok_and(|old| old == bytes)
+                        };
+                        carry_over(&old, &picks, version, &mut design, &files, is_same_file)
                     }
                     None => DesignPicks::default(),
                 };
@@ -303,7 +319,6 @@ impl ArtifactStore {
 
     /// A version's source: a document's Markdown, or a design's JSON.
     pub fn read_source(&self, id: &ArtifactId, version: u32) -> Result<String> {
-        self.writes.flush();
         let artifact = self.get(id).ok_or_else(|| anyhow!("no such artifact"))?;
         artifact
             .version(version)
@@ -313,9 +328,11 @@ impl ArtifactStore {
             .join(&id.0)
             .join("pages")
             .join(page_name(version, artifact.kind));
-        let source = std::fs::read_to_string(&path)
+        let source = self
+            .writes
+            .read(&path)
             .with_context(|| format!("reading {}", path.display()))?;
-        Ok(source)
+        String::from_utf8(source).with_context(|| format!("reading {}", path.display()))
     }
 
     pub fn read_design(&self, id: &ArtifactId, version: u32) -> Result<Design> {
@@ -331,13 +348,13 @@ impl ArtifactStore {
 
     /// A design version's picks; none yet is empty.
     pub fn read_picks(&self, id: &ArtifactId, version: u32) -> DesignPicks {
-        self.writes.flush();
         let path = self
             .folder
             .join(&id.0)
             .join("picks")
             .join(format!("{version}.json"));
-        std::fs::read(&path)
+        self.writes
+            .read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).log_err())
             .unwrap_or_default()
@@ -417,9 +434,10 @@ impl ArtifactStore {
 
     /// A file of a version: a download, or a design's picture or page.
     pub fn read_file(&self, id: &ArtifactId, version: u32, name: &str) -> Result<Vec<u8>> {
-        self.writes.flush();
         let path = self.file_path(id, version, name)?;
-        std::fs::read(&path).with_context(|| format!("reading {}", path.display()))
+        self.writes
+            .read(&path)
+            .with_context(|| format!("reading {}", path.display()))
     }
 
     /// Where a file of a version is kept.

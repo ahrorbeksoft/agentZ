@@ -98,14 +98,15 @@ pub(super) fn check_design(design: &Design, files: &[(String, Vec<u8>)]) -> Resu
 
 /// The picks of the version before, moved to this one by variant name (topic 19 A): a changed
 /// variant is marked Changed and a new one New; one that's gone takes its pick and comment with
-/// it. A submitted design waits for the user again.
+/// it. A submitted design waits for the user again. `is_same_file` says whether the old
+/// version's file of a name holds these bytes.
 pub(super) fn carry_over(
     old: &Design,
     old_picks: &DesignPicks,
     old_version: u32,
     design: &mut Design,
     files: &[(String, Vec<u8>)],
-    old_file: impl Fn(&str) -> Option<Vec<u8>>,
+    is_same_file: impl Fn(&str, &[u8]) -> bool,
 ) -> DesignPicks {
     let file = |name: &Option<String>| -> Option<&[u8]> {
         let name = name.as_ref()?;
@@ -167,7 +168,7 @@ pub(super) fn carry_over(
                 .all(|(new_name, old_name)| match (new_name, old_name) {
                     (None, None) => true,
                     (Some(_), Some(old_name)) => {
-                        file(new_name).map(<[u8]>::to_vec) == old_file(old_name.as_str())
+                        file(new_name).is_some_and(|new| is_same_file(old_name, new))
                     }
                     _ => false,
                 })

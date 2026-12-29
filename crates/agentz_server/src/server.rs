@@ -551,14 +551,16 @@ pub(crate) struct Server {
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last
     /// saved or loaded at.
     saved_transcripts: HashMap<ThreadId, u64>,
+    /// When each running thread's transcript is due to be saved, and how long it was last.
+    transcript_saves: HashMap<ThreadId, agent_upkeep::TranscriptSave>,
     /// Writes and removes transcripts off the event loop, in the order each thread changed.
     transcript_saver: crate::transcripts::TranscriptSaver,
     /// The threads' messages as Go To's search last read them ([`message_searches`]).
     message_index: std::sync::Arc<std::sync::Mutex<crate::message_search::MessageIndex>>,
     /// Writes and removes attachments off the event loop, in the order they changed.
     attachment_writer: AttachmentWriter,
-    /// Transcripts that changed are saved soon.
-    transcript_save_scheduled: bool,
+    /// When the next of [`Self::transcript_saves`] is due.
+    transcript_save_at: Option<Instant>,
     /// What a restart would cut short, and what the last one did ([`restarts`]).
     restarts: restarts::Restarts,
     /// Holds the machine awake while agents work ([`Self::keep_awake`]).
