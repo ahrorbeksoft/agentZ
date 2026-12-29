@@ -11,17 +11,23 @@ mod monogram;
 pub mod order_key;
 mod saving;
 mod snapshot;
+mod snooze;
 mod store;
 mod task;
 mod thread;
 mod turn_failure;
+mod unreadable;
 
 pub use connected_apps::{ConnectedApp, ConnectedAppId};
 pub use monogram::{MONOGRAM_COLORS, monogram, monogram_color, monogram_text};
-pub use saving::{OrderedWrite, OrderedWrites, Saver, read_state, sync_folder_of, write_durably};
+pub use saving::{
+    OrderedWrite, OrderedWrites, Saver, read_state, replace_file, sync_folder_of, write_durably,
+    write_state,
+};
 pub use snapshot::{
     CopyStatus, GitHead, LocalServer, ProjectsSnapshot, ProjectsUpdate, TerminalFolder,
 };
+pub use snooze::{indefinitely, is_indefinite};
 pub use task::{
     RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
 };
@@ -30,6 +36,10 @@ pub use thread::{
     TerminalCommand, Thread, UnsentMention,
 };
 pub use turn_failure::TurnFailure;
+pub use unreadable::{
+    LoadedState, ParsedState, Unreadable, UnreadableFile, load_state, parse_state, read_file,
+    salvage, set_aside, take_unreadable, tell_unreadable, try_load_state, unreadable_path,
+};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -346,6 +356,9 @@ pub struct ProjectStore {
     /// What's saved changed since the saver last got it ([`ProjectStore::save_changes`]).
     is_unsaved: bool,
     saver: Option<Saver<PersistedState>>,
+    /// A terminal's activity was recorded since the state was last given to be saved
+    /// ([`ProjectStore::record_terminal_activity`]).
+    has_unsaved_activity: bool,
     /// Made when first needed after the threads change.
     index: OnceLock<store::ThreadIndex>,
 }

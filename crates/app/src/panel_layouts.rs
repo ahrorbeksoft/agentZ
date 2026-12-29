@@ -146,7 +146,10 @@ impl Global for GlobalPanelLayouts {}
 
 pub fn init(cx: &mut App) {
     let path = (!cfg!(test)).then(|| paths::data_dir().join("panel-widths.json"));
-    let saved = path.as_deref().and_then(read).unwrap_or_default();
+    let saved = path
+        .as_deref()
+        .map(|path| crate::storage::load_state(path).state)
+        .unwrap_or_default();
     let layouts = cx.new(|cx| {
         let mut layouts = PanelLayouts::new(saved, path, cx);
         layouts.written = crate::storage::IS_SHARED.then(|| layouts.saved.clone());

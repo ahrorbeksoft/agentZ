@@ -86,6 +86,15 @@ impl SetupCardView {
                         .pt_1()
                         .gap_2()
                         .child(code_boxes(&offer.spaced_code(), cx))
+                        .children(offer.only_here.as_ref().map(|why| {
+                            // The computer by its name: the card may show on another.
+                            div()
+                                .debug_selector(move || format!("setup-card-only-here-{id}"))
+                                .child(line(format!(
+                                    "Only a browser on {} can use this code: {why}",
+                                    self.card.machine
+                                )))
+                        }))
                         .child(
                             h_flex()
                                 .gap_1()

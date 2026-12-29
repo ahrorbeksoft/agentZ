@@ -385,14 +385,17 @@ impl Shell {
             })
             .map(|(_, next)| next);
         let had_focus = self.focus_panel_tab.is_none() && left == Some(None);
-        if let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
+        // A modal has the keys, and Go To opened as a file goes would lose them to the thread
+        // behind it: what's to have them waits until it closes.
+        let has_modal = self.shown_modal().is_some();
+        if !has_modal && let Some(tab) = self.focus_panel_tab.take().or(left.flatten()) {
             self.focus_tab(&tab, window, cx);
             // Something new is known to be in its group, for the outline, only once drawn.
             cx.defer_in(window, |_, _, cx| cx.notify());
         }
         // Focus was in what closed, went with its view, or is on something no longer drawn at
         // all, where no key would reach the shell.
-        let is_refocusing = std::mem::take(&mut self.refocus_after_panel_close);
+        let is_refocusing = !has_modal && std::mem::take(&mut self.refocus_after_panel_close);
         if had_focus
             || is_refocusing
                 && (window.focused(cx).is_none()

@@ -136,9 +136,7 @@ impl AgentView {
     }
 
     pub(crate) fn dictation_available(&self, cx: &App) -> bool {
-        dictation::support(cx) == Support::Available
-            && !self.is_archived
-            && self.dictation_blocker(cx).is_none()
+        dictation::support(cx) == Support::Available && self.dictation_blocker(cx).is_none()
     }
 
     /// Why the mic can't start: the microphone is refused (`not determined` isn't here:
@@ -294,7 +292,7 @@ impl AgentView {
         let session = DictationSession::global(cx);
         let session = session.read(cx);
         let is_target = session.is_target(key);
-        if (dictation::support(cx) != Support::Available || self.is_archived) && !is_target {
+        if dictation::support(cx) != Support::Available && !is_target {
             return None;
         }
         let phase = if is_target {

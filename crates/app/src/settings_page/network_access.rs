@@ -1,7 +1,7 @@
 //! Settings › Sharing (design/network-access, topic 4 B): a machine's network access, set
 //! through requests to that machine's server, so a headless one is set from this Mac. Under
 //! the machine picker, as Skills and Storage have it: how the machine is reached (This network and
-//! Tailscale, which are always on, and Cloud Relay), Who can connect with Pair a Device (the
+//! Tailscale, which are always on, and Cloud Relay), Who can connect with Show Code (the
 //! code, the link and its QR code, topic 10 A), and the devices let in, each with Revoke. The Tailscale parts are in `tailscale`, and the Agent HTTPS
 //! exit's switch and the machines using it in `https_exit`.
 
@@ -19,10 +19,10 @@ use ui::{Switch, ToggleState, Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::header::PageHeader;
-use super::rows::{render_row_with_details, render_row_with_status};
+use super::rows::{render_empty_row, render_row_with_details, render_row_with_status};
 use super::search::{always_kept, is_only_matching, wrap_section};
 use super::skills::render_error;
-use super::{SettingsPage, render_section, render_section_with_actions};
+use super::{SettingsPage, render_section};
 use crate::machines::MachineId;
 use crate::quick_loading::loading_line;
 use crate::server_client::ServerClient;
@@ -40,7 +40,7 @@ const QR_QUIET_MODULES: i32 = 2;
 pub(super) struct SharingPage {
     /// The machine whose server was told the page shows it.
     pub(super) watched: Option<MachineId>,
-    /// Pair a Device's open code, on the machine it's for.
+    /// Show Code's open code, on the machine it's for.
     offer: Option<(MachineId, PairingOffer)>,
     /// Waits for a device to use it.
     waiting: Option<gpui::Task<()>>,
@@ -240,18 +240,10 @@ impl SettingsPage {
         // At `tailscale serve`'s address, the agent.1lc.uz link and QR code work in both apps
         // and browsers. Cloud Relay takes no codes, only the account's own devices.
         let browsers = status.tailscale.serve_url.is_some();
-        let pair_button = Button::new("sharing-pair", "Pair a Device…")
-            .style(ButtonStyle::Subtle)
-            .label_size(LabelSize::Small)
-            .color(Color::Muted)
-            .start_icon(
-                Icon::new(IconName::Link)
-                    .size(IconSize::XSmall)
-                    .color(Color::Muted),
-            )
+        let show_code = row_button("sharing-pair", "Show Code")
             .disabled(!listening)
             .when(!listening, |button| {
-                button.tooltip(Tooltip::text("Waiting for the server listener to start."))
+                button.tooltip(Tooltip::text("Waiting for the server to start listening."))
             })
             .on_click(cx.listener({
                 let client = client.clone();
@@ -267,7 +259,17 @@ impl SettingsPage {
             .sharing_page
             .error_in(SharingPart::Pairing)
             .map(|error| (error, Color::Error));
-        let mut rows = Vec::new();
+        let mut rows = vec![render_row_with_status(
+            "Pair with a code",
+            "Shows a code and a link for a phone, browser or another computer. Devices on your \
+             Tailscale account or SSH connect by themselves.",
+            failed.or(paired),
+            div()
+                .debug_selector(|| "sharing-pair".into())
+                .child(show_code)
+                .into_any_element(),
+            cx,
+        )];
         if let Some((_, offer)) = self
             .sharing_page
             .offer
@@ -276,23 +278,7 @@ impl SettingsPage {
         {
             rows.push(self.render_offer(client, offer, cx));
         }
-        rows.push(render_row_with_status(
-            "Pair with a code",
-            "Pair a phone, browser, or computer with Pair a Device or agentz-server pair. \
-             Devices on your Tailscale account or SSH connect automatically.",
-            failed.or(paired),
-            gpui::Empty.into_any_element(),
-            cx,
-        ));
-        render_section_with_actions(
-            "Pair a device",
-            rows,
-            div()
-                .debug_selector(|| "sharing-pair".into())
-                .child(pair_button)
-                .into_any_element(),
-            cx,
-        )
+        render_section("Pair a device", rows, cx)
     }
 
     /// The code, its link and the QR code of the link, as topic 10 A's mock lays them out.
@@ -425,17 +411,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rows = if status.devices.is_empty() {
-            vec![
-                h_flex()
-                    .px_4()
-                    .py_3()
-                    .child(
-                        Label::new("No devices yet.")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted),
-                    )
-                    .into_any_element(),
-            ]
+            vec![render_empty_row("No devices yet.")]
         } else {
             status
                 .devices
@@ -518,7 +494,7 @@ impl SettingsPage {
             .into_any_element()
     }
 
-    /// Pair a Device: a new code, shown until a device uses it, it expires or it's withdrawn.
+    /// Show Code: a new code, shown until a device uses it, it expires or it's withdrawn.
     fn pair_device(
         &mut self,
         machine: MachineId,

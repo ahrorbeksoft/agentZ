@@ -303,41 +303,36 @@ impl Shell {
     /// the one to open, an approval before a question, and how many wait beside it.
     fn other_waiting_thread(&self, cx: &App) -> Option<WaitingThread> {
         let machines = self.machines.read(cx);
-        let mut first: Option<WaitingThread> = None;
-        let mut waiting = 0;
-        for (machine, thread) in machines.active_threads(cx) {
-            let key = ThreadKey {
+        let shown = self.active_thread.filter(|_| self.mobile_showing_thread);
+        let waiting: Vec<_> = machines
+            .waiting_threads(cx)
+            .filter(|(machine, _, thread)| {
+                shown
+                    != Some(ThreadKey {
+                        machine: *machine,
+                        thread: thread.id,
+                    })
+            })
+            .collect();
+        let others = waiting.len().saturating_sub(1);
+        let (machine, status, thread) =
+            waiting
+                .into_iter()
+                // An approval before a question, then as the list has them.
+                .min_by(|a, b| {
+                    let is_question = |status| status != ThreadStatus::PendingApproval;
+                    is_question(a.1)
+                        .cmp(&is_question(b.1))
+                        .then_with(|| machines.compare_in_list((a.0, a.2), (b.0, b.2), cx))
+                })?;
+        Some(WaitingThread {
+            key: ThreadKey {
                 machine,
                 thread: thread.id,
-            };
-            if self.active_thread == Some(key) {
-                continue;
-            }
-            let status = machines
-                .projects(machine, cx)
-                .and_then(|store| store.read(cx).thread_status(thread.id));
-            let Some(status @ (ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)) =
-                status
-            else {
-                continue;
-            };
-            waiting += 1;
-            let is_more_urgent = status == ThreadStatus::PendingApproval;
-            if first
-                .as_ref()
-                .is_none_or(|first| is_more_urgent && first.status != status)
-            {
-                first = Some(WaitingThread {
-                    key,
-                    status,
-                    title: thread.title.clone().into(),
-                    others: 0,
-                });
-            }
-        }
-        first.map(|first| WaitingThread {
-            others: waiting - 1,
-            ..first
+            },
+            status,
+            title: thread.title.clone().into(),
+            others,
         })
     }
 }

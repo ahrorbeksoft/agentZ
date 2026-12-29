@@ -295,7 +295,8 @@ fn mcp_server_list(arguments: &Map<String, Value>) -> Result<CatalogAction, Fail
 
 /// The call's `McpServerEdit`: exactly one endpoint, and `args`/`env`/`headers` only when
 /// the call gives them — `merged` then keeps the stored ones (secrets included) where the
-/// endpoint is unchanged. Secret-looking values never reach here (`reject_secrets`).
+/// endpoint is unchanged. A secret here is one the user typed (`asked_secrets.rs`): a literal
+/// never gets this far (`reject_secrets`).
 fn mcp_server_edit(arguments: &Map<String, Value>) -> Result<McpServerEdit, Failure> {
     let name = arg::text(arguments, "name");
     let command = arg::opt_text(arguments, "command");
@@ -360,7 +361,23 @@ fn mcp_server_save(
         ));
     }
     let previous = mcp_server(&replacing.clone().unwrap_or_else(|| name.clone()), server);
+    if let Some(replacing) = &replacing
+        && previous.is_none()
+    {
+        return Err(invalid(format!("There's no MCP server {replacing}.")));
+    }
+    // The one of its name is the one it changes, whether or not the call says so.
+    let replacing = previous.as_ref().map(|previous| previous.name.clone());
     let merged = edit.merged(previous.as_ref()).map_err(invalid)?;
+    // As saving it would, but before the user is asked for a secret it couldn't keep.
+    let others = server
+        .mcp_servers
+        .iter()
+        .map(|other| other.name.as_str())
+        .filter(|other| Some(*other) != replacing.as_deref());
+    merged
+        .validate(others)
+        .map_err(|problem| invalid(problem.message))?;
     let updating = previous.is_some();
     let action = bare(
         format!("Save the MCP server {name}"),

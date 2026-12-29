@@ -11,10 +11,12 @@ use agentz_protocol::agents::{
 };
 use agentz_protocol::{Request, Response};
 
+use super::super::pages::with_page;
 use super::{
     CatalogAction, Failure, Server, Start, Tool, agent, answered, arg, bare, failure, invalid,
-    is_secret_named, request, secret_refused, shown_args,
+    request, shown_args,
 };
+use crate::server::custom_agents::DID_NOT_START;
 
 /// The agents tools' [`CatalogAction`], or `None` for another area's.
 pub(super) fn action(
@@ -204,16 +206,15 @@ fn custom_agent_save(
     let mut env = stored.map_or_else(BTreeMap::new, |(custom, agent_id)| {
         custom_agent_env(server, agent_id, &custom.command)
     });
-    if let Some(given) = arguments.get("env").and_then(Value::as_object) {
-        for (key, value) in given {
-            if is_secret_named(key) {
-                return Err(secret_refused(key));
-            }
-            if let Some(value) = value.as_str() {
-                env.insert(key.clone(), value.to_string());
-            }
+    let given = arguments.get("env").and_then(Value::as_object);
+    for (key, value) in given.into_iter().flatten() {
+        if let Some(value) = value.as_str() {
+            env.insert(key.clone(), value.to_string());
         }
     }
+    let keeps_variables = env
+        .keys()
+        .any(|key| given.is_none_or(|given| !given.contains_key(key)));
     let command = AgentCommand {
         path: arg::text(arguments, "command").into(),
         args: match arguments.get("args").and_then(Value::as_array) {
@@ -244,20 +245,37 @@ fn custom_agent_save(
                 name: name.clone(),
                 command,
             };
-            // Its variables are for its sessions, which start from the command and never read
-            // the agent's own settings: those are where Settings' form keeps them.
-            server.check_and_keep_agent(change, true, move |server, saved| {
+            server.check_and_keep_agent(change, move |server, saved| {
                 finish(
                     server,
                     match saved {
                         Ok(agent_id) => Ok(json!({"agentId": agent_id.to_string(), "saved": name})),
-                        Err(error) => Err(failure("orchestration_error", format!("{error:#}"))),
+                        Err(error) => Err(failure(
+                            "orchestration_error",
+                            save_error(&error, keeps_variables),
+                        )),
                     },
                 );
             });
         }),
     );
     Ok(action)
+}
+
+/// Why a custom agent wasn't saved. What one that didn't start said is told only if the call
+/// gave all its variables: it may have printed the others, which the caller never gets.
+fn save_error(error: &anyhow::Error, keeps_variables: bool) -> String {
+    // The outermost message is agentZ's own.
+    let reason = error.to_string();
+    if keeps_variables && reason == DID_NOT_START {
+        format!(
+            "{reason}, so nothing was changed. What it printed is left out, as it may hold the \
+             variables the agent already had. Check the command and its args, or ask the user \
+             to save it in Settings › Agents, which shows them why."
+        )
+    } else {
+        format!("{error:#}")
+    }
 }
 
 fn custom_agent_remove(
@@ -290,28 +308,33 @@ fn agent_sessions_list(
 ) -> Result<CatalogAction, Failure> {
     let agent_id = agent(server, arguments)?;
     let account = arg::account(arguments, "account")?;
+    let page = arg::page(arguments);
+    let title_contains = arg::opt_text(arguments, "titleContains").map(|text| text.to_lowercase());
     Ok(bare(
         String::new(),
         Vec::new(),
         String::new(),
         answered(
             Request::ListAgentSessions { agent_id, account },
-            |_, response| match response {
-                Response::AgentSessions(AgentSessions::Listed(sessions)) => Some(json!({
-                    "sessions": sessions
-                        .iter()
-                        .map(|session| json!({
-                            "sessionId": session.session_id,
-                            "title": session.title,
-                            "cwd": session.cwd,
-                            "updatedAt": session
-                                .updated_at
-                                .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|age| age.as_secs()),
-                            "projectId": session.project_id.map(|id| id.0),
-                        }))
-                        .collect::<Vec<_>>(),
-                })),
+            move |_, response| match response {
+                Response::AgentSessions(AgentSessions::Listed(mut sessions)) => {
+                    if let Some(text) = &title_contains {
+                        sessions.retain(|session| {
+                            session
+                                .title
+                                .as_ref()
+                                .is_some_and(|title| title.to_lowercase().contains(text))
+                        });
+                    }
+                    sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
+                    Some(with_page(
+                        json!({}),
+                        "sessions",
+                        &sessions,
+                        page,
+                        session_row,
+                    ))
+                }
                 Response::AgentSessions(AgentSessions::Unsupported) => {
                     Some(json!({"unsupported": true}))
                 }
@@ -322,6 +345,19 @@ fn agent_sessions_list(
             },
         ),
     ))
+}
+
+fn session_row(session: &AgentSession) -> Value {
+    json!({
+        "sessionId": session.session_id,
+        "title": session.title,
+        "cwd": session.cwd,
+        "updatedAt": session
+            .updated_at
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|age| age.as_secs()),
+        "projectId": session.project_id.map(|id| id.0),
+    })
 }
 
 fn agent_sessions_import(

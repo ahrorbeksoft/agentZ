@@ -67,6 +67,10 @@ impl AgentView {
             })
             .flatten();
         let panel_shows = panel.is_some();
+        if let Some(inspector) = &self.inspector {
+            let is_shown = panel_shows && !self.is_on_new_thread_screen && !self.is_kept;
+            inspector.update(cx, |inspector, cx| inspector.set_shown(is_shown, cx));
+        }
         let card_clearance = if is_card && panel_shows {
             self.card_clearance(window)
         } else {
@@ -256,8 +260,6 @@ impl AgentView {
                             let this = this.children(self.render_phone_dock_line(cx));
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
-                            } else if self.is_archived {
-                                Some(self.render_archived_bar(cx))
                             } else if self.client.read(cx).shows_offline() {
                                 // Quiet for five seconds while another route is tried
                                 // (`design/connections`, topic 6 A).

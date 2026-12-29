@@ -102,7 +102,8 @@ impl AgentThread {
     }
 
     /// Puts in what the server read, and opens the session if the agent connected meanwhile.
-    /// `None` is a thread with nothing kept (or a read that failed, logged by the server).
+    /// `None` is a thread with nothing kept, or nothing that could be read, which the server
+    /// says in a notice ([`Self::add_notice`]).
     pub fn transcript_loaded(&mut self, transcript: Option<Transcript>) {
         if !self.transcript_pending {
             return;
@@ -273,6 +274,12 @@ impl AgentThread {
     /// Changes whenever [`Self::transcript`] does, and is `None` while that is.
     pub fn conversation_revision(&self) -> Option<u64> {
         self.has_conversation.then_some(self.conversation_revision)
+    }
+
+    /// Whether something changed since `saved`, a [`Self::conversation_revision`], that can't
+    /// wait for a turn's work to pile up: a message of the user's, or the turn's end.
+    pub fn saves_soon(&self, saved: Option<u64>) -> bool {
+        !self.is_working() || saved.is_none_or(|saved| saved < self.user_message_revision)
     }
 
     /// The conversation for the server to keep, once the thread has all of it: not while its
@@ -490,6 +497,18 @@ impl AgentThread {
         (changed, notify)
     }
 
+    /// Notes that the edit just made at `entry` is an agent's, so the user can still edit the
+    /// message it leaves there.
+    pub fn mark_edited_by_agent(&mut self, entry: usize) {
+        let kept = self.replaced.iter_mut().map(|part| &mut part.mark);
+        for mark in self.view.state.edits.iter_mut().chain(kept) {
+            if mark.entry == entry {
+                mark.by_agent = true;
+            }
+        }
+        self.entry_changed(entry);
+    }
+
     /// Cuts the conversation before the user message at `entry`, for an edit of it: what
     /// comes from there on is kept to show where it was ([`ThreadState::edits`]), and the
     /// records of the turns, marks and times there go. The server then starts the agent again
@@ -517,6 +536,7 @@ impl AgentThread {
             entry,
             messages: replaced_message_count(&entries),
             made_at: SystemTime::now(),
+            by_agent: false,
         };
         let state = &mut self.view.state;
         state

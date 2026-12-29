@@ -3,6 +3,7 @@
 //! machines is three accounts there. Here an agent's accounts with the same email and plan
 //! are one, its machines named, showing the newest of their reads.
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use agentz_protocol::accounts::{AccountId, AgentAccounts, StatusRead};
@@ -23,7 +24,7 @@ pub(crate) struct AgentOnMachine {
     pub(crate) id: AgentId,
     pub(crate) name: SharedString,
     pub(crate) usage_page: Option<String>,
-    pub(crate) accounts: AgentAccounts,
+    pub(crate) accounts: Arc<AgentAccounts>,
 }
 
 /// An agent's card group: its accounts on every machine shown.
@@ -245,11 +246,11 @@ mod tests {
                 id: AgentId::new(agent),
                 name: agent.to_uppercase().into(),
                 usage_page: None,
-                accounts: AgentAccounts {
+                accounts: Arc::new(AgentAccounts {
                     last_id: accounts.len() as u64,
                     accounts,
                     ..AgentAccounts::default()
-                },
+                }),
             }],
         }
     }

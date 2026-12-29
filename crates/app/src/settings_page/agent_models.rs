@@ -17,7 +17,7 @@ use agentz_protocol::thread::ConnectionStatus;
 use gpui::{AnyElement, App, Context, Entity, Window};
 use ui::{Switch, Tooltip, prelude::*};
 
-use super::rows::{render_loading_row, render_section_title};
+use super::rows::{render_empty_row, render_loading_row, render_section_title};
 use super::{
     AccountView, AgentPanel, ContentRow, SettingsPage, account_entry, render_row, render_section,
     with_offers,
@@ -344,7 +344,7 @@ pub(super) fn models_own_note(
     let names: Vec<String> = accounts
         .listed()
         .into_iter()
-        .filter(|&account| client.account_settings(agent_id, account).models.is_some())
+        .filter(|&account| client.own_model_preferences(agent_id, account).is_some())
         .map(|account| account_entry(accounts, account).name.to_string())
         .collect();
     crate::names::sets_its_own(&names)
@@ -608,9 +608,7 @@ impl SettingsPage {
             pieces.push(
                 div()
                     .debug_selector(|| "models-no-match".into())
-                    .px_4()
-                    .py_3()
-                    .child(Label::new(crate::controls::NO_MATCHES).color(Color::Muted))
+                    .child(render_empty_row(crate::controls::NO_MATCHES))
                     .into_any_element(),
             );
         }

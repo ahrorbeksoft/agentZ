@@ -262,10 +262,14 @@ pub enum Request {
     },
     UnpinThread(ThreadId),
     /// [`projects::ProjectStore::snooze_thread`]: the thread leaves the list until `until`.
+    /// [`projects::indefinitely`] leaves it until the user wakes it.
     SnoozeThread {
         thread_id: ThreadId,
         until: std::time::SystemTime,
     },
+    /// [`projects::ProjectStore::keep_snoozed`]: the user's messages leave the thread snoozed.
+    /// A client sends it before a message, while its setting says so.
+    KeepSnoozed(ThreadId),
     /// [`projects::ProjectStore::wake_thread`].
     WakeThread(ThreadId),
     /// The order keys a drag writes on this machine ([`projects::order_key::plan_reorder`]),
@@ -284,6 +288,12 @@ pub enum Request {
     },
     /// The thread's changes from its checkpoints: [`Response::ThreadDiff`].
     ThreadDiff {
+        thread_id: ThreadId,
+        scope: DiffScope,
+    },
+    /// How many files and lines [`Request::ThreadDiff`] would show, without them:
+    /// [`Response::ThreadChanges`].
+    ThreadChanges {
         thread_id: ThreadId,
         scope: DiffScope,
     },
@@ -394,6 +404,13 @@ pub enum Request {
         mime_type: String,
         /// Its bytes, in base64.
         data: String,
+    },
+    /// Keeps another thread's image for this one's messages too, both on this machine, without
+    /// the image going to the client and back: [`Response::Attachment`].
+    CopyAttachment {
+        thread_id: ThreadId,
+        from: ThreadId,
+        id: AttachmentId,
     },
     /// An image the thread's messages link to, or a thumbnail of it that fits a hover
     /// preview: [`Response::AttachmentData`].
@@ -541,6 +558,9 @@ pub enum Request {
     StopLocalServer {
         pid: u32,
     },
+    /// The user was told of the snapshot's [`crate::SessionSnapshot::unreadable_files`], which
+    /// no other client then tells of again.
+    UnreadableFilesSeen,
     /// Removes one of the agent's notices. The agent hears nothing, as in Zed.
     DismissNotice {
         connection: ConnectionId,

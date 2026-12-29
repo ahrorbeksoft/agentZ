@@ -38,6 +38,7 @@ pub struct SecretFile {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
+    #[serde(default)]
     files: Vec<SecretFile>,
 }
 
@@ -51,11 +52,8 @@ impl SecretFiles {
     /// Reads the index, making the folders owner-only if they aren't.
     pub fn load(data_dir: &Path) -> Self {
         let dir = data_dir.join("secrets");
-        let files = std::fs::read(dir.join("index.json"))
-            .ok()
-            .and_then(|json| serde_json::from_slice::<Index>(&json).log_err())
-            .map(|index| index.files)
-            .unwrap_or_default();
+        let index: Index = projects::load_state(&dir.join("index.json")).state;
+        let files = index.files;
         let secret_files = Self { dir, files };
         if secret_files.dir.exists() {
             secret_files.make_folders().log_err();

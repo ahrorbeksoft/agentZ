@@ -256,10 +256,23 @@ struct FakeCli {
 
 #[cfg(unix)]
 impl FakeCli {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test writing its stand-in, waiting on a `sh` that only writes it"
+    )]
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let program = dir.path().join("agy");
-        crate::browser::write_executable(&program, FAKE_CLI).expect("write the fake");
+        // Through a `sh`, so this process never holds it open for writing: one another test
+        // starts meanwhile would inherit that, and running the fake then fails as "busy".
+        let written = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("printf %s \"$1\" > \"$0\" && chmod 755 \"$0\"")
+            .arg(&program)
+            .arg(FAKE_CLI)
+            .status()
+            .expect("start sh");
+        assert!(written.success(), "write the fake");
         FakeCli {
             cli: Cli {
                 program: Some(program),

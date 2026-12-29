@@ -1,29 +1,95 @@
 //! What every catalog call is checked against before its action builds: the tool's
-//! schema ([`check_arguments`]), that it carries no secrets ([`reject_secrets`]), and the
-//! checked getters the areas share.
+//! schema ([`check_arguments`]), that it carries no secrets ([`reject_secrets`]) but asks the
+//! user for them ([`asked_secrets`]), and the checked getters the areas share.
 
 use serde_json::{Map, Value};
 
 use super::{Failure, failure, invalid};
 
 /// What a refused secret answers, so the agent knows what to do instead: no tool here takes
-/// one, but Settings has a field for each.
-const ENTER_IN_SETTINGS: &str = "Leave the value out and ask the user to enter it in Settings \
-                                 (MCP Servers, or the agent's Environment).";
+/// one, but the user is asked for it.
+const ASK_INSTEAD: &str = "For a value of env, headers or add, give {\"ask\": true, \"label\": \
+                           what to type} in its place, and agentZ asks the user for it in a \
+                           private card. Anywhere else, leave it out and ask the user to enter \
+                           it in Settings.";
+
+/// The arguments whose values may be asked for: an environment's, headers' and
+/// `agentz_account_env`'s, as their schemas say.
+const ASKING_ARGUMENTS: [&str; 3] = ["env", "headers", "add"];
+
+/// A secret a call leaves to the user, with `{"ask": true, "label": "…"}` in its place.
+pub struct AskedSecret {
+    /// The argument it's a value of, one of [`ASKING_ARGUMENTS`].
+    pub argument: &'static str,
+    /// The variable or header.
+    pub name: String,
+    /// What the user is to type, if the call says.
+    pub label: Option<String>,
+}
+
+/// Whether a value asks the user for a secret. A label is shown and kept, so one that holds a
+/// secret itself is no such value.
+fn is_ask(value: &Value) -> bool {
+    value.get("ask") == Some(&Value::Bool(true))
+        && !value
+            .get("label")
+            .and_then(Value::as_str)
+            .is_some_and(text_looks_secret)
+}
+
+/// The secrets the call leaves to the user.
+pub fn asked_secrets(arguments: &Map<String, Value>) -> Vec<AskedSecret> {
+    let mut asked = Vec::new();
+    for argument in ASKING_ARGUMENTS {
+        let entries = arguments.get(argument).and_then(Value::as_object);
+        for (name, value) in entries.into_iter().flatten() {
+            if is_ask(value) {
+                asked.push(AskedSecret {
+                    argument,
+                    name: name.clone(),
+                    label: value
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .map(|label| label.trim().to_string()),
+                });
+            }
+        }
+    }
+    asked
+}
+
+/// The call with each secret it asks for in its place, as if it had been given.
+pub fn with_secrets(
+    arguments: &Map<String, Value>,
+    secret: impl Fn(&str) -> Option<String>,
+) -> Map<String, Value> {
+    let mut arguments = arguments.clone();
+    for argument in ASKING_ARGUMENTS {
+        let entries = arguments.get_mut(argument).and_then(Value::as_object_mut);
+        for (name, value) in entries.into_iter().flatten() {
+            if is_ask(value)
+                && let Some(secret) = secret(name)
+            {
+                *value = Value::String(secret);
+            }
+        }
+    }
+    arguments
+}
 
 /// The refusal of the argument or entry `name`, whose value is never repeated.
-pub fn secret_refused(name: &str) -> Failure {
+fn secret_refused(name: &str) -> Failure {
     failure(
         "capability_denied",
         format!(
             "{name} is or holds what looks like a secret, which these tools don't take. \
-             {ENTER_IN_SETTINGS}"
+             {ASK_INSTEAD}"
         ),
     )
 }
 
-/// Refuses a call that asks for a secret in place or holds what looks like one: `{ask: true}`
-/// anywhere, a secret-named field's literal — even a short one, headers included — a known key
+/// Refuses a call that holds what looks like a secret, or asks for one where none can be put:
+/// `{ask: true}` outside [`ASKING_ARGUMENTS`], a secret-named field's literal — even a short one, headers included — a known key
 /// prefix in any string, arrays and URLs included, a URL's credentials or a key-like query
 /// parameter, or a long key-like value under `env`/`headers`-like maps. Ordinary paths,
 /// setting keys, account and machine ids pass.
@@ -79,7 +145,13 @@ pub fn reject_secrets(arguments: &Map<String, Value>) -> Result<(), Failure> {
             }
         })
     }
-    match secret_field(arguments, false) {
+    let mut literal = arguments.clone();
+    for argument in ASKING_ARGUMENTS {
+        if let Some(entries) = literal.get_mut(argument).and_then(Value::as_object_mut) {
+            entries.retain(|_, value| !is_ask(value));
+        }
+    }
+    match secret_field(&literal, false) {
         Some(name) => Err(secret_refused(name)),
         None => Ok(()),
     }
@@ -338,6 +410,23 @@ fn takes_null(schema: &Value) -> bool {
 }
 
 fn check_value(key: &str, schema: &Value, value: &Value) -> Result<(), String> {
+    // Of several kinds, the one for a value like this, or the first, whose refusal then says
+    // what's expected.
+    if let Some(kinds) = schema["anyOf"].as_array() {
+        let is_object = value.is_object();
+        let kind = kinds
+            .iter()
+            .find(|kind| (kind["type"] == "object") == is_object)
+            .or(kinds.first());
+        return kind.map_or(Ok(()), |kind| check_value(key, kind, value));
+    }
+    if let Some(constant) = schema.get("const") {
+        return if value == constant {
+            Ok(())
+        } else {
+            Err(format!("{key} must be {constant}."))
+        };
+    }
     if value.is_null() && takes_null(schema) {
         return Ok(());
     }
@@ -486,6 +575,13 @@ pub mod arg {
             .and_then(Value::as_u64)
     }
 
+    /// Where a list's page starts and how many rows it has at most, from `cursor` and `limit`.
+    pub fn page(arguments: &Map<String, Value>) -> (usize, usize) {
+        let limit = opt_int(arguments, "limit").unwrap_or(crate::server::tools::DEFAULT_LIST_LIMIT);
+        let cursor = opt_int(arguments, "cursor").unwrap_or(0);
+        (cursor as usize, limit.clamp(1, 100) as usize)
+    }
+
     pub fn boolean(arguments: &Map<String, Value>, key: &str) -> bool {
         arguments.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
@@ -572,12 +668,69 @@ mod tests {
             (json!({"body": format!("Bearer 12|{key}")}), "body"),
             (json!({"add": {"GITHUB_PAT": key}}), "GITHUB_PAT"),
             (json!({"env": {"NOTE": key}}), "NOTE"),
-            (json!({"env": {"API": {"ask": true}}}), "API"),
+            (json!({"server": {"env": {"API": {"ask": true}}}}), "API"),
+            (json!({"token": {"ask": true}}), "token"),
+            (
+                json!({"env": {"API": {"ask": true, "label": format!("Bearer {key}")}}}),
+                "API",
+            ),
+            (
+                json!({"env": {"API": {"ask": true}, "GITHUB_TOKEN": "short"}}),
+                "GITHUB_TOKEN",
+            ),
         ] {
             let refusal = refusal(arguments).expect("a refusal");
             assert!(refusal.starts_with(&format!("{name} ")), "{refusal}");
             assert!(refusal.contains("Settings"), "{refusal}");
             assert!(!refusal.contains(key), "{refusal}");
+        }
+    }
+
+    /// A secret is asked for only as a variable's or a header's value, and goes there alone.
+    #[test]
+    fn a_secret_is_asked_for_in_its_place() {
+        let schema = super::super::definitions::tool_named("agentz_mcp_server_save")
+            .expect("the tool")
+            .schema
+            .clone();
+        let call = json!({
+            "name": "docs",
+            "command": "docs",
+            "env": {
+                "MODE": "fast",
+                "DOCS_TOKEN": {"ask": true, "label": "Docs token"},
+            },
+        });
+        let arguments = call.as_object().expect("an object");
+        assert!(reject_secrets(arguments).is_ok());
+        assert_eq!(check_arguments(&schema, arguments), Ok(()));
+        let asked = asked_secrets(arguments);
+        let [asked] = asked.as_slice() else {
+            panic!("one secret");
+        };
+        assert_eq!((asked.argument, asked.name.as_str()), ("env", "DOCS_TOKEN"));
+        assert_eq!(asked.label.as_deref(), Some("Docs token"));
+        let filled = with_secrets(arguments, |name| Some(format!("{name}'s")));
+        assert_eq!(
+            filled["env"],
+            json!({"MODE": "fast", "DOCS_TOKEN": "DOCS_TOKEN's"})
+        );
+
+        for (value, message) in [
+            (json!(5), "TOKEN must be a string."),
+            (json!(null), "TOKEN must be a string."),
+            (json!({"ask": false}), "ask must be true."),
+            (json!({"label": "Token"}), "ask is required."),
+            (
+                json!({"ask": true, "value": "x"}),
+                "There is no argument value.",
+            ),
+        ] {
+            let call = json!({"name": "docs", "command": "docs", "env": {"TOKEN": value}});
+            assert_eq!(
+                check_arguments(&schema, call.as_object().expect("an object")),
+                Err(message.to_string())
+            );
         }
     }
 

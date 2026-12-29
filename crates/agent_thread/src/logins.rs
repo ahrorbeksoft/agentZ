@@ -5,9 +5,12 @@
 use agent_client_protocol::Agent;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema as acp;
-use agentz_protocol::thread::{AuthStatus, ConnectionStatus, FailedMessage, FailedTurn};
+use agentz_protocol::thread::{
+    AuthStatus, ConnectionStatus, FailedMessage, FailedTurn, terminal_login_command,
+};
 use gpui_shared_string::SharedString;
 use projects::TurnFailure;
+use registry::AgentCommand;
 use tokio::task::JoinSet;
 
 use crate::{
@@ -263,11 +266,22 @@ impl AgentThread {
         }
         // Started again already, or not up yet: once it is, its session opens, and the page
         // comes again.
-        if self.waits_for_login || self.view.state.command.is_none() {
+        if self.waits_for_login || self.command.is_none() {
             return;
         }
         self.restart_keeping_prompts();
         self.waits_for_login = true;
+    }
+
+    /// The command to run in a terminal for one of the agent's terminal login methods.
+    pub fn terminal_auth_command(&self, method_id: &acp::AuthMethodId) -> Option<AgentCommand> {
+        let method = self
+            .view
+            .state
+            .auth_methods
+            .iter()
+            .find(|method| method.id() == method_id)?;
+        terminal_login_command(self.command.as_ref()?, method)
     }
 
     /// A terminal login starts over, so the page its last run asked for is moot.

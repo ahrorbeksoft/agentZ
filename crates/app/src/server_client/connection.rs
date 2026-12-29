@@ -127,7 +127,15 @@ impl ServerClient {
 
     fn apply_session(&mut self, response: Result<Response>, cx: &mut Context<Self>) {
         let session = match response {
-            Ok(Response::Session(session)) => session,
+            Ok(Response::Session(mut session)) => {
+                // Told once: neither kept with the machine's copy, nor sent again.
+                let unreadable = std::mem::take(&mut session.unreadable_files);
+                if !unreadable.is_empty() {
+                    cx.emit(ServerClientEvent::UnreadableFiles(unreadable));
+                    self.send(agentz_protocol::Request::UnreadableFilesSeen, cx);
+                }
+                session
+            }
             Ok(response) => {
                 log::error!("expected a session snapshot, got {response:?}");
                 return;
@@ -360,6 +368,31 @@ const PROBE_INTERVAL: Duration = if cfg!(target_family = "wasm") {
     Duration::from_secs(30)
 };
 
+/// Which of the routes below the one in use a probe checks, besides trying those above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ProbeDepth {
+    /// Every [`PROBE_INTERVAL`]: those that say who answers there without being connected to.
+    Regular,
+    /// Once connected, as the routes change and as Settings shows them, for how each stands:
+    /// also those that take a whole connection to ask, a Cloud Relay's, which goes through the
+    /// user's account and is one more client on the machine's server each time.
+    Network,
+    /// Check Now: SSH too.
+    Full,
+}
+
+impl ProbeDepth {
+    /// Whether it checks `route`, one below the route in use.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn checks(self, route: &Route) -> bool {
+        if route.kind.is_network() {
+            !route.is_websocket() || self >= ProbeDepth::Network
+        } else {
+            route.kind == RouteKind::Ssh && self == ProbeDepth::Full
+        }
+    }
+}
+
 /// How long a connection left for a better route may take to answer what was asked over it
 /// before it's closed all the same.
 const ANSWERS_AFTER_MOVING: Duration = Duration::from_secs(60);
@@ -515,9 +548,8 @@ pub(super) async fn maintain_connection(
                 }
                 let mut liveness = Liveness::new(route.kind);
                 // The first measures the round trip at once.
-                let mut probing = connector.probe(&this, &connection, &route, false, cx);
-                // Whether the probe in flight is Check Now's, which a restart keeps.
-                let mut probing_full = false;
+                let mut depth = ProbeDepth::Network;
+                let mut probing = connector.probe(&this, &connection, &route, depth, cx);
                 let mut probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                 let mut health_timer = cx.background_executor().timer(CHECK_INTERVAL).fuse();
                 // Over Cloud Relay the account's access lasts minutes: it's renewed while
@@ -578,16 +610,20 @@ pub(super) async fn maintain_connection(
                             // Asked for now (Check Now, the routes changed, a route found):
                             // a probe in flight tries the routes as they were, so it's
                             // started again, or a route switched on waited for the next one.
-                            let full = full.unwrap_or(false)
-                                || (probing_full && !probing.is_terminated());
-                            probing = connector.probe(&this, &connection, &route, full, cx);
-                            probing_full = full;
+                            // Check Now's stays one.
+                            let was_full = depth == ProbeDepth::Full && !probing.is_terminated();
+                            depth = if full.unwrap_or(false) || was_full {
+                                ProbeDepth::Full
+                            } else {
+                                ProbeDepth::Network
+                            };
+                            probing = connector.probe(&this, &connection, &route, depth, cx);
                         }
                         _ = probe_timer => {
                             probe_timer = cx.background_executor().timer(PROBE_INTERVAL).fuse();
                             if probing.is_terminated() {
-                                probing = connector.probe(&this, &connection, &route, false, cx);
-                                probing_full = false;
+                                depth = ProbeDepth::Regular;
+                                probing = connector.probe(&this, &connection, &route, depth, cx);
                             }
                         }
                         probe = probing => {
@@ -595,7 +631,7 @@ pub(super) async fn maintain_connection(
                             let mut probe = probe;
                             // A route switched off as it connected isn't moved to.
                             let applied = this.update(cx, |this, cx| {
-                                if probing_full {
+                                if depth == ProbeDepth::Full {
                                     this.routes.checking = false;
                                     cx.notify();
                                 }

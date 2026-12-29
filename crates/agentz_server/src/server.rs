@@ -28,6 +28,7 @@ mod git_requests;
 #[cfg(unix)]
 mod hand_off;
 mod instructions;
+mod kept_conversations;
 mod key_logins;
 mod limit_waits;
 mod local_server_scans;
@@ -338,6 +339,9 @@ pub(crate) struct Server {
     /// The ids clients gave the messages each thread took, so one sent again goes once.
     message_ids: message_ids::MessageIds,
     pending_mention_reads: Vec<prompt_requests::PendingMentionRead>,
+    /// The conversations those mention whose agents aren't running, read from disk: `None`
+    /// until one is.
+    mentioned_conversations: HashMap<ThreadId, Option<agentz_protocol::thread::ThreadView>>,
     /// First messages waiting for their thread's new worktree or pasture.
     workspace_setups: HashMap<ThreadId, workspace_setup::SetupRun>,
     /// Where they're kept for the next server.
@@ -363,6 +367,8 @@ pub(crate) struct Server {
     /// The secret requests by `clientRequestId` (keyed with their thread), so a retry waits
     /// on the same card or gets the same file.
     secret_calls: HashMap<String, (ThreadId, u64)>,
+    /// The secret requests whose answer is being saved into a setting, which can take a while.
+    saving_secrets: collections::HashSet<(ThreadId, u64)>,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,
@@ -464,10 +470,8 @@ pub(crate) struct Server {
     /// How threads are titled, and the CLIs found to do it.
     title_generation: TitleGenerationState,
     title_generation_path: Option<std::ffi::OsString>,
-    /// Threads a title was generated for, or is being: once each, and then the agent's own
-    /// titles don't replace it.
-    generated_titles: HashSet<ThreadId>,
-    /// The titles being asked for, and the threads whose title couldn't be generated.
+    /// The titles being asked for, and the threads whose title couldn't be generated. Those that
+    /// got one say so themselves ([`projects::Thread::has_generated_title`]).
     title_tries: HashMap<ThreadId, title_requests::TitleTry>,
     /// Days of inactivity after which threads are archived ([`Self::archive_stale_threads`]).
     auto_archive_days: Option<u32>,
@@ -478,6 +482,8 @@ pub(crate) struct Server {
     starting_tasks: subthread_limit::StartingTasks,
     /// The catalog tools that change without asking ([`Self::always_allows`]).
     always_allowed_tools: Vec<String>,
+    /// The files that couldn't be read whole at the start, until an app has told the user.
+    unreadable_files: Vec<projects::UnreadableFile>,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are asked for ACP v2 before v1.
@@ -575,14 +581,16 @@ pub(crate) struct Server {
     /// The [`AgentThread::conversation_revision`] each running thread's transcript was last
     /// saved or loaded at.
     saved_transcripts: HashMap<ThreadId, u64>,
+    /// When each running thread's transcript is due to be saved, and how long it was last.
+    transcript_saves: HashMap<ThreadId, agent_upkeep::TranscriptSave>,
     /// Writes and removes transcripts off the event loop, in the order each thread changed.
     transcript_saver: crate::transcripts::TranscriptSaver,
     /// The threads' messages as Go To's search last read them ([`message_searches`]).
     message_index: std::sync::Arc<std::sync::Mutex<crate::message_search::MessageIndex>>,
     /// Writes and removes attachments off the event loop, in the order they changed.
     attachment_writer: AttachmentWriter,
-    /// Transcripts that changed are saved soon.
-    transcript_save_scheduled: bool,
+    /// When the next of [`Self::transcript_saves`] is due.
+    transcript_save_at: Option<Instant>,
     /// What a restart would cut short, and what the last one did ([`restarts`]).
     restarts: restarts::Restarts,
     /// Holds the machine awake while agents work ([`Self::keep_awake`]).

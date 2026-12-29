@@ -1,8 +1,8 @@
 //! Settings › Activity: what agents changed through agentZ's tools on every machine, and what
 //! connected apps did there, newest first (`design/agent-control-everything` topic 14, without
-//! undo): each change with its thread, agent, machine and time, whether the user allowed it in a card, and a link to the
-//! setting it changed. It reads each server's log as it opens or connects, and what's new in
-//! one when it changes.
+//! undo): each change with its thread, agent, machine and time, whether the user allowed it in
+//! a card, and a link to the setting it changed. It reads each server's log as it opens or
+//! connects, and what's new in one when it changes.
 //! Under it, the changes that ask first, each with Always Allow: on, agents make it without
 //! asking, on every machine (a card's Always Allow turns it on for its machine).
 
@@ -17,12 +17,11 @@ use gpui::{AnyElement, App, Context, Entity, EntityId, Subscription, Task, WeakE
 use ui::{Switch, Tooltip, prelude::*};
 
 use super::rows::{
-    ContentRow, on_page, render_row, render_section_title, render_section_with_note,
+    ContentRow, on_page, render_row, render_section_title, render_section_with_note, row_button,
 };
 use super::search::{searched_section, section_rows};
 use super::sharing::MachineScope;
 use super::{Section, SettingsPage, SettingsPageEvent};
-use crate::controls::ActionButton;
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::names::join_names;
 use crate::quick_loading::loading_line;
@@ -519,16 +518,10 @@ impl RenderOnce for ActivityRow {
         let details = activity_details(machines, machine, activity, &label, self.now, cx);
         // A connected app has no thread of its own: the one named is what it did it to.
         let is_app = activity.app.is_some();
-        let app_thread = activity.thread_id.filter(|_| is_app).and_then(|thread_id| {
+        let app_thread = activity.thread_id.filter(|_| is_app).and_then(|thread| {
             let store = machines.client(machine, cx)?.read(cx).projects().clone();
-            let title = store.read(cx).thread(thread_id)?.title.clone();
-            Some((
-                ThreadKey {
-                    machine,
-                    thread: thread_id,
-                },
-                title,
-            ))
+            let title = store.read(cx).thread(thread)?.title.clone();
+            Some((ThreadKey { machine, thread }, title))
         });
         let summary = match &app_thread {
             Some((_, title)) => activity
@@ -548,7 +541,7 @@ impl RenderOnce for ActivityRow {
                     move || selector
                 })
                 .child(
-                    ActionButton::new(SharedString::from(selector), "Open")
+                    row_button(SharedString::from(selector), "Open")
                         .on_click(move |_, window, cx| open(window, cx)),
                 )
         });

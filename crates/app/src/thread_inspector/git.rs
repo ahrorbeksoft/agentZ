@@ -22,9 +22,19 @@ use crate::project_store::BaseChanges;
 use crate::quick_loading::{loading_line, loading_ring};
 
 impl ThreadInspector {
+    /// Its Changes row is drawn, or isn't any more: hidden, or its thread's view kept while
+    /// another shows. Counting the changes reads the whole checkout, so only a row that's seen
+    /// asks for them.
+    pub(crate) fn set_shown(&mut self, is_shown: bool, cx: &mut Context<Self>) {
+        if self.is_shown != is_shown {
+            self.is_shown = is_shown;
+            self.load_base_changes(cx);
+        }
+    }
+
     /// Asks what the checkout changed against its base, once and again after each turn.
     pub(super) fn load_base_changes(&mut self, cx: &mut Context<Self>) {
-        if self.is_chat(cx) {
+        if !self.is_shown || self.is_chat(cx) {
             return;
         }
         let completed_at = self
@@ -40,19 +50,19 @@ impl ThreadInspector {
             return;
         }
         self.base_changes_asked_for = Some(completed_at);
-        let request = client.request(Request::ThreadDiff {
+        let request = client.request(Request::ThreadChanges {
             thread_id: self.thread_id,
             scope: DiffScope::AgainstBase,
         });
         self._base_changes_load = cx.spawn(async move |this, cx| {
             let changes = match request.await {
-                Ok(Response::ThreadDiff(diff)) => Some(BaseChanges {
-                    base_ref: diff.base_ref,
-                    additions: diff.files.iter().map(|file| file.additions as usize).sum(),
-                    deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
+                Ok(Response::ThreadChanges { changes, base_ref }) => Some(BaseChanges {
+                    base_ref,
+                    additions: changes.additions as usize,
+                    deletions: changes.deletions as usize,
                 }),
                 Ok(response) => {
-                    log::error!("expected a diff, got {response:?}");
+                    log::error!("expected a thread's changes, got {response:?}");
                     None
                 }
                 Err(error) => {
@@ -62,10 +72,10 @@ impl ThreadInspector {
             };
             this.update(cx, |this, cx| {
                 let Some(changes) = changes else {
-                    // The row says "+0 −0" of changes that can't be read.
-                    if this.base_changes.is_none() {
-                        this.base_changes = Some(BaseChanges::default());
-                        cx.notify();
+                    // Lost with the connection, they're asked for again once it's back. What
+                    // git can't read waits for the next turn.
+                    if this.client.read(cx).connection().is_none() {
+                        this.base_changes_asked_for = None;
                     }
                     return;
                 };

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use agentz_client::routes::{Route, RouteKind};
 use agentz_protocol::models::FavoriteModel;
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task, WindowAppearance};
 use serde::{Deserialize, Serialize};
 use theme::{ActiveTheme as _, Appearance, GlobalTheme, ThemeRegistry};
@@ -26,9 +26,11 @@ mod dictation;
 mod other_tabs;
 mod panels;
 mod reduce_motion;
+mod snooze;
 pub use dictation::*;
 pub use panels::*;
 pub use reduce_motion::ReduceMotion;
+pub use snooze::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,7 +94,7 @@ pub enum ThreadPanelPart {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageWindow {
-    /// The current session, the shortest window (the 5-hour one), unless a longer window is
+    /// The shortest window, the 5-hour one, unless a longer window is
     /// used up: nothing works until that one resets, so it shows instead.
     #[default]
     Session,
@@ -105,7 +107,7 @@ impl UsageWindow {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Session => "Current session",
+            Self::Session => "5-hour",
             Self::Tightest => "Lowest",
         }
     }
@@ -307,6 +309,11 @@ pub struct AppSettings {
     /// The sidebar groups the threads whose agents are working under Working, t3code's Working
     /// shelf. Off by default, as there.
     pub working_group: bool,
+    /// What every snooze menu lists (`snooze/options.rs`).
+    pub snooze_options: Vec<SnoozeOption>,
+    /// A message sent to a snoozed thread leaves it snoozed, until its time or until it needs
+    /// the user. Off, sending wakes it.
+    pub keep_snoozed: bool,
     /// Every favorite model, across agents, in the order of the picker's Favorites and of
     /// ⌘1–⌘9 (`design/model-picker`, topic 6 A).
     #[serde(default)]
@@ -398,6 +405,8 @@ impl Default for AppSettings {
             show_thinking: false,
             chats: true,
             working_group: false,
+            snooze_options: default_snooze_options(),
+            keep_snoozed: false,
             favorite_models: Vec::new(),
             download_updates: true,
             artifact_auto_open: ArtifactAutoOpen::default(),
@@ -506,6 +515,9 @@ pub struct AppSettingsStore {
     shares_storage: bool,
     writes: projects::OrderedWrites,
     _save: Option<Task<()>>,
+    /// The file was read whole as the app started, so nothing here stands in for a setting
+    /// that couldn't be read.
+    were_read_whole: bool,
 }
 
 struct GlobalAppSettings(Entity<AppSettingsStore>);
@@ -515,7 +527,10 @@ impl Global for GlobalAppSettings {}
 /// Loads the settings and applies the theme. Call after the themes are registered.
 pub fn init(cx: &mut App) {
     let path = paths::settings_file();
-    let settings = read_settings(&path).log_err().flatten().unwrap_or_default();
+    let projects::LoadedState {
+        state: settings,
+        is_whole: were_read_whole,
+    } = crate::storage::load_state::<AppSettings>(&path);
     apply_theme(&settings, cx);
     #[cfg(target_family = "wasm")]
     save_web_loading_theme(&settings, cx);
@@ -527,6 +542,7 @@ pub fn init(cx: &mut App) {
         shares_storage: crate::storage::IS_SHARED,
         writes: projects::OrderedWrites::default(),
         _save: None,
+        were_read_whole,
     });
     cx.set_global(GlobalAppSettings(store));
     crate::panel_layouts::init(cx);
@@ -550,6 +566,7 @@ pub fn init_for_test(cx: &mut App) {
         shares_storage: false,
         writes: projects::OrderedWrites::default(),
         _save: None,
+        were_read_whole: true,
     });
     cx.set_global(GlobalAppSettings(store));
     crate::panel_layouts::init(cx);
@@ -568,6 +585,20 @@ impl AppSettingsStore {
 
     pub fn settings(&self) -> &AppSettings {
         &self.settings
+    }
+
+    /// Whether these are the user's settings, every one of them: false when some couldn't be
+    /// read and have their defaults.
+    pub fn were_read_whole(&self) -> bool {
+        self.were_read_whole
+    }
+
+    /// The settings as the app reads them from `json`, their file's text, as it starts.
+    #[cfg(test)]
+    pub fn read_for_test(&mut self, json: &str, cx: &mut Context<Self>) {
+        let read = projects::parse_state(json.as_bytes());
+        self.were_read_whole = read.unreadable.is_none();
+        self.update(|settings| *settings = read.state, cx);
     }
 
     pub fn shared_skills_folder(&self) -> &PathBuf {
@@ -728,15 +759,6 @@ fn tint_browser_bar(cx: &App) {
     }
 }
 
-fn read_settings(path: &std::path::Path) -> Result<Option<AppSettings>> {
-    let Some(bytes) = crate::storage::read(path)? else {
-        return Ok(None);
-    };
-    let settings: AppSettings =
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))?;
-    Ok(Some(settings))
-}
-
 fn write_settings(path: &std::path::Path, settings: &AppSettings) -> Result<()> {
     let json = serde_json::to_vec_pretty(settings)?;
     crate::storage::write(path, &json)
@@ -752,7 +774,7 @@ pub fn is_sidebar_hidden(cx: &App) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, MachineProfile, PlaySound, read_settings};
+    use super::{AccentColor, AppSettings, MachineProfile, PlaySound};
 
     /// A file from before the in-another-app choice and the volume keeps its sounds' choices,
     /// at full volume.
@@ -804,9 +826,9 @@ mod tests {
         )
         .expect("writes the settings");
 
-        let settings = read_settings(&path)
-            .expect("the settings parse")
-            .expect("the settings are there");
+        let settings = crate::storage::load_state::<AppSettings>(&path);
+        assert!(settings.is_whole);
+        let settings = settings.state;
         assert!(settings.opened_over_ssh);
         assert_eq!(
             settings.machines,
@@ -859,9 +881,9 @@ mod tests {
         )
         .expect("writes the settings");
 
-        let settings = read_settings(&path)
-            .expect("the settings parse")
-            .expect("the settings are there");
+        let settings = crate::storage::load_state::<AppSettings>(&path);
+        assert!(settings.is_whole);
+        let settings = settings.state;
         assert!(settings.show_thinking);
         assert_eq!(settings.sound_volume, 0.4);
         assert_eq!(
@@ -872,6 +894,47 @@ mod tests {
                 "opus"
             )]
         );
+    }
+
+    /// A value this build doesn't know, as an older one doesn't after going back, leaves every
+    /// other setting, the machine it's part of included.
+    #[test]
+    fn one_unknown_choice_leaves_the_other_settings() {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let path = folder.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "accent_color": "from-the-future",
+                "machines": [
+                    {
+                        "id": 1,
+                        "label": "devbox1",
+                        "target": "devbox1",
+                        "enabled": true,
+                        "route_order": ["carrier-pigeon"],
+                        "addresses": ["10.0.0.2"]
+                    },
+                    {"id": 2, "label": "proton", "target": "proton", "enabled": true}
+                ],
+                "dictation": {"languages": ["uz"], "shortcut_mode": 7}
+            }"#,
+        )
+        .expect("writes the settings");
+        let loaded = crate::storage::load_state::<AppSettings>(&path);
+        assert!(!loaded.is_whole);
+        let settings = loaded.state;
+        assert_eq!(settings.accent_color, AccentColor::default());
+        assert_eq!(
+            settings
+                .machines
+                .iter()
+                .map(|machine| machine.target.as_str())
+                .collect::<Vec<_>>(),
+            ["devbox1", "proton"]
+        );
+        assert_eq!(settings.machines[0].addresses, ["10.0.0.2"]);
+        assert_eq!(settings.dictation.languages, ["uz"]);
     }
 
     #[test]

@@ -107,10 +107,11 @@ impl Server {
         running
     }
 
-    fn hand_off_sockets(&self, executable: Option<PathBuf>) -> Result<Sockets> {
+    fn hand_off_sockets(&mut self, executable: Option<PathBuf>) -> Result<Sockets> {
         if self.handing_off {
             return Err(anyhow!("the server is already being updated"));
         }
+        self.save_for_the_next_server()?;
         let own = self
             .agent_control
             .as_ref()
@@ -393,7 +394,6 @@ impl Server {
             thread.set_queued_messages(queued_messages, steering);
             thread.set_workspace_setup(self.workspace_setup(thread_id));
             if let Some(token) = handed.token {
-                thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);
                 give_thread_instructions(self, &mut thread, thread_id, true);
             } else {

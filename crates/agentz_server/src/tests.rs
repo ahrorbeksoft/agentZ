@@ -92,7 +92,11 @@ mod restarts;
 mod secret_requests;
 mod server;
 mod sessions;
+// Its commands are shell commands.
+#[cfg(unix)]
+mod setup_commands;
 mod skills_found;
+mod snoozed_and_archived;
 mod storage;
 mod subagents;
 mod synced_exits;
@@ -114,6 +118,7 @@ mod threads;
 #[cfg(unix)]
 mod titles;
 mod turns;
+mod unreadable_files;
 #[cfg(unix)]
 mod updates;
 // The apps' stand-in servers are shell scripts.

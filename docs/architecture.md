@@ -57,6 +57,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   it running. Settings › General › Restart Server ends it (and its agents), and Update Server hands
   it over (below), as `agentz-server update` does, or restarts it where it can't hand off
   (Windows; Updating by restarting, under Machines); `agentz-server stop` stops it for good.
+  A server that stops cuts its clients off only once nothing answers on its socket any more
+  (`ServerHandle::hold_clients`): an app connects again as soon as it's cut off, and reached
+  the server that was going, which hung up on it.
   The turns a restart cuts short are continued once a server is back (Continuing after
   restarts, under Machines).
   `proxy` starts a remote server detached, so a dropped SSH connection never stops agents
@@ -658,7 +661,9 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `shared-skills/<name>/` | app | Shared's skills (Settings › Skills on Shared), given to each machine that uses shared settings |
 | `shared-skills/<name>/` | server | A browser's Shared skills, on the first machine it paired with |
 | `viewed.json` | app | Completions this client has displayed |
-| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id. One that isn't tokens any more is kept as `machine-tokens.json.unreadable` |
+| `unsent-messages/<machine>-<thread id>.json` | app | A thread's messages that didn't get through yet (in a browser, in the page's storage), deleted as the user removes the machine |
+| `<name>.unreadable` | both | A file that couldn't be read, as it was before it was written over |
+| `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
 | `account-session.json` | app | Who's signed in to an agentZ account, with the session's token and the vault's key |
 | `machines/<machine>-copy.json`, `machines/viewed-<machine>.json` | app | A saved machine's local copy and the completions displayed of its threads, deleted with the machine |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
@@ -672,13 +677,40 @@ servers keep API keys. Writes from background tasks go in the order they were as
 (`projects::OrderedWrites`), so an older one never lands over a newer. The server's own steady
 writes (threads, queues, accounts, transcripts, artifacts and attachments) go on
 saver threads too, so their `fsync`s don't stall its one state task; they're flushed when it
-exits or hands off, and a handoff then stops them before the new server owns the files. A `state.json` that's
-there but can't be read stops the server from starting, since an empty store would take every
-thread for deleted and remove its files. `state.json` is written only when what it keeps
+exits or hands off, and a handoff then stops them before the new server owns the files. What
+couldn't be written, as on a full disk, is kept and tried again every 10 seconds, and at once by
+a flush or as the saver ends (`projects::Saver`, `TranscriptSaver`): a thread opened meanwhile
+gets the conversation still waiting, not the older file, and Update Server is refused while the
+threads or a conversation can't be saved.
+
+A file that's there but can't be read (`projects::load_state`, `projects/src/unreadable.rs`;
+the app's through `storage::load_state`, in a browser too) leaves what can be read of it: a
+value that doesn't fit, as one another version of agentZ wrote, falls back to its default
+alone, or goes with the item of the list or map that can't do without it. Before anything is
+written over the file it's copied to `<name>.unreadable` beside it, one copy, the newest (renamed
+there when it can't even be copied), and the user is told once, in a prompt with what was left
+out, by its path in the JSON and never its value, and where the file is
+(`shell/unreadable_files.rs`): the app of its own as its window opens, and of a server's as it
+connects (`SessionSnapshot::unreadable_files`, until `UnreadableFilesSeen`). While some MCP
+server couldn't be read its sign-in is kept, a new account never gets the number of one whose
+folder is still there, an account whose Network exit couldn't be read has one that isn't
+reachable until it's chosen again, never Direct, and settings that weren't read whole don't go
+to the agentZ account over its own (`VaultPayload::as_base_of_unread`). A machine they lost
+wasn't removed: that start deletes nothing kept of it, and no later one the messages that never
+got through to it. The machines' tokens are read at each use, so a file that can't even be
+opened is an error there and stays where it is (`projects::try_load_state`). Files that hold a
+single switch just fall back. A transcript is set aside at once, and its thread says so in a
+notice; an entry that can't be read keeps its place, since turns and times are kept by it. A
+`state.json` that can't be read stops the server from starting, since a store without some
+thread would take it for deleted and remove its files.
+
+`state.json` is written only when what it keeps
 changes (`ProjectStore::changed`, `saved_revision`), not for what the server reports as
 threads run (git heads, statuses, terminals' programs and folders, favicons, copy statuses,
-local servers: `runtime_changed`), which clients still hear of through `revision`. The saver gets
-a copy of the projects once for each batch of input (`save_changes`), not at every change in it.
+local servers: `runtime_changed`), which clients still hear of through `revision`. When a terminal
+last printed is saved with the next change, or as the server stops (`record_terminal_activity`).
+The saver gets a copy of the projects once for each batch of input (`save_changes`), not at every
+change in it.
 
 ## Features
 
@@ -1044,7 +1076,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   selected machines" with Show All Machines (`ThreadListRow::MachinesHidden`). The filter
   keeps the machines left out (`AppSettings::thread_machines`, a `sheet_header::Filter`, so
   a machine added later shows) in the app's settings beside the picked project, so it lasts
-  across launches as that does. Each
+  across launches as that does. An empty list otherwise has one small line at its top left,
+  whatever is missing (`ThreadListRow::Empty`): "No chats yet" with Chats picked, "No projects
+  yet" without one, or "No threads yet". Each
   machine's server reads the branch checked out in its projects' folders, worktrees and pastures
   and Workspaces threads' folders every 5 seconds and when a new one appears
   (`Server::refresh_git_heads`, `repositories::read_git_head`), and sends them with the
@@ -1162,13 +1196,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   agent's threads the user didn't rename get one, once each, as their automatic title, from
   their first non-empty message (one queued as the first turn ended counts too); it replaces a
   title the agent set (ACP's `session_info_update`, which Factory Droid sends), and the
-  agent's later titles don't replace it (`Server::takes_agents_title`). A CLI that fails leaves
-  the thread to the agent's own title, one it gave meanwhile included, and is asked again after
-  the thread's next turn, twice in all (`MAX_TITLE_FAILURES`). The server looks for the CLIs at
-  start and whenever the setting changes, with Codex's models from `codex debug models` and
-  the others' from t3code's lists; the page picks the provider, model and reasoning effort
-  (by default t3code's GPT-6-Luna or Claude Haiku 5.5, on Low; a model that takes no effort,
-  as Haiku 4.5, runs without one).
+  agent's later titles don't replace it (`Server::takes_agents_title`), after a restart
+  too (`Thread::has_generated_title`). A CLI that fails leaves the thread to the agent's own
+  title, one it gave meanwhile included, and is asked again after the thread's next turn, twice
+  in all (`MAX_TITLE_FAILURES`). The server looks for the CLIs at start and whenever the setting
+  changes, with Codex's models from `codex debug models` and the others' from t3code's lists;
+  the page picks the provider, model and reasoning effort (by default t3code's GPT-6-Luna or
+  Claude Haiku 5.5, on Low; a model that takes no effort, as Haiku 4.5, runs without one).
   While it's on, Regenerate Title (t3code's Regenerate title, after Rename in a card's menu
   and the title menu; not on drafts or terminal threads) titles the thread again
   (`Request::RegenerateTitle`) with t3code's regeneration prompt, which names the previous
@@ -1385,25 +1419,47 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   before Archive in a card's menu (Wake Now on a snoozed thread) and the limit notice's Snooze Until Reset
   (hidden once it's snoozed) snooze an agent thread in the list (`Request::SnoozeThread`),
   never while it waits for an approval or an answer (`ProjectStore::can_snooze_thread`). The
-  menu has t3code's presets, each with its time: In 1 hour, In 3 hours, This evening (18:00,
-  while that's over an hour away), Tomorrow (09:00) and Next week (Mon 09:00, unless that's
-  tomorrow), after "Until the limit resets" while the thread's account has a limit used up,
-  then Custom…, a dialog for an amount of minutes, hours or days, for one thread or the
-  selected cards (`CustomSnoozeModal`, one of
-  the shell's overlays). A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
+  menu has the user's options, each with its time, soonest first (`snooze/options.rs`,
+  t3code's `resolveSnoozePresets`), after "Until the limit resets" while the thread's account
+  has a limit used up, then Indefinitely, then Custom…, a dialog for an amount of minutes,
+  hours or days, for one thread or the selected cards (`CustomSnoozeModal`, one of
+  the shell's overlays), with Edit Snooze Options. A notice over the sidebar's footer, "Snoozed 2 threads, Undo", counts
   those snoozed from the app in a row and goes 5 seconds after the last (see Undo). A snoozed thread
   leaves the cards for the Snoozed shelf, first under them, in the accent, folded at first (in
   this window alone), its rows the soonest to wake first with the time left by an alarm
-  clock in the accent and
+  clock in the accent ("∞", last, for one with no time) and
   Wake Now on hover (`Request::WakeThread`); the open thread's row stays while it's folded. It
   wakes at its time, or early once it asks for a permission or an answer or ends a turn after
-  it was snoozed (`raised_hand_while_snoozed`), and its card is back where it was, marked Woke
+  it was snoozed (`raised_hand_while_snoozed`, the one place with the rule), and its card is back where it was, marked Woke
   (an alarm clock, in the warning color, over Completed and under what needs the user) until
   it's opened or the mark is clicked. The app's store wakes the soonest at its time
   (`ProjectStore::schedule_wake`). Sending a message, pinning or archiving wakes it on the
   server. Opened, a snoozed thread has a notice over its composer, "Snoozed until Wed
-  09:00", with Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
+  09:00" ("Snoozed" with no time), what a message there does, and Wake Now. Auto-archive counts a snooze as activity until it ends, and waking one
   by hand too (`Thread::woke_at`), as it does taking a thread out of the Archived shelf.
+- **Snooze options** (`settings_page/snooze_options.rs`, `app_settings/snooze.rs`,
+  `AppSettings::snooze_options`; t3code's `SnoozePresetsSettings.tsx`): Settings › Threads ›
+  Snooze has a row for each option every snooze menu lists, up to 8: "In" an amount of minutes,
+  hours or days (up to 30 days), or a day (Today, Tomorrow, or a weekday, the next one after
+  today) and a time. Rows save as they're typed, a menu's pick puts the keys in its row's field,
+  and they sort soonest first once focus leaves them.
+  One that has passed for today, or falls on the same minute as another, says so and isn't
+  offered. The defaults are t3code's: in 1 and 3 hours, today 18:00, tomorrow and Monday 09:00.
+  The menu labels them by the day they fall on ("This evening", "Tomorrow", "Next week").
+  Synced with the account, as the switch below is, and agents can set both
+  (`agentz_settings_set`).
+- **Snoozed indefinitely** (`projects::{indefinitely, is_indefinite}`): until the user wakes
+  the thread or it needs them, as t3code's: a wake time in the year 9999, so ordering and
+  comparing wake times needs no case for it. `agentz_thread_snooze` without `until` does it.
+- **Keep snoozed when I send** (`AppSettings::keep_snoozed`, off by default,
+  `project_store/snoozing.rs`'s `sending_message`; the user's word of December 29, 2026): on, a
+  message sent to a snoozed thread leaves it snoozed, and so does the answer to it, with no
+  notification or sound: only its time, a question, an approval, or a turn that failed or
+  stopped at an action its agent blocked brings it back, or a workspace that couldn't be made
+  for the message. The app that sends the message decides, just before it goes (`Request::KeepSnoozed`, or
+  `WakeThread` for one an earlier message had left snoozed), and `Thread::snooze_kept` holds
+  for that one snooze. Such a thread also goes on after a server restart, as it works on what
+  the user sent.
 - **Draft rows** (`sidebar/thread_card.rs`, `sidebar/thread_list.rs`, `Machines::typed_drafts`; t3code's `SidebarDraftBlock`): drafts
   (below, under Agent threads) aren't cards. One with text typed in it is a row above the cards,
   as tall as they are, newest first, with its project (not with one selected, as on the cards),
@@ -1749,7 +1805,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   An account that may spend past its limits (`AccountStatus::extra_usage`: Claude's usage
   credits, Codex's credits; accounts topic 10) has a line there too, "Usage credits · $228.60
   of $500.00 left this month" (`usage_limits::render_extra_usage`), whose Manage ↗ opens the
-  description's usage page. agentZ never turns paid usage on itself.
+  description's usage page. One that's off says why in a tooltip on "Off" where the agent does
+  (`ExtraUsage::note`: "Disabled by your organization"). agentZ never turns paid usage on itself.
   An account can be paused (design/upstream-features topic 10, from OpenUsage's Enabled
   switch, 235cdf5): the card's Enabled row (`settings_page/account_pause.rs`), first under its
   hairline, sends `AccountChange::SetPaused`. Off, the account keeps its login, name, color
@@ -2006,7 +2063,10 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
     and sends what the browser brings as `Complete` over its connection
     (`loopback_callback`, as agents' logins do). The dialog's field also takes the address
     the browser lands on (`Complete`), checked the same way: the only way in the web app,
-    which can't listen, and where the port is taken on the user's computer. The grant goes in
+    which can't listen, and where the port is taken on the user's computer. The browser ends
+    on "Signed in to linear" or "The sign-in didn't work", one page for both listeners
+    (`agentz_protocol::sign_in_page`), in the theme the app last sent; without one it follows
+    the browser's. The grant goes in
     `mcp-sign-ins.json` (0600), keyed by server and URL, so saving a new URL signs it out; a
     server with an `Authorization` header never signs in. Declined in the browser, or refused
     by the authorization server otherwise, the attempt ends at once with the reason, by its
@@ -2809,12 +2869,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
 - **Whole conversations** (`agentz_server/src/transcripts.rs`, `AgentThread::{restore_transcript,
   transcript}`; t3code keeps its own history and ignores the replay): agents replay only part
   of a long session when it loads, so the server keeps
-  each thread's conversation in `transcripts/`, saved at most 2 seconds after it changes, when
-  its agent stops, and before the server exits or hands off. Saves are serialized when they're
-  due and written by one saver thread in each thread's order; opening a thread waits for any
-  queued write of it and reads it off the server's task, and the session doesn't open until
-  that read lands, so replayed messages can't be added underneath it. While
-  its session loads the replayed messages, tool calls and plan are dropped. The session opens
+  each thread's conversation in `transcripts/`, saved at most 2 seconds after the user's
+  message or a turn's end, when its agent stops, and before the server exits or hands off.
+  What a turn adds as it runs is saved every 2 seconds too, and less often in a conversation
+  over 1 MB, up to every 30 seconds (`turn_save_delay`), as each save writes all of it. Saves
+  are serialized when they're due and written by one saver thread in each thread's order;
+  opening a thread waits for any queued write of it and reads it off the server's task, and
+  the session doesn't open until that read lands, so replayed messages can't be added
+  underneath it. While its session loads the replayed messages, tool calls and plan are dropped. The session opens
   with plain requests, as Zed's (`agent_thread::open_session`): `session/load` when the agent
   advertises `loadSession`, else `session/resume` with no replay
   (`SessionRestore::ResumedWithoutHistory`), and `session/new` when neither works, or
@@ -3055,10 +3117,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Stop (`thread_inspector/push.rs`; t3code 2becd9857, `design/upstream-features/`, topic 8 A):
   Stop (`Request::StopGitPush`) ends git's push, the commit stays, a push the remote already took
   isn't undone, and the outcome says "Committed a1b2c3d; push stopped"; "Changes vs origin/main"
-  with the lines added and removed (`DiffScope::AgainstBase`, asked again as each turn ends),
-  which opens the diff panel at that scope (`AgentViewEvent::OpenChangesAgainstBase`,
-  `DiffPanel::set_scope`), or while that's what it shows hides it (`ToggleDiff`;
-  `Shell::tell_changes_scope`); and t3code's
+  with the lines added and removed (`DiffScope::AgainstBase`, counted by
+  `Request::ThreadChanges` and again as each turn ends, while the row shows;
+  `ThreadInspector::set_shown`), which opens the diff panel at that scope
+  (`AgentViewEvent::OpenChangesAgainstBase`, `DiffPanel::set_scope`), or while that's what it
+  shows hides it (`ToggleDiff`; `Shell::tell_changes_scope`); and t3code's
   lineage (`ThreadRelationshipsControl` and `ThreadSubagentsPanel`; `thread_inspector/lineage.rs`,
   `thread_inspector/lineage_tree.rs`; `design/composer-subthreads`, topic 7 A), only when there is
   one: "Lineage" over the parent (t3code's corner-up arrow, a one-line row), then this thread's
@@ -3396,8 +3459,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   severity (red ×, amber triangle, gray ⓘ), its title with gray 22 px buttons and a gray × at
   the end of its line, and its description under it. Buttons that don't fit beside the title go
   under it; × (and an error's Copy) stays on its first line. From the top: the usage limit, the
-  login, a lost conversation, the agent's own, "This model takes no images.", the snooze, then
-  the error, next to the message. The card grows upward, so the message keeps its text, focus and
+  login, a lost conversation, the agent's own, "This model takes no images.", the snooze or the
+  archive, then the error, next to the message. The card grows upward, so the message keeps its text, focus and
   place, and the conversation gives up only their height. All but the error scroll together past
   half the thread's height. The new thread screen's composer has only the error and "This model
   takes no images.". On a phone, whose resting pill has no room for a section, a notice opens the
@@ -3405,10 +3468,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   takes the composer's place is one card exactly where the composer was
   (`render_composer_place`, `composer_place_bar`; topic 10 A of `design/composer-subthreads`):
   12 px corners, an outline, the panel's color, an icon, its words, and what can be done at the
-  right. That's an agent's own subagent (`render_read_only_bar`), an archived thread
-  (`render_archived_bar`, ⓘ and Unarchive) and a machine that's offline (`render_offline_bar`,
+  right. That's an agent's own subagent (`render_read_only_bar`) and a machine that's offline (`render_offline_bar`,
   the crossed-out cloud in amber). The notices are on top of it there, and in a read-only thread
   without a bar, or over a phone's waiting requests, a card of their own.
+- **A message to an archived thread** (`render_archived_notice`; `Server::user_prompt` in
+  `agentz_server/src/server/message_ids.rs`): an archived thread keeps its composer, under
+  "This thread is archived", with Unarchive. The user's message, sent, queued or edited, brings it back
+  on the server in the same request, once it's taken: one refused (its folder is on a drive that
+  isn't connected) leaves the thread archived and the message not sent. A worktree or pasture
+  the cleanup removed is made again first. `/secret` waits for the thread to be back, as the
+  server deletes an archived thread's secrets. What was queued before the thread was archived
+  waits until it's back, and an agent's message to it runs without bringing it back.
 - **Effort keys** (`AgentView::step_effort`; t3code's Increase and Decrease Effort, on Zed's
   `CycleThinkingEffort` key): in the composer, Ctrl-' moves the agent's reasoning effort to the
   next of the levels it offers for its model, and Ctrl-" (Ctrl-Shift-') to the one before,
@@ -3455,16 +3525,17 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   `CopiedMention`: the prompt part, and the machine and thread it was copied in), so pasting
   in a composer brings the chips back (`AgentView::paste_copied_chips`) and pasting anywhere
   else is the text. A sent message's Copy button does it for its images. An image copied in
-  another thread is fetched from it and kept for this one (`Request::Attachment`, then
-  `Request::AddAttachment`, as a pasted image is); a file or thread of another machine pastes
-  as its text. The metadata lives only as long as the clipboard's text is what was copied
+  another thread is kept for this one too (`Request::CopyAttachment`; one of another machine is
+  fetched and sent there, `Request::Attachment`, then `Request::AddAttachment`, as a pasted
+  image is); a file or thread of another machine pastes as its text. The metadata lives only as long as the clipboard's text is what was copied
   (GPUI's clipboard keeps it that way on every platform). Paste as Plain
   Text pastes only text. A chat's @ lists Projects, every project's Threads and its own Files
   (see Chats). Artifacts come first (after a chat's Projects; see Artifacts).
 - **Sending mentions** (`PromptPart`, `agent_thread::MessagePart`): a message goes as its parts
   in order. The server reads a mentioned file (up to 1 MB of text) and takes a mentioned
-  thread's conversation (`thread::mentioned_thread`, the handoff's summary), starting its agent
-  and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
+  thread's conversation (`thread::mentioned_thread`, the handoff's summary), as it's kept when
+  its agent isn't running (`server/kept_conversations.rs`), or for one nothing is kept of,
+  starting its agent and waiting up to 30 seconds for it to load. As Zed sends them, a file is embedded for agents
   that take embedded context and a link otherwise, a folder is a link, a thread is embedded or
   plain text, and an image (`PromptPart::Image`, by its attachment id, read from the thread's
   store) goes only to agents that take images. The user's message shows each mention as Zed
@@ -3681,7 +3752,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   asked for are read from the file as the row opens, which its foot says. An edit of one file
   opens to its diff, its row having the path and +2 −2 already
   (`single_diff_in_row`); an edit of several files opens to a header per file (its icon, path
-  and +2 −2) over each diff. Diffs have the new file's line
+  and +2 −2) over each diff. An agent may give the whole file before and after, so the lines are
+  compared by imara-diff (`FileDiff::hunks`, Zed's too): each change with 3 lines around it, a
+  "…" row for those left out between two. Diffs have the new file's line
   numbers in a gutter when the agent says where each hunk starts (`FileDiff::start_line`, from
   its locations). A command opens to `$ command` (a script numbered in a gutter), its output
   without the agent's fences and "Exit code" lines, what later calls read from it or typed
@@ -3767,8 +3840,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   connection lost before the answer) or the server took it but lost it. Retry sends it again
   with the same id; its text stays until then, also across a reconnect. A queued row shows
   "Sending…" and "Not sent · Retry" the same way, but never "Not read yet": the queue, and
-  "Steering…" for a steered message, already say so. A pending row has no buttons, and the
-  queue's keys skip it.
+  "Steering…" for a steered message, already say so. A pending row has no buttons but Edit once
+  it didn't get through, and the queue's keys skip it.
+  Until the server has a message it's kept on this device (`thread_entity/unsent.rs`,
+  `unsent-messages/`), written as it's sent, so it comes back as "Not sent · Retry" with its
+  thread after the thread closed or the app quit. One the server took after all goes: the thread
+  shows its id, or the same words sent since. Edit (its pencil, in the conversation or the
+  queue) puts it back in the composer, before what's typed there.
 - **A local copy of threads** (`app/src/server_client/local_copy.rs`, with
   `local_copy/indexed_db.rs`; `thread_entity/resume.rs`): the app keeps, for each machine,
   the session as last taken in and the 20 threads opened most recently (`THREADS_KEPT`, the
@@ -3779,16 +3857,18 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   revision, `ResumeThread` for each thread open). What's drawn from the copy shows as not
   up to date the way a machine connecting always has, "Connecting…" until the session is in,
   and sending waits for the connection as before: nothing new is shown. It's kept in memory
-  for every machine, and written (2 seconds after a change) to
+  for every machine, taking in only the threads whose copy's revision moved, and written
+  (2 seconds after the last change, or every 30 while a turn keeps changing it, off the UI
+  thread and without waiting for the disk) to
   `machines/<machine>-copy.json` in the data directory for machines other than this Mac,
   whose server answers at once, and in a browser to IndexedDB (`agentZ-machine-copies`)
   only while what the browser writes outlives the tab (`web_storage::is_remembered`: signed
   in with Remember me, or not signed in, where the browser keeps its pairings as before).
   Delete local data deletes the database. A machine removed from the settings takes its copy,
-  which of its threads were seen and the token that lets this device in with it
-  (`machines/removed.rs`), also at the next start, for a save that was on its way; switched
-  off, it keeps them. The copy names the machine by its server's id, and one of another
-  machine, whose number is used again, isn't drawn.
+  which of its threads were seen, the messages that never got through to it and the token that
+  lets this device in with it (`machines/removed.rs`), the first two also at the next start,
+  for a save that was on its way; switched off, it keeps them. The copy names the machine by
+  its server's id, and one of another machine, whose number is used again, isn't drawn.
 - **Steer** (`server/queue_requests.rs`, `AgentThread::steer_message`, `claude_steering.rs`,
   picked in `design/thread/`): a queued message has Steer beside Send Now (`SteerQueuedMessage`), and
   Enter in the focused, empty composer steers the next one. An agent on ACP v2
@@ -4282,8 +4362,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   EditMark, ReplacedPart}`, `checkpoints/messages.rs`, `agent_view/message_edits.rs`; t3code's
   "Edit from here", `useTimelineRewind.ts` and `TimelineUserMessageRow`, and Zed's edit overlay;
   `design/planned-ui/`, topics 7 A, 8 C, 9 B and 10 B): hovering one of the user's own sent
-  messages shows its time, a pencil ("Edit from Here") and Copy under the bubble, between turns
-  only, and where Fork is offered (not in a subthread or subchat). Edit puts the message back in
+  messages (or one of theirs an agent rewrote, theirs again once edited:
+  `ThreadView::is_users_to_edit`) shows its time, a pencil ("Edit from Here") and Copy under the
+  bubble, between turns only, and where Fork is offered (not in a subthread or subchat). Edit puts the message back in
   the composer, its mentions as chips (`message_prompt`), under a chip, "Editing your message
   from 09:45 · replaces 2 messages" with ×; everything from the message on is covered with the
   thread's color at 80%, as Zed covers what its edit replaces, and a click there, ×, or Esc
@@ -4305,8 +4386,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   opens to the replaced messages, read from the server then (`ReplacedEntries`), dimmed and
   read-only above the edited message. Editing the message again replaces the earlier edit's
   part. An agent's edit (`agentz_thread_edit`) marks the message as that agent's, as any it
-  sends (`prompts_from_agents`), so it isn't the user's to edit again nor quoted by a card as
-  what they asked. The files go back to the checkpoint the message's turn started from (Diffs, below);
+  sends (`prompts_from_agents`), so a card doesn't quote it as what the user asked; the user
+  can edit it again, an agent can't. The files go back to the checkpoint the message's turn
+  started from (Diffs, below);
   messages sent before these marks have none, so they offer no box. They go back once the agent
   has agreed to rewind, or before the new session, and again as they were if a turn started
   meanwhile and the edit can't be made. When they can't go back once the agent has, the composer
@@ -4412,7 +4494,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   meters' amber or red once the window warns, with the window's name in its tooltip ("Weekly: 3% left").
   Which window is Settings › Threads › Usage shown in the composer
   (`AppSettings::usage_window`, `usage_limits::shown_window`), which a phone's Thread settings
-  follows too: the current session, the account's shortest window (the 5-hour one), unless a
+  follows too: "5-hour", the account's shortest window, unless a
   longer window is used up (then the one that resets last, since nothing works until it does),
   or the lowest of them all. It shows once the account has a
   read, and not while it's found logged out. A click opens that account's windows, as
@@ -4550,7 +4632,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   form in `settings_page/custom_agent.rs`; Zed's Add Custom Agent form): agents run from a command, such as
   one installed outside the registry, kept per machine in `agents/custom.json` and live at
   once. The form has an optional name, the command, space-separated arguments (quoted where one has spaces, `command_args.rs`) and
-  variables, which become the agent's Environment tab. Saving starts the agent once, only to
+  variables. Saving starts the agent once, only to
   initialize it: one that doesn't start isn't kept, and the form shows why with its stderr. A
   blank name takes the one in ACP's `agentInfo` (its title, else its name), which is also
   kept to show its version, and its icon: the registry agent whose name or id matches, since
@@ -4560,9 +4642,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
-  The form keeps the variables with the agent's settings; `agentz_custom_agent_save` keeps them
-  on the command, which sessions start from, but for one that logs the agent in
-  (`Server::check_and_keep_agent`).
+  The form and `agentz_custom_agent_save` keep the variables on the command, which every
+  session starts from, under its account's Environment and what the account's home and HTTPS
+  exit set (`Server::check_and_keep_agent`). One that logs the agent in stays in the agent's
+  own settings, which no session reads; other variables there, from older saves, show in the
+  form and move to the command as it's saved.
 - **Agent icons** (`agent_icons.rs`, `registry`; `design/composer-subthreads` topic 11 A): the
   agents agentZ knows show t3code's logos (`Icons.tsx`, MIT, noted in
   `assets/icons/LICENSES`), bundled in `assets/icons/agents/`, in t3code's colors
@@ -4632,8 +4716,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   and port on the user's computer first (`app::loopback_callback`, shared with MCP
   sign-in's dialog; `localhost` is both loopbacks), sends the path and query the browser
   brings back as `CompleteLoginPage` over its connection, whatever its route, and answers
-  the browser with a small page: "Logged in. You can close this tab and go back to
-  agentZ.", or the server's error. Other paths get a 404. The listener closes 30 seconds
+  the browser with a small page in the app's theme (`agentz_protocol::sign_in_page`): "Logged
+  in", or the server's error. Other paths get a 404. The listener closes 30 seconds
   after the login ends or fails, as a forward does. Where the app can't listen (the web
   app, or the port is taken on the user's computer), the browser lands on nothing and the
   page doesn't load: the login step shows MCP sign-in's paste field under Copy Link and
@@ -4744,13 +4828,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the profile in the home's `.claude.json`, as the status says "max" for Max and Ultra alike,
   `claude::plan_name`), then sends Claude Code, started
   with no prompt, its `get_usage` control request, with no session kept, no MCP servers and
-  the user's hooks off. Its windows are t3code's: Session, Weekly, and a week per model;
+  the user's hooks off. Its windows are t3code's: 5-hour, Weekly, and a week per model;
   the outputs it's tested on are in `accounts/claude_reads/`. Codex's description
   (`accounts/codex.rs`) moves its home, login (`auth.json`) included, with `CODEX_HOME`. Its
   login check is a session, which the adapter opens only once Codex has an account, and its
   reader (`Reader::CodexAppServer`, t3code's provider probe) runs Codex's app-server through
   the adapter's `cli` and asks it `account/read` (never refreshing the login) and
-  `account/rateLimits/read`. Its windows are t3code's: the main limit's two, named Session,
+  `account/rateLimits/read`. Its windows are t3code's: the main limit's two, named 5-hour,
   Weekly or Monthly by their length, and it counts the limit resets Codex granted
   (`rateLimitResetCredits`). Use Reset (`Reader::use_limit_reset`, `codex::use_limit_reset`)
   sends `account/rateLimitResetCredit/consume`, then reads again in the same app-server. Its
@@ -4924,8 +5008,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   variables (`AgentAccounts::start_sharing`, as the server starts and at `AddAccount`); an
   account whose own differed then keeps its own (`AccountChoices::{own_env, own_defaults}`).
   What an account runs with is Shared's where it uses them (`AgentAccounts::with_shared`,
-  in the server's and the app's `account_settings`), and a change to it, from Settings, a
-  thread or the custom agent form, changes Shared's there (`Server::change_account_choices`).
+  in the server's and the app's `account_settings`), and a change to it, from Settings or a
+  thread, changes Shared's there (`Server::change_account_choices`).
   Turning "Use shared settings" off copies Shared's to the account; back on, its copy goes
   (`Server::use_shared_account_settings`). An account's model choices follow Shared's, the
   app's, unless it keeps its own (`agentz_protocol::models::followed`,
@@ -4935,7 +5019,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   defaults. Those set in Settings come first; a choice made in a thread becomes the default
   only for what Settings leaves as "Last used" (`AgentSettings::{last_mode,
   last_config_options}`, `AgentSettings::session_defaults`; the user's word of December 9,
-  2026, where Zed's last choice always becomes the default). Agent control lists each
+  2026, where Zed's last choice always becomes the default). A thread or task an agent starts
+  takes its thread's speed in place of the last one used (Agent and model, below). Agent control lists each
   account with its models and modes when an agent has more than one
   (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
   runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
@@ -4990,9 +5075,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new revision to every connected target (`Machines::sync_logins`: `Export` on the source,
   `Store` on the target). With it closed, the target's server pulls over the source's network
   listener (`NetworkHello::SyncedLogin`, TLS pinned to the source's key, the machine id
-  checked first) with a token per target the source keeps in `agentz-sync-targets.json`
-  (0600) and the target in `agentz-sync-source.json`: before starting a thread (waiting up to
-  15 seconds), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
+  checked first, all of the source's addresses tried at once and the token sent to the first
+  that answers) with a token per target the source keeps in `agentz-sync-targets.json`
+  (0600) and the target in `agentz-sync-source.json`: before starting a thread, unless the
+  login came within the last 5 minutes (waiting up to 3 seconds, 15 when the login held is
+  refused or a Codex copy near its end), every 5 minutes once a Codex copy is within 30 minutes of its end (asking for a
   renewal), when the vendor refuses the copy (a login check or usage read finds it logged
   out), and on Sync Now. A target's Remove from <machine>… removes its account and tells the
   source to stop (`SyncPull::Stop`, and `RemoveTarget` while the app has the source); when it
@@ -5139,8 +5226,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   type, cache savings, unpriced tokens and calls), the `sessions` that used anything (their
   models and periods, since sessions don't add up across buckets), and where its `prices`
   came from. `UsageAccount` is an account, a Removed one (kept until retention), External, or
-  Thread titles; `UsagePlace` a project (Chats and Workspaces, threads in no project, by their ids), Thread
-  titles, or Not in a project. It also names every agent's own home the machine could read
+  agentZ's own runs of a CLI for titles and for dictation's clean-up (`ThreadTitles`, shown as
+  "Titles and dictation"); `UsagePlace` a project (Chats and Workspaces, threads in no project,
+  by their ids), those runs, or Not in a project. It also names every agent's own home the machine could read
   for External (`external_homes`, the user's home as `~`), on or not, for the agent menu.
 - **Reading** (`agentz_server/src/usage_history.rs`, a module per format beside it): each
   agent's description names its history (`AgentDescription::history`: format and folder in a
@@ -5184,9 +5272,9 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   `usage-home`s; that work is outside agentZ even though it isn't in Antigravity's shared
   home. So are Antigravity's data roots outside `.gemini` (`ANTIGRAVITY_DATA_DIR`, or
   `.config/antigravity`). Turned off, its records leave the cache at the next scan. Threads
-  from before accounts count as External, under their project. agentZ's thread titles, which
-  Claude Code's `-p` writes in its own home
-  (`agentz-title-*` folders), are read with External off too and count as Thread titles
+  from before accounts count as External, under their project. agentZ's thread titles and
+  dictation clean-ups, which Claude Code's `-p` writes in its own home
+  (`agentz-title-*` folders), are read with External off too and count as Titles and dictation
   (`HistoryFiles::title_runs`, Claude's only, and only once it's installed).
 - **Counting once** (`aggregate.rs`, plan.md › Not counting a session twice): an own home
   that is or is inside an account's folder is Same as the account's and isn't read; a walk
@@ -5198,8 +5286,8 @@ as `npx ccusage`: every machine's server reads its own disk, with no Node needed
   channel's largest (Grok's to the smallest).
 - **Places**: a call's session maps to its thread's project (earlier agents' sessions too),
   else its folder to a project's folder, worktree or pasture (a pasture whose workspace is
-  gone by its repository's name), a chat's folder to Chats, a title run's to Thread titles,
-  else Not in a project. Worked out at answer time, so a renamed project is current.
+  gone by its repository's name), a chat's folder to Chats, a title or clean-up run's to
+  Titles and dictation, else Not in a project. Worked out at answer time, so a renamed project is current.
 - **Pricing** (`pricing.rs`, `price_list.rs`, t3code's `usagePricing.ts`): LiteLLM's
   `model_prices_and_context_window.json`, fetched (GitHub's API as the fallback) at most once
   a day as a request comes, saved cut to its prices as `usage-prices.json`; before one could
@@ -5261,9 +5349,14 @@ as picked in `design/chats/`.
   its conversation, which the app fetches there (`Request::MentionedThread`,
   `PromptPart::Conversation`).
 - **agentZ's tools** (`server/tools.rs`'s `CHAT_TOOLS`): reading every project's threads,
-  diffs and workspaces, and delegated tasks, terminals and commands in its own folder; nothing
-  that starts or changes a project's thread. On other machines, through the app, only the
-  reading ones (`CHAT_RELAYED_TOOLS`, run there as `ToolCaller::RelayedChat`).
+  diffs and workspaces, and delegated tasks, terminals and commands in its own folder. The
+  chat itself, not its tasks or subchats, also starts threads in a project it names
+  (`agentz_thread_launch`, `create_threads`) and messages, renames, pins and archives any
+  project's threads (`CHAT_THREAD_TOOLS`; `design/agent-control-everything` topic 12, which
+  replaced `design/chats` topic 11 there); they're marked as the chat's. Its tool list has
+  only what it may call (`Server::{chat_may_call, tool_definitions}`). On other machines,
+  through the app, only the reading ones (`CHAT_RELAYED_TOOLS`, run there as
+  `ToolCaller::RelayedChat`): a change there takes the user's yes, and these tools have no card.
 - **The setting** (`AppSettings::chats`, Settings › Threads › Chats, on by default; "Threads
   for general conversation, outside every project. They show among the threads, with Chat in
   place of a project."): while it's off, chats' cards, Chats in the project picker (a picked
@@ -5317,8 +5410,10 @@ Claude Code's artifacts, kept on each machine, as picked in `design/artifacts/` 
   reaches, each with its machine and a design's state.
 - **Kept by each machine's server** (`agentz_server::artifacts`, `ArtifactStore`): in
   `artifacts/` (Data above), sent to apps in the session and `Event::Artifacts`. Writes go to
-  one artifact writer in order (a version's source and files before its metadata), reads wait
-  for what it has queued, and the server flushes it when it exits or hands off. A design's
+  one artifact writer in order (a version's source and files before its metadata), the server
+  reads what's queued from memory until it's on the disk (`ArtifactWrites::read`), an agent's
+  publish or read is answered once it is, as agents open the files by path
+  (`ArtifactStore::landed`), and the server flushes the writer when it exits or hands off. A design's
   card state (`DesignState`: topics, variants, decided, submitted, the one-topic pick) rides
   along. Deleting the thread keeps its artifacts ("from a deleted thread"); Delete… removes
   one with every version (`Request::DeleteArtifact`).
@@ -5550,7 +5645,9 @@ for `t3_`.
   `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
   (`tools/threads.rs`; a list page stops at 30 KB as the agent reads it, compact JSON,
   since Claude Code saves a bigger result to a file, and its `nextCursor` is the first thread
-  left out, as t3code's `b62f46778`),
+  left out, as t3code's `b62f46778`; `tools/pages.rs`, also the catalog's agent sessions' and
+  activity's lists'; `_read` and `_wait` take a thread whose agent isn't running from its
+  transcript, without starting it, `server/kept_conversations.rs`),
   `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
   `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question
@@ -5577,7 +5674,8 @@ for `t3_`.
   (scored 100 for an exact name, 3 for a token in the name, 1 in the description,
   case-insensitive as `McpToolExposure.ts`; at most 10 tools and 8,000 bytes, dropping
   trailing schemas) and `agentz_tool_call`, which runs a catalog tool by name; Claude
-  (`claude-acp`) also gets the catalog tools as ordinary MCP tools, and any caller may
+  (`claude-acp`) also gets the catalog tools as ordinary MCP tools (a subthread's and a
+  subchat's only those that read, since they can't change agentZ), and any caller may
   invoke one by name. The catalog covers agents and their sessions, accounts and their
   settings, skills and MCP servers (each with a `scope`: the machine's own or Shared's),
   machines, account sync and HTTPS exits, devices, storage and cleanup, projects,
@@ -5593,10 +5691,10 @@ for `t3_`.
   task, not a native subagent — checked before the action builds so a denied caller
   learns nothing of what exists; it refuses secret-looking arguments (key prefixes and
   bearer tokens nested anywhere, key-like values in env/header maps, credentials in any
-  URL, literal secret fields) and `{ask: true}` secret fields before anything runs, naming
-  the argument and telling the agent to have the user enter it in Settings
-  (`catalog/arguments.rs`; the picked Secrets card isn't built); an invalid call answers with
-  the tool's schema. `Tier::Asks` raises a `SetupCard` on the thread's state
+  URL, literal secret fields) before anything runs, naming the argument and telling the agent
+  how to ask the user for it (`catalog/arguments.rs`): `{"ask": true, "label": "…"}` as a value
+  of `env`, `headers` or `add` raises the secret card (Secret requests); an invalid call answers
+  with the tool's schema. `Tier::Asks` raises a `SetupCard` on the thread's state
   (`thread/setup_card.rs`, `AgentThread::raise_setup_card`, answered as
   `Request::AnswerSetupCard` — only a `ClientKind::App` client answers) quoting the
   first line of the user's latest real message; the first answer wins, Allow runs the
@@ -5752,7 +5850,8 @@ of an owner-only file holding it, to read inside the command that needs it
 (`CLOUDFLARE_API_TOKEN="$(cat "$file")" wrangler deploy`, `sudo -S -p '' … < "$file"`).
 
 - **The rule**: the value goes once, from the card's field to the thread's server, which writes
-  it to a file and forgets it. It's never in the thread's state or events, the transcript,
+  it to a file (or the setting it's for, below) and forgets it. It's never in the thread's state
+  or events, the transcript,
   `server.log`, a handoff, an export, an error, a tool result or the agent's prompt. It travels
   in a `SecretValue` (`agentz_protocol/src/thread/secret_request.rs`), whose `Debug` prints
   `(hidden)` and which zeroizes on drop. Answering fails only with the known `SECRET_*`
@@ -5788,6 +5887,32 @@ of an owner-only file holding it, to read inside the command that needs it
   bridge is answered `waiting_for_user` once its agent is paused (`answer_secret_waits_for_hand_off`). Saving while the
   thread's agent has failed is refused (`SECRET_REQUEST_ENDED`) and leaves the card for when it's
   started again.
+- **Into a setting** (`design/agent-control-everything`, topic 16 A;
+  `tools/catalog/asked_secrets.rs`): a setup tool's `env`, `headers` or `add` takes `{"ask":
+  true, "label": "…"}` for a value (`agentz_mcp_server_save`, `agentz_account_env`,
+  `agentz_custom_agent_save`), and the server raises the same card, a field for each, at most 8.
+  Its request holds a `SecretSetting`: the tool, its arguments with the asks still in place (no
+  secret among them), whether what it changes was there, and where in Settings the values are
+  kept. Nothing of the call is done until the user saves (`Server::take_secret_answer`); then the
+  tool's own action is built again from the arguments with the typed values in their places and
+  runs, so the literal values land with them, by the same code, with no file, and the change is in
+  the activity log. The request is `Set` (`status: "saved"`, `secretsSet` naming them) only once
+  that's done: a failed save (a custom agent that doesn't start, a file that can't be written)
+  answers `SECRET_SETTING_NOT_SAVED` and leaves the card, its reason neither logged nor told, as
+  an agent may print its variables there. For the same reason a later change of a custom agent
+  that doesn't start is told without what it printed, unless the call gave all its variables
+  (`catalog/agents.rs`'s `save_error`). An agent's command, with its whole environment, is the
+  server's alone (`AgentThread::command`): no client gets it with the thread, terminal logins are
+  run by the server, and a handoff carries it beside the thread's state. Settings does show the
+  user's apps the values, in the fields that keep them, and what runs with a setting, a session's
+  agent or MCP server, has them and could print them itself. If what it changes was added or removed meanwhile, or
+  its account or agent went, nothing is saved and the card closes (`SECRET_SETTING_GONE`,
+  `SecretRequest::lost_its_setting`). Declined or closed, the call fails (`user_declined`). It
+  waits, outlives its call, a restart and a handoff, and reuses the card of the very same call as
+  `request_secret` does, but needs no turn in progress and saves while the agent has failed. A call
+  for another `machine`, one for Shared's MCP servers, which the app keeps, and one from a connected app, which has no
+  thread for the card, is refused, naming
+  where to enter it: the value would have to be relayed.
 - **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at
   once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
   or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request` and
@@ -5823,7 +5948,9 @@ of an owner-only file holding it, to read inside the command that needs it
 - **Rows** (`app/src/secret_card/outcome.rs`, topic 5 B): `OwnTool::RequestSecret` reads
   "Asking for" or "Asked for" the label with a lock; while its card waits, neither the row
   nor the running turn's live step shows, and once answered it says "You saved it · kept until Tue 15:42" with Delete Now on hover, "You declined",
-  "Request ended" or "Deleted".
+  "Request ended" or "Deleted". A setup tool's row shows the line too: "You saved it · kept in
+  Settings › MCP Servers", with nothing to delete, or "Not saved · what it was for has changed".
+  Its card's footer names the setting in place of the file.
 - **In the conversation** (`app/src/agent_view/secret_requests.rs`): cards go after
   permissions and elicitations. A subthread's card shows in its parent too, headed
   "{subthread} asks", and answers over the subthread's own machine (topic 12 B; What
@@ -5853,7 +5980,8 @@ of an owner-only file holding it, to read inside the command that needs it
 - **Tests**: `agentz_server/src/tests/secret_requests.rs` drives the mock's `secret <json>`
   and `secret-cancel <json>` prompts over MCP-over-ACP, has its calls answer
   `waiting_for_user` at once (`set_setup_times`), and searches the data folder, the
-  thread's state and `agentz_thread_read` for the value; `tests/agent_control.rs` gives up on
+  thread's state and `agentz_thread_read` for the value; `tests/catalog/asked_secrets.rs` does
+  for those that go into a setting; `tests/agent_control.rs` gives up on
   a call through the real bridge; `tests/message_secrets.rs` sends a
   message with a secret added and searches the same. `app/src/message_secret/tests.rs` and
   `agent_view/tests/message_secrets.rs` drive the dialog and the composer.
@@ -5920,6 +6048,11 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   the account learned it (`model_efforts`), failing then with `effort_unavailable`, and
   where not learned it's left for the session, which fails the launch rather than running
   at another effort (`AgentThread::require_launch_effort`).
+  The speed (`agents::is_speed_option`: ACP's `speed` category, or a setting named Speed or
+  Fast) is one set in Settings, else the calling thread's own on the same agent and model, never
+  the last pick, which may be any thread's; on another agent or model it's left to the agent's
+  own default (`replace_last_speed` in `tools/launch.rs`). A launch with no calling thread here
+  (the CLI outside a thread, a relayed call) starts as the user's own threads do.
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
 - **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`
@@ -6193,6 +6326,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   take in their first edits. The All scope goes by turn ends, and Revert puts back what its
   scope shows: the latest turn's changes since its start, or all from the baseline to the last
   end. The start refs are dropped, kept for Undo Revert and deleted along with their turns'.
+  The private index starts from the user's, so git hashes only what it can't tell is unchanged:
+  in a worktree or pasture just made that's every file, until a `git status` there notes them,
+  which the thread's first checkpoint runs when it's alone in it (`settle_index`).
   Revert (`checkpoints/reverts.rs`) keeps the folder as it was just before it, with the
   reverted turns' refs, under `refs/agentz/revert-undo/<machine>/<thread>/` until the thread's
   next turn starts; Undo Revert (`Request::UndoRevert`) puts both the files and those turn refs
@@ -6264,7 +6400,9 @@ t3code's checkpoints (`apps/server/src/checkpointing/`).
   its base (`git::base_ref`), which unlike Branch changes may be the remote copy of the branch
   checked out (`main` against `origin/main`), then its upstream, then the local default
   branch. `ThreadDiff::added`/`removed` count every scope's lines, by `git diff --numstat` when
-  the patch was cut short.
+  the patch was cut short. What shows only the counts (this row, a terminal thread's button, a
+  running subthread's row) asks for them alone (`Request::ThreadChanges`); an ended
+  subthread's are its task's (`Task::changes`).
 - **Branches and commits** (`git_actions.rs`, `server/git_requests.rs`; t3code's branch
   selector and Commit menu): `ListBranches` (local branches, the most recently committed to
   first), `SwitchBranch` (`git checkout`, or `-b` to create; the thread's branch is read again
@@ -6314,16 +6452,22 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   divider (`ProjectGit::branches`), and Fetch (`Request::FetchOrigin`, `git fetch origin`). It
   starts from what the folder has checked out. Sending the first message makes it
   (`server/workspace_setup.rs`): the message waits in `ThreadState::workspace_setup` while
-  the steps run (a fetch of an origin base, check out or copy, submodules), shown as the user's
-  entry will show it (`agentz_protocol::prompt_markdown`, drawn with that entry's bubble and
-  Markdown) and a card of steps with their times; then the thread moves there and the agent
-  gets the message. Messages sent meanwhile queue. A failed step shows its error with Retry
+  the steps run (a fetch of an origin base, check out or copy, a pasture's `.cow.json` commands,
+  submodules), shown as the user's entry will show it (`agentz_protocol::prompt_markdown`, drawn
+  with that entry's bubble and Markdown) and a card of steps with their times. Each command is
+  a step named as written ("Running npm ci", whole in its tooltip), listed as the copy starts
+  (`SetupStepKind::Command`, `workspaces::CommandProgress`); what it prints goes to the server's
+  log, and one that fails shows its last lines and undoes the copy, so Retry copies again. Then
+  the thread moves there and the agent gets the message. Messages sent meanwhile queue. A failed
+  step shows its error with Retry
   (`Request::RetryWorkspaceSetup`, from that step) and Use Local (`Request::UseLocal`, the
   message goes to the folder the draft is in). The composer's Stop stops it too
   (`Request::Cancel`, `Server::stop_workspace_setup`): the card says "You stopped it" with the
-  same two, and the step that runs isn't ended halfway but goes on to its end, which Retry
-  waits for. A workspace made and then not used, after Use Local, stays its project's, where it
-  can be removed. The waiting messages are saved as each step
+  same two. A setup command is ended with what it started (`command_tree.rs`), which undoes the
+  copy it ran in; git and the copy itself aren't cut short but go on to their end, which Retry
+  waits for, and no command starts after them. A workspace made and then not used, after Use
+  Local, stays its project's, where it can be removed; when the server is updated or ends before
+  the step does, it's a folder in Storage that no project keeps. The waiting messages are saved as each step
   starts and ends (`server/workspace_setup/saved.rs`), as nothing else has them: after a
   handoff, a restart or a crash the setup shows as failed, never going on by itself, and Retry
   goes on from what was finished. A handoff starts no further step, and one the agent can't be
@@ -6557,9 +6701,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   recovery): the server's welcome must come within 5 seconds on this Mac and a minute over
   SSH (`Connection::new`), or the connection is closed and tried again. Before connecting,
   a shared master that no longer answers (its network went away while the Mac slept) is
-  checked against a connection of its own and, if that works, asked to stop taking sessions
-  (`-O stop` through a hard link to its socket, so a new master isn't stopped instead, and
-  never `-O exit`, which would cut what it still carries; `Ssh::prepare_shared_connection`).
+  checked against a connection of its own, beside its own check once it's been silent for 3
+  seconds, and if that works asked to stop taking sessions (`-O stop` through a hard link to
+  its socket, so a new master isn't stopped instead, and never `-O exit`, which would cut
+  what it still carries; `Ssh::prepare_shared_connection`).
   When the Mac wakes (`Machines::observe_wake`, `ServerClient::system_woke`), a machine
   over SSH waiting to reconnect is tried at once and for 30 seconds every 2 seconds at most,
   and a connected one must answer a `Request::Ping` within 10 seconds or is reconnected.
@@ -6774,7 +6919,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   messages. Background work the restart stopped goes first, in t3code's note (at most 10,
   "It will not report back on its own…"); a thread whose turn had ended is woken with the
   note alone, and only for work its agent waited on (a dev server alone waits for the user).
-  It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
+  It never continues a thread that's archived or snoozed (unless a message left it snoozed), one asked to stop, one waiting on
   the user, or an ended task, nor one whose turns three continuations within five minutes
   didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
   continuation's turn and starts over with the user's. A continuation a restart cut short
@@ -6983,7 +7128,7 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
 - **Sharing** (`settings_page/network_access.rs`, `server_client/network.rs`): Settings ›
   Sharing, beside Machines, with the machine picker at the top: live LAN and optional Tailscale
   status (with copyable address / install & DNS links, and no lock switches), optional Agent
-  HTTPS exit, Pair a Device (code, link and QR code inline), and paired devices with Revoke. It
+  HTTPS exit, Show Code (code, link and QR code inline), and paired devices with Revoke. It
   watches the picked machine's status only while shown.
 - **Trust over SSH** (topic 3 A): an app connected over SSH asks that server for a device
   token (`IssueDeviceToken`) and keeps it with the certificate's fingerprint in
@@ -7008,9 +7153,14 @@ picks); t3code's remote access is the model for pairing, routes and discovery. T
   its token goes in the first flight with no `Identify` first, and the welcome's machine id
   is checked too (`agentz_client::network::connect_route`); a WebSocket route checks the
   identity the server opens with before its token goes (`network_ws::connect_relay`), so a
-  token never reaches another machine that took the address. Every 30 seconds, on wake, as a higher route is found and as the routes change, the
-  connection tries the routes above the one in use and moves up by itself; the move
-  reconnects as Reconnecting does (subscriptions made again) without showing it. A probe
+  token never reaches another machine that took the address. Every 30 seconds, on wake, as a
+  higher route is found and as the routes change, the connection tries the routes above the
+  one in use and moves up by itself; the move reconnects as Reconnecting does (subscriptions
+  made again) without showing it. The routes below are timed too, those that take a whole
+  connection to ask (Cloud Relay, a `tailscale serve` name) only once connected, as the
+  routes change, as Settings opens the machine's routes (`ServerClient::time_routes`) and on
+  Check Now, and SSH only on Check Now (`ProbeDepth`). A machine that's
+  away is tried at once as a way to it is found (`set_found_routes`). A probe
   asked for while one runs replaces it, so a route switched on is tried with the routes as
   they are now. A route switched off (or another held) while in use is left once the probe
   that follows finds nothing to move to, and the routes are tried again in order; while
@@ -7220,8 +7370,9 @@ leaves out): what works, how each was tried, and what's left out and why.
   t3code's are. Settings › Notifications' switch asks for the permission, says how to allow a
   refused one (t3code's words), and a click on a notification brings the tab forward and opens
   its thread. Chrome on Android refuses a page's own notifications, so there the service worker
-  shows them and tells the page of a click (`sw.js`' `notificationclick`). The favicon carries a red badge with the number of threads waiting
-  (`Shell::sync_badge`), as t3code's does.
+  shows them and tells the page of a click (`sw.js`' `notificationclick`). The favicon carries a
+  red badge with the number of threads waiting, in any project (`Shell::sync_badge`,
+  `Machines::waiting_threads`), as t3code's does.
 - **Keys**: one build serves Macs and PCs, so the web platform tells GPUI the host
   (`Keystroke::set_static_bindings_host_os`) and `secondary!` is GPUI's `secondary-` there,
   ⌘ in a Mac's browser and Ctrl elsewhere; bindings and hints that differ by platform ask
@@ -7530,7 +7681,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     itself: the user presses for it, so the page is no open redirect. The page's own CSS and
     script are the only ones it runs, and nothing may frame it.
   - *What the app holds*: a client id the Worker sealed and doesn't store, an access token of
-    an hour, and a refresh token that changes with each use (two uses within a minute, an app's processes
+    an hour, and a refresh token that changes with each use (two uses within ten seconds, an app's processes
     renewing at once, get the same new one); the Worker keeps hashes. An older
     refresh token than the last two ends the approval. So do Remove, 30 days unused, a
     password change and the account's deletion, each from the next call on, as every call
@@ -7544,8 +7695,9 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     what the level may call (`TOOLS`), whatever the Worker let by. Setup tools go by their
     catalog tier: `Read` at both levels, `Runs` at Full access, and what asks the user in a card
     never; so does making an agent's mode the default of the user's next threads
-    (`agentz_account_defaults`), for agents too. No tool has an app speak in the user's own name
-    (`agentz_thread_edit`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
+    (`agentz_account_defaults`, and what copies or shares an account's settings), for agents too.
+    No tool has an app speak in the user's own name (`agentz_thread_edit`,
+    `agentz_thread_continue_at_reset`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
     An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
     characters within 50 seconds. Starting and sending take a `clientRequestId`, so a call sent
     twice does it once; the last 200 of each app are remembered.
@@ -7586,9 +7738,13 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   settings looked like after the last sync, and is kept in `settings.json` itself
   (`AppSettings::account`, `AccountSync`), so that the two always match: a change made offline,
   or right before quitting, is still one after a restart, and a browser's tabs can't pair one's
-  settings with another's base. With no base, the first sync or settings that couldn't be read,
-  machines of both sides stay and a setting at its default yields to one that was set; where
-  both are, a desktop app keeps its own and a browser takes the account's.
+  settings with another's base. With no base, at the first sync, machines of both sides stay and
+  a setting at its default yields to one that was set; where both are, a desktop app keeps its
+  own and a browser takes the account's.
+  Settings that weren't read whole hold defaults where they couldn't be, and may miss a machine:
+  as the app starts, what they hold becomes the base (`settle_unread_settings`), so none of it
+  goes up as changed or removed here and the account's own comes back over it, while a machine,
+  shared skill or MCP server the account never had still goes up.
   A vault an app of 0.8.3 or before wrote (`VAULT_VERSION` 1) has everything stamped as changed
   at every sync, so a desktop app keeps its own settings over it.
   *Machines' numbers* are each device's own (`MachineProfile::id`), and This Mac is another

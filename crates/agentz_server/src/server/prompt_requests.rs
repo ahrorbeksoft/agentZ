@@ -3,20 +3,21 @@
 //! machine) and pasted images, and the files @ can mention.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use agent_thread::{Attachments, MessagePart, QueuedMessage};
 use agentz_protocol::agents::AgentId;
 use agentz_protocol::attachments::AttachmentId;
-use agentz_protocol::thread::{ConnectionStatus, mentioned_thread};
+use agentz_protocol::thread::mentioned_thread;
 use agentz_protocol::{
     ConnectionId, FileEntry, FileListing, FileStatus, FilesOf, GitFileStatus, PromptPart, Response,
 };
 use anyhow::{Context as _, Result, anyhow};
+use collections::HashSet;
 use projects::{ThreadCreator, ThreadId};
 use util::ResultExt as _;
 
-use super::{ClientId, Server};
+use super::{ClientId, Server, kept_conversations};
 
 /// How long a message waits for the threads it mentions to load their conversations.
 const MENTIONED_THREADS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -74,8 +75,11 @@ impl Server {
         let prompt = match connection {
             ConnectionId::Thread(thread_id) => {
                 self.refuse_during_setup(thread_id)?;
-                // As t3code's turn start does: a message to a snoozed thread brings it back.
-                self.projects.wake_thread(thread_id);
+                // As t3code's turn start does: a message to a snoozed thread brings it back,
+                // unless the user's leave it snoozed.
+                if !self.projects.is_snooze_kept(thread_id, SystemTime::now()) {
+                    self.projects.wake_thread(thread_id);
+                }
                 self.give_chat_its_folder(thread_id, &prompt)?;
                 let plan = self
                     .projects
@@ -137,8 +141,44 @@ impl Server {
         Ok(Response::Ok)
     }
 
-    /// Sends a message once the threads it mentions have their conversations, starting their
-    /// agents if they aren't running.
+    /// Has the conversation of a thread being mentioned ready: its running agent's, or what's
+    /// kept of it, or without that its agent's, which is started.
+    fn load_mentioned(&mut self, thread_id: ThreadId) -> Result<()> {
+        if self.threads.contains_key(&thread_id)
+            || self.mentioned_conversations.contains_key(&thread_id)
+        {
+            return Ok(());
+        }
+        let Some(kept) = self.read_kept_conversation(thread_id) else {
+            let thread = self.start_thread(thread_id)?;
+            self.threads.insert(thread_id, thread);
+            return Ok(());
+        };
+        self.mentioned_conversations.insert(thread_id, None);
+        self.spawn_then(kept, move |server, kept| {
+            if kept.is_some() {
+                server.mentioned_conversations.insert(thread_id, kept);
+            } else {
+                server.mentioned_conversations.remove(&thread_id);
+                server
+                    .update_thread(ConnectionId::Thread(thread_id), |_| ())
+                    .log_err();
+            }
+        });
+        Ok(())
+    }
+
+    fn is_mentioned_loading(&self, thread_id: ThreadId) -> bool {
+        match self.mentioned_conversations.get(&thread_id) {
+            Some(kept) => kept.is_none(),
+            None => self
+                .threads
+                .get(&thread_id)
+                .is_some_and(kept_conversations::is_loading),
+        }
+    }
+
+    /// Sends a message once the threads it mentions have their conversations.
     pub(super) fn queue_prompt(
         &mut self,
         connection: ConnectionId,
@@ -153,10 +193,7 @@ impl Server {
                     .thread(*thread_id)
                     .is_some_and(|thread| thread.terminal.is_none());
                 anyhow::ensure!(is_agent_thread, "the mentioned thread is gone");
-                if !self.threads.contains_key(thread_id) {
-                    let thread = self.start_thread(*thread_id)?;
-                    self.threads.insert(*thread_id, thread);
-                }
+                self.load_mentioned(*thread_id)?;
             }
         }
         let deadline = Instant::now() + MENTIONED_THREADS_TIMEOUT;
@@ -193,13 +230,8 @@ impl Server {
         if !is_agent_thread {
             return self.respond(client, id, Err(anyhow!("the mentioned thread is gone")));
         }
-        if !self.threads.contains_key(&thread_id) {
-            match self.start_thread(thread_id) {
-                Ok(thread) => {
-                    self.threads.insert(thread_id, thread);
-                }
-                Err(error) => return self.respond(client, id, Err(error)),
-            }
+        if let Err(error) = self.load_mentioned(thread_id) {
+            return self.respond(client, id, Err(error));
         }
         let deadline = Instant::now() + MENTIONED_THREADS_TIMEOUT;
         self.pending_mention_reads.push(PendingMentionRead {
@@ -217,10 +249,7 @@ impl Server {
     pub(super) fn send_waiting_prompts(&mut self) {
         let now = Instant::now();
         for pending in std::mem::take(&mut self.pending_mention_reads) {
-            let is_loading = self.threads.get(&pending.thread_id).is_some_and(|thread| {
-                *thread.status() == ConnectionStatus::Connecting || thread.is_transcript_pending()
-            });
-            if is_loading && now < pending.deadline {
+            if self.is_mentioned_loading(pending.thread_id) && now < pending.deadline {
                 self.pending_mention_reads.push(pending);
                 continue;
             }
@@ -248,12 +277,7 @@ impl Server {
                 continue;
             }
             let is_loading = pending.prompt.iter().any(|part| match part {
-                PromptPart::Thread(thread_id) => {
-                    self.threads.get(thread_id).is_some_and(|thread| {
-                        *thread.status() == ConnectionStatus::Connecting
-                            || thread.is_transcript_pending()
-                    })
-                }
+                PromptPart::Thread(thread_id) => self.is_mentioned_loading(*thread_id),
                 _ => false,
             });
             if is_loading && now < pending.deadline {
@@ -266,6 +290,21 @@ impl Server {
                     pending.message_id,
                 );
             }
+        }
+        if !self.mentioned_conversations.is_empty() {
+            let prompts = self
+                .pending_prompts
+                .iter()
+                .flat_map(|pending| &pending.prompt);
+            let mentioned: HashSet<ThreadId> = prompts
+                .filter_map(|part| match part {
+                    PromptPart::Thread(thread_id) => Some(*thread_id),
+                    _ => None,
+                })
+                .chain(self.pending_mention_reads.iter().map(|read| read.thread_id))
+                .collect();
+            self.mentioned_conversations
+                .retain(|thread_id, _| mentioned.contains(thread_id));
         }
     }
 
@@ -350,15 +389,21 @@ impl Server {
             .thread(thread_id)
             .map(|thread| thread.title.clone())
             .unwrap_or_default();
-        let text = match self.threads.get(&thread_id) {
-            Some(thread) => {
+        let running = self.threads.get(&thread_id);
+        let conversation = match self.mentioned_conversations.get(&thread_id) {
+            Some(Some(kept)) => Some(kept),
+            _ => running.map(|thread| &**thread),
+        };
+        let text = match conversation {
+            Some(conversation) => {
                 let agent_name = self
                     .projects
                     .thread(thread_id)
                     .and_then(|thread| thread.agent_id.clone())
-                    .map(|agent_id| self.agent_name(&AgentId::new(agent_id)).to_string())
-                    .unwrap_or_else(|| thread.agent_name().to_string());
-                mentioned_thread(thread, &agent_name, &title)
+                    .map(|agent_id| self.agent_name(&AgentId::new(agent_id)))
+                    .or_else(|| running.map(|thread| thread.agent_name().clone()))
+                    .unwrap_or_else(|| "Agent".into());
+                mentioned_thread(conversation, &agent_name, &title)
             }
             None => format!("(The conversation of \"{title}\" couldn't be loaded.)"),
         };

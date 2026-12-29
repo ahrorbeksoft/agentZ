@@ -2,9 +2,10 @@
 //! as it read them when it opened, and takes over what the others change. Which project and
 //! machines a tab shows, and whether its sidebar is hidden, stay that tab's own.
 
+use anyhow::{Context as _, Result};
 use util::ResultExt as _;
 
-use super::{AppSettings, AppSettingsStore, read_settings, write_settings};
+use super::{AppSettings, AppSettingsStore, write_settings};
 
 impl AppSettingsStore {
     /// The settings to make a change to: those stored, where another tab may have saved since,
@@ -48,6 +49,16 @@ impl AppSettingsStore {
     }
 }
 
+/// What's stored, whole: a tab goes by its own copy rather than by one with defaults in place of
+/// what it couldn't read.
+fn read_settings(path: &std::path::Path) -> Result<Option<AppSettings>> {
+    crate::storage::read(path)?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes).with_context(|| format!("parsing {}", path.display()))
+        })
+        .transpose()
+}
+
 /// The stored settings with what's a tab's own as `own` has it.
 fn with_own(stored: AppSettings, own: &AppSettings) -> AppSettings {
     AppSettings {
@@ -74,6 +85,7 @@ mod tests {
             path: path.to_path_buf(),
             shared_skills_folder: path.with_file_name("shared-skills"),
             shares_storage: true,
+            were_read_whole: true,
             writes: projects::OrderedWrites::default(),
             _save: None,
         })

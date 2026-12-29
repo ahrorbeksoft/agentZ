@@ -156,7 +156,7 @@ fn a_models_own_window_shows_only_on_that_model(cx: &mut TestAppContext) {
     let now = crate::clock::now();
     let status = AccountStatus {
         windows: vec![
-            window("Session", 37., now),
+            window("5-hour", 37., now),
             window("Weekly", 72., now),
             window("Weekly · Fable", 7., now),
         ],

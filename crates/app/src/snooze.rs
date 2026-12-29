@@ -1,15 +1,13 @@
-//! Snoozing a thread, as t3code does: its presets and the times they show
-//! (`thread-settled.ts`), the menu they're in (`SnoozeMenuButton`), and Custom…'s dialog, with
-//! only its Duration mode (`CustomSnoozeDialog`).
+//! Snoozing a thread, as t3code does: the menu of the user's options (`SnoozeMenuButton`;
+//! `options.rs` works out their times, and Settings › Threads edits them), and Custom…'s
+//! dialog, with only its Duration mode (`CustomSnoozeDialog`).
 
-use std::fmt::Display;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use agentz_protocol::accounts::used_up_window;
 use agentz_protocol::agents::AgentId;
 use anyhow::{Context as _, Result};
-use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, TimeDelta, TimeZone};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     Subscription,
@@ -22,111 +20,26 @@ use util::ResultExt as _;
 use crate::machines::{Machines, ThreadKey};
 use crate::server_client::ServerClient;
 
+use crate::app_settings::AppSettingsStore;
+use crate::confirm_dialog::CONFIRM_WIDTH;
 use crate::controls::{error_line, field_label};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
     dialog_surface, footer_button,
 };
-use crate::times::{clock_in, format_moment, moment_in};
+use crate::times::format_moment;
+
+pub mod options;
+
+use options::{SnoozePreset, snooze_presets};
 
 const KEY_CONTEXT: &str = "CustomSnoozeModal";
-const MINUTE: Duration = Duration::from_secs(60);
-const HOUR: Duration = Duration::from_secs(60 * 60);
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-const EVENING_HOUR: u32 = 18;
-const MORNING_HOUR: u32 = 9;
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", menu::Confirm, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", menu::Cancel, Some(KEY_CONTEXT)),
     ]);
-}
-
-/// One of the snooze menu's choices.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SnoozePreset {
-    /// Names its row, for tests.
-    pub id: &'static str,
-    pub label: &'static str,
-    /// The time column, which completes the label rather than repeating it: "Tomorrow" with
-    /// "09:00".
-    pub when: String,
-    pub until: SystemTime,
-}
-
-/// t3code's presets at `now`: in 1 and 3 hours, this evening while that's over an hour away,
-/// tomorrow morning, and next Monday morning unless that's tomorrow.
-pub fn snooze_presets(now: SystemTime) -> Vec<SnoozePreset> {
-    presets_at(DateTime::<Local>::from(now))
-}
-
-fn presets_at<Tz: TimeZone>(now: DateTime<Tz>) -> Vec<SnoozePreset>
-where
-    Tz::Offset: Display,
-{
-    let timezone = now.timezone();
-    let today = now.date_naive();
-    let mut presets = vec![
-        preset("hour", "In 1 hour", now.clone() + TimeDelta::hours(1)),
-        preset(
-            "three-hours",
-            "In 3 hours",
-            now.clone() + TimeDelta::hours(3),
-        ),
-    ];
-    if let Some(evening) = at_hour(&timezone, today, EVENING_HOUR)
-        && evening.clone() - now.clone() > TimeDelta::hours(1)
-    {
-        presets.push(preset("evening", "This evening", evening));
-    }
-    // Calendar days rather than 24 hours, which land on the wrong day across a clock change.
-    let tomorrow = today
-        .checked_add_days(Days::new(1))
-        .and_then(|day| at_hour(&timezone, day, MORNING_HOUR));
-    if let Some(tomorrow) = tomorrow.clone() {
-        presets.push(preset("tomorrow", "Tomorrow", tomorrow));
-    }
-    let days_until_monday = match (8 - now.weekday().num_days_from_sunday()) % 7 {
-        0 => 7,
-        days => days,
-    };
-    if let Some(next_week) = today
-        .checked_add_days(Days::new(days_until_monday.into()))
-        .and_then(|day| at_hour(&timezone, day, MORNING_HOUR))
-        && tomorrow.as_ref() != Some(&next_week)
-    {
-        presets.push(SnoozePreset {
-            // Its label doesn't say which day.
-            when: moment_in(next_week.clone(), now),
-            ..preset("next-week", "Next week", next_week)
-        });
-    }
-    presets
-}
-
-fn preset<Tz: TimeZone>(id: &'static str, label: &'static str, at: DateTime<Tz>) -> SnoozePreset
-where
-    Tz::Offset: Display,
-{
-    SnoozePreset {
-        id,
-        label,
-        when: clock_in(at.clone()),
-        until: at.into(),
-    }
-}
-
-/// `hour` o'clock on `day`, or the first time after it, where the clocks skip it.
-fn at_hour<Tz: TimeZone>(timezone: &Tz, day: NaiveDate, hour: u32) -> Option<DateTime<Tz>> {
-    timezone
-        .from_local_datetime(&day.and_hms_opt(hour, 0, 0)?)
-        .earliest()
-        .or_else(|| {
-            timezone
-                .from_local_datetime(&day.and_hms_opt(hour + 1, 0, 0)?)
-                .earliest()
-        })
 }
 
 /// When the thread's account's used-up limit resets, for the menu's "Until the limit resets".
@@ -150,20 +63,21 @@ pub fn snooze_thread(thread: ThreadKey, until: SystemTime, cx: &mut App) -> Resu
 }
 
 /// t3code's snooze menu: "Until the limit resets" first while the thread's account has a limit
-/// used up, then the presets, each with its time on the right, then Custom…. Several selected
-/// threads are snoozed together.
+/// used up, then the user's options, each with its time on the right, Indefinitely, then
+/// Custom…. Several selected threads are snoozed together.
 pub fn snooze_menu(
     mut menu: ContextMenu,
     threads: Rc<[ThreadKey]>,
     limit_reset: Option<SystemTime>,
     on_custom: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> ContextMenu {
-    // At the time the menu opens, so "In 1 hour" is from then.
     let now = crate::clock::now();
     if let Some(resets_at) = limit_reset {
         menu = add_preset(menu, threads.clone(), limit_reset_preset(resets_at, now)).separator();
     }
-    for preset in snooze_presets(now) {
+    let settings = AppSettingsStore::global(cx).read(cx).settings();
+    for preset in snooze_presets(&settings.snooze_options, now) {
         menu = add_preset(menu, threads.clone(), preset);
     }
     menu.separator().custom_entry(
@@ -180,10 +94,11 @@ pub fn snooze_menu(
 /// The preset for when the thread's used-up limit resets, which goes first.
 pub fn limit_reset_preset(resets_at: SystemTime, now: SystemTime) -> SnoozePreset {
     SnoozePreset {
-        id: "limit-reset",
-        label: "Until the limit resets",
+        id: "limit-reset".into(),
+        label: "Until the limit resets".into(),
         when: format_moment(resets_at, now),
         until: resets_at,
+        after: None,
     }
 }
 
@@ -193,19 +108,21 @@ fn add_preset(menu: ContextMenu, threads: Rc<[ThreadKey]>, preset: SnoozePreset)
         label,
         when,
         until,
+        after,
     } = preset;
     menu.custom_entry(
         move |_, _| {
             h_flex()
-                .debug_selector(move || format!("snooze-{id}"))
+                .debug_selector(|| format!("snooze-{id}"))
                 .w_full()
                 .gap_4()
                 .justify_between()
-                .child(Label::new(label))
+                .child(Label::new(label.clone()))
                 .child(Label::new(when.clone()).color(Color::Muted))
                 .into_any_element()
         },
         move |_, cx| {
+            let until = after.map_or(until, |after| crate::clock::now() + after);
             for thread in threads.iter() {
                 snooze_thread(*thread, until, cx).log_err();
             }
@@ -214,16 +131,24 @@ fn add_preset(menu: ContextMenu, threads: Rc<[ThreadKey]>, preset: SnoozePreset)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum SnoozeUnit {
+pub(crate) enum SnoozeUnit {
     Minutes,
     Hours,
     Days,
 }
 
 impl SnoozeUnit {
-    const ALL: [Self; 3] = [Self::Minutes, Self::Hours, Self::Days];
+    pub(crate) const ALL: [Self; 3] = [Self::Minutes, Self::Hours, Self::Days];
 
-    fn label(self) -> &'static str {
+    /// The largest unit `minutes` is a whole number of.
+    pub(crate) fn of_minutes(minutes: u32) -> Self {
+        [Self::Days, Self::Hours]
+            .into_iter()
+            .find(|unit| minutes > 0 && minutes.is_multiple_of(unit.minutes()))
+            .unwrap_or(Self::Minutes)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Minutes => "minutes",
             Self::Hours => "hours",
@@ -231,12 +156,16 @@ impl SnoozeUnit {
         }
     }
 
-    fn length(self) -> Duration {
+    pub(crate) fn minutes(self) -> u32 {
         match self {
-            Self::Minutes => MINUTE,
-            Self::Hours => HOUR,
-            Self::Days => DAY,
+            Self::Minutes => 1,
+            Self::Hours => 60,
+            Self::Days => 24 * 60,
         }
+    }
+
+    fn length(self) -> Duration {
+        Duration::from_secs(u64::from(self.minutes()) * 60)
     }
 }
 
@@ -267,6 +196,11 @@ pub struct CustomSnoozeModal {
 }
 
 impl EventEmitter<DismissEvent> for CustomSnoozeModal {}
+
+/// The dialog's Edit Snooze Options: Settings › Threads, where they're edited, in its place.
+pub struct EditSnoozeOptions;
+
+impl EventEmitter<EditSnoozeOptions> for CustomSnoozeModal {}
 
 impl Focusable for CustomSnoozeModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -363,7 +297,7 @@ impl Render for CustomSnoozeModal {
             }
             menu
         });
-        dialog_surface(DialogFrame::Card, rems(22.), window, cx)
+        dialog_surface(DialogFrame::Card, CONFIRM_WIDTH, window, cx)
             .key_context(KEY_CONTEXT)
             .debug_selector(|| "custom-snooze-modal".into())
             .on_action(cx.listener(Self::confirm))
@@ -413,7 +347,18 @@ impl Render for CustomSnoozeModal {
                     ),
             )
             .child(dialog_footer(
-                None,
+                Some(
+                    h_flex()
+                        .child(footer_button(
+                            "custom-snooze-edit-options",
+                            "Edit Snooze Options",
+                            FooterRole::Cancel,
+                            false,
+                            cx.listener(|_, _, _, cx| cx.emit(EditSnoozeOptions)),
+                            window,
+                        ))
+                        .into_any_element(),
+                ),
                 vec![
                     footer_button(
                         "custom-snooze-cancel",
@@ -440,60 +385,20 @@ impl Render for CustomSnoozeModal {
 
 #[cfg(test)]
 mod tests {
+    const MINUTE: Duration = Duration::from_secs(60);
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
     use std::cell::Cell;
     use std::rc::Rc;
 
     use agentz_protocol::Request;
-    use chrono::Utc;
     use gpui::TestAppContext;
     use projects::{Project, ProjectId, ProjectsSnapshot, ThreadId};
     use serde_json::json;
 
     use super::*;
     use crate::machines::MachineId;
-
-    fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 4, day, hour, minute, 0)
-            .single()
-            .expect("a time")
-    }
-
-    fn ids(presets: &[SnoozePreset]) -> Vec<&'static str> {
-        presets.iter().map(|preset| preset.id).collect()
-    }
-
-    #[test]
-    fn presets_are_t3codes_with_their_times() {
-        // Wednesday, April 8th.
-        let presets = presets_at(at(8, 10, 0));
-        assert_eq!(
-            ids(&presets),
-            ["hour", "three-hours", "evening", "tomorrow", "next-week"]
-        );
-        let whens: Vec<&str> = presets.iter().map(|preset| preset.when.as_str()).collect();
-        assert_eq!(whens, ["11:00", "13:00", "18:00", "09:00", "Mon 09:00"]);
-        assert_eq!(presets[3].until, SystemTime::from(at(9, 9, 0)));
-        assert_eq!(presets[4].until, SystemTime::from(at(13, 9, 0)));
-
-        // Evening only while it's over an hour away.
-        assert_eq!(
-            ids(&presets_at(at(8, 17, 30))),
-            ["hour", "three-hours", "tomorrow", "next-week"]
-        );
-        assert_eq!(
-            ids(&presets_at(at(8, 21, 0))),
-            ["hour", "three-hours", "tomorrow", "next-week"]
-        );
-        // On a Sunday, next week is tomorrow.
-        assert_eq!(
-            ids(&presets_at(at(12, 10, 0))),
-            ["hour", "three-hours", "evening", "tomorrow"]
-        );
-        // On a Monday, it's a week away.
-        let monday = presets_at(at(6, 10, 0));
-        assert_eq!(monday[4].when, "Apr 13 09:00");
-        assert_eq!(monday[4].until, SystemTime::from(at(13, 9, 0)));
-    }
 
     #[test]
     fn a_duration_is_a_positive_amount() {

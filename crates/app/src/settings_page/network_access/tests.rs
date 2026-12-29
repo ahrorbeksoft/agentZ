@@ -1,4 +1,4 @@
-//! Settings › Sharing's tests: watching the machine shown, the switches, Pair a Device's code
+//! Settings › Sharing's tests: watching the machine shown, the switches, Show Code's code
 //! and QR code, Revoke, the machine picker, and the Agent HTTPS exit.
 
 use std::cell::RefCell;
@@ -52,6 +52,7 @@ fn offer_at(address: &str) -> PairingOffer {
         secret: "secret".into(),
         address: address.into(),
         link: format!("https://agent.1lc.uz/pair#{address}/secret"),
+        only_here: None,
         expires_at: 0,
     }
 }
@@ -138,7 +139,7 @@ fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
     };
     assert!(top("sharing-pair", cx) < top("sharing-device-0", cx));
 
-    // Nothing listens yet, so Pair a Device is disabled until a port is bound.
+    // Nothing listens yet, so Show Code is disabled until a port is bound.
     click("sharing-pair", cx);
     assert!(
         !requests
@@ -147,7 +148,7 @@ fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
             .any(|request| matches!(request, NetworkRequest::CreatePairing { .. }))
     );
 
-    // Without Tailscale Serve, Pair a Device shows the local code and address, on Cloud Relay
+    // Without Tailscale Serve, Show Code shows the local code and address, on Cloud Relay
     // too, which takes no codes.
     let mut with_relay = status(true, Some(7400));
     with_relay.relay.hostname = Some("t-0123456789ab.1lc.uz".into());
@@ -168,7 +169,7 @@ fn sharing_pairs_a_device_and_revokes(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sharing-qr").is_none());
     assert!(cx.debug_bounds("sharing-open-link").is_none());
 
-    // Once Tailscale Serve is active, Pair a Device requests a browser-reachable offer,
+    // Once Tailscale Serve is active, Show Code requests a browser-reachable offer,
     // which shows the agent.1lc.uz link and QR code.
     let mut with_serve = status(true, Some(7400));
     with_serve.tailscale = TailscaleStatus {

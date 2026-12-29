@@ -10,15 +10,22 @@ use super::super::SettingsPage;
 use crate::machines::MachineId;
 use crate::shared_settings::{self, SharedSection, SkillConflictChoice};
 
+/// The names of a machine's own skills, or MCP servers, that are Shared's too, not answered
+/// yet.
+pub(in crate::settings_page) struct MachineConflicts {
+    machine: MachineId,
+    label: SharedString,
+    names: Vec<String>,
+}
+
 impl SettingsPage {
-    /// The machines with their lists loaded that have a skill or MCP server (`section`) of
-    /// their own named `name`, not answered yet, with their labels.
-    fn conflict_machines(
+    /// The machines with their lists loaded that have skills or MCP servers (`section`) of
+    /// their own named as Shared's.
+    pub(in crate::settings_page) fn conflicts(
         &self,
         section: SharedSection,
-        name: &str,
         cx: &App,
-    ) -> Vec<(MachineId, SharedString)> {
+    ) -> Vec<MachineConflicts> {
         let shared = self.shared_settings(cx);
         self.machines
             .read(cx)
@@ -26,16 +33,15 @@ impl SettingsPage {
             .iter()
             .map(|client| client.read(cx))
             .filter(|client| client.is_session_loaded())
-            .filter(|client| {
-                let machine = client.machine();
-                let conflicts = if section == SharedSection::McpServers {
-                    shared_settings::mcp_conflicts(shared, machine, client.mcp_servers())
+            .map(|client| MachineConflicts {
+                machine: client.machine(),
+                label: client.label().clone(),
+                names: if section == SharedSection::McpServers {
+                    shared_settings::mcp_conflicts(shared, client.machine(), client.mcp_servers())
                 } else {
-                    shared_settings::skill_conflicts(shared, machine, client.skills())
-                };
-                conflicts.iter().any(|conflict| conflict == name)
+                    shared_settings::skill_conflicts(shared, client.machine(), client.skills())
+                },
             })
-            .map(|client| (client.machine(), client.label().clone()))
             .collect()
     }
 
@@ -45,6 +51,7 @@ impl SettingsPage {
         section: SharedSection,
         index: usize,
         name: &str,
+        conflicts: &[MachineConflicts],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let kind = if section == SharedSection::McpServers {
@@ -52,10 +59,12 @@ impl SettingsPage {
         } else {
             "skill-conflict"
         };
-        self.conflict_machines(section, name, cx)
-            .into_iter()
+        conflicts
+            .iter()
+            .filter(|conflicts| conflicts.names.iter().any(|conflict| conflict == name))
             .enumerate()
-            .map(|(position, (machine, label))| {
+            .map(|(position, MachineConflicts { machine, label, .. })| {
+                let machine = *machine;
                 let id = format!("{index}-{position}");
                 let keep_name = name.to_string();
                 let use_name = name.to_string();

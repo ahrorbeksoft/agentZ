@@ -1084,11 +1084,11 @@ mod tests {
             Some("Weekly")
         );
 
-        let claude_session = vec![window("Session", 26., Some(2), 5)];
+        let claude_session = vec![window("5-hour", 26., Some(2), 5)];
         assert_eq!(
             lane_window(&claude_session, TimelineZoom::FiveHour)
                 .map(|window| window.label.as_str()),
-            Some("Session")
+            Some("5-hour")
         );
         let daily = vec![window("Daily", 0., None, 24)];
         assert!(lane_window(&daily, TimelineZoom::FiveHour).is_none());

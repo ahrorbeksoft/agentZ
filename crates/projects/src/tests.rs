@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::monogram::monogram_color_index;
+use crate::saving::RETRY_AFTER;
 use crate::saving::SAVE_DEBOUNCE;
 
 #[test]
@@ -485,6 +486,24 @@ fn unsent_text_keeps_only_mentions_in_it() {
     assert!(unsent.unsent_mentions.is_empty());
 }
 
+/// Each time an app is connected again it has another id: the names of those that started
+/// nothing go first, so a thread still says who started it.
+#[test]
+fn an_app_that_started_a_thread_keeps_its_name() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project(dir.path().to_path_buf());
+    let app = |number: u128| ConnectedAppId(uuid::Uuid::from_u128(number));
+    let thread = store.add_thread(project, "Fix it", None).expect("a thread");
+    store.set_thread_creator(thread, ThreadCreator::App(app(1)));
+    for number in 1..=250 {
+        store.note_connected_app(app(number), "Claude Code");
+    }
+    assert_eq!(store.connected_app(app(1)), Some("Claude Code"));
+    assert_eq!(store.connected_app(app(2)), None);
+    assert_eq!(store.connected_app(app(250)), Some("Claude Code"));
+}
+
 #[test]
 fn saves_after_changes_pause() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -509,17 +528,14 @@ fn saves_after_changes_pause() {
 fn save_now_writes_without_waiting_for_debounce() {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("urgent.json");
-    let saver = Saver::new(path.clone(), "urgent-saver-test");
+    // Waiting for the debounce, it would be written in an hour.
+    let saver = Saver::with_debounce(
+        path.clone(),
+        "urgent-saver-test",
+        Duration::from_secs(60 * 60),
+    );
     saver.save_now(42u32);
-    // Landing only after `flush` or SAVE_DEBOUNCE would prove nothing, so the write has half
-    // the debounce to appear by itself. Windows' file syncs can take longer than that under
-    // Defender, so there this checks the write without timing the debounce away.
-    let slack = if cfg!(windows) {
-        SAVE_DEBOUNCE * 3
-    } else {
-        SAVE_DEBOUNCE / 2
-    };
-    let deadline = std::time::Instant::now() + slack;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while std::time::Instant::now() < deadline {
         if read_state::<u32>(&path).expect("readable") == Some(42) {
             return;
@@ -854,6 +870,89 @@ fn snoozed_threads_wake_on_time_or_once_they_need_the_user() {
     );
 }
 
+/// What wakes a snoozed thread after a message, with the message leaving it snoozed and not:
+/// its time, a permission, a question and a failed turn always, a finished one only when it
+/// doesn't.
+#[test]
+fn a_message_that_keeps_the_snooze_leaves_only_what_needs_the_user_to_wake_it() {
+    let hour = Duration::from_secs(3600);
+    type Happens = fn(&mut ProjectStore, ThreadId);
+    let finishes: Happens = |store, thread| {
+        store.set_thread_working(thread, true);
+        store.set_thread_working(thread, false);
+    };
+    let fails: Happens = |store, thread| {
+        store.set_thread_working(thread, true);
+        store.set_thread_working(thread, false);
+        store.set_thread_failure(thread, Some(TurnFailure::LimitReached));
+    };
+    let stops_at_a_block: Happens = |store, thread| {
+        store.set_thread_working(thread, true);
+        store.set_thread_working(thread, false);
+        store.set_thread_stopped_at_block(thread, true);
+    };
+    let asks_permission: Happens = |store, thread| store.set_thread_blocked(thread, true);
+    let asks_a_question: Happens = |store, thread| store.set_thread_awaiting_input(thread, true);
+    let works: Happens = |store, thread| store.set_thread_working(thread, true);
+    for (what, happens, wakes, wakes_when_kept) in [
+        ("a finished turn", finishes, true, false),
+        ("a failed turn", fails, true, true),
+        ("a blocked action", stops_at_a_block, true, true),
+        ("a permission", asks_permission, true, true),
+        ("a question", asks_a_question, true, true),
+        ("work", works, false, false),
+    ] {
+        for (kept, wakes) in [(false, wakes), (true, wakes_when_kept)] {
+            let mut store = ProjectStore::load(None).expect("loads");
+            let project = store.add_project("/tmp/storefront".into());
+            let thread = store
+                .add_thread(project, "Fix the cart", None)
+                .expect("thread");
+            // From before it was snoozed, and gone on from with the message.
+            store.set_thread_failure(thread, Some(TurnFailure::LimitReached));
+            store.set_thread_stopped_at_block(thread, true);
+            let now = SystemTime::now();
+            store.snooze_thread(thread, now + hour).expect("snooze");
+            if kept {
+                store.keep_snoozed(thread);
+            }
+            assert!(store.is_thread_snoozed(thread, now), "{what}, kept: {kept}");
+            happens(&mut store, thread);
+            assert_eq!(
+                store.has_thread_woken(thread, now),
+                wakes,
+                "{what}, kept: {kept}"
+            );
+            assert!(
+                !store.is_thread_snoozed(thread, now + 2 * hour),
+                "{what}, at its time, kept: {kept}"
+            );
+        }
+    }
+
+    // It holds for the one snooze: not for a thread that isn't snoozed, nor for the next.
+    let mut store = ProjectStore::load(None).expect("loads");
+    let project = store.add_project("/tmp/storefront".into());
+    let thread = store
+        .add_thread(project, "Fix the cart", None)
+        .expect("thread");
+    store.keep_snoozed(thread);
+    assert!(!store.thread(thread).expect("thread").snooze_kept);
+    store.snooze_thread(thread, indefinitely()).expect("snooze");
+    store.keep_snoozed(thread);
+    assert!(store.is_snooze_kept(thread, SystemTime::now()));
+    store.wake_thread(thread);
+    store.snooze_thread(thread, indefinitely()).expect("snooze");
+    assert!(!store.is_snooze_kept(thread, SystemTime::now()));
+
+    // One that woke is snoozed again, though indefinitely is the same time as before.
+    store.set_thread_working(thread, true);
+    store.set_thread_working(thread, false);
+    assert!(store.has_thread_woken(thread, SystemTime::now()));
+    store.snooze_thread(thread, indefinitely()).expect("snooze");
+    assert!(store.is_thread_snoozed(thread, SystemTime::now()));
+}
+
 #[test]
 fn imported_sessions_become_threads_in_their_folder() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -993,6 +1092,24 @@ fn runtime_changes_do_not_write_the_state() {
     );
     assert_eq!(store.saved_revision(), saved_revision);
 
+    // A terminal's log goes on all day: what it did last is saved with the next change that
+    // is, or as the state is flushed.
+    let revision = store.revision();
+    store.record_terminal_activity(thread);
+    assert!(store.revision() > revision, "clients hear of it");
+    store.save_changes();
+    std::thread::sleep(SAVE_DEBOUNCE * 2);
+    assert_eq!(file_identity(&state_path), file);
+    let active_at = |store: &ProjectStore| {
+        let active_at = store.thread(thread)?.last_activity_at?;
+        let since_epoch = active_at.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(since_epoch.as_millis())
+    };
+    store.flush_saves();
+    let saved = ProjectStore::load(Some(state_path.clone())).expect("loads");
+    assert_eq!(active_at(&saved), active_at(&store));
+
+    file = file_identity(&state_path);
     store.rename_thread(thread, "Fix the login bug".into());
     assert!(store.saved_revision() > saved_revision);
     store.flush_saves();
@@ -1018,4 +1135,48 @@ fn a_flush_says_whether_the_state_was_written() {
     saver.save(1);
     assert!(!saver.flush());
     assert!(!saver.flush(), "it still isn't there");
+}
+
+/// A state that couldn't be written, as on a full disk, is written once it can be: by itself,
+/// when it's flushed, and as the saver ends. A newer one takes its place.
+#[test]
+fn a_state_that_could_not_be_written_is_tried_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let folder = dir.path().join("folder");
+    let path = folder.join("state.json");
+    let block = || {
+        std::fs::remove_dir_all(&folder).ok();
+        std::fs::write(&folder, "").expect("a file where the folder goes");
+    };
+    let saved = || read_state::<u32>(&path).expect("readable");
+
+    block();
+    let saver = Saver::new(path.clone(), "test-saver");
+    saver.save(1);
+    assert!(!saver.flush());
+    saver.save(2);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    assert!(saver.flush());
+    assert_eq!(saved(), Some(2));
+
+    block();
+    saver.save(3);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while saved() != Some(3) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tried again by itself"
+        );
+        std::thread::sleep(RETRY_AFTER);
+    }
+
+    block();
+    saver.save(4);
+    assert!(!saver.flush());
+    std::fs::remove_file(&folder).expect("room again");
+    drop(saver);
+    assert_eq!(saved(), Some(4));
 }

@@ -19,11 +19,11 @@ use std::path::{Component, Path, PathBuf};
 
 use agentz_protocol::accounts::{AccountId, AgentAccounts};
 use agentz_protocol::agents::AgentId;
+use agentz_protocol::https_exit::NetworkExit;
 use anyhow::{Context as _, Result};
-use projects::Saver;
+use projects::{LoadedState, Saver, load_state};
+use serde_json::Value;
 use util::ResultExt as _;
-
-use crate::agent_settings::read_json;
 
 pub use antigravity::{
     GOOGLE_LOGIN as ANTIGRAVITY_GOOGLE_LOGIN, STAND_IN_SSH_CONNECTION,
@@ -57,11 +57,19 @@ pub struct AccountStore {
 }
 
 impl AccountStore {
-    pub fn load(path: Option<PathBuf>) -> Self {
-        let accounts: BTreeMap<AgentId, AgentAccounts> = path
+    /// `homes` is the folder of the accounts' home folders (`accounts`).
+    pub fn load(path: Option<PathBuf>, homes: &Path) -> Self {
+        let LoadedState {
+            state: mut accounts,
+            is_whole,
+        } = path
             .as_deref()
-            .and_then(|path| read_json(path).log_err().flatten())
+            .map(load_state::<SavedAccounts>)
             .unwrap_or_default();
+        if !is_whole && let Some(path) = &path {
+            keep_exits(&mut accounts, path);
+        }
+        count_homes(&mut accounts, homes);
         Self {
             accounts,
             saver: path.map(|path| Saver::new(path, "accounts-saver")),
@@ -117,6 +125,75 @@ impl AccountStore {
         if let Some(saver) = self.saver.take() {
             saver.discard();
         }
+    }
+}
+
+/// Gives an account whose Network exit couldn't be read one in its place, by what's left of it:
+/// going Direct instead, its agent and its usage reads would show the vendor this machine's
+/// address. Its requests fail, and say so on its card, until the exit is chosen again.
+fn keep_exits(accounts: &mut SavedAccounts, path: &Path) {
+    let Some(written) = projects::read_file(path)
+        .log_err()
+        .flatten()
+        .and_then(|json| serde_json::from_slice::<Value>(&json).ok())
+    else {
+        return;
+    };
+    for (agent_id, agent_accounts) in accounts {
+        let Some(written) = written
+            .get(agent_id.0.as_ref())
+            .and_then(|agent| agent.get("accounts"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for account in &mut agent_accounts.accounts {
+            if account.choices.network_exit.is_some() {
+                continue;
+            }
+            let exit = written
+                .iter()
+                .find(|written| written.get("id").and_then(Value::as_u64) == Some(account.id.0))
+                .and_then(|written| written.get("network_exit"))
+                .filter(|exit| !exit.is_null());
+            account.choices.network_exit = exit.map(|exit| {
+                let text = |key: &str| exit.get(key).and_then(Value::as_str).map(str::to_string);
+                NetworkExit {
+                    machine_id: text("machine_id").unwrap_or_default(),
+                    machine_name: text("machine_name")
+                        .unwrap_or_else(|| "The other machine".to_string()),
+                }
+            });
+        }
+    }
+}
+
+/// Counts the accounts whose folders are there but which the file no longer has, as when it
+/// couldn't be read: the next one gets a number of its own, not one of their folders with the
+/// login and the sessions in it.
+fn count_homes(accounts: &mut SavedAccounts, homes: &Path) {
+    let folders = |folder: &Path| {
+        std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                Some((
+                    entry.as_ref().ok()?.file_name().into_string().ok()?,
+                    entry.ok()?.path(),
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (agent, folder) in folders(homes) {
+        let newest = folders(&folder)
+            .iter()
+            .filter_map(|(id, _)| id.parse::<u64>().ok())
+            .max();
+        let Some(newest) = newest else {
+            continue;
+        };
+        let agent_accounts = accounts.entry(AgentId::new(agent)).or_default();
+        agent_accounts.last_id = agent_accounts.last_id.max(newest);
     }
 }
 
@@ -204,8 +281,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("agents").join("accounts.json");
         let mock = AgentId::new("mock");
+        let homes = dir.path().join("accounts");
 
-        let mut store = AccountStore::load(Some(path.clone()));
+        let mut store = AccountStore::load(Some(path.clone()), &homes);
         assert_eq!(store.get(&mock), AgentAccounts::default());
         let id = store.update(&mock, AgentAccounts::add);
         assert_eq!(store.revision(), 1);
@@ -216,8 +294,58 @@ mod tests {
         assert_eq!(store.revision(), 1);
         store.flush_saves();
 
-        let store = AccountStore::load(Some(path));
+        let store = AccountStore::load(Some(path), &homes);
         assert!(store.get(&mock).account(id).is_some());
+    }
+
+    /// An account this build can't read leaves the others, and the next one added doesn't get
+    /// its number, whose folder still has its login.
+    #[test]
+    fn an_unreadable_account_leaves_the_others_and_its_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("agents").join("accounts.json");
+        let homes = dir.path().join("accounts");
+        let mock = AgentId::new("mock");
+        std::fs::create_dir_all(homes.join("mock").join("3")).expect("creates");
+        std::fs::create_dir_all(homes.join("mock").join("reader")).expect("creates");
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("creates");
+        std::fs::write(
+            &path,
+            r#"{
+                "mock": {"accounts": [
+                    {"id": 1, "label": "Work", "at_limit": "from-the-future"},
+                    {"id": 2, "network_exit": {"machine_id": "proton-id", "through": 7}},
+                    {"id": "three"}
+                ]},
+                "other": 7
+            }"#,
+        )
+        .expect("writes");
+
+        let mut store = AccountStore::load(Some(path.clone()), &homes);
+        let accounts = store.get(&mock);
+        assert_eq!(accounts.accounts.len(), 2);
+        let choices = |id: u64| {
+            let account = accounts.account(AccountId(id)).expect("still there");
+            &account.choices
+        };
+        assert_eq!(choices(1).label.as_deref(), Some("Work"));
+        assert_eq!(choices(1).network_exit, None);
+        assert_eq!(
+            choices(2)
+                .network_exit
+                .as_ref()
+                .map(|exit| exit.machine_id.as_str()),
+            Some("proton-id"),
+            "never Direct in place of an exit that can't be read"
+        );
+        assert_eq!(store.update(&mock, AgentAccounts::add), AccountId(4));
+
+        // With the whole file gone too.
+        std::fs::write(&path, "{").expect("writes");
+        let mut store = AccountStore::load(Some(path), &homes);
+        assert_eq!(store.update(&mock, AgentAccounts::add), AccountId(4));
+        assert_eq!(projects::take_unreadable(dir.path()).len(), 2);
     }
 
     #[test]

@@ -314,7 +314,7 @@ pub struct AgentView {
     thread_id: ThreadId,
     /// Focused instead of the message editor on a subthread, which has none.
     focus_handle: FocusHandle,
-    /// Archived threads stay readable but take no new messages until they're unarchived.
+    /// An archived thread's composer stays: a message brings the thread back.
     is_archived: bool,
     /// Whether it last drew the new thread screen, whose panel has pickers.
     is_on_new_thread_screen: bool,
@@ -1053,14 +1053,7 @@ pub(crate) fn with_scrollbar(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let handle = window
-        .use_keyed_state(
-            ElementId::Name(format!("{key}-scroll").into()),
-            cx,
-            |_, _| ScrollHandle::new(),
-        )
-        .read(cx)
-        .clone();
+    let handle = kept_scroll_handle(&key, window, cx);
     wrapper
         .child(scroller.track_scroll(&handle))
         .custom_scrollbars(
@@ -1070,6 +1063,18 @@ pub(crate) fn with_scrollbar(
             window,
             cx,
         )
+}
+
+/// The scroll handle of [`with_scrollbar`]'s area of that `key`.
+fn kept_scroll_handle(key: &str, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    window
+        .use_keyed_state(
+            ElementId::Name(format!("{key}-scroll").into()),
+            cx,
+            |_, _| ScrollHandle::new(),
+        )
+        .read(cx)
+        .clone()
 }
 
 impl Focusable for AgentView {

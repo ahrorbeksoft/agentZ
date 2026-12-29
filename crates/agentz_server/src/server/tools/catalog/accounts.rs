@@ -18,7 +18,7 @@ use agentz_protocol::{ConnectionId, Request, Response};
 
 use super::{
     CatalogAction, Failure, Finish, Server, Start, Tool, agent, answered, arg, bare, failure,
-    invalid, is_secret_named, request, request_then, secret_refused,
+    invalid, is_secret_named, request, request_then,
 };
 
 /// The accounts tools' [`CatalogAction`], or `None` for another area's.
@@ -269,21 +269,8 @@ fn account_copy_settings(
         SettingsSource::Account(from) => format!("account {from}"),
         _ => "nothing".to_string(),
     };
-    // A mode that asks for less comes along.
-    let must_ask = match from {
-        SettingsSource::Account(from) => {
-            let accounts = server.accounts.get(&agent_id);
-            accounts.account(from).is_some_and(|account| {
-                let settings = &account.settings;
-                settings.default_mode.is_some()
-                    || settings
-                        .default_config_options
-                        .keys()
-                        .any(|config_id| is_mode(server, &agent_id, config_id))
-            })
-        }
-        _ => false,
-    };
+    // An account's settings files carry permissions agentZ doesn't read, so those always ask.
+    let must_ask = matches!(from, SettingsSource::Account(_)) || shared_has_mode(server, &agent_id);
     let mut action = bare(
         format!("Copy settings to {agent_id}'s account {account} from {from_label}"),
         vec![
@@ -569,7 +556,8 @@ fn account_defaults(
             .map_err(|error| invalid(format!("value: {error}")))?,
     };
     // What the user's next threads may do without asking is theirs to decide.
-    let must_ask = value.is_some() && is_mode(server, &agent_id, &config_id);
+    // Without a default they start in the mode picked last, so taking one away asks as well.
+    let must_ask = is_mode(server, &agent_id, &config_id);
     let change = AgentSettingsChange::SetDefaultConfigOption { config_id, value };
     let mut action = bare(
         format!("Set {agent_id}'s defaults"),
@@ -584,9 +572,28 @@ fn account_defaults(
     Ok(action)
 }
 
+/// Whether an account that starts using Shared's defaults gets a mode with them: its default, or
+/// the one picked last, which new threads start in without a default.
+fn shared_has_mode(server: &Server, agent_id: &AgentId) -> bool {
+    let accounts = server.accounts.get(agent_id);
+    accounts.shared.as_ref().is_some_and(|shared| {
+        shared.default_mode.is_some()
+            || shared.last_mode.is_some()
+            || shared
+                .default_config_options
+                .keys()
+                .chain(shared.last_config_options.keys())
+                .any(|config_id| is_mode(server, agent_id, config_id))
+    })
+}
+
 /// Whether the option is the agent's mode, how much it does without asking, or can be: one it
 /// never listed.
 fn is_mode(server: &Server, agent_id: &AgentId, config_id: &str) -> bool {
+    // Its id alone tells, as some agents give it no category (`agent_thread`'s `is_mode_option`).
+    if config_id == "mode" {
+        return true;
+    }
     let accounts = server.accounts.get(agent_id);
     let mut listed = accounts
         .accounts
@@ -645,12 +652,16 @@ fn account_env(server: &Server, arguments: &Map<String, Value>) -> Result<Catalo
     if add.is_empty() && remove.is_empty() {
         return Err(invalid("Nothing changes: give add or remove."));
     }
-    // What looks like a secret's name is neither written nor taken away in place: the user
-    // sets those in Settings.
-    for key in add.keys().chain(remove.iter()) {
-        if is_secret_named(key) {
-            return Err(secret_refused(key));
-        }
+    // A secret isn't an agent's to take away. Added ones are the user's own answers, a literal
+    // having been refused before (`reject_secrets`).
+    if let Some(key) = remove.iter().find(|key| is_secret_named(key)) {
+        return Err(failure(
+            "capability_denied",
+            format!(
+                "{key} looks like a secret's name, which these tools don't take away. Ask the \
+                 user to remove it in Settings, in the agent's Environment."
+            ),
+        ));
     }
     let added: Vec<&String> = add.keys().collect();
     let changes: Vec<String> = added
@@ -724,7 +735,10 @@ fn account_use_shared(
         .get("on")
         .map(|value| value.as_bool().unwrap_or(true))
         .unwrap_or(true);
-    Ok(bare(
+    let must_ask = on
+        && matches!(section, SharedAccountSection::Defaults)
+        && shared_has_mode(server, &agent_id);
+    let mut action = bare(
         format!(
             "{} shared {} on {agent_id}'s {}",
             if on { "Use" } else { "Stop using" },
@@ -742,5 +756,7 @@ fn account_use_shared(
             },
             json!({"useShared": on}),
         ),
-    ))
+    );
+    action.must_ask = must_ask;
+    Ok(action)
 }

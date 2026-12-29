@@ -514,7 +514,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
 }
 
 /// A chat works in a folder of its own, made with its first message and removed with the
-/// chat. Its agent reads every project's threads, and starts or changes none.
+/// chat. Its agent reads every project's threads.
 #[tokio::test(flavor = "multi_thread")]
 async fn chats_work_in_their_own_folder_and_read_every_project() {
     let Some(server) = TestServer::start() else {
@@ -587,8 +587,8 @@ async fn chats_work_in_their_own_folder_and_read_every_project() {
     let denied = client
         .tool_failure(
             ToolCaller::Thread(chat),
-            "agentz_thread_send",
-            json!({"threadId": thread.0, "message": "hi"}),
+            "agentz_thread_interrupt",
+            json!({"threadId": thread.0}),
         )
         .await;
     assert_eq!(denied, "capability_denied");
@@ -824,9 +824,29 @@ async fn new_workspaces_are_made_as_the_first_message_is_sent() {
             .is_err(),
         "the first message is still waiting"
     );
+    // Its message didn't go, so it wakes, even left snoozed over it.
+    client
+        .ok(Request::SnoozeThread {
+            thread_id: failing,
+            until: projects::indefinitely(),
+        })
+        .await;
+    client.ok(Request::KeepSnoozed(failing)).await;
+    let is_kept = move |client: &TestClient| {
+        client
+            .project_thread(failing)
+            .is_some_and(|thread| thread.snooze_kept)
+    };
+    client.wait_until(is_kept).await;
     client.ok(Request::RetryWorkspaceSetup(failing)).await;
-    client.wait_until(move |client| !is_failed(client)).await;
-    client.wait_until(is_failed).await;
+    client
+        .wait_until(move |client| {
+            is_failed(client)
+                && client
+                    .project_thread(failing)
+                    .is_some_and(|thread| thread.snoozed_until.is_none())
+        })
+        .await;
     client.ok(Request::UseLocal(failing)).await;
     client
         .wait_until(|client| {

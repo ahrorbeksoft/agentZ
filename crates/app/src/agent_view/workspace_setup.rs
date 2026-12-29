@@ -2,15 +2,16 @@
 //! before the first message, and making a removed one again.
 
 use agentz_protocol::workspace::{SetupStepKind, SetupStepState, WorkspaceSetup, remote_branch};
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Window};
+use gpui::{AnyElement, AnyView, ClickEvent, Context, FontWeight, Window};
 use projects::WorkspaceKind;
-use ui::prelude::*;
+use ui::{Tooltip, prelude::*};
 
 use crate::project_info::workspace_icon;
 use crate::quick_loading::loading_line;
 use crate::status_marks::{StepState, render_step_icon};
 use crate::times::format_duration;
 
+use super::format::one_line;
 use super::rendered_markdown::chat_style;
 use super::{AgentView, MarkdownKey};
 
@@ -61,7 +62,7 @@ impl AgentView {
         if setup.steps.is_empty() {
             return vec![message.into_any_element()];
         }
-        let steps = setup.steps.iter().map(|step| {
+        let steps = setup.steps.iter().enumerate().map(|(index, step)| {
             let (state, color) = match step.state {
                 SetupStepState::Done => (StepState::Done, Color::Muted),
                 SetupStepState::Running => (StepState::Working, Color::Default),
@@ -69,19 +70,31 @@ impl AgentView {
                 SetupStepState::Failed => (StepState::Failed, Color::Error),
             };
             h_flex()
+                .id(("workspace-setup-step", index))
                 .h(px(22.))
                 .gap_2()
-                .child(render_step_icon(state))
+                .child(div().flex_none().child(render_step_icon(state)))
                 .child(
-                    Label::new(setup_step_label(&setup, step.kind, step.state))
-                        .size(LabelSize::Small)
-                        .color(color),
+                    div()
+                        .debug_selector(move || format!("workspace-setup-step-label-{index}"))
+                        .min_w_0()
+                        .child(
+                            Label::new(setup_step_label(&setup, &step.kind, step.state))
+                                .size(LabelSize::Small)
+                                .color(color)
+                                .truncate(),
+                        ),
                 )
                 .children(step.took.map(|took| {
-                    Label::new(format_duration(took))
-                        .size(LabelSize::Small)
-                        .color(Color::Placeholder)
+                    div().flex_none().child(
+                        Label::new(format_duration(took))
+                            .size(LabelSize::Small)
+                            .color(Color::Placeholder),
+                    )
                 }))
+                .when_some(step_command(&step.kind), |this, command| {
+                    this.tooltip(command_tooltip(command))
+                })
         });
         let failure = setup.error.clone().map(|error| {
             v_flex()
@@ -171,21 +184,33 @@ impl AgentView {
                 .steps
                 .iter()
                 .find(|step| step.state == SetupStepState::Failed)
-                .map(|step| setup_step_label(setup, step.kind, step.state));
+                .map(|step| {
+                    (
+                        setup_step_label(setup, &step.kind, step.state),
+                        step_command(&step.kind),
+                    )
+                });
             return v_flex()
                 .debug_selector(|| "workspace-remake".into())
                 .py_2()
                 .px(rems_from_px(22_f32))
                 .gap_1p5()
-                .children(failed.map(|failed| {
+                .children(failed.map(|(failed, command)| {
                     h_flex()
+                        .id("workspace-remake-failed")
                         .gap_2()
-                        .child(render_step_icon(StepState::Failed))
+                        .child(div().flex_none().child(render_step_icon(StepState::Failed)))
                         .child(
-                            Label::new(failed)
-                                .size(LabelSize::Small)
-                                .color(Color::Error),
+                            div().min_w_0().child(
+                                Label::new(failed)
+                                    .size(LabelSize::Small)
+                                    .color(Color::Error)
+                                    .truncate(),
+                            ),
                         )
+                        .when_some(command, |this, command| {
+                            this.tooltip(command_tooltip(command))
+                        })
                 }))
                 .child(Label::new(error).size(LabelSize::Small).color(Color::Muted))
                 .child(
@@ -216,23 +241,47 @@ impl AgentView {
         let label = match step {
             Some(step) => format!(
                 "{}…",
-                setup_step_label(setup, step.kind, SetupStepState::Running)
+                setup_step_label(setup, &step.kind, SetupStepState::Running)
             ),
             None => format!("Making the {} again…", setup.kind.label().to_lowercase()),
         };
         h_flex()
+            .id("workspace-remake")
             .debug_selector(|| "workspace-remake".into())
             .py_2()
             .px(rems_from_px(22_f32))
+            .truncate()
             .child(loading_line(label))
+            .when_some(
+                step.and_then(|step| step_command(&step.kind)),
+                |this, command| this.tooltip(command_tooltip(command)),
+            )
             .into_any_element()
     }
+}
+
+/// The project's own command a step runs.
+fn step_command(kind: &SetupStepKind) -> Option<SharedString> {
+    match kind {
+        SetupStepKind::Command(command) => Some(command.clone().into()),
+        _ => None,
+    }
+}
+
+/// A command longer than its row ends in an ellipsis, and shows whole here, as a plan's steps do.
+fn command_tooltip(command: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    Tooltip::element(move |_, _| {
+        div()
+            .debug_selector(|| "workspace-setup-command".into())
+            .child(command.clone())
+            .into_any_element()
+    })
 }
 
 /// A setup step as it stands: "Fetch main from origin", "Fetching…", "Fetched…".
 pub(super) fn setup_step_label(
     setup: &WorkspaceSetup,
-    kind: SetupStepKind,
+    kind: &SetupStepKind,
     state: SetupStepState,
 ) -> String {
     let base = remote_branch(&setup.base).unwrap_or(&setup.base);
@@ -262,6 +311,15 @@ pub(super) fn setup_step_label(
             "Copied the project".to_string(),
             "Couldn't copy the project".to_string(),
         ),
+        (SetupStepKind::Command(command), _) => {
+            let command = one_line(command);
+            (
+                format!("Run {command}"),
+                format!("Running {command}"),
+                format!("Ran {command}"),
+                format!("Couldn't run {command}"),
+            )
+        }
         (SetupStepKind::Submodules, _) => (
             "Submodules".to_string(),
             "Updating submodules".to_string(),

@@ -18,7 +18,12 @@ use crate::machine_kind;
 use super::{Client, ClientId, Input, Server};
 
 impl Server {
-    pub(crate) async fn run(mut self, mut inbox: mpsc::UnboundedReceiver<Input>) {
+    /// Runs the server until it stops. Its clients' connections end as what this returns is
+    /// dropped, not before.
+    pub(crate) async fn run(
+        mut self,
+        mut inbox: mpsc::UnboundedReceiver<Input>,
+    ) -> impl Send + 'static {
         while let Some(input) = inbox.next().await {
             self.handle(input);
             // Take whatever else has arrived, so a burst of agent output is sent as one update.
@@ -37,6 +42,8 @@ impl Server {
             self.save_transcripts();
             self.transcript_saver.flush();
             self.attachment_writer.flush();
+            // Terminals' last activity isn't saved by itself.
+            self.projects.flush_saves();
             self.accounts.flush_saves();
             self.queues.flush_saves();
             self.saved_workspace_setups.flush();
@@ -44,6 +51,8 @@ impl Server {
             self.restarts.flush();
         }
         log::info!("shutting down");
+        // The inbox too: a client whose request finds it gone hangs up.
+        (std::mem::take(&mut self.clients), inbox)
     }
 
     pub(super) fn forward<T: Send + 'static>(
@@ -107,6 +116,11 @@ impl Server {
                 id,
                 request: Request::ThreadDiff { thread_id, scope },
             } => self.thread_diff(client, id, thread_id, scope),
+            Input::Request {
+                client,
+                id,
+                request: Request::ThreadChanges { thread_id, scope },
+            } => self.thread_changes(client, id, thread_id, scope),
             Input::Request {
                 client,
                 id,
@@ -267,6 +281,7 @@ impl Server {
                 id,
                 request:
                     request @ (Request::AddAttachment { .. }
+                    | Request::CopyAttachment { .. }
                     | Request::Attachment { .. }
                     | Request::ImageFile { .. }
                     | Request::UploadFile { .. }),
@@ -354,6 +369,16 @@ impl Server {
                 id,
                 request: Request::RunApprovedTool { name, arguments },
             } => self.run_approved_tool(client, id, name, arguments),
+            Input::Request {
+                client,
+                id,
+                request:
+                    Request::AnswerSecretRequest {
+                        connection,
+                        request,
+                        answer,
+                    },
+            } => self.take_secret_answer(client, id, connection, request, answer),
             Input::Request {
                 client,
                 id,
@@ -579,6 +604,11 @@ impl Server {
                 self.projects.snooze_thread(thread_id, until)?;
                 Ok(Response::Ok)
             }
+            Request::KeepSnoozed(thread_id) => {
+                self.existing_thread(thread_id)?;
+                self.projects.keep_snoozed(thread_id);
+                Ok(Response::Ok)
+            }
             Request::WakeThread(thread_id) => {
                 self.existing_thread(thread_id)?;
                 self.projects.wake_thread(thread_id);
@@ -689,6 +719,7 @@ impl Server {
             | Request::SendQueuedMessageNow { .. }
             | Request::ClearQueue(_)) => self.queue_request(request),
             Request::AddAttachment { .. }
+            | Request::CopyAttachment { .. }
             | Request::Attachment { .. }
             | Request::ImageFile { .. }
             | Request::UploadFile { .. } => Err(anyhow!("attachments are handled separately")),
@@ -743,11 +774,9 @@ impl Server {
                 })?;
                 Ok(Response::Ok)
             }
-            Request::AnswerSecretRequest {
-                connection,
-                request,
-                answer,
-            } => self.answer_secret_request(connection, request, answer),
+            Request::AnswerSecretRequest { .. } => {
+                Err(anyhow!("answering a secret is handled separately"))
+            }
             Request::SaveMessageSecret { connection, value } => {
                 self.save_message_secret(connection, &value)
             }
@@ -763,6 +792,10 @@ impl Server {
                 elicitation,
             } => {
                 self.update_thread(connection, |thread| thread.dismiss_elicitation(elicitation))?;
+                Ok(Response::Ok)
+            }
+            Request::UnreadableFilesSeen => {
+                self.unreadable_files.clear();
                 Ok(Response::Ok)
             }
             Request::DismissNotice { connection, notice } => {
@@ -1011,6 +1044,7 @@ impl Server {
             // later.
             Request::CallTool { .. } => Err(anyhow!("tool calls are handled separately")),
             Request::ThreadDiff { .. }
+            | Request::ThreadChanges { .. }
             | Request::FileChanges { .. }
             | Request::RestoreCheckpoint { .. }
             | Request::UndoRevert { .. } => Err(anyhow!("diffs are handled separately")),

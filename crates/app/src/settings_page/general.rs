@@ -275,6 +275,7 @@ impl SettingsPage {
                 SharedSection::AutoArchive,
                 cx,
             ),
+            self.render_snooze_section(window, cx),
             render_section("Chats", vec![self.render_chats_row(cx)], cx),
         ]
     }

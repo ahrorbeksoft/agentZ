@@ -40,14 +40,11 @@ impl SettingsPage {
                 .child(Switch::new("sharing-connected-apps", is_on.into()).disabled(true))
                 .into_any_element()
         };
-        let error = self
-            .sharing_page
-            .error_in(SharingPart::ConnectedApps)
-            .map(|error| (error, Color::Error));
+        let error = self.sharing_page.error_in(SharingPart::ConnectedApps);
         Some(render_row_with_status(
             "Connected apps",
             "Apps you connected to your account may use this machine.",
-            error,
+            error.map(|error| (error, Color::Error)),
             control,
             cx,
         ))
