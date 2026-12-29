@@ -7019,25 +7019,31 @@ leaves out): what works, how each was tried, and what's left out and why.
 Settled in [`design/user-account/decisions.md`](../design/user-account/decisions.md).
 
 - **Cloudflare Worker + D1** (`site/web/worker/{index,relay}.ts`, `site/web/migrations/0001_accounts.sql`,
-  `0002_invites.sql`, `0003_relay.sql`, `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the
+  `0002_invites.sql`, `0003_relay.sql`, `0006_prelogin_pepper.sql`, `site/web/wrangler.jsonc`, `.github/workflows/web.yml`): the
   same `agentz-web` Worker serves static SPA assets and handles `/api/auth/*`, `/api/sync/*`, and
   `/api/relay/*` against one D1 database (`agentz-accounts`). Invite-only username/password sign-up
-  (checked against `INVITE_CODES` or D1 `invite_codes`) with per-IP rate limiting; server stores
+  (checked against `INVITE_CODES` or D1 `invite_codes`) with per-IP limits on sign-ups, sign-ins
+  and prelogin, each try counted in one statement (`rate_limits`); prelogin answers a name nobody
+  has with a salt made from a secret pepper, `PRELOGIN_PEPPER` or the one `0006_prelogin_pepper.sql`
+  makes, so names can't be probed; server stores
   a PBKDF2-SHA-256 hash of the client-derived `auth_key` (never the raw password or vault key),
-  device sessions (Bearer tokens + `HttpOnly` SameSite=Lax cookies), and an opaque AES-256-GCM
+  device sessions (Bearer tokens, never a cookie), and an opaque AES-256-GCM
   vault row with optimistic concurrency (`expected_revision`, returning `409 Conflict` with the
   latest ciphertext when another device pushed first). A sign-in without Remember me
-  (`remember: false`, the web's default) gets no cookie and a short session
+  (`remember: false`, the web's default) gets a short session
   (`0004_session_lifetime.sql`: 2 hours unused, 12 hours at most, where a remembered one slides
   for 30 days). `GET /api/auth/sessions` lists the account's sessions (name, kind, signed in,
-  last seen, `current`), and `DELETE /api/auth/sessions/<id>` ends one of the account's own.
+  last seen, `current`), and `DELETE /api/auth/sessions/<id>` ends one of the account's own. The
+  scheduled sweep (every 15 minutes) deletes sessions that ended and tries that no longer count.
 - **Cloud Relay (`cloudflared` tunnel broker)** (`site/web/worker/{relay,relay_access,relay_cloudflare}.ts`,
   `0005_relay_credentials.sql`, `crates/agentz_server/src/network/{relay,account_access}.rs`,
   `crates/agentz_client/src/network_ws.rs`, `crates/app/src/server_client/relay_access.rs`,
   `crates/app/src/settings_page/network_access/relay.rs`,
   `crates/app/src/user_account/store/relay.rs`): allocates a single-level `t-<hex>.1lc.uz`
   Cloudflare Tunnel + proxied CNAME per linked machine (`POST /api/relay/tunnels/ensure`,
-  `heartbeat`, `DELETE`, plus scheduled idle reclamation). `agentz-server` runs `cloudflared`
+  `heartbeat`, `DELETE`, plus scheduled idle reclamation). `ensure` reuses the machine's tunnel,
+  puts back a DNS record that went missing, and makes a tunnel again only when Cloudflare says
+  it's gone: any other failure answers 502 and touches nothing. `agentz-server` runs `cloudflared`
   pointing at `http://127.0.0.1:<port>` (auto-downloading if not on `PATH`) and marks what comes
   through it (loopback with Cloudflare's `cf-ray`, which wins over a `Tailscale-User-Login`
   anyone could send) as `DeviceRoute::Relay`. Desktop and web try routes in order (`Local` →
@@ -7143,7 +7149,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   `sessionStorage` back with Reopen Closed Tab and session restore; a reload signs such a tab
   out. Such a tab also keeps the address bar at `/` and the title at "agentZ", replacing its
   history entry (`shell/browser.rs`), so no thread's title or address lands in the history.
-  The Worker gives it no cookie and a short session (above). The choice holds until signing
+  The Worker gives it a short session (above). The choice holds until signing
   out, which on the web asks first (`ConfirmRequest::agentz_sign_out`) with **Delete local
   data** ticked: it removes every `agentZ:*` key from `localStorage` and `sessionStorage`,
   writes nothing more, and reloads at `/`; other tabs hear of it through
