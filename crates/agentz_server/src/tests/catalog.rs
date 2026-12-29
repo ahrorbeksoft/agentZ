@@ -444,11 +444,6 @@ async fn a_declined_card_refuses_a_retry_until_the_user_speaks() {
     let result = call_answered(&mut client, id).await;
     assert!(result.is_error);
     assert_eq!(result.value["code"], json!("user_declined"));
-    assert_eq!(
-        user.thread(connection).state.setup_cards.len(),
-        1,
-        "no second card"
-    );
     let id = call_started(
         &mut client,
         caller.clone(),

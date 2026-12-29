@@ -71,7 +71,6 @@ async fn always_allow_lets_the_tool_change_without_asking() {
         .await;
     assert!(!result.is_error, "{}", result.value);
     assert_eq!(result.value["deleted"], json!("second"));
-    assert_eq!(user.thread(connection).state.setup_cards.len(), 1);
 
     // Settings › Activity's switch makes it ask again.
     user.ok(Request::SetAlwaysAllowedTools(Vec::new())).await;

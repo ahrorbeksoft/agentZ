@@ -496,8 +496,14 @@ async fn fields_pasted_values_and_retries() {
         "{answer}"
     );
     let thread = client.thread(connection);
-    let kept = serde_json::to_string(thread).expect("JSON");
-    // The user's own message holds it, as they pasted it; nothing agentZ adds does.
+    // The user's own message holds it, as they pasted it; nothing else in the thread does.
+    let added: Vec<_> = thread
+        .entries()
+        .iter()
+        .filter(|entry| !matches!(entry, Entry::UserMessage(_)))
+        .collect();
+    let added = serde_json::to_string(&(added, thread.secret_requests())).expect("JSON");
+    assert!(!added.contains(pasted), "{added}");
     let tool_calls: Vec<_> = thread
         .entries()
         .iter()
@@ -507,8 +513,6 @@ async fn fields_pasted_values_and_retries() {
         })
         .collect();
     assert!(tool_calls.iter().any(|input| input.contains("(hidden)")));
-    assert!(!tool_calls.iter().any(|input| input.contains(pasted)));
-    assert!(!kept.contains(&format!("\"value\": \"{pasted}\"")));
 
     // A script's call (the CLI) waits for its card, and a retry gets the same file.
     let mut asker = server.connect().await;

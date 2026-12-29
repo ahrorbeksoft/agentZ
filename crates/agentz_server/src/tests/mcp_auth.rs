@@ -580,6 +580,11 @@ async fn an_authorization_header_skips_sign_ins() {
         })
         .await;
     assert!(sign_in(&client, "fake").is_none());
+    // Its row goes out as a probe would only start: by the time one of a server saved after it
+    // is answered, its own would be too.
+    let probed = FakeOAuth::start(Registration::Dcr).await.expect("fake");
+    save(&mut client, None, remote("probed", &probed.mcp_url, None)).await;
+    wait_for_sign_in(&mut client, "probed", McpSignInState::NeedsSignIn).await;
     let (_, _, _, _, unauthed, _) = fake.counts();
     assert_eq!(unauthed, 0, "a server with static auth is never probed");
 

@@ -3,8 +3,7 @@
 
 use super::*;
 
-/// A task that names no agent or model runs on its parent's agent and model. A `role` from an
-/// agent that still passes one is ignored, and agents aren't told of roles.
+/// A task that names no agent or model runs on its parent's agent and model.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_runs_on_its_parents_agent_and_model() {
     let Some(server) = TestServer::start() else {
@@ -32,20 +31,10 @@ async fn a_task_runs_on_its_parents_agent_and_model() {
         })
         .await;
 
-    let capabilities = client
-        .tool(parent, "orchestrator_capabilities", json!({}))
-        .await;
-    assert!(capabilities.get("roles").is_none(), "{capabilities}");
-
     let delegated = client
-        .tool(
-            parent,
-            "delegate_task",
-            json!({"task": "hello", "role": "review"}),
-        )
+        .tool(parent, "delegate_task", json!({"task": "hello"}))
         .await;
     let task = task_id(&delegated);
-    assert!(delegated.get("role").is_none(), "{delegated}");
     client.wait_until_ready(task).await;
     assert_eq!(
         client

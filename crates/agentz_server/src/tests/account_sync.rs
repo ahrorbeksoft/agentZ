@@ -517,16 +517,27 @@ async fn keys_sync_as_key_logins() {
 
     // An account logged in another way has nothing to send.
     let mut other_source = source.connect().await;
+    let Response::AccountAdded(without_key) = other_source
+        .ok(Request::AddAccount(AgentId::new(MOCK)))
+        .await
+    else {
+        panic!("expected the added account");
+    };
     let refused = other_source
         .request(Request::AccountSync(AccountSyncRequest::AddTarget {
             agent_id: AgentId::new(MOCK),
-            account: AccountId(9),
+            account: without_key,
             machine_id: target_id,
             machine_name: "proton".into(),
             route_through_source: false,
         }))
-        .await;
-    assert!(refused.is_err());
+        .await
+        .expect_err("it has no key");
+    assert!(
+        refused.message.contains("log in with an API key"),
+        "{}",
+        refused.message
+    );
 }
 
 /// Antigravity's login never leaves its machine: it can't be synced, nor stored as synced.
@@ -588,5 +599,14 @@ async fn antigravity_logins_never_sync() {
         "{}",
         refused.message
     );
-    assert_eq!(client.accounts(MOCK).accounts.len(), 0);
+    client.ok(Request::SubscribeSession).await;
+    let accounts = &client.accounts[&AgentId::new(MOCK)].accounts;
+    assert_eq!(
+        accounts
+            .iter()
+            .map(|account| account.id)
+            .collect::<Vec<_>>(),
+        [SOURCE_ACCOUNT],
+        "the refused login wasn't stored"
+    );
 }

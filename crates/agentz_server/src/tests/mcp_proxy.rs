@@ -694,12 +694,6 @@ async fn signing_out_ends_the_open_stream() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn missing_environment_skips_the_server_and_says_so() {
-    // A variable the environment is sure not to name — and one it does, for the fill.
-    let missing = "AGENTZ_TEST_DEFINITELY_UNSET";
-    if std::env::var_os(missing).is_some() {
-        unsafe { std::env::remove_var(missing) };
-    }
-    unsafe { std::env::set_var("AGENTZ_TEST_MCP_FILL", "filled") };
     let server = start_server_with(true);
     let mut client = connect(&server).await;
     save(
@@ -716,7 +710,7 @@ async fn missing_environment_skips_the_server_and_says_so() {
         remote(
             "filled",
             "https://example.com/mcp",
-            &[("X-Key", "${AGENTZ_TEST_MCP_FILL}-tail")],
+            &[("X-Key", "${PATH}-tail")],
         ),
     )
     .await;
@@ -735,8 +729,7 @@ async fn missing_environment_skips_the_server_and_says_so() {
             }) == Some(true)
         })
         .await;
-    // The session gets `filled` (direct — no sign-in, nothing configured needing the
-    // relay for it? no: it IS routed) — and `needing` is skipped entirely.
+    // The session gets `filled`, through the relay, and `needing` is left out.
     let (filled_entry, _t) = session_server_entry(&mut client, &server, "filled").await;
     assert!(filled_entry["name"].as_str() == Some("filled"));
     let (missing_entry, _t) = session_server_entry(&mut client, &server, "needing").await;
