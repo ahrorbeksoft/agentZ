@@ -1,15 +1,17 @@
 //! The thread's checkout: its changes against the base branch, the branch it's on with the
 //! branches to switch to, and a commit of its changes.
 
+use std::ops::Range;
+
 use agentz_protocol::diff::DiffScope;
 use agentz_protocol::{CAPABILITY_THREAD_DIFF, Request, Response};
-use gpui::{AnyElement, App, Context, Focusable as _, Window, px};
+use gpui::{AnyElement, App, Context, Focusable as _, ScrollStrategy, Window, uniform_list};
 use ui::{Tooltip, prelude::*};
 use util::ResultExt as _;
 
 use super::{
-    BRANCH_LIST_HEIGHT, Branches, GitOutcome, InspectorMenu, KEY_CONTEXT, ThreadInspector,
-    ThreadInspectorEvent, rows,
+    BRANCH_LIST_HEIGHT, BRANCH_ROW_HEIGHT, Branches, GitOutcome, InspectorMenu, KEY_CONTEXT,
+    ThreadInspector, ThreadInspectorEvent, rows,
 };
 use crate::ToggleDiff;
 use crate::agent_view::diff_stat;
@@ -154,6 +156,7 @@ impl ThreadInspector {
                 InspectorMenu::Branches => {
                     self.load_branches(cx);
                     self.highlighted_branch = None;
+                    self.branch_scroll.scroll_to_item(0, ScrollStrategy::Top);
                     // On a phone it would bring the on-screen keyboard over the list.
                     if !crate::responsive::has_phone_chrome(window) {
                         window.focus(&self.branch_input.focus_handle(cx), cx);
@@ -185,7 +188,8 @@ impl ThreadInspector {
             (Some(index), false) => (index + count - 1) % count,
         };
         self.highlighted_branch = Some(next);
-        self.branch_scroll.scroll_to_item(next);
+        self.branch_scroll
+            .scroll_to_item(next, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -317,11 +321,47 @@ impl ThreadInspector {
         })
     }
 
+    fn render_branch_row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let branches = self.branches.as_ref()?.as_ref().ok()?;
+        let branch = branches.branches.get(index)?.clone();
+        let is_current = branches.current.as_ref() == Some(&branch);
+        let hover = rows::row_hover(cx);
+        Some(
+            h_flex()
+                .id(("inspector-branch", index))
+                .debug_selector(move || format!("inspector-branch-{index}"))
+                .w_full()
+                .h(BRANCH_ROW_HEIGHT)
+                .px_1()
+                .gap_1p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .when(self.highlighted_branch == Some(index), |row| row.bg(hover))
+                .hover(move |style| style.bg(hover))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Label::new(branch.clone()).size(LabelSize::Small).truncate()),
+                )
+                .when(is_current, |row| {
+                    row.child(
+                        Icon::new(IconName::Check)
+                            .size(IconSize::XSmall)
+                            .color(Color::Accent),
+                    )
+                })
+                .when(!is_current, |row| {
+                    row.on_click(cx.listener(move |this, _, _, cx| {
+                        this.switch_branch(branch.clone(), false, cx)
+                    }))
+                })
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn render_branch_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors();
-        let hover = rows::row_hover(cx);
-        let branches = self.branches.clone();
-        let highlighted = self.highlighted_branch;
         v_flex()
             .debug_selector(|| "inspector-branch-menu".into())
             .mx_1()
@@ -330,7 +370,7 @@ impl ThreadInspector {
             .gap_1()
             .rounded_md()
             .bg(colors.element_background)
-            .map(|menu| match branches {
+            .map(|menu| match &self.branches {
                 None => menu.child(crate::quick_loading::shown_once_slow(
                     "inspector-branches-loading",
                     "inspector-branches-loading",
@@ -341,49 +381,25 @@ impl ThreadInspector {
                 Some(Err(reason)) => menu.child(
                     div()
                         .px_1()
-                        .child(git_error("inspector-branches-error", &reason)),
+                        .child(git_error("inspector-branches-error", reason)),
                 ),
-                Some(Ok(branches)) => menu.child(
-                    v_flex()
-                        .id("inspector-branch-list")
-                        .max_h(BRANCH_LIST_HEIGHT)
-                        .overflow_y_scroll()
-                        .track_scroll(&self.branch_scroll)
-                        .children(branches.branches.into_iter().enumerate().map(
-                            |(index, branch)| {
-                                let is_current = branches.current.as_deref() == Some(&*branch);
-                                h_flex()
-                                    .id(("inspector-branch", index))
-                                    .debug_selector(move || format!("inspector-branch-{index}"))
-                                    .h(px(24.))
-                                    .px_1()
-                                    .gap_1p5()
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .when(highlighted == Some(index), |row| row.bg(hover))
-                                    .hover(move |style| style.bg(hover))
-                                    .child(
-                                        div().flex_1().min_w_0().child(
-                                            Label::new(branch.clone())
-                                                .size(LabelSize::Small)
-                                                .truncate(),
-                                        ),
-                                    )
-                                    .when(is_current, |row| {
-                                        row.child(
-                                            Icon::new(IconName::Check)
-                                                .size(IconSize::XSmall)
-                                                .color(Color::Accent),
-                                        )
-                                    })
-                                    .when(!is_current, |row| {
-                                        row.on_click(cx.listener(move |this, _, _, cx| {
-                                            this.switch_branch(branch.clone(), false, cx)
-                                        }))
-                                    })
-                            },
-                        )),
-                ),
+                Some(Ok(branches)) => {
+                    let count = branches.branches.len();
+                    menu.child(
+                        // Only the rows in view: a repository can have thousands of branches.
+                        uniform_list(
+                            "inspector-branch-list",
+                            count,
+                            cx.processor(|this, range: Range<usize>, _, cx| {
+                                range
+                                    .filter_map(|index| this.render_branch_row(index, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .h((BRANCH_ROW_HEIGHT * count as f32).min(BRANCH_LIST_HEIGHT))
+                        .track_scroll(&self.branch_scroll),
+                    )
+                }
             })
             .child(
                 h_flex()

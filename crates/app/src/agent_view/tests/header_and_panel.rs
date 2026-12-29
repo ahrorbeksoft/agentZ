@@ -815,7 +815,10 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
                 Request::ListBranches { .. } => Some(Response::Branches {
                     current: Some("main".into()),
                     base_ref: Some("origin/main".into()),
-                    branches: vec!["main".into(), "fix-login".into()],
+                    branches: ["main".into(), "fix-login".into()]
+                        .into_iter()
+                        .chain((2..300).map(|number| format!("old-{number}")))
+                        .collect(),
                 }),
                 Request::SwitchBranch { .. } => Some(Response::Ok),
                 Request::GitCommit { .. } => Some(Response::GitCommitted {
@@ -936,6 +939,17 @@ fn the_details_card_has_the_threads_place_and_lineage(cx: &mut TestAppContext) {
         request,
         Request::SwitchBranch { branch, create: false, .. } if branch == "fix-login"
     )));
+    // Only the rows in view are drawn, wherever the arrows go: up from the first is the last.
+    click_on("inspector-branch", cx);
+    assert!(cx.debug_bounds("inspector-branch-299").is_none());
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    let menu = cx.debug_bounds("inspector-branch-menu").expect("the menu");
+    let last = cx.debug_bounds("inspector-branch-299").expect("the last");
+    assert!(menu.contains(&last.center()), "{last:?} in {menu:?}");
+    assert!(cx.debug_bounds("inspector-branch-1").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
     // A click picks one too.
     click_on("inspector-branch", cx);
     click_on("inspector-branch-1", cx);

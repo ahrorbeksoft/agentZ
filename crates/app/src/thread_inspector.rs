@@ -15,8 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyBinding, Pixels, ScrollHandle,
-    Stateful, Subscription, Task, Window, px,
+    AnyElement, App, Context, Entity, EventEmitter, Hsla, KeyBinding, Pixels, Stateful,
+    Subscription, Task, UniformListScrollHandle, Window, px,
 };
 use projects::ThreadId;
 use text_input::TextInput;
@@ -65,6 +65,7 @@ pub(crate) fn foot_column_width(width: Rems, rem_size: Pixels) -> Pixels {
     width.to_pixels(rem_size.min(largest_rem))
 }
 
+const BRANCH_ROW_HEIGHT: Pixels = px(24.);
 /// The branches the menu lists at most before it scrolls.
 const BRANCH_LIST_HEIGHT: Pixels = px(176.);
 /// The foot's labels' width (56 px at the default text size), so its bars line up; a longer
@@ -141,7 +142,7 @@ pub struct ThreadInspector {
     branch_input: Entity<TextInput>,
     /// The branch the arrows are on in the branches' menu.
     highlighted_branch: Option<usize>,
-    branch_scroll: ScrollHandle,
+    branch_scroll: UniformListScrollHandle,
     commit_input: Entity<TextInput>,
     /// The checkout's changes against its base: those last read, until they're in anew.
     base_changes: Option<BaseChanges>,
@@ -201,7 +202,7 @@ impl ThreadInspector {
             branches: None,
             branch_input,
             highlighted_branch: None,
-            branch_scroll: ScrollHandle::new(),
+            branch_scroll: UniformListScrollHandle::new(),
             commit_input,
             base_changes,
             base_changes_asked_for: None,
