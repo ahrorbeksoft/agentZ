@@ -457,12 +457,13 @@ impl AgentView {
         let (row, status) = self.first_waiting(cx)?;
         let is_above = Self::waiting_out_of_view(&self.list_state, Some(row))?;
         let color = status.color().color(cx);
-        // Opaque, as the thread's background is see-through over a picture and the text
-        // behind the pill would show through.
-        let mut thread_background = cx.theme().colors().editor_background;
-        thread_background.a = 1.;
         const TINT: f32 = 0.16;
-        let background = thread_background.blend(color.opacity(TINT));
+        // Over the thread's own color, so the text behind the pill doesn't show through.
+        let background = cx
+            .theme()
+            .colors()
+            .editor_background
+            .blend(color.opacity(TINT));
         let words = words_on_tint(color, TINT, cx);
         Some(
             h_flex()

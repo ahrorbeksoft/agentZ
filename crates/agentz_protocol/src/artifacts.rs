@@ -653,10 +653,6 @@ fn encode(text: &str) -> String {
 pub struct PageTheme {
     pub dark: bool,
     pub variables: Vec<(String, String)>,
-    /// The picture behind the app's window, for agentZ's own pages to show behind them too:
-    /// its copy's file name in the data directory's `backgrounds`.
-    #[serde(default)]
-    pub picture: Option<String>,
     /// Chats are on in the app's settings, so the artifacts page lists them as a place.
     #[serde(default = "default_true")]
     pub chats: bool,
@@ -691,7 +687,6 @@ impl Default for PageTheme {
         Self {
             dark: false,
             variables: Vec::new(),
-            picture: None,
             chats: true,
         }
     }
