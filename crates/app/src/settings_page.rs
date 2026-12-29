@@ -111,8 +111,9 @@ const AVATAR_SIZE: Pixels = px(32.);
 const USAGE_COLUMN_WIDTH: Pixels = px(112.);
 /// How narrow it gets in a narrow window, so an account's name keeps room to be read.
 const USAGE_COLUMN_MIN_WIDTH: Pixels = px(72.);
-/// The least an account's avatar, name and tags have beside its usage.
-const ACCOUNT_COLUMN_MIN_WIDTH: Pixels = px(200.);
+/// What an account's avatar, name and tags keep while the windows' columns still have room to
+/// give.
+const ACCOUNT_COLUMN_WIDTH: Pixels = px(200.);
 const USAGE_COLUMN_GAP: Pixels = px(16.);
 /// An account's avatar in a menu and on its trigger.
 const MENU_AVATAR_SIZE: Pixels = px(16.);

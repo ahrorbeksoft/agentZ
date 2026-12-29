@@ -19,7 +19,7 @@ use super::account_sync;
 use super::agent_panel::{AccountRename, AccountState};
 use super::rows::{ContentRow, render_loading_row, render_section_title, render_status_row};
 use super::{
-    ACCOUNT_COLUMN_MIN_WIDTH, ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING,
+    ACCOUNT_COLUMN_WIDTH, ACCOUNT_SPACING, AVATAR_SIZE, LINE_AVATAR_SIZE, SECTION_SPACING,
     SettingsPage, SettingsPageEvent, USAGE_COLUMN_GAP, USAGE_COLUMN_MIN_WIDTH, USAGE_COLUMN_WIDTH,
 };
 use crate::confirm_dialog::ConfirmRequest;
@@ -402,17 +402,14 @@ impl SettingsPage {
             }
         }
         let column = |child: Option<AnyElement>| {
-            div()
-                .w(USAGE_COLUMN_WIDTH)
-                .min_w(USAGE_COLUMN_MIN_WIDTH)
-                .children(child)
+            usage_cells(USAGE_COLUMN_WIDTH, USAGE_COLUMN_MIN_WIDTH).children(child)
         };
         let head = h_flex()
             .px_4()
             .py_2()
             .gap(USAGE_COLUMN_GAP)
             .child(
-                div().flex_1().min_w(ACCOUNT_COLUMN_MIN_WIDTH).child(
+                account_column(div()).child(
                     Label::new("Account")
                         .size(LabelSize::XSmall)
                         .color(Color::Muted),
@@ -483,9 +480,7 @@ impl SettingsPage {
                 .cursor_pointer()
                 .hover(|line| line.bg(colors.element_hover))
                 .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w(ACCOUNT_COLUMN_MIN_WIDTH)
+                    account_column(h_flex())
                         .gap_3()
                         .when(is_paused, |name| name.opacity(PAUSED_OPACITY))
                         .child(render_entry_avatar(&entry, LINE_AVATAR_SIZE, cx))
@@ -791,6 +786,20 @@ pub(crate) fn logged_in_title(
         Some(subject) => format!("Logged in with {subject}").into(),
         None => "Logged in".into(),
     }
+}
+
+/// The accounts table's first column, in its head and its lines alike.
+fn account_column(cell: Div) -> Div {
+    cell.flex_grow(1.)
+        .flex_shrink(1.)
+        .flex_basis(ACCOUNT_COLUMN_WIDTH)
+        .min_w_0()
+}
+
+/// A window's cell in the accounts table, or one across several. In a narrow window it gives
+/// way before the account's name does.
+pub(super) fn usage_cells(width: Pixels, min_width: Pixels) -> Div {
+    div().w(width).min_w(min_width).flex_shrink(100.)
 }
 
 /// Under the account card: that agentZ logged the agent in, with which method, or that it was

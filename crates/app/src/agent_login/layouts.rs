@@ -121,6 +121,9 @@ impl AgentLogin {
             .child(pressable(
                 div()
                     .id("login-retry")
+                    // Room for the focus ring around the words, which stay in line.
+                    .px_1()
+                    .mx(px(-4.))
                     .rounded_sm()
                     .text_color(cx.theme().colors().text_accent)
                     .hover(|link| link.underline())
@@ -299,6 +302,7 @@ pub(crate) fn method_description(
 
 impl Render for AgentLogin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refocus_after_step(window, cx);
         let content = match self.layout {
             LoginLayout::Rows => self.render_rows(window, cx),
             LoginLayout::Card => self.render_card(window, cx),

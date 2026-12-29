@@ -99,6 +99,8 @@ impl ElicitationCard {
                                 .id(("elicitation-back", id))
                                 .debug_selector(move || format!("elicitation-back-{id}"))
                                 .gap_1()
+                                .px_1()
+                                .mx(px(-4.))
                                 .rounded_sm(),
                             move |_, cx| {
                                 card.update(cx, |this, cx| {
@@ -190,6 +192,8 @@ impl ElicitationCard {
                                 .id(SharedString::from(selector.clone()))
                                 .debug_selector(move || selector)
                                 .gap_1()
+                                .px_1()
+                                .mx(px(-4.))
                                 .rounded_sm(),
                             move |window, cx| {
                                 card.update(cx, |this, cx| {

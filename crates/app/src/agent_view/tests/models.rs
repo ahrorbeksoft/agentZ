@@ -331,14 +331,6 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     assert!(cx.debug_bounds("picker-flyout").is_none());
     assert!(cx.debug_bounds("model-picker").is_some());
     assert_eq!(config_values_sent(&client, "mode", cx), ["plan"]);
-    // The click stays in the flyout, which lies over the thread: the picker keeps the keys.
-    let picker_has_keys = view.update_in(cx, |view, window, cx| {
-        let open = view.open_model_picker.borrow();
-        open.as_ref()
-            .and_then(|(_, picker)| picker.upgrade())
-            .is_some_and(|picker| picker.focus_handle(cx).is_focused(window))
-    });
-    assert!(picker_has_keys);
 
     // Clicking Speed opens its flyout; choosing Fast turns Fast mode on without closing picker.
     click_selector("picker-setting-0-fast", cx);
@@ -354,6 +346,15 @@ fn three_column_picker_keeps_fixed_size_and_exposes_effort_mode_and_settings(
     click_selector("picker-fast-on", cx);
     assert!(cx.debug_bounds("picker-flyout").is_none());
     assert!(cx.debug_bounds("model-picker").is_some());
+    // The click stays in the flyout, which lies over the message here: the picker keeps the
+    // keys.
+    let picker_has_keys = view.update_in(cx, |view, window, cx| {
+        let open = view.open_model_picker.borrow();
+        open.as_ref()
+            .and_then(|(_, picker)| picker.upgrade())
+            .is_some_and(|picker| picker.focus_handle(cx).is_focused(window))
+    });
+    assert!(picker_has_keys);
     assert!(sent(&client, cx).iter().any(|request| matches!(
         request,
         Request::SetConfigOption {

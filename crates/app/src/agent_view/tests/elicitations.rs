@@ -415,4 +415,17 @@ fn the_login_card_takes_the_keys_from_the_message(cx: &mut TestAppContext) {
             .map(|method| method.id().0.to_string())
     });
     assert_eq!(chosen.as_deref(), Some("two"));
+
+    // Its step went with what had the keys, which stay in the card: Tab goes on in it.
+    login.update(cx, |login, cx| login.back(cx));
+    cx.run_until_parked();
+    assert!(!in_message(cx));
+    cx.simulate_keystrokes("tab enter");
+    cx.run_until_parked();
+    let chosen = login.read_with(cx, |login, _| {
+        login
+            .chosen_method()
+            .map(|method| method.id().0.to_string())
+    });
+    assert_eq!(chosen.as_deref(), Some("one"));
 }

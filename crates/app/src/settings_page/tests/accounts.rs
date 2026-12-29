@@ -475,6 +475,21 @@ fn several_accounts_are_lines_whose_cards_open_in_a_dialog(cx: &mut TestAppConte
     assert!(cx.debug_bounds("limit-line-2-bar-0").is_none());
     assert!(cx.debug_bounds("account-dialog").is_none());
 
+    // In a narrow window the limits give way before the name does, and nothing leaves the line.
+    for (window_width, name_width) in [(760., 198.), (680., 140.)] {
+        cx.simulate_resize(gpui::size(px(window_width), px(900.)));
+        cx.run_until_parked();
+        let line = cx.debug_bounds("account-line-1").expect("the line");
+        let bars = ["limit-line-1-bar-0", "limit-line-1-bar-1"]
+            .map(|bar| cx.debug_bounds(bar).expect("the limit's bar"));
+        // Between the line's 16 px at its left and the 16 px before the first limit.
+        let name = bars[0].left() - line.left() - px(32.);
+        assert!(name >= px(name_width), "{bars:?} in {line:?}");
+        assert!(bars[1].right() < line.right(), "{bars:?} in {line:?}");
+    }
+    cx.simulate_resize(gpui::size(px(1920.), px(1080.)));
+    cx.run_until_parked();
+
     click("account-line-3", cx);
     assert!(cx.debug_bounds("account-dialog").is_some());
     assert!(cx.debug_bounds("account-card-3").is_some());

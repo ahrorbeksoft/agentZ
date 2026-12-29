@@ -386,6 +386,8 @@ impl ElicitationCard {
                             .id(("elicitation-show-address", id))
                             .debug_selector(move || format!("elicitation-show-address-{id}"))
                             .gap_1()
+                            .px_1()
+                            .mx(px(-4.))
                             .rounded_sm(),
                         {
                             let card = cx.entity();

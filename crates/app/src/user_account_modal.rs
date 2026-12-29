@@ -181,6 +181,8 @@ impl UserAccountModal {
             .id("user-account-remember")
             .debug_selector(|| "user-account-remember".into())
             .gap_1p5()
+            .px_1()
+            .mx(px(-4.))
             .rounded_sm()
             .child(Checkbox::new("user-account-remember-check", state))
             .child(Label::new("Remember me").size(LabelSize::Small))

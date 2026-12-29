@@ -114,6 +114,8 @@ pub struct AgentLogin {
     /// How far in the agent's words start in [`LoginLayout::Rows`], under the text above them.
     text_indent: Pixels,
     focus_handle: FocusHandle,
+    /// The step last drawn, whose field or button may have the keys.
+    drawn_step: Option<std::mem::Discriminant<LoginStep>>,
     check: Option<LoginCheck>,
     _checking: Task<()>,
     /// For the agent's icon on a thread's card.
@@ -263,6 +265,7 @@ impl AgentLogin {
             // Under the methods' icons.
             text_indent: px(16.),
             focus_handle: cx.focus_handle(),
+            drawn_step: None,
             check: None,
             _checking: Task::ready(()),
             agent_id,
@@ -308,6 +311,16 @@ impl AgentLogin {
         if self.account != account {
             self.account = account;
             cx.notify();
+        }
+    }
+
+    /// Keeps the keys as a step goes with what had them: a field, or a way to log in.
+    fn refocus_after_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let step = Some(std::mem::discriminant(&self.step(cx)));
+        if std::mem::replace(&mut self.drawn_step, step) != step
+            && self.focus_handle.contains_focused(window, cx)
+        {
+            window.focus(&self.focus_handle, cx);
         }
     }
 
