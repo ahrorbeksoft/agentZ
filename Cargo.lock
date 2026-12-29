@@ -7592,6 +7592,7 @@ name = "search_folding"
 version = "0.1.0"
 dependencies = [
  "icu_normalizer",
+ "regex",
  "unicode-script",
 ]
 

@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -13,7 +14,8 @@ use agentz_protocol::message_search::{MessageMatch, MessageSearch};
 use aho_corasick::AhoCorasick;
 use anyhow::{Context as _, Result};
 use projects::ThreadId;
-use search_folding::{fold_search_text, folded_range};
+use regex::{Regex, RegexBuilder};
+use search_folding::{fold_search_text, folded_range, phrase_pattern};
 use serde::de::{self, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use util::ResultExt as _;
@@ -66,11 +68,7 @@ impl MessageIndex {
         if query.is_empty() || search.limit == 0 {
             return Vec::new();
         }
-        let Some(finder) = AhoCorasick::builder()
-            .ascii_case_insensitive(true)
-            .build([query.as_str()])
-            .log_err()
-        else {
+        let Some(finder) = Finder::new(&query).log_err() else {
             return Vec::new();
         };
 
@@ -85,13 +83,7 @@ impl MessageIndex {
             for (index, message) in thread.messages.iter().enumerate() {
                 let searched = message.folded.as_deref().unwrap_or(&message.text);
                 if let Some(at) = finder.find(searched) {
-                    found.push((
-                        message.written_at,
-                        message.entry,
-                        thread_id,
-                        index,
-                        at.range(),
-                    ));
+                    found.push((message.written_at, message.entry, thread_id, index, at));
                 }
             }
         }
@@ -136,6 +128,36 @@ impl MessageIndex {
                 .insert(thread_id, IndexedThread { stamp, messages });
         }
         self.threads.get(&thread_id)
+    }
+}
+
+/// Finds a folded query in a folded message.
+enum Finder {
+    Word(AhoCorasick),
+    /// Several words, which the message can have Markdown between ([`phrase_pattern`]).
+    Phrase(Regex),
+}
+
+impl Finder {
+    fn new(query: &str) -> Result<Self> {
+        if query.contains(char::is_whitespace) {
+            let pattern = phrase_pattern(query);
+            return Ok(Self::Phrase(
+                RegexBuilder::new(&pattern).case_insensitive(true).build()?,
+            ));
+        }
+        Ok(Self::Word(
+            AhoCorasick::builder()
+                .ascii_case_insensitive(true)
+                .build([query])?,
+        ))
+    }
+
+    fn find(&self, text: &str) -> Option<Range<usize>> {
+        match self {
+            Self::Word(finder) => finder.find(text).map(|at| at.range()),
+            Self::Phrase(finder) => finder.find(text).map(|at| at.range()),
+        }
     }
 }
 
@@ -327,6 +349,35 @@ mod tests {
         let shown = snippet(&long, 0);
         assert!(shown.ends_with('…'), "{shown}");
         assert_eq!(shown.chars().count(), SNIPPET_LENGTH + 1);
+    }
+
+    #[test]
+    fn a_phrase_is_found_through_what_markdown_puts_between_its_words() {
+        let finds = |query: &str, text: &str| {
+            Finder::new(&fold_search_text(query))
+                .expect("a finder")
+                .find(&fold_search_text(text))
+                .is_some()
+        };
+        for (query, text) in [
+            ("run vp test", "Then run **`vp`** _test_ first"),
+            ("run VP test", "then run vp test"),
+            ("pay button", "wire the pay\n  button"),
+            ("cafe ouvert", "Le **Café** ouvert"),
+            ("call kwargs", "call **kwargs"),
+            ("call **kwargs", "call **kwargs"),
+            ("a.b c", "a.b c"),
+        ] {
+            assert!(finds(query, text), "{query:?} in {text:?}");
+        }
+        for (query, text) in [
+            ("foo bar", "foo_bar"),
+            ("alpha bravo", "**alpha**\n\nbravo"),
+            ("call **kwargs", "call kwargs"),
+            ("a.b c", "axb c"),
+        ] {
+            assert!(!finds(query, text), "{query:?} in {text:?}");
+        }
     }
 
     #[test]

@@ -26,6 +26,35 @@ pub fn fold_search_text(text: &str) -> String {
     folded
 }
 
+/// The regular expression that finds `query` in a message's Markdown as it reads on the screen:
+/// between two words there can be marks beside the space ("run vp test" in "run **`vp`**
+/// _test_") and a line break in its place, but no blank line, which ends a paragraph (t3code's
+/// `EXACT_PHRASE_GAP`).
+pub fn phrase_pattern(query: &str) -> String {
+    const SPACE: &str = r"(?:[^\S\n]+|[^\S\n]*\n[^\S\n]*)";
+    const MARKS: &str = "[*_~`]{0,8}";
+    let is_mark = |character: char| "*_~`".contains(character);
+    let trimmed = query.trim();
+    let Some(start) = query.find(trimmed).filter(|_| !trimmed.is_empty()) else {
+        return regex::escape(query);
+    };
+    let mut pattern = regex::escape(&query[..start]);
+    let mut before: Option<&str> = None;
+    for word in trimmed.split_whitespace() {
+        if let Some(before) = before.replace(word) {
+            // A word typed with a mark of its own there means that one.
+            if before.ends_with(is_mark) || word.starts_with(is_mark) {
+                pattern.push_str(SPACE);
+            } else {
+                pattern.push_str(&format!("{MARKS}{SPACE}{MARKS}"));
+            }
+        }
+        pattern.push_str(&regex::escape(word));
+    }
+    pattern.push_str(&regex::escape(&query[start + trimmed.len()..]));
+    pattern
+}
+
 /// Matching a text against what's typed, ignoring case and accents.
 pub trait SearchText {
     /// Whether it holds `query`, both folded ([`fold_search_text`]).

@@ -916,7 +916,9 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   "Agent:", a snippet (t3code's: from a few words before the match, up to 240 characters on one
   line, Markdown read as its words) with the match in bold, and when the message was written
   (the time today, the weekday this week, the date before). While machines answer, the foot says
-  "Searching messages…". Choosing a message opens its thread with Find on the query, its match
+  "Searching messages…". Several words match as they read, with Markdown's marks and one line
+  break between them (`search_folding::phrase_pattern`, t3code's `EXACT_PHRASE_GAP`), and Find
+  matches the same. Choosing a message opens its thread with Find on the query, its match
   in that message current once the conversation has loaded (`ThreadFind::land_on`). The server
   reads each thread's messages from its transcript once, off its loop (`spawn_blocking`), and
   keeps them with their folded text until the file's size or time changes, so typing searches
