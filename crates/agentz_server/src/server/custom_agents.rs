@@ -13,6 +13,10 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use super::{ClientId, Server};
 use crate::CustomAgent;
 
+/// What an agent that didn't start fails with, before what it said and printed, which may hold
+/// its variables.
+pub(super) const DID_NOT_START: &str = "It didn't start";
+
 impl Server {
     /// Starts the agent once, to check that it runs and to learn what it calls itself, then
     /// keeps it.
@@ -22,18 +26,19 @@ impl Server {
         id: u64,
         change: CustomAgentChange,
     ) {
-        self.check_and_keep_agent(change, false, move |server, saved| {
+        self.check_and_keep_agent(change, move |server, saved| {
             server.respond(client, id, saved.map(Response::CustomAgentSaved));
         });
     }
 
-    /// Saves as [`Self::save_custom_agent`] does and hands `done` the agent's id. With
-    /// `keeps_env_on_command` the variables stay on its command, which every session starts
-    /// from; but for one that logs the agent in, which would log every account in as one.
+    /// Saves as [`Self::save_custom_agent`] does and hands `done` the agent's id. Its variables
+    /// stay on its command, which every session starts from; but for one that logs the agent
+    /// in, which would log every account in as one. The change has every variable the agent
+    /// keeps, so one an older save left in the agent's own settings, which no session reads,
+    /// moves to the command too.
     pub(super) fn check_and_keep_agent(
         &mut self,
         change: CustomAgentChange,
-        keeps_env_on_command: bool,
         done: impl FnOnce(&mut Server, Result<AgentId>) + Send + 'static,
     ) {
         let CustomAgentChange {
@@ -52,33 +57,29 @@ impl Server {
         }
         command.path = expand_home(&command.path);
         let probe = command.clone();
-        // The environment is the agent's settings', which its Environment tab edits too.
-        let mut env: BTreeMap<String, String> =
-            std::mem::take(&mut command.env).into_iter().collect();
-        if keeps_env_on_command {
-            let stored = agent_id
-                .as_ref()
-                .and_then(|agent_id| self.custom_agents.get(agent_id));
-            let login_variables = stored
-                .and_then(|agent| agent.accounts.as_ref())
-                .map(|accounts| accounts.login_variables.as_slice())
-                .unwrap_or_default();
-            for (variable, value) in std::mem::take(&mut env) {
-                let logs_in = login_variables.contains(&variable)
-                    && !stored.is_some_and(|agent| agent.command.env.contains_key(&variable));
-                if logs_in {
-                    env.insert(variable, value);
-                } else {
-                    command.env.insert(variable, value);
-                }
+        let stored = agent_id
+            .as_ref()
+            .and_then(|agent_id| self.custom_agents.get(agent_id));
+        let login_variables = stored
+            .and_then(|agent| agent.accounts.as_ref())
+            .map(|accounts| accounts.login_variables.as_slice())
+            .unwrap_or_default();
+        let mut login_env = BTreeMap::new();
+        for (variable, value) in std::mem::take(&mut command.env) {
+            let logs_in = login_variables.contains(&variable)
+                && !stored.is_some_and(|agent| agent.command.env.contains_key(&variable));
+            if logs_in {
+                login_env.insert(variable, value);
+            } else {
+                command.env.insert(variable, value);
             }
         }
         self.spawn_then(
             agent_thread::agent_info(probe, self.acp_v2),
             move |server, info| {
-                let saved = info
-                    .context("It didn't start")
-                    .and_then(|info| server.keep_custom_agent(agent_id, &name, command, env, info));
+                let saved = info.context(DID_NOT_START).and_then(|info| {
+                    server.keep_custom_agent(agent_id, &name, command, login_env, info)
+                });
                 done(server, saved);
             },
         );
@@ -89,7 +90,7 @@ impl Server {
         agent_id: Option<AgentId>,
         name: &str,
         command: AgentCommand,
-        env: BTreeMap<String, String>,
+        login_env: BTreeMap<String, String>,
         info: Option<acp::Implementation>,
     ) -> Result<AgentId> {
         let name = match name.trim() {
@@ -142,7 +143,7 @@ impl Server {
         );
         write_custom_agents(&self.data_dir, &agents)?;
         self.custom_agents = agents;
-        self.change_account_choices(&agent_id, None, |settings| settings.env = env);
+        self.change_account_choices(&agent_id, None, |settings| settings.env = login_env);
         self.registry_changed = true;
         Ok(agent_id)
     }

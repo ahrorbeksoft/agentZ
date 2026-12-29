@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "./index.ts";
 import { api, b64Bytes, makeEnv, registered } from "./test_support.mjs";
-// Cloud Relay's tests, run with these.
+// Cloud Relay's tests and connected apps', run with these.
+import "./apps_mcp.test.mjs";
+import "./apps_oauth.test.mjs";
 import "./relay.test.mjs";
 
 test("non-API paths pass through to static assets", async () => {

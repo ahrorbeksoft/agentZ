@@ -278,7 +278,7 @@ impl Server {
     }
 
     /// The message that continues the work, unless it shouldn't go on by itself: the thread
-    /// is archived or snoozed, the user (or the task's parent) stopped it, it waits on the
+    /// is archived or snoozed (and not left so by a message), the user (or the task's parent) stopped it, it waits on the
     /// user, or restarts keep cutting it short.
     fn continuation(&self, work: &UnfinishedWork, now: SystemTime) -> Option<String> {
         let thread_id = work.thread_id;
@@ -296,7 +296,10 @@ impl Server {
         if self.shut_by_move(thread_id).is_some() {
             return skip("it's moving to another machine, or went on there");
         }
-        if self.projects.is_thread_snoozed(thread_id, now) {
+        // One left snoozed over a message works on that message meanwhile.
+        if self.projects.is_thread_snoozed(thread_id, now)
+            && !self.projects.is_snooze_kept(thread_id, now)
+        {
             return skip("it's snoozed");
         }
         if work.stop_requested {

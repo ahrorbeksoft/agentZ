@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::checkout_workers::worktree_add;
 use super::losses::forget_paused_operations;
 use super::pastures::{Switch, copy_project, pasture_support, switch_copy};
+use super::setup_commands::{PostClone, SetupCommands};
 use super::{folder_name, free_branch, has_branch, local_branches, origin_default, remove_folder};
 use crate::git::{NO_HOOKS, git};
 
@@ -209,7 +210,9 @@ pub(crate) async fn put_on_branch(path: &Path, branch: &str, head: &str) -> Resu
 
 /// The rest of making a pasture, once its files are in place.
 pub(crate) async fn finish_sent_pasture(repo: &Path, path: &Path) -> Result<()> {
-    super::finish_pasture(repo, path).await
+    let commands = SetupCommands::unwatched();
+    let post_clone = PostClone::read(repo, &commands).await?;
+    super::finish_pasture(path, post_clone, &commands).await
 }
 
 /// Takes a workspace that couldn't be finished away again, with its branch as it was.

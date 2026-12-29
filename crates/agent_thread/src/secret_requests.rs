@@ -1,6 +1,7 @@
 //! The secrets the agent asked for with agentZ's `request_secret` tool (design/secrets): the
 //! server adds each request and settles it, and the thread keeps them with its conversation.
-//! None holds a value: those go to private files on the server and never reach the thread.
+//! None holds a value: those go to private files on the server, or into the setting the request
+//! is for, and never reach the thread.
 //!
 //! Also hides `value` in the tool call's input the thread keeps (topic 8 A): a secret the user
 //! pasted earlier goes to `request_secret` as `value`, and the agent's report of the call would
@@ -37,7 +38,8 @@ impl AgentThread {
     }
 
     /// Ties requests to the tool calls that made them, once the agent has reported the call:
-    /// the newest running call of `request_secret` that no request has yet.
+    /// the newest running call of `request_secret`, or of the tool whose setting the secret is
+    /// for, that no request has yet.
     pub fn link_secret_tool_calls(&mut self) {
         let unlinked: Vec<usize> = (0..self.view.state.secret_requests.len())
             .filter(|index| {
@@ -47,6 +49,10 @@ impl AgentThread {
             })
             .collect();
         for index in unlinked {
+            let setting_tool = self.view.state.secret_requests[index]
+                .setting
+                .as_ref()
+                .map(|setting| setting.tool.clone());
             let linked: Vec<_> = self
                 .view
                 .state
@@ -63,17 +69,24 @@ impl AgentThread {
                     Entry::ToolCall(tool_call)
                         if tool_call.is_running()
                             && !linked.contains(&tool_call.id)
-                            && names_request_secret(
-                                &tool_call.title,
-                                tool_call.raw_input.as_deref(),
-                            ) =>
+                            && match &setting_tool {
+                                Some(tool) => names_tool(
+                                    &tool_call.title,
+                                    tool_call.raw_input.as_deref(),
+                                    tool,
+                                ),
+                                None => names_request_secret(
+                                    &tool_call.title,
+                                    tool_call.raw_input.as_deref(),
+                                ),
+                            } =>
                     {
                         Some(tool_call.id.clone())
                     }
                     _ => None,
                 });
             let Some(found) = found else {
-                return;
+                continue;
             };
             self.view.state.secret_requests[index].tool_call_id = Some(found);
             self.conversation_revision += 1;
@@ -154,9 +167,11 @@ pub(crate) fn restored(mut requests: Vec<SecretRequest>) -> Vec<SecretRequest> {
 /// Whether a tool call is agentZ's `request_secret`, by its title or, for an agent that
 /// reports calls through a proxy, its input.
 pub fn names_request_secret(title: &str, raw_input: Option<&str>) -> bool {
-    title.contains("request_secret")
-        || title.contains("Ask for a secret")
-        || raw_input.is_some_and(|input| input.contains("request_secret"))
+    title.contains("Ask for a secret") || names_tool(title, raw_input, "request_secret")
+}
+
+fn names_tool(title: &str, raw_input: Option<&str>, tool: &str) -> bool {
+    title.contains(tool) || raw_input.is_some_and(|input| input.contains(tool))
 }
 
 /// The input with every `request_secret` value hidden: any object with `value` beside the

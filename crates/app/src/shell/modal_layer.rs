@@ -59,6 +59,7 @@ impl Shell {
         let overlay = self.overlay.as_ref()?;
         let (phone, is_centered) = match overlay.kind {
             OverlayKind::UserAccount
+            | OverlayKind::ConnectApp
             | OverlayKind::GitHubSkills
             | OverlayKind::MoveThread
             | OverlayKind::CustomSnooze => (PhoneDialog::BottomSheet, true),

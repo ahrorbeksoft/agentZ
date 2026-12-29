@@ -273,6 +273,8 @@ impl Server {
                     .context("the message was already sent")?;
                 message.prompt = prompt;
                 self.queue_changed(thread_id);
+                // Sent from the message box, as any message that brings an archived thread back.
+                self.projects.unarchive_thread(thread_id);
             }
             Request::SteerQueuedMessage { connection, id } => {
                 let thread_id = self.queue_thread(connection)?;

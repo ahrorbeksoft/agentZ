@@ -1027,28 +1027,6 @@ fn picture_style(pages: &Pages, theme: &PageTheme) -> String {
         .unwrap_or_default()
 }
 
-/// The theme as a `:root` rule, before the first paint as t3code does it.
-fn vars_style(theme: &PageTheme) -> String {
-    let mut css = String::from(":root{color-scheme:");
-    css.push_str(if theme.dark { "dark" } else { "light" });
-    css.push(';');
-    for (name, value) in &theme.variables {
-        if safe(name) && safe(value) {
-            css.push_str(name);
-            css.push(':');
-            css.push_str(value);
-            css.push(';');
-        }
-    }
-    css.push('}');
-    css
-}
-
-fn safe(text: &str) -> bool {
-    text.chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_#.,%() ".contains(c))
-}
-
 /// One of agentZ's own pages: the shared styles and helpers, the theme, and what the page's
 /// script starts from.
 fn own_page(template: &str, pages: &Pages, data: Value) -> String {
@@ -1060,7 +1038,7 @@ fn own_page(template: &str, pages: &Pages, data: Value) -> String {
         .replace("__SHARED_CSS__", SHARED_CSS)
         .replace(
             "__VARS__",
-            &(vars_style(&theme) + &picture_style(pages, &theme)),
+            &(theme.root_style() + &picture_style(pages, &theme)),
         )
         .replace("__SHARED_JS__", SHARED_JS)
         .replace("__DATA__", &format!("const DATA = {data};"))
@@ -1103,7 +1081,7 @@ fn message_page(pages: &Pages, message: &str) -> String {
     let theme = pages.theme();
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>agentZ</title><style>{SHARED_CSS}{}{}</style></head><body><div class=\"message\">{}</div></body></html>",
-        vars_style(&theme),
+        theme.root_style(),
         picture_style(pages, &theme),
         esc(message)
     )
@@ -1133,7 +1111,7 @@ fn document_page(title: &str, source: &str, theme: &PageTheme, print: bool) -> S
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>{}{}</style></head><body><div class=\"doc\">{}</div>{}</body></html>",
         esc(title),
-        vars_style(theme),
+        theme.root_style(),
         DOCUMENT_CSS,
         markdown_html(source),
         theme_script(print)

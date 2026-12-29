@@ -543,11 +543,11 @@ impl MenuState {
                     "Snooze",
                     IconName::AlarmClock,
                     Color::Muted,
-                    move |menu, _, _| {
+                    move |menu, _, cx| {
                         let custom = on_sidebar(&sidebar, move |_, _, cx| {
                             cx.emit(SidebarEvent::CustomSnooze(vec![key]))
                         });
-                        snooze::snooze_menu(menu, Rc::from([key]), limit_reset, custom)
+                        snooze::snooze_menu(menu, Rc::from([key]), limit_reset, custom, cx)
                     },
                 )
             }

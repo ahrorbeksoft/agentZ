@@ -27,6 +27,7 @@ mod pastures;
 pub(crate) mod project_skills;
 mod removal;
 mod sent_work;
+mod setup_commands;
 mod sync;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,8 @@ pub(crate) use sent_work::{
     SentBranch, copy_for_pasture, finish_sent_pasture, make_worktree, place_for_sent,
     put_on_branch, unmake, workspace_kind_for,
 };
+use setup_commands::PostClone;
+pub(crate) use setup_commands::{CommandProgress, CommandsStopped, SetupCommands};
 pub(crate) use sync::{bring_back, sync};
 
 pub(crate) struct NewWorkspace {
@@ -65,6 +68,11 @@ pub(crate) struct NewWorkspace {
 
 /// Makes a worktree or pasture of the project on a new branch.
 pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
+    create_with(new, &SetupCommands::unwatched()).await
+}
+
+/// [`create`], telling how the project's setup commands go, which it can end.
+pub(crate) async fn create_with(new: NewWorkspace, commands: &SetupCommands) -> Result<Workspace> {
     let repo = &new.repo;
     anyhow::ensure!(
         is_repository(repo).await,
@@ -121,7 +129,7 @@ pub(crate) async fn create(new: NewWorkspace) -> Result<Workspace> {
     match new.kind {
         WorkspaceKind::Worktree => create_worktree(repo, &path, &branch, &base).await?,
         WorkspaceKind::Pasture => {
-            if let Err(error) = create_pasture(repo, &path, &branch, &base).await {
+            if let Err(error) = create_pasture(repo, &path, &branch, &base, commands).await {
                 remove_folder(&path).await.ok();
                 return Err(error);
             }
@@ -243,10 +251,12 @@ impl CheckedOut {
 /// out: a worktree on its branch, a pasture as a new copy of the project on it. A branch that's
 /// gone starts again from the commit it was at, if the project has it or can fetch it, or else
 /// from the workspace's base. Returns the branch it's on now, `None` for a detached `HEAD`.
+/// `commands` hears how the project's setup commands go.
 pub(crate) async fn recreate(
     repo: &Path,
     workspace: &Workspace,
     was: &CheckedOut,
+    commands: &SetupCommands,
 ) -> Result<Option<String>> {
     let path = &workspace.path;
     anyhow::ensure!(!path.exists(), "{} already exists", path.display());
@@ -274,13 +284,14 @@ pub(crate) async fn recreate(
         WorkspaceKind::Worktree => recreate_worktree(repo, path, branch, &start, was).await,
         WorkspaceKind::Pasture => {
             let made = async {
+                let post_clone = PostClone::read(repo, commands).await?;
                 copy_project(repo, path).await?;
                 let switch = match branch {
                     Some(branch) => Switch::Reset(branch),
                     None => Switch::Detach,
                 };
                 switch_copy(path, switch, &start).await?;
-                finish_pasture(repo, path).await
+                finish_pasture(path, post_clone, commands).await
             };
             if let Err(error) = made.await {
                 remove_folder(path).await.ok();

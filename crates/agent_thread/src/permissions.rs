@@ -104,8 +104,6 @@ impl AgentThread {
     fn lacks_removal_check(&self) -> bool {
         self.confirmed_mode.as_deref() == Some(CLAUDES_BYPASS_MODE)
             && !self
-                .view
-                .state
                 .command
                 .as_ref()
                 .is_some_and(|command| command.env.contains_key(REMOVAL_CHECK_VARIABLE))

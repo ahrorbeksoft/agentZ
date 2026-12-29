@@ -162,3 +162,155 @@ async fn agents_work_with_the_threads_of_other_projects() {
         .await;
     assert_eq!(code, "thread_not_sendable");
 }
+
+/// A chat's agent starts and changes projects' threads as a top-level thread's does, naming the
+/// project it starts them in. A task it delegates may not, and each is given only the tools it
+/// may call.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_starts_and_changes_projects_threads() {
+    let Some(server) = TestServer::start() else {
+        return;
+    };
+    let mut client = server.connect().await;
+    let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
+        panic!("expected a session snapshot");
+    };
+    client.projects = Some(session.projects);
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread = client.create_thread_in(project_id).await;
+    client.wait_until_ready(thread).await;
+    let chat = client.create_thread_in(ProjectId::CHATS).await;
+    client.wait_until_ready(chat).await;
+    client.prompt_and_wait(chat, "hello").await;
+
+    // It has no project to start a thread in, so it names one.
+    let caller = ToolCaller::Thread(chat);
+    for (name, arguments) in [
+        ("agentz_thread_launch", json!({"prompt": "hello"})),
+        ("create_threads", json!({"threads": [{"prompt": "hello"}]})),
+    ] {
+        let code = client.tool_failure(caller.clone(), name, arguments).await;
+        assert_eq!(code, "invalid_request", "{name}");
+    }
+    let launched = client
+        .tool(
+            chat,
+            "agentz_thread_launch",
+            json!({"prompt": "hello", "project": project_id.0}),
+        )
+        .await;
+    let created = client
+        .tool(
+            chat,
+            "create_threads",
+            json!({"threads": [{"prompt": "hello"}], "project": project_id.0}),
+        )
+        .await;
+    for started in [&launched, &created["threads"][0]] {
+        let worker = ThreadId(started["threadId"].as_u64().expect("a thread id"));
+        client
+            .wait_until(|client| {
+                client.project_thread(worker).is_some_and(|thread| {
+                    thread.project_id == project_id
+                        && thread.created_by == Some(ThreadCreator::Thread(chat))
+                })
+            })
+            .await;
+        client.subscribe_thread(ConnectionId::Thread(worker)).await;
+        client
+            .wait_until(|client| {
+                agent_text(client.thread(ConnectionId::Thread(worker))).contains("Echo: hello")
+            })
+            .await;
+    }
+
+    // It changes any project's thread, and its own title.
+    client
+        .tool(
+            chat,
+            "agentz_thread_send",
+            json!({"threadId": thread.0, "message": "hi there"}),
+        )
+        .await;
+    client
+        .wait_until(|client| {
+            agent_text(client.thread(ConnectionId::Thread(thread))).contains("Echo: hi there")
+        })
+        .await;
+    let read = client
+        .tool(chat, "agentz_thread_read", json!({"threadId": thread.0}))
+        .await;
+    assert_eq!(read["items"][0]["text"], json!("hi there"));
+    assert_eq!(read["items"][0]["createdByThreadId"], json!(chat.0));
+    client
+        .tool(
+            chat,
+            "agentz_thread_update",
+            json!({"threadId": thread.0, "title": "Renamed"}),
+        )
+        .await;
+    client
+        .tool(chat, "agentz_thread_update", json!({"title": "My chat"}))
+        .await;
+    client
+        .tool(
+            chat,
+            "agentz_thread_organize",
+            json!({"threadId": thread.0, "action": "pin"}),
+        )
+        .await;
+    client
+        .wait_until(|client| {
+            client
+                .project_thread(thread)
+                .is_some_and(|thread| thread.title == "Renamed" && thread.is_pinned())
+                && client
+                    .project_thread(chat)
+                    .is_some_and(|chat| chat.title == "My chat")
+        })
+        .await;
+
+    // Its task gets the tools subthreads do.
+    let delegated = client
+        .tool(
+            chat,
+            "delegate_task",
+            json!({"task": "hello", "mode": "wait"}),
+        )
+        .await;
+    let task = task_id(&delegated);
+    for (name, arguments) in [
+        (
+            "agentz_thread_send",
+            json!({"threadId": thread.0, "message": "hi"}),
+        ),
+        ("agentz_thread_launch", json!({"project": project_id.0})),
+    ] {
+        let code = client
+            .tool_failure(ToolCaller::Thread(task), name, arguments)
+            .await;
+        assert_eq!(code, "capability_denied", "{name}");
+    }
+
+    for (caller, changes_threads) in [(chat, true), (task, false)] {
+        let Response::Tools(tools) = client
+            .ok(Request::ListTools {
+                caller: Some(ToolCaller::Thread(caller)),
+            })
+            .await
+        else {
+            panic!("expected the tools");
+        };
+        let has = |name: &str| {
+            tools
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|tool| tool["name"] == name)
+        };
+        assert!(has("agentz_thread_read") && has("agentz_tool_call"));
+        assert!(!has("agentz_workspace_handoff"));
+        assert_eq!(has("agentz_thread_send"), changes_threads);
+        assert_eq!(has("agentz_thread_launch"), changes_threads);
+    }
+}

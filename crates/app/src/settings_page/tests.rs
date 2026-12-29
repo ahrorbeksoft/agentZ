@@ -36,6 +36,7 @@ mod account_sync;
 mod accounts;
 mod activity;
 mod agents;
+mod connected_apps;
 mod dictation;
 mod fusion;
 mod general;
@@ -48,6 +49,7 @@ mod project_page;
 mod project_skills;
 mod search;
 mod server_update;
+mod snooze_options;
 mod synced_exits;
 
 pub(super) fn listing(id: &str, name: &str, install_state: InstallState) -> AgentListing {

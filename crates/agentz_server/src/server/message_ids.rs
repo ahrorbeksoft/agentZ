@@ -1,7 +1,8 @@
 //! The user's messages as clients send them (`Request::Prompt`, `Request::QueueMessage`), each
 //! with an id the client gave it: one sent again, as a client does after the connection
 //! dropped before the answer came, goes once. A message that comes while the agent works
-//! joins the queue, as the client would have queued it had it known.
+//! joins the queue, as the client would have queued it had it known. One to an archived thread
+//! brings it back.
 
 use agentz_protocol::{ConnectionId, PromptPart, Response};
 use anyhow::Result;
@@ -61,6 +62,8 @@ impl Server {
         } else {
             self.prompt(connection, prompt, None, message_id)?
         };
+        // Only once it's taken: a message refused leaves the thread archived.
+        self.projects.unarchive_thread(thread_id);
         if let Some(id) = message_id {
             self.message_ids.remember(thread_id, id);
         }

@@ -188,8 +188,7 @@ impl Server {
         });
         // Known once it has started.
         let mcp_capabilities = thread
-            .state
-            .command
+            .command()
             .is_some()
             .then_some(&thread.state.capabilities.mcp_capabilities)
             .filter(|capabilities| {

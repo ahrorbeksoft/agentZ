@@ -160,6 +160,7 @@ impl AgentThread {
                 previous_session: self.previous_session.clone(),
                 pending_title: self.pending_title.clone(),
                 mcp_servers: self.mcp_servers.clone(),
+                command: self.command.clone(),
                 defaults: self.defaults.clone(),
                 choices: self.choices.clone(),
                 replaced: self.replaced.clone(),
@@ -259,6 +260,7 @@ impl AgentThread {
         this.first_prompt_at = snapshot.first_prompt_at;
         this.pending_title = snapshot.pending_title;
         this.mcp_servers = snapshot.mcp_servers;
+        this.command = snapshot.command;
         this.defaults = snapshot.defaults;
         this.choices = snapshot.choices;
         this.replaced = snapshot.replaced;
@@ -367,19 +369,6 @@ impl AgentThread {
         this.session = None;
         this.pending_session = Some(session_id);
         Ok((this, inbox))
-    }
-
-    /// Gives an adopted agent's command the tool credential it was started with, for its next
-    /// start: the snapshot leaves it out, as clients see that command.
-    #[cfg(unix)]
-    pub fn restore_tool_token(&mut self, token: &str) {
-        self.command = self.view.state.command.clone().map(|mut command| {
-            command.env.insert(
-                agentz_protocol::TOOL_TOKEN_VARIABLE.to_string(),
-                token.to_string(),
-            );
-            command
-        });
     }
 
     #[cfg(unix)]

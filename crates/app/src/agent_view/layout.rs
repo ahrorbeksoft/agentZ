@@ -244,8 +244,6 @@ impl AgentView {
                             }
                             let bar = if is_read_only {
                                 self.render_read_only_bar(cx)
-                            } else if self.is_archived {
-                                Some(self.render_archived_bar(cx))
                             } else if let Some(bar) = self.render_move_bar(cx) {
                                 Some(bar)
                             } else if self.client.read(cx).shows_offline() {

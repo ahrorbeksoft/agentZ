@@ -403,7 +403,6 @@ impl Server {
             thread.set_queued_messages(queued_messages, steering);
             thread.set_workspace_setup(self.workspace_setup(thread_id));
             if let Some(token) = handed.token {
-                thread.restore_tool_token(&token);
                 self.tool_sessions.insert(token, thread_id);
                 give_thread_instructions(self, &mut thread, thread_id, true);
             } else {

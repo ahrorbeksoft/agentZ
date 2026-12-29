@@ -21,6 +21,7 @@ pub(crate) const HOSTNAME: &str = "t-0123456789ab.1lc.uz";
 pub(crate) struct Seen {
     pub(crate) line: String,
     pub(crate) credential: String,
+    pub(crate) body: String,
 }
 
 #[derive(Default)]
@@ -145,6 +146,10 @@ impl Shared {
         self.state.lock().seen.push(Seen {
             line: line.clone(),
             credential: credential.clone(),
+            body: request
+                .split_once("\r\n\r\n")
+                .map(|(_, body)| body.to_string())
+                .unwrap_or_default(),
         });
         let (status, body) = self.respond(&line, &credential).await;
         let response = format!(

@@ -18,6 +18,7 @@ mod build_output;
 mod chats;
 mod checkpoint_requests;
 mod client_updates;
+mod connected_apps;
 mod copy_reads;
 mod custom_agents;
 mod dead_connections;
@@ -121,7 +122,10 @@ use crate::{AgentControl, CustomAgent};
 use agent_upkeep::OPEN_GRACE;
 pub(crate) use chats::claim_chat_folder;
 use client_updates::send_to;
+use connected_apps::names_thread;
+pub(crate) use connected_apps::{AppCall, MAX_APP_THREADS, MAX_APP_WAIT};
 use terminal_requests::Terminals;
+pub(crate) use tools::AppLevel;
 use tools::{PendingToolCall, ToolResults};
 
 /// The views cut a title to the room they have; this only bounds a long pasted line, so the
@@ -353,6 +357,8 @@ pub(crate) struct Server {
     /// The messages the user queued for each thread.
     queues: queue_requests::Queues,
     tool_results: ToolResults,
+    /// What it keeps of connected apps' calls.
+    connected_apps: connected_apps::AppCalls,
     /// The setup cards catalog tools raised for the user to answer.
     setup: tools::SetupState,
     /// Catalog calls the app answers for this server (`tools/app_calls.rs`).
@@ -364,6 +370,8 @@ pub(crate) struct Server {
     /// The secret requests by `clientRequestId` (keyed with their thread), so a retry waits
     /// on the same card or gets the same file.
     secret_calls: HashMap<String, (ThreadId, u64)>,
+    /// The secret requests whose answer is being saved into a setting, which can take a while.
+    saving_secrets: collections::HashSet<(ThreadId, u64)>,
     /// Tool calls for other machines, relayed through app clients.
     relays: tools::Relays,
     projects: ProjectStore,

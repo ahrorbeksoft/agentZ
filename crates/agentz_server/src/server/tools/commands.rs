@@ -53,6 +53,7 @@ impl Server {
                 }
                 folder
             }
+            None if caller.app.is_some() => self.app_folder(caller, arguments)?.0,
             None => caller
                 .thread_id
                 .and_then(|thread_id| self.projects.thread_folder(thread_id))
@@ -255,12 +256,9 @@ async fn run(
                 timed_out = matches!(happened, Happened::TimeUp);
                 if let Some(group) = group {
                     #[cfg(unix)]
-                    // SAFETY: only sends a signal, to the group the command leads.
-                    unsafe {
-                        libc::kill(-(group as libc::pid_t), libc::SIGKILL)
-                    };
+                    crate::command_tree::signal_group(group, libc::SIGKILL);
                     #[cfg(windows)]
-                    stop_process_tree(group, job.as_ref()).await;
+                    crate::command_tree::kill(group, job.as_ref()).await;
                 }
                 ends_at = tokio::time::Instant::now() + STOP_WAIT;
             }
@@ -279,35 +277,6 @@ async fn run(
         "outputTruncated": truncated,
         "folder": folder,
     }))
-}
-
-/// Stops a command and what it started through its job object; taskkill is only the
-/// fallback when the process couldn't be assigned to one as it spawned.
-#[cfg(windows)]
-async fn stop_process_tree(pid: u32, job: Option<&util::process::JobObject>) {
-    if let Some(job) = job {
-        match job.terminate() {
-            Ok(()) => return,
-            Err(error) => {
-                log::warn!("failed to stop the command's job (pid {pid}): {error:#}")
-            }
-        }
-    }
-    match child_process::output(
-        tokio::process::Command::new("taskkill")
-            .arg("/PID")
-            .arg(pid.to_string())
-            .args(["/T", "/F"]),
-    )
-    .await
-    {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => log::warn!(
-            "failed to stop the command (pid {pid}): {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-        Err(error) => log::warn!("failed to stop the command (pid {pid}): {error}"),
-    }
 }
 
 /// The exit code, or the signal that ended the command.

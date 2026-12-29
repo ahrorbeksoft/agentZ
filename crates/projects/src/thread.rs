@@ -141,13 +141,18 @@ pub struct Thread {
         skip_serializing_if = "Option::is_none"
     )]
     pub snoozed_until: Option<SystemTime>,
-    /// When the thread was snoozed: a turn it finishes after this wakes it.
+    /// When the thread was snoozed: a turn it finishes after this wakes it, unless
+    /// `snooze_kept`.
     #[serde(
         default,
         with = "crate::millis::option",
         skip_serializing_if = "Option::is_none"
     )]
     pub snoozed_at: Option<SystemTime>,
+    /// A message sent to the snoozed thread left it snoozed ([`ProjectStore::keep_snoozed`]):
+    /// a turn that finishes doesn't wake it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snooze_kept: bool,
     /// When the user last woke the thread (t3code's `lastSnoozeWakeAt`), or took it out of the
     /// Archived shelf. Auto-archive counts its inactivity from then, without moving it in the
     /// list as activity would.

@@ -64,6 +64,7 @@ pub(super) const THIS_NETWORK: NetworkSettings = NetworkSettings {
     browsers: false,
     trust_tailscale: true,
     https_exit: false,
+    connected_apps: true,
 };
 const BROWSERS: NetworkSettings = NetworkSettings {
     this_network: false,
@@ -71,6 +72,7 @@ const BROWSERS: NetworkSettings = NetworkSettings {
     browsers: true,
     trust_tailscale: true,
     https_exit: false,
+    connected_apps: true,
 };
 
 pub(super) async fn connect_app(
@@ -564,6 +566,7 @@ async fn response(client: &mut TestClient, id: u64) -> Result<Response, ErrorRes
 }
 
 mod account_access;
+mod app_calls;
 mod one_flight;
 mod pages;
 mod relay;
