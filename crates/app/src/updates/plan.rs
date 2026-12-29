@@ -140,13 +140,9 @@ impl UpdatePlan {
                 });
             }
         }
-        let web_reload = updates.web_reload().map(|deployed| {
-            deployed
-                .version
-                .clone()
-                .filter(|version| !version.is_empty())
-                .unwrap_or_else(|| deployed.build.clone())
-        });
+        let web_reload = updates
+            .web_reload()
+            .map(|deployed| deployed.version.clone());
         Self {
             version,
             web_reload,
