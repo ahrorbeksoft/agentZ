@@ -133,9 +133,18 @@ impl AgentThread {
     /// again as a restart cut its turn short before the agent answered it, which shows once.
     /// Sent as [`Self::send_from`] sends it when the thread doesn't show it last.
     pub fn send_again_from(&mut self, text: String, from: projects::ThreadCreator) {
-        let shown = self.view.entries.len().checked_sub(1).is_some_and(|last| {
+        let last = self
+            .view
+            .entries
+            .iter()
+            .rposition(|entry| matches!(entry, Entry::UserMessage(_)));
+        // The user's own is their `/compact`, which can have what was done of it after it.
+        let shown = last.is_some_and(|last| {
             matches!(&self.view.entries[last], Entry::UserMessage(shown) if *shown == text)
-                && self.view.prompt_sender(last) == Some(from)
+                && self
+                    .view
+                    .prompt_sender(last)
+                    .is_none_or(|sender| sender == from)
         });
         if !shown {
             self.send_from(text, from);

@@ -6474,8 +6474,9 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   "It will not report back on its own…"); a thread whose turn had ended is woken with the
   note alone, and only for work its agent waited on (a dev server alone waits for the user).
   It never continues a thread that's archived or snoozed, one asked to stop, one waiting on
-  the user, or an ended task, nor one whose turns three continuations within five minutes
-  didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
+  the user, or an ended task, nor a turn of only `/compact`, which goes again as it was, or not
+  at all once the context was compacted (`UnfinishedWork::compaction`), nor one whose turns three
+  continuations within five minutes didn't finish (`MAX_CONTINUATIONS`, `CONTINUATION_WINDOW`): the count goes with the
   continuation's turn and starts over with the user's. A continuation a restart cut short
   before the agent produced anything (the thread's last message is still it,
   `UnfinishedWork::unanswered_continuation`) goes to the agent again as that message

@@ -531,6 +531,89 @@ async fn a_continued_turn_counts_the_continuations_before_it() {
     }
 }
 
+/// A turn that only compacts the context is no work to go on with: `/compact` goes again as it
+/// was, and shows once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compaction_cut_short_goes_again() {
+    const COMPACT: &str = "/compact keep the API";
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let mut endless = command.clone();
+    endless.env.insert(
+        "MOCK_SCRIPTS".into(),
+        json!({ COMPACT: "running" }).to_string(),
+    );
+    let server = start(&endless);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    client.wait_until_ready(thread_id).await;
+    client
+        .ok(Request::Prompt {
+            connection,
+            prompt: PromptPart::text(COMPACT),
+            message_id: None,
+        })
+        .await;
+    client
+        .wait_until(|client| {
+            client
+                .thread(connection)
+                .entries
+                .iter()
+                .any(|entry| matches!(entry, Entry::ToolCall(_)))
+        })
+        .await;
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client
+        .wait_until(|client| {
+            let thread = client.thread(connection);
+            !thread.is_working() && agent_text(thread).contains("Echo:")
+        })
+        .await;
+    let thread = client.thread(connection);
+    assert!(agent_text(thread).ends_with(&format!("Echo: {COMPACT}")));
+    let messages: Vec<&str> = thread
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::UserMessage(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages, [COMPACT]);
+}
+
+/// A thread the user's first message happens to name as new ones are goes on in its session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_titled_as_a_new_one_keeps_its_session() {
+    let history = tempfile::tempdir().expect("temp dir");
+    let Some(command) = remembering_mock(&history) else {
+        return;
+    };
+    let server = start(&command);
+    let mut client = server.connect().await;
+    let project_id = client.add_project(server.project_dir.path()).await;
+    let thread_id = client.create_thread_in(project_id).await;
+    let connection = ConnectionId::Thread(thread_id);
+    prompt_and_wait(&mut client, thread_id, projects::NEW_THREAD_TITLE).await;
+
+    let server = restart(server, client, command).await;
+    let mut client = connect_with_session(&server).await;
+    client.subscribe_thread(connection).await;
+    client.wait_until_ready(thread_id).await;
+    assert_eq!(
+        client.thread(connection).session_restore(),
+        Some(agentz_protocol::thread::SessionRestore::Loaded)
+    );
+}
+
 /// On ACP v2, a timer the agent waited on that the restart stopped wakes it with t3code's
 /// note alone, naming the command, which won't report back on its own.
 #[tokio::test(flavor = "multi_thread")]

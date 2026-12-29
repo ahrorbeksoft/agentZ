@@ -367,3 +367,44 @@ async fn an_agent_that_stops_leaves_no_permission_to_answer() {
     assert!(thread.thread.state.permission_requests.is_empty());
     assert!(!thread.thread.is_pending_approval());
 }
+
+/// After a crash, a message that waits for the new session to have the thread's settings stops
+/// as asked: nothing of the lost turn stands in the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_holds_back_a_message_after_a_crash() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let Some(mut command) = crashing_mock_agent(&dir) else {
+        return;
+    };
+    command.env.insert("MOCK_SLOW_MODEL".into(), "1".into());
+    let mut thread = start(command, None);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    thread.update(|thread| {
+        thread.set_config_option(
+            acp::SessionConfigId::new("model"),
+            acp::SessionConfigOptionValue::value_id("haiku".to_string()),
+        );
+    });
+    // The agent answers a change of model late.
+    thread.handle_messages_for(Duration::from_millis(600)).await;
+    thread.update(|thread| thread.send("crash".into()));
+    thread.wait_until(AgentThread::has_failed).await;
+
+    thread.update(AgentThread::retry_message);
+    thread
+        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
+        .await;
+    assert!(thread.thread.choices_run.is_some());
+    let replies = agent_messages(&thread.thread);
+    thread.update(AgentThread::cancel);
+    assert!(!thread.thread.is_working());
+    thread.handle_messages_for(Duration::from_secs(1)).await;
+    assert!(thread.thread.choices_run.is_none());
+    assert_eq!(agent_messages(&thread.thread), replies);
+    assert_eq!(
+        thread.thread.failed_message(),
+        Some(FailedMessage::TurnFailed)
+    );
+}

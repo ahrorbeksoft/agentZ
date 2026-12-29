@@ -124,14 +124,7 @@ impl Server {
             .projects
             .thread_folder(thread_id)
             .context("no such project")?;
-        // Older builds saved a session for every new thread, even before its first prompt. An
-        // untitled thread never got one, so the agent has nothing to load.
-        let never_prompted = !thread.has_custom_title && thread.title == projects::NEW_THREAD_TITLE;
-        let previous_session = thread
-            .session_id
-            .clone()
-            .filter(|_| !never_prompted)
-            .map(acp::SessionId::new);
+        let previous_session = thread.session_id.clone().map(acp::SessionId::new);
         let session_login = thread.session_login.clone();
         if let Some(task) = thread.task.as_ref().filter(|task| task.is_agents_own()) {
             let running = task.outcome.is_none();
