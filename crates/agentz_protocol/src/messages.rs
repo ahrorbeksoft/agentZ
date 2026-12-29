@@ -20,7 +20,7 @@ use crate::models::ModelPreferences;
 use crate::skills::{FoundSkill, ProjectSkill, Skill};
 use crate::storage::Storage;
 use crate::terminal::{TerminalFrame, TerminalKey, TerminalMatches};
-use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall};
+use crate::thread::{EntryPage, ThreadUpdate, ThreadWindow, ToolCall, TurnOutline};
 use crate::usage_stats::UsageStats;
 use crate::workspace::{ProjectGit, WorkspaceRemoval};
 use crate::{
@@ -137,6 +137,8 @@ pub enum Response {
     },
     /// [`crate::Request::ThreadEntries`]'s answer.
     ThreadEntries(EntryPage),
+    /// [`crate::Request::ThreadOutline`]'s answer.
+    ThreadOutline(Vec<TurnOutline>),
     /// [`crate::Request::ToolCallBodies`]'s answer: each call by its entry, and the client's
     /// copy's revision once it holds them ([`crate::thread::ThreadUpdate::revision`]).
     ToolCallBodies {

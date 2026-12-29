@@ -203,8 +203,10 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
     output nobody was looking at. `SubscribeThread` answers with a `ThreadWindow`: the state,
     the entry count, a page of the newest entries (back 40 entries or about 20 KB of
     previews, then to the turn's first message when that's at most half as much again, and
-    always to a call waiting on the user), and an outline of the turns before it (each
-    message's first 160 bytes and its reply's first 320, for the turn rail). A tool call
+    always to a call waiting on the user), and which entries the turns before it start at. What
+    those say (`TurnOutline`: each message's first 160 bytes and its reply's first 320) is only
+    the turn rail's preview's, which a phone has no room for, so the rail asks for it once it's
+    drawn (`Request::ThreadOutline`, `AgentThread::load_outline`). A tool call
     goes as what its collapsed row reads (`window/preview.rs`, `preview_entry`): one whose
     output, diffs and input are at most 2 KB goes whole but for what it sent its agent
     (`sent`); a longer one keeps its output's first and last 256 bytes, its input's JSON

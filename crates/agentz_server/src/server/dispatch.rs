@@ -479,6 +479,9 @@ impl Server {
                 before,
                 from,
             } => self.thread_entries(client, connection, before, from),
+            Request::ThreadOutline { connection, before } => Ok(Response::ThreadOutline(
+                self.open_view(connection)?.turn_outlines(before),
+            )),
             Request::ToolCallBodies {
                 connection,
                 entries,

@@ -74,14 +74,18 @@ async fn a_long_thread_opens_on_a_window() {
     let start = window.page.start;
     // A turn of 61 entries is longer than the window, so it starts inside one.
     assert!(start > 0);
-    assert_eq!(
-        window
-            .outline
-            .iter()
-            .map(|turn| turn.entry)
-            .collect::<Vec<_>>(),
-        (0..start).step_by(61).collect::<Vec<_>>()
-    );
+    assert_eq!(window.outline, (0..start).step_by(61).collect::<Vec<_>>());
+    let Response::ThreadOutline(outlines) = other
+        .ok(Request::ThreadOutline {
+            connection,
+            before: start,
+        })
+        .await
+    else {
+        panic!("the turns' outlines");
+    };
+    assert_eq!(outlines.len(), window.outline.len());
+    assert_eq!(outlines[0].message, "big-tool-calls 60 20000");
     // A command's row reads as it did: its title, its command, how it ended.
     let elided = window.page.elided.first().expect("bodies left out");
     assert!(!elided.complete);

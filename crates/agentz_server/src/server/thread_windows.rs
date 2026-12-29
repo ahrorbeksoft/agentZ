@@ -207,9 +207,9 @@ impl Server {
         Ok(Response::ToolCallBodies { calls, revision })
     }
 
-    /// A running thread's or login session's view, with its conversation in. Neither
-    /// request starts an agent: a client asks only for what it has subscribed to.
-    fn open_view(&self, connection: ConnectionId) -> Result<&ThreadView> {
+    /// A running thread's or login session's view, with its conversation in. None
+    /// of the requests start an agent: a client asks only for what it has subscribed to.
+    pub(super) fn open_view(&self, connection: ConnectionId) -> Result<&ThreadView> {
         let view: &ThreadView = match connection {
             ConnectionId::Thread(thread_id) => {
                 let thread = self

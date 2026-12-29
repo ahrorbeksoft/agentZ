@@ -82,6 +82,13 @@ pub enum Request {
         before: usize,
         from: Option<usize>,
     },
+    /// What the user's messages before `before` say, and the replies to them, the start of
+    /// each: [`Response::ThreadOutline`]. For the turn rail, once it's drawn: a phone's
+    /// conversation has no room for one.
+    ThreadOutline {
+        connection: ConnectionId,
+        before: usize,
+    },
     /// The tool calls at these entries whole, whose bodies a window or a page left out
     /// ([`thread::ElidedBody`]): [`Response::ToolCallBodies`].
     ToolCallBodies {
