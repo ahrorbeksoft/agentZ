@@ -90,7 +90,7 @@ fn backgrounds_foreground_work_when_a_message_arrives() {
     let proxied = std::thread::spawn({
         let output = output.clone();
         let arguments = vec![script.path().as_os_str().to_owned()];
-        move || proxy(&python, &arguments, input, output)
+        move || proxy(&python, &arguments, input, output, HOLD_LIMIT)
     });
     output.wait_for(|messages| {
         messages
@@ -159,7 +159,7 @@ fn asks_again_until_the_command_moves() {
     let proxied = std::thread::spawn({
         let output = output.clone();
         let arguments = vec![script.path().as_os_str().to_owned()];
-        move || proxy(&python, &arguments, input, output)
+        move || proxy(&python, &arguments, input, output, HOLD_LIMIT)
     });
     output.wait_for(|messages| {
         messages
@@ -187,6 +187,69 @@ fn asks_again_until_the_command_moves() {
             .any(|message| message["type"] == "control_response"),
         "the answers are the proxy's: {messages:#?}"
     );
+
+    drop(adapter);
+    let code = proxied.join().expect("proxy thread").expect("proxy");
+    assert_eq!(code, 0);
+}
+
+/// A Claude Code that runs two commands of one message, one after the other, and starts the
+/// second once the first moved or ended, as it does.
+const BATCH_CLI: &str = r#"
+import json, sys
+def say(message):
+    print(json.dumps(message), flush=True)
+def call(id):
+    say({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "id": "msg1", "role": "assistant",
+        "content": [{"type": "tool_use", "id": id, "name": "Bash"}]}})
+call("suite")
+call("lint")
+running = ["suite", "lint"]
+for line in sys.stdin:
+    message = json.loads(line)
+    say({"type": "got", "message": message})
+    if message.get("type") == "control_request":
+        moves = running[:1] == [message["request"].get("tool_use_id")]
+        say({"type": "control_response", "response": {
+            "subtype": "success", "request_id": message["request_id"],
+            "response": {"backgrounded": moves}}})
+        if moves:
+            say({"type": "user", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": running.pop(0)}]}})
+"#;
+
+/// The user's message that waited four minutes: commands sent together run one after another,
+/// so the slow first one was kept for the next. Past the limit both move, and the message is in.
+#[test]
+fn a_message_waits_only_so_long_for_a_batch() {
+    let python = python();
+    let script = tempfile::NamedTempFile::new().expect("script");
+    std::fs::write(script.path(), BATCH_CLI).expect("writing the script");
+    let (input, mut adapter) = std::io::pipe().expect("pipe");
+    let output = Output::default();
+    let limit = Duration::from_secs(2);
+    let proxied = std::thread::spawn({
+        let output = output.clone();
+        let arguments = vec![script.path().as_os_str().to_owned()];
+        move || proxy(&python, &arguments, input, output, limit)
+    });
+    let returned = |messages: &[Value]| -> Vec<Value> {
+        messages
+            .iter()
+            .filter(|message| message["type"] == "user")
+            .map(|message| message["message"]["content"][0]["tool_use_id"].clone())
+            .collect()
+    };
+    let is_call = |message: &&Value| message["type"] == "assistant";
+    output.wait_for(|messages| messages.iter().filter(is_call).count() == 2);
+
+    let sent = Instant::now();
+    writeln!(adapter, "{}", user_message_json("m1", "wyd?")).expect("writing");
+    let messages = output.wait_for(|messages| !returned(messages).is_empty());
+    assert!(sent.elapsed() >= limit, "{messages:#?}");
+    let messages = output.wait_for(|messages| returned(messages).len() == 2);
+    assert_eq!(returned(&messages), ["suite", "lint"]);
 
     drop(adapter);
     let code = proxied.join().expect("proxy thread").expect("proxy");
@@ -307,6 +370,8 @@ fn keeps_a_command_until_its_message_is_written() {
     turn.follows(tool_use("msg1", "write", "Bash"));
     assert!(turn.message_comes("m1").is_empty());
     assert!(turn.follows(task_started("t1", "write")).is_empty());
+    // However long the message waited: nothing is taken in before then.
+    assert!(calls(turn.stop_holding(Instant::now())).is_empty());
     assert_eq!(turn.follows(writing(None)), ["write"]);
 
     // One that broke off isn't waited for: its end never comes.
@@ -463,6 +528,27 @@ fn moves_a_batchs_next_command_for_a_held_message() {
         "the third waits on the second"
     );
     assert_eq!(turn.follows(tool_result("third")), ["second"]);
+}
+
+/// A message that waited long enough no longer waits for its batch, and one that came since does
+/// until its own time is up.
+#[test]
+fn a_batch_holds_each_message_only_so_long() {
+    let mut turn = Turn::default();
+    turn.follows(tool_use("msg1", "suite", "Bash"));
+    turn.follows(tool_use("msg1", "lint", "Bash"));
+    let before = Instant::now();
+    assert_eq!(turn.message_comes("m1"), ["lint"]);
+    assert!(calls(turn.stop_holding(before)).is_empty(), "it came later");
+    assert_eq!(calls(turn.stop_holding(Instant::now())), ["suite"]);
+
+    // Taken in, it moves nothing for the next.
+    turn.follows(lifecycle("m1", "started"));
+    turn.follows(tool_result("suite"));
+    turn.follows(tool_result("lint"));
+    turn.follows(tool_use("msg2", "build", "Bash"));
+    turn.follows(tool_use("msg2", "run", "Bash"));
+    assert_eq!(turn.message_comes("m2"), ["run"]);
 }
 
 /// What Claude Code would keep a message for until the turn ends: its priority while a request

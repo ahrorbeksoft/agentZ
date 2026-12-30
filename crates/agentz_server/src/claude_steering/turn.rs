@@ -6,9 +6,11 @@
 //! it moved nothing: it registers a command as work it can move only some seconds after it
 //! starts it. The calls of one assistant message (a batch) run one after another unless they
 //! only read, and moving one starts the next, so a call stays while a later one in its batch
-//! may need what it does, and while more of that message is still coming.
+//! may need what it does, and while more of that message is still coming. A later call keeps it
+//! only so long, though ([`Turn::stop_holding`]): a slow one held a message for minutes.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -62,9 +64,11 @@ pub(super) struct Turn {
 /// A user message Claude Code takes in once the step it came in ends.
 struct WaitingMessage {
     id: Option<String>,
-    /// Claude Code has it: work is moved only then, since a turn that goes on before the
+    /// When Claude Code got it: work is moved only then, since a turn that goes on before the
     /// message reached it would take it in a step later.
-    is_sent: bool,
+    sent_at: Option<Instant>,
+    /// It waited long enough: a call moves for it though a later one may need what it does.
+    waited_long: bool,
     /// The assistant message whose calls it waits on. Unknown while none of it has come, as
     /// when the message arrives before Claude starts to answer.
     step: Option<String>,
@@ -137,7 +141,8 @@ impl Turn {
                 .or_else(|| self.calls.last().and_then(|call| call.batch.clone()));
             self.waiting.push(WaitingMessage {
                 id: text_of(message, "/uuid"),
-                is_sent: false,
+                sent_at: None,
+                waited_long: false,
                 steps: u8::from(step.is_some()),
                 step,
             });
@@ -149,10 +154,19 @@ impl Turn {
     /// those refused before too.
     pub(super) fn message_sent(&mut self) -> Option<String> {
         for message in &mut self.waiting {
-            message.is_sent = true;
+            message.sent_at.get_or_insert_with(Instant::now);
         }
         self.asked_for_all = false;
         self.ask_anew();
+        self.requests()
+    }
+
+    /// The messages Claude Code got by `sent_by` have waited long enough for the calls behind
+    /// the one that runs. Returns the requests for what moves now.
+    pub(super) fn stop_holding(&mut self, sent_by: Instant) -> Option<String> {
+        for message in &mut self.waiting {
+            message.waited_long |= message.sent_at.is_some_and(|sent_at| sent_at <= sent_by);
+        }
         self.requests()
     }
 
@@ -393,7 +407,7 @@ impl Turn {
     }
 
     /// Whether moving the call at `index` would start work that may need it done: a later call
-    /// of its batch, or one still being written.
+    /// of its batch, unless a message waited long enough, or one still being written.
     fn is_held(&self, index: usize) -> bool {
         let Some(call) = self.calls.get(index) else {
             return false;
@@ -401,8 +415,12 @@ impl Turn {
         let Some(batch) = &call.batch else {
             return false;
         };
-        self.writing.as_ref() == Some(batch)
-            || self.calls[index + 1..].iter().any(|later| {
+        // Claude Code takes nothing in before its message is written, however long it waited.
+        if self.writing.as_ref() == Some(batch) {
+            return true;
+        }
+        !self.waiting.iter().any(|message| message.waited_long)
+            && self.calls[index + 1..].iter().any(|later| {
                 later.batch.as_ref() == Some(batch)
                     && !later.has_started
                     && !NEEDS_NO_COMMAND.contains(&later.name.as_str())
@@ -411,7 +429,7 @@ impl Turn {
 
     /// The requests to move what a waiting message needs moved and can be, a line each.
     fn requests(&mut self) -> Option<String> {
-        if !self.waiting.iter().any(|message| message.is_sent) {
+        if !self.waiting.iter().any(|message| message.sent_at.is_some()) {
             return None;
         }
         let mut lines = String::new();

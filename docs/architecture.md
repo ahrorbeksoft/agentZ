@@ -4096,10 +4096,14 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   as soon as one moves, so a call stays in the foreground, and the message waits, while a later
   one in its batch hasn't returned (a read of the file a command writes; t3code's
   `1b7ab4987`), or while that assistant message is still being written and one may come
-  (`message_start` to `message_stop`). A later call holds nothing once Claude Code shows it
-  runs already (a `task_started`, `tool_progress`, permission request or hook of its own), nor
-  when it needs nothing a command does (`NEEDS_NO_COMMAND`: ToolSearch, WebSearch and Claude's
-  own to-do list). Before those exceptions, loading tools behind a build waited for the build,
+  (`message_start` to `message_stop`). A later call holds it for 15 seconds at most
+  (`HOLD_LIMIT`, `Turn::stop_holding`; the user's word of December 31, 2026, where t3code waits
+  for as long as it runs): four commands sent at once kept a message for minutes behind a test
+  suite. The next call then starts with the first still at work, which Claude is told of. A
+  later call holds nothing once Claude Code shows it runs already (a `task_started`,
+  `tool_progress`, permission request or hook of its own), nor when it needs nothing a command
+  does (`NEEDS_NO_COMMAND`: ToolSearch, WebSearch and Claude's own to-do list). Before those
+  exceptions, loading tools behind a build waited for the build,
   the build was kept for it, and the message waited for both. By the Agent SDK's account only
   shell commands and subagents move; for any other call (an MCP server's) Claude Code answers
   that nothing moved, and the message waits for it to return.

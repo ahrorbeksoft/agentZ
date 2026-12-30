@@ -14,6 +14,7 @@
 
 mod turn;
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -40,6 +41,11 @@ pub const EXECUTABLE_VARIABLE: &str = "CLAUDE_CODE_EXECUTABLE";
 
 /// How long after the CLI said it moved nothing it's asked again, as t3code does.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long a message waits for the calls queued behind the one that runs. Past it, the running
+/// one moves though a later one may need what it does: Claude hears that it was moved, and the
+/// user isn't left waiting on a build they can't see the reason for.
+const HOLD_LIMIT: Duration = Duration::from_secs(15);
 
 /// Makes Claude Agent run its Claude Code through this binary's proxy: the CLI beside the
 /// adapter, as it ships, or the one the account's environment names.
@@ -122,17 +128,24 @@ fn cli_behind_npm_shim(shim: &Path) -> Option<PathBuf> {
 /// and exits with its exit code.
 pub fn run(real_cli: OsString) -> Result<()> {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let code = proxy(&real_cli, &arguments, std::io::stdin(), std::io::stdout())?;
+    let code = proxy(
+        &real_cli,
+        &arguments,
+        std::io::stdin(),
+        std::io::stdout(),
+        HOLD_LIMIT,
+    )?;
     std::process::exit(code);
 }
 
 /// Runs `real_cli` with `arguments`, passing `input` to it and its output to `output`, and
-/// returns its exit code.
-pub fn proxy(
+/// returns its exit code. A message waits `hold_limit` for calls that may need the running one.
+fn proxy(
     real_cli: &OsString,
     arguments: &[OsString],
     input: impl Read + Send + 'static,
     output: impl Write + Send + 'static,
+    hold_limit: Duration,
 ) -> Result<i32> {
     // The proxy is a process of its own with nothing else to do, so it blocks on the CLI.
     #[allow(
@@ -159,16 +172,17 @@ pub fn proxy(
 
     let output_thread = std::thread::spawn({
         let turn = turn.clone();
+        let asks = asks.clone();
         move || pass_output(child_output, output, &turn, &asks)
     });
-    // It ends with the CLI's output.
+    // It ends with the CLI's output and the adapter's input.
     std::thread::spawn({
         let turn = turn.clone();
         let to_cli = to_cli.clone();
-        move || ask(&to_ask, &turn, &to_cli)
+        move || ask(&to_ask, &turn, &to_cli, hold_limit)
     });
     // It ends with the adapter's input, or the CLI's.
-    std::thread::spawn(move || pass_input(input, &to_cli, &turn));
+    std::thread::spawn(move || pass_input(input, &to_cli, &turn, &asks));
 
     if let Err(error) = output_thread
         .join()
@@ -185,16 +199,18 @@ pub fn proxy(
 type ToCli = Arc<Mutex<Option<ChildStdin>>>;
 
 /// What the CLI's output calls for: requests or a refusal ([`RemovalCheck`]) to send it, or
-/// asking again in a second for what it said it couldn't move. A thread of its own sends them,
+/// asking again in a second for what it said it couldn't move. A message it got calls for asking
+/// once it has waited long enough. A thread of its own sends them,
 /// since the CLI may stop reading while its output isn't read.
 enum Ask {
     Now(String),
     InASecond,
+    OnceWaitedLong { sent_by: Instant },
 }
 
 /// The adapter's lines, to the CLI. A user message that comes into a turn is followed by the
 /// requests to move the calls it waits on to the background.
-fn pass_input(input: impl Read, to_cli: &ToCli, turn: &Mutex<Turn>) {
+fn pass_input(input: impl Read, to_cli: &ToCli, turn: &Mutex<Turn>, asks: &mpsc::Sender<Ask>) {
     let mut input = BufReader::new(input);
     let mut line = Vec::new();
     loop {
@@ -220,6 +236,10 @@ fn pass_input(input: impl Read, to_cli: &ToCli, turn: &Mutex<Turn>) {
         if is_message && written.is_ok() {
             let requests = lock(turn).message_sent();
             written = write_requests(to_cli, requests);
+            let sent_by = Instant::now();
+            if asks.send(Ask::OnceWaitedLong { sent_by }).is_err() {
+                log::error!("the thread writing to the CLI ended");
+            }
         }
         if let Err(error) = written {
             log::error!("writing to the CLI: {error}");
@@ -309,11 +329,14 @@ fn pass_output(
 
 /// Sends the CLI the proxy's requests, and those it moved nothing for again a second later, for
 /// as long as a message waits: it answers so of a command it has started but not registered yet
-/// as work it can move.
-fn ask(asks: &mpsc::Receiver<Ask>, turn: &Mutex<Turn>, to_cli: &ToCli) {
+/// as work it can move. A message that waited `hold_limit` has the calls held till then asked for.
+fn ask(asks: &mpsc::Receiver<Ask>, turn: &Mutex<Turn>, to_cli: &ToCli, hold_limit: Duration) {
     let mut again_at: Option<Instant> = None;
+    // When each message was sent, the oldest first.
+    let mut held: VecDeque<Instant> = VecDeque::new();
     loop {
-        let ask = match again_at {
+        let held_until = held.front().map(|sent_by| *sent_by + hold_limit);
+        let ask = match again_at.into_iter().chain(held_until).min() {
             Some(at) => asks.recv_timeout(at.saturating_duration_since(Instant::now())),
             None => asks
                 .recv()
@@ -325,9 +348,22 @@ fn ask(asks: &mpsc::Receiver<Ask>, turn: &Mutex<Turn>, to_cli: &ToCli) {
                 again_at.get_or_insert_with(|| Instant::now() + RETRY_INTERVAL);
                 None
             }
+            Ok(Ask::OnceWaitedLong { sent_by }) => {
+                held.push_back(sent_by);
+                None
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                again_at = None;
-                lock(turn).ask_again()
+                let now = Instant::now();
+                if held_until.is_some_and(|at| at <= now)
+                    && let Some(sent_by) = held.pop_front()
+                {
+                    lock(turn).stop_holding(sent_by)
+                } else if again_at.is_some_and(|at| at <= now) {
+                    again_at = None;
+                    lock(turn).ask_again()
+                } else {
+                    None
+                }
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
