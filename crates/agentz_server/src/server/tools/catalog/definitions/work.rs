@@ -65,14 +65,14 @@ pub(super) fn tools() -> Vec<Tool> {
         tool(
             "agentz_terminal_restart",
             Tier::Runs,
-            "Restart a running terminal: what runs in it ends, and its command starts again.",
+            "Restart one of the user's terminals: what runs in it ends, and its command starts again.",
             json!({"threadId": thread_id()}),
             &["threadId"],
         ),
         tool(
             "agentz_terminal_stop",
             Tier::Runs,
-            "End what runs in a terminal and the terminal with it. Its thread stays.",
+            "End one of the user's terminals and what runs in it. Its thread stays.",
             json!({"threadId": thread_id()}),
             &["threadId"],
         ),

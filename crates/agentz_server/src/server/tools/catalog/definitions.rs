@@ -250,14 +250,14 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["agentId"],
         ),
         tool(
-            "agentz_registry_refresh",
+            "agentz_agent_registry_refresh",
             Tier::Runs,
             "Fetch agentZ's agent registry again: what's known to install and update.",
             json!({}),
             &[],
         ),
         tool(
-            "agentz_custom_agent_save",
+            "agentz_agent_custom_save",
             Tier::Runs,
             "Add or change a custom agent: its name and the command that runs it. To change one, pass its agentId too: args left out, and variables env doesn't name, are kept.",
             json!({
@@ -270,7 +270,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["name", "command"],
         ),
         tool(
-            "agentz_custom_agent_remove",
+            "agentz_agent_custom_remove",
             Tier::Asks,
             "Remove a custom agent by its id. Its threads keep running until they end.",
             json!({"agentId": agent_id()}),
@@ -576,12 +576,12 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
         tool(
             "agentz_thread_move",
             Tier::Card,
-            "Ask the user, in a card, to move this thread to another of their machines, with its conversation, branch and unsaved changes. For \"move this to my server\" or \"go on there\"; to have work done there and hear of it here, use delegate_task with machine. Call it rather than asking in chat: at a safe point, without finishing first, if they're leaving; after the work they want done here, if they said so. Then end your turn: it moves once they accept and the turn is over.",
+            "Ask the user, in a card, to move this thread to another of their machines, with its conversation, branch and unsaved changes. For \"move this to my server\" or \"go on there\"; to have work done there and hear of it here, use agentz_subthread_start with machine. Call it rather than asking in chat: at a safe point, without finishing first, if they're leaving; after the work they want done here, if they said so. Then end your turn: it moves once they accept and the turn is over.",
             json!({
                 "machine": {
                     "type": "string",
                     "maxLength": 256,
-                    "description": "By its name in orchestrator_capabilities' otherMachines. Leave it out when you can't tell which they mean: they pick in the card.",
+                    "description": "By its name in agentz_agent_capabilities' otherMachines. Leave it out when you can't tell which they mean: they pick in the card.",
                 },
                 "prompt": {
                     "type": "string",
@@ -592,7 +592,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &[],
         ),
         tool(
-            "agentz_shared_use",
+            "agentz_settings_use_shared",
             Tier::Runs,
             "Switch a machine between its own and Shared's copy of a section, as Settings › Shared's rows do.",
             json!({
@@ -804,7 +804,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &[],
         ),
         tool(
-            "agentz_cleanup_rules",
+            "agentz_storage_cleanup_rules",
             Tier::Runs,
             "Set the cleanup rules: what old workspaces, threads and build output are removed. scope \"shared\" writes Shared's.",
             json!({
@@ -826,14 +826,14 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["rules"],
         ),
         tool(
-            "agentz_clean_up_now",
+            "agentz_storage_clean_up",
             Tier::Runs,
             "Clean up now: the workspaces and threads the cleanup rules mark go.",
             json!({}),
             &[],
         ),
         tool(
-            "agentz_clean_build_output",
+            "agentz_storage_clean_build_output",
             Tier::Runs,
             "Clean a checkout's build output, or every checkout's when path is omitted.",
             json!({"path": text()}),
@@ -1067,7 +1067,7 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &[],
         ),
         tool(
-            "agentz_model_price",
+            "agentz_usage_model_price",
             Tier::Runs,
             "Set a model's price per million tokens, or null to clear it back to the agent's.",
             json!({
@@ -1117,14 +1117,14 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
             &["key"],
         ),
         tool(
-            "agentz_terminal_shell",
+            "agentz_settings_terminal_shell",
             Tier::Runs,
             "The shell this machine's new terminals start, one agentz's TerminalShells lists, or null for the default.",
             json!({"shell": any()}),
             &[],
         ),
         tool(
-            "agentz_title_generation_set",
+            "agentz_settings_title_generation",
             Tier::Runs,
             "Set how thread titles are made: which provider and model, or off.",
             json!({

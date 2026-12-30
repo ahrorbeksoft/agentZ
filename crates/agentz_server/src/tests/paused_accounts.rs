@@ -147,13 +147,15 @@ async fn a_paused_account_isnt_read_or_picked_but_keeps_its_threads() {
 
     // The tools leave it out, or name it paused.
     let capabilities = client
-        .tool(on_default, "orchestrator_capabilities", json!({}))
+        .tool(on_default, "agentz_agent_capabilities", json!({}))
         .await;
     let agent = &capabilities["agents"][0];
     assert_eq!(agent["agentId"], json!("mock"), "{capabilities}");
     // With one account left to offer there's nothing to choose.
     assert!(agent.get("accounts").is_none(), "{capabilities}");
-    let usage = client.tool(on_default, "agentz_usage", json!({})).await;
+    let usage = client
+        .tool(on_default, "agentz_usage_limits", json!({}))
+        .await;
     let accounts = usage["agents"][0]["accounts"]
         .as_array()
         .cloned()

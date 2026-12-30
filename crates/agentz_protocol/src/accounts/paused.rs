@@ -1,7 +1,7 @@
 //! Paused accounts (design/upstream-features topic 10, from OpenUsage's Enabled switch): an
 //! account whose card's Enabled is off keeps its login, name, color and settings, but its
 //! usage isn't read and nothing new picks it: not New Threads, the agent pickers, a switch at
-//! a limit or orchestrator_capabilities. Threads already on it keep it.
+//! a limit or agentz_agent_capabilities. Threads already on it keep it.
 
 use super::{AccountId, AgentAccounts};
 

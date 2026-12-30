@@ -31,18 +31,18 @@ pub(super) fn action(
     match tool.name {
         "agentz_settings_get" => Some(settings_get(server, arguments)),
         "agentz_settings_set" => Some(settings_set(server, arguments)),
-        "agentz_terminal_shell" => Some(terminal_shell(arguments)),
-        "agentz_title_generation_set" => Some(title_generation_set(server, arguments)),
+        "agentz_settings_terminal_shell" => Some(terminal_shell(arguments)),
+        "agentz_settings_title_generation" => Some(title_generation_set(server, arguments)),
         "agentz_storage_status" => Some(storage_status()),
-        "agentz_cleanup_rules" => Some(cleanup_rules(arguments)),
-        "agentz_clean_up_now" => Some(clean_up_now()),
-        "agentz_clean_build_output" => Some(clean_build_output(arguments)),
+        "agentz_storage_cleanup_rules" => Some(cleanup_rules(arguments)),
+        "agentz_storage_clean_up" => Some(clean_up_now()),
+        "agentz_storage_clean_build_output" => Some(clean_build_output(arguments)),
         "agentz_storage_clear" => Some(storage_clear(arguments)),
         "agentz_project_rename" => Some(project_rename(server, arguments)),
         "agentz_project_icon" => Some(project_icon(server, arguments)),
         "agentz_workspace_remove" => Some(workspace_remove(arguments)),
         "agentz_usage_stats" => Some(usage::usage_stats(arguments)),
-        "agentz_model_price" => Some(model_price(arguments)),
+        "agentz_usage_model_price" => Some(model_price(arguments)),
         "agentz_artifact_delete" => Some(artifact_delete(server, arguments)),
         "agentz_activity_list" => Some(activity_list(server, arguments)),
         "agentz_thread_order" => Some(thread_order(arguments)),
@@ -306,7 +306,7 @@ fn terminal_shell(arguments: &Map<String, Value>) -> Result<CatalogAction, Failu
     Ok(bare(
         "Set the terminal's shell".to_string(),
         Vec::new(),
-        "agentz_terminal_shell".to_string(),
+        "agentz_settings_terminal_shell".to_string(),
         answered(Request::SetTerminalShell(shell), |_, response| {
             matches!(response, Response::TerminalShells(_) | Response::Ok)
                 .then(|| json!({"set": true}))
@@ -335,7 +335,7 @@ fn title_generation_set(
         return Ok(via_app(
             "Set Shared's title generation".to_string(),
             vec!["Every machine that follows Shared titles threads by it.".to_string()],
-            "agentz_title_generation_set".to_string(),
+            "agentz_settings_title_generation".to_string(),
             AppCall::Shared(SharedCall::SetTitleGeneration(patch)),
         ));
     }
@@ -343,7 +343,7 @@ fn title_generation_set(
     Ok(bare(
         "Set this machine's title generation".to_string(),
         Vec::new(),
-        "agentz_title_generation_set".to_string(),
+        "agentz_settings_title_generation".to_string(),
         request(
             Request::SetTitleGeneration(parsed),
             json!({"set": "titleGeneration"}),
@@ -417,7 +417,7 @@ fn cleanup_rules(arguments: &Map<String, Value>) -> Result<CatalogAction, Failur
             vec![
                 "Worktrees and pastures are removed on their own by it, now and every hour while any is on.".to_string(),
             ],
-            "agentz_cleanup_rules".to_string(),
+            "agentz_storage_cleanup_rules".to_string(),
             AppCall::Shared(SharedCall::SetCleanupRules(parsed)),
         ));
     }
@@ -426,7 +426,7 @@ fn cleanup_rules(arguments: &Map<String, Value>) -> Result<CatalogAction, Failur
         vec![
             "Worktrees and pastures are removed on their own by it, now and every hour while any is on.".to_string(),
         ],
-        "agentz_cleanup_rules".to_string(),
+        "agentz_storage_cleanup_rules".to_string(),
         request(
             Request::SetCleanupRules(parsed),
             json!({"set": "cleanupRules"}),
@@ -438,7 +438,7 @@ fn clean_up_now() -> Result<CatalogAction, Failure> {
     Ok(bare(
         "Clean up now".to_string(),
         Vec::new(),
-        "agentz_clean_up_now".to_string(),
+        "agentz_storage_clean_up".to_string(),
         request(Request::CleanUpNow, json!({"cleaned": true})),
     ))
 }
@@ -454,7 +454,7 @@ fn clean_build_output(arguments: &Map<String, Value>) -> Result<CatalogAction, F
             "Build output is deleted, the pastures stay; one whose thread is working is skipped."
                 .to_string(),
         ],
-        "agentz_clean_build_output".to_string(),
+        "agentz_storage_clean_build_output".to_string(),
         answered(
             Request::CleanBuildOutput(pasture),
             |_, response| match response {
@@ -500,6 +500,15 @@ pub(super) fn project(
     Ok(id)
 }
 
+/// The project's name for the card, the log and the answer.
+pub(super) fn project_name(server: &Server, project_id: projects::ProjectId) -> String {
+    server
+        .projects
+        .project(project_id)
+        .map(|project| project.name().to_string())
+        .unwrap_or_else(|| project_id.0.to_string())
+}
+
 fn project_rename(
     server: &Server,
     arguments: &Map<String, Value>,
@@ -535,7 +544,7 @@ fn project_icon(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
         format!("agentz_project_icon:{}", project_id.0),
         request(
             Request::SetProjectIcon { project_id, icon },
-            json!({"set": true}),
+            json!({"set": true, "projectName": project_name(server, project_id)}),
         ),
     ))
 }
@@ -605,7 +614,7 @@ fn model_price(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure>
     Ok(bare(
         format!("Set the price of {model}"),
         Vec::new(),
-        format!("agentz_model_price:{model}"),
+        format!("agentz_usage_model_price:{model}"),
         request(
             Request::SetModelPrice { model, price },
             json!({"set": true}),
@@ -626,7 +635,10 @@ fn artifact_delete(
         format!("Delete the artifact \"{}\"", artifact.title),
         vec!["It and all its versions are deleted.".to_string()],
         format!("agentz_artifact_delete:{}", id.0),
-        request(Request::DeleteArtifact(id), json!({"deleted": true})),
+        request(
+            Request::DeleteArtifact(id),
+            json!({"deleted": true, "title": artifact.title}),
+        ),
     ))
 }
 

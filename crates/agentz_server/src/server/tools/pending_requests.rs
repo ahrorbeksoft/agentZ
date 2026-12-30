@@ -1,4 +1,4 @@
-//! `agentz_pending_request`: the questions a thread's agent waits on the user to answer.
+//! `agentz_thread_questions`: the questions a thread's agent waits on the user to answer.
 
 use agent_client_protocol::v1::schema as acp;
 use agentz_protocol::ConnectionId;
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{Arguments, Caller, Outcome, Server, Step, failure, invalid};
 
 impl Server {
-    /// `agentz_pending_request`, t3code's `t3_pending_request`: the questions a thread's agent
+    /// `agentz_thread_questions`, t3code's `t3_pending_request`: the questions a thread's agent
     /// waits on the user to answer (its forms), listed, read and answered. A permission request
     /// is the user's to answer, and isn't listed.
     pub(super) fn pending_request(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {

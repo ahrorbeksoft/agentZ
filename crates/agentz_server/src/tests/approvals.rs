@@ -105,7 +105,11 @@ async fn a_turn_stopped_at_a_block_marks_its_thread() {
         .await;
 
     let started = client
-        .tool(thread_id, "delegate_task", json!({"task": blocked_call()}))
+        .tool(
+            thread_id,
+            "agentz_subthread_start",
+            json!({"task": blocked_call()}),
+        )
         .await;
     let task = task_id(&started);
     client

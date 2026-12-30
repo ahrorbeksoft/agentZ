@@ -241,16 +241,20 @@ async fn agents_call_tools_through_the_mcp_bridge_and_the_cli() {
         events,
         thread,
         view,
-        r#"mcp delegate_task {"task": "delegated"}"#,
+        r#"mcp agentz_subthread_start {"task": "delegated"}"#,
     )
     .await;
-    let task = delegated["taskId"].as_u64().expect("a task id");
+    let task = delegated["threadId"].as_u64().expect("a task id");
     // It returns at once, and the CLI reads its result once it has ended.
     let status = tokio::time::timeout(TIMEOUT, async {
         loop {
             let output = child_process::output(
                 tokio::process::Command::new(BRIDGE)
-                    .args(["call", "task_status", &json!({"taskId": task}).to_string()])
+                    .args([
+                        "call",
+                        "agentz_subthread_status",
+                        &json!({"threadId": task}).to_string(),
+                    ])
                     .env("AGENTZ_SOCKET", &socket)
                     .env("AGENTZ_THREAD_ID", thread_id.0.to_string()),
             )
@@ -307,7 +311,7 @@ async fn agents_call_tools_through_the_mcp_bridge_and_the_cli() {
         .expect("the server stops");
 }
 
-/// An agent whose MCP client gives up on `request_secret`, as most do after a minute: the
+/// An agent whose MCP client gives up on `agentz_secret_request`, as most do after a minute: the
 /// bridge passes that on, the card stays, and what the user answers reaches the agent in a
 /// message once its turn has ended.
 #[tokio::test(flavor = "multi_thread")]

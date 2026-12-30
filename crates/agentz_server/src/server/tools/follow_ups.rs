@@ -166,7 +166,7 @@ impl Server {
 
     /// The message that tells a parent its tasks ended, after t3code's: each task's status,
     /// with how long it took and what it changed, and its result while they fit in
-    /// [`MAX_NOTICE_RESULT_BYTES`]; the rest are left to `task_status`.
+    /// [`MAX_NOTICE_RESULT_BYTES`]; the rest are left to `agentz_subthread_status`.
     fn task_notice(&self, tasks: &[ThreadId]) -> String {
         let mut remaining = MAX_NOTICE_RESULT_BYTES;
         let notices: Vec<String> = tasks
@@ -182,7 +182,7 @@ impl Server {
                 }
                 let Some(outcome) = outcome else {
                     return format!(
-                        "{label} reached a terminal state. Use task_status with taskId {} to read \
+                        "{label} reached a terminal state. Use agentz_subthread_status with threadId {} to read \
                          the result.",
                         task.0
                     );
@@ -198,7 +198,7 @@ impl Server {
                     }
                 }
                 format!(
-                    "{label}. Use task_status with taskId {} to read the result.",
+                    "{label}. Use agentz_subthread_status with threadId {} to read the result.",
                     task.0
                 )
             })
@@ -276,7 +276,7 @@ impl Server {
                     ConnectionStatus::Failed(error) => {
                         Some((TaskEnd::Failed, Some(error.to_string())))
                     }
-                    // More work sent with task_send is still to go.
+                    // More work sent with agentz_subthread_send is still to go.
                     ConnectionStatus::Ready
                         if !self.is_busy(task)
                             && !goes_on
@@ -407,8 +407,8 @@ impl Server {
 
     /// Wakes the parent of each task whose agent asked a question it waits on, as t3code's
     /// `DelegatedTaskQuestionReactor` does: a message, once the parent's turn has ended, that
-    /// says how to read and answer it (`agentz_pending_request`), unless the question was
-    /// answered or dismissed by then. Each question is told once; a `delegate_task` waiting
+    /// says how to read and answer it (`agentz_thread_questions`), unless the question was
+    /// answered or dismissed by then. Each question is told once; a `agentz_subthread_start` waiting
     /// for its task tells it itself.
     pub(in crate::server) fn tell_parents_of_questions(&mut self) {
         let asking: Vec<(ThreadId, ThreadId, Vec<u64>)> = self
@@ -461,7 +461,7 @@ impl Server {
     fn question_notice(&self, task: ThreadId, question: u64) -> String {
         format!(
             "Delegated task {id} is blocked on a question and can't go on until it's answered. \
-             Read it with agentz_pending_request action read, threadId {id} and requestId \
+             Read it with agentz_thread_questions action read, threadId {id} and requestId \
              {question}. Answer it with action respond when the answer follows from the task or \
              the user's instructions; otherwise ask the user, then answer it. If it's no longer \
              pending, it was answered or dismissed.",

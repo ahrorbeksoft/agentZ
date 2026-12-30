@@ -129,8 +129,8 @@ async fn a_call_never_leaves_the_machine_it_came_to() {
     let id = json!(thread.0);
     let catalog = |name: &str, arguments: Value| json!({"name": name, "arguments": arguments});
     for (tool, arguments) in [
-        ("orchestrator_capabilities", json!({})),
-        ("agentz_usage", json!({})),
+        ("agentz_agent_capabilities", json!({})),
+        ("agentz_usage_limits", json!({})),
         ("agentz_project_list", json!({})),
         ("agentz_thread_list", json!({})),
         ("agentz_thread_list", json!({"project": project_id.0})),
@@ -141,7 +141,7 @@ async fn a_call_never_leaves_the_machine_it_came_to() {
         ("agentz_thread_wait", json!({"threadId": id})),
         ("agentz_workspace_list", json!({"project": project_id.0})),
         (
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"threadId": id, "action": "list"}),
         ),
         ("agentz_terminal_list", json!({})),
@@ -241,7 +241,7 @@ async fn an_app_that_may_only_read_changes_nothing() {
             json!({"project": project_id.0, "agentId": "mock", "clientRequestId": "1"}),
         ),
         (
-            "create_threads",
+            "agentz_thread_launch_many",
             json!({"project": project_id.0, "threads": [{"agentId": "mock"}], "clientRequestId": "1"}),
         ),
         (
@@ -274,7 +274,7 @@ async fn an_app_that_may_only_read_changes_nothing() {
         ("agentz_terminal_read", json!({"threadId": id})),
         ("agentz_terminal_wait", json!({"threadId": id})),
         (
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"threadId": id, "action": "respond", "requestId": 1, "answers": {}}),
         ),
         (

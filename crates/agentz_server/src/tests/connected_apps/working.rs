@@ -184,11 +184,11 @@ async fn what_asks_the_user_is_refused_before_a_card() {
         assert!(why.contains("There is no tool named"), "{tool}: {why}");
     }
     for (tool, instead) in [
-        ("delegate_task", "agentz_thread_launch"),
-        ("task_status", "agentz_thread_launch"),
+        ("agentz_subthread_start", "agentz_thread_launch"),
+        ("agentz_subthread_status", "agentz_thread_launch"),
         ("agentz_workspace_handoff", "agentz_thread_send"),
         ("agentz_background_wait", "agentz_thread_wait"),
-        ("request_secret", "Ask the thread"),
+        ("agentz_secret_request", "Ask the thread"),
         ("agentz_design_publish", "agentz_thread_send"),
     ] {
         let why = app.is_refused(tool, json!({})).await;
@@ -247,9 +247,11 @@ async fn an_app_gone_wrong_is_held_back() {
         .clone();
     app.does("agentz_thread_wait", json!({"threadId": idle}))
         .await;
-    let why = app.is_refused("create_threads", working(11)).await;
+    let why = app
+        .is_refused("agentz_thread_launch_many", working(11))
+        .await;
     assert!(why.contains("Claude Code has 0 threads working"), "{why}");
-    let ten = app.does("create_threads", working(10)).await;
+    let ten = app.does("agentz_thread_launch_many", working(10)).await;
     let first = ten["threads"][0]["threadId"].clone();
     let why = app
         .is_refused("agentz_thread_launch", launch(project_id, "one more"))

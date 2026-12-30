@@ -50,7 +50,7 @@ async fn a_task_waiting_on_background_work_ends_once_its_agent_goes_on() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "background-task 2"}),
             )
             .await,
@@ -65,7 +65,11 @@ async fn a_task_waiting_on_background_work_ends_once_its_agent_goes_on() {
         .await;
     assert!(client.task(task).is_some_and(|task| task.outcome.is_none()));
     let status = client
-        .tool(parent, "task_status", json!({"taskId": task.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": task.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("running"), "{status}");
     assert_eq!(status["workState"], json!("working"), "{status}");
@@ -113,7 +117,7 @@ async fn a_task_whose_agent_goes_on_by_itself_on_v1_is_told_again() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "background-task 3"}),
             )
             .await,
@@ -153,7 +157,11 @@ async fn a_task_whose_agent_works_on_after_its_turn_ends_with_that_work() {
     };
     let task = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "late-shell"}))
+            .tool(
+                parent,
+                "agentz_subthread_start",
+                json!({"task": "late-shell"}),
+            )
             .await,
     );
     let connection = ConnectionId::Thread(task);
@@ -192,7 +200,7 @@ async fn a_task_whose_turn_left_a_tool_call_running_keeps_running() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": format!("tool-call {call}")}),
             )
             .await,
@@ -209,7 +217,11 @@ async fn a_task_whose_turn_left_a_tool_call_running_keeps_running() {
     client.prompt_and_wait(parent, "hello").await;
     assert!(client.task(task).is_some_and(|task| task.outcome.is_none()));
     let status = client
-        .tool(parent, "task_status", json!({"taskId": task.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": task.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("running"), "{status}");
     assert_eq!(status["workState"], json!("working"), "{status}");
@@ -249,7 +261,7 @@ async fn a_task_waiting_on_background_work_can_be_stopped() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "background-task 300"}),
             )
             .await,
@@ -282,7 +294,7 @@ async fn a_task_whose_turn_left_a_tool_call_running_can_be_stopped() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": format!("tool-call {call}")}),
             )
             .await,
@@ -311,7 +323,7 @@ async fn a_cancelled_task_leaves_no_background_work_it_waits_for() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "background-task 300"}),
             )
             .await,
@@ -325,7 +337,11 @@ async fn a_cancelled_task_leaves_no_background_work_it_waits_for() {
         })
         .await;
     client
-        .tool(parent, "task_cancel", json!({"taskId": task.0}))
+        .tool(
+            parent,
+            "agentz_subthread_cancel",
+            json!({"threadId": task.0}),
+        )
         .await;
     client
         .wait_until(|client| client.thread(connection).state.background_tasks.is_empty())

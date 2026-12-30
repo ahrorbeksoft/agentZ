@@ -47,7 +47,7 @@ async fn agents_taken_branch_names_get_a_free_suffix() {
     let delegated = client
         .tool(
             thread,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "workspaceStrategy": {"type": "worktree", "branch": "fix-login"}}),
         )
         .await;

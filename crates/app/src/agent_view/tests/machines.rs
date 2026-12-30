@@ -134,9 +134,9 @@ fn a_task_on_another_machine_is_stopped_there(cx: &mut TestAppContext) {
             vec![
                 Entry::UserMessage("Spawn some".into()),
                 mcp_call(
-                    "agentz___delegate_task",
+                    "agentz___agentz_subthread_start",
                     r#"{"task": "Look into it", "title": "Research", "machine": "Devbox 1"}"#,
-                    r#"{"taskId": 10, "childThreadId": 10}"#,
+                    r#"{"threadId": 10, "childThreadId": 10}"#,
                 ),
             ],
             cx,

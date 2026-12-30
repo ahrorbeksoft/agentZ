@@ -197,7 +197,7 @@ fn arguments_of(arguments: &Value) -> Map<String, Value> {
 fn threads_started(tool: &str, arguments: &Map<String, Value>) -> usize {
     match tool {
         "agentz_thread_launch" => 1,
-        "create_threads" => arguments
+        "agentz_thread_launch_many" => arguments
             .get("threads")
             .and_then(Value::as_array)
             .map_or(0, Vec::len),
@@ -511,7 +511,7 @@ impl Server {
                 "agentz_thread_launch",
                 (format!("Started {A_THREAD}"), started(value)),
             ),
-            "create_threads" => {
+            "agentz_thread_launch_many" => {
                 let threads: Vec<ThreadId> = value["threads"]
                     .as_array()
                     .into_iter()
@@ -522,7 +522,10 @@ impl Server {
                     1 => format!("Started {A_THREAD}"),
                     count => format!("Started {count} threads"),
                 };
-                ("create_threads", (summary, threads.first().copied()))
+                (
+                    "agentz_thread_launch_many",
+                    (summary, threads.first().copied()),
+                )
             }
             "agentz_thread_send" => ("agentz_thread_send", did_to("Wrote in")?),
             "agentz_thread_interrupt" => ("agentz_thread_interrupt", did_to("Stopped")?),
@@ -536,8 +539,8 @@ impl Server {
                 };
                 ("agentz_thread_organize", did_to(did)?)
             }
-            "agentz_pending_request" if value.get("answered").is_some() => {
-                ("agentz_pending_request", did_to("Answered a question in")?)
+            "agentz_thread_questions" if value.get("answered").is_some() => {
+                ("agentz_thread_questions", did_to("Answered a question in")?)
             }
             "agentz_project_add" => (
                 "agentz_project_add",

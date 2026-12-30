@@ -1,4 +1,4 @@
-//! A secret an agent asks the user for with `request_secret` (design/secrets), after t3code's
+//! A secret an agent asks the user for with `agentz_secret_request` (design/secrets), after t3code's
 //! secret requests: the card in the thread, what the user answers, and what's kept of it.
 //!
 //! None of it ever holds the value. It goes once from the card to the thread's server in a

@@ -37,19 +37,19 @@ use crate::server::ClientId;
 /// The tools that take `machine`, run on that machine's checkout of the project, or for
 /// [`MACHINE_TOOLS`], on the machine.
 pub(super) const RELAYED_TOOLS: [&str; 22] = [
-    "orchestrator_capabilities",
-    "agentz_usage",
+    "agentz_agent_capabilities",
+    "agentz_usage_limits",
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_launch",
-    "create_threads",
+    "agentz_thread_launch_many",
     "agentz_thread_send",
     "agentz_thread_wait",
     "agentz_thread_interrupt",
     "agentz_thread_update",
     "agentz_thread_organize",
     "agentz_thread_diff",
-    "delegate_task",
+    "agentz_subthread_start",
     "agentz_workspace_list",
     "agentz_terminal_list",
     "agentz_terminal_start",
@@ -66,7 +66,7 @@ pub(super) const RELAYED_TOOLS: [&str; 22] = [
 /// usage. The project's checkout goes along when there is one, for its terminals and
 /// as commands' folder.
 pub(super) const MACHINE_TOOLS: [&str; 9] = [
-    "agentz_usage",
+    "agentz_usage_limits",
     "agentz_terminal_list",
     "agentz_terminal_start",
     "agentz_terminal_send",
@@ -100,7 +100,7 @@ pub(in crate::server) const REMOTE_TASK_POLL_INTERVAL: Duration = Duration::from
 /// A poll that gets no answer is given up on, and asked again next time.
 const REMOTE_TASK_POLL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The thread statuses and work states a task on another machine reports with `task_status`.
+/// The thread statuses and work states a task on another machine reports with `agentz_subthread_status`.
 const THREAD_STATUSES: [&str; 8] = [
     "failed",
     "needs_login",
@@ -382,7 +382,7 @@ impl Server {
             return Some(Err(invalid(format!("{name} only works on this machine."))));
         }
         // Delegating keeps a subthread here for the task, so it takes machine itself.
-        if name == "delegate_task" {
+        if name == "agentz_subthread_start" {
             return None;
         }
         let needs_project = !MACHINE_TOOLS.contains(&name) && !caller.is_chat();
@@ -404,7 +404,7 @@ impl Server {
         {
             let launches: Vec<&mut Map<String, Value>> = match name {
                 "agentz_thread_launch" => vec![&mut arguments],
-                "create_threads" => arguments
+                "agentz_thread_launch_many" => arguments
                     .get_mut("threads")
                     .and_then(Value::as_array_mut)
                     .into_iter()
@@ -633,17 +633,20 @@ impl Server {
             delegation,
         } = remote;
         let machine = target.machine.clone();
-        let delegated = self.relay(target, "delegate_task", Value::Object(arguments));
+        let delegated = self.relay(target, "agentz_subthread_start", Value::Object(arguments));
         async move {
             let delegated = delegated.await;
             Box::new(move |server: &mut Server, parent: ThreadId| {
                 let delegated = delegated?;
-                let thread = delegated["taskId"].as_u64().map(ThreadId).ok_or_else(|| {
-                    failure(
-                        "orchestration_error",
-                        format!("{machine} didn't say which task it started."),
-                    )
-                })?;
+                let thread = delegated["threadId"]
+                    .as_u64()
+                    .map(ThreadId)
+                    .ok_or_else(|| {
+                        failure(
+                            "orchestration_error",
+                            format!("{machine} didn't say which task it started."),
+                        )
+                    })?;
                 let task = Task {
                     runs_on: Some(RemoteThread { machine, thread }),
                     ..delegation.task(parent, prompt)
@@ -659,7 +662,7 @@ impl Server {
         .boxed()
     }
 
-    /// Sends more work to a task on another machine, as `task_send` there: an ended one runs
+    /// Sends more work to a task on another machine, as `agentz_subthread_send` there: an ended one runs
     /// again, so the subthread here is followed again until it ends once more.
     pub(super) fn task_send_elsewhere(&mut self, task: ThreadId, arguments: &Arguments) -> Outcome {
         let (target, thread) = self.remote_task_target(task).ok_or_else(|| {
@@ -669,8 +672,8 @@ impl Server {
             )
         })??;
         let mut arguments = arguments.0.clone();
-        arguments.insert("taskId".into(), json!(thread.0));
-        let sent = self.relay(target, "task_send", Value::Object(arguments));
+        arguments.insert("threadId".into(), json!(thread.0));
+        let sent = self.relay(target, "agentz_subthread_send", Value::Object(arguments));
         Ok(Step::Then(
             async move {
                 let sent = sent.await;
@@ -679,7 +682,7 @@ impl Server {
                     server.reopen_task(task);
                     server.projects.set_thread_working(task, true);
                     // Its id there means nothing to the parent; this one is the task's.
-                    sent["taskId"] = json!(task.0);
+                    sent["threadId"] = json!(task.0);
                     Ok(Step::Done(sent))
                 }) as Continuation
             }
@@ -716,7 +719,11 @@ impl Server {
                 continue;
             };
             self.relays.polling.insert(task);
-            let status = self.relay(target, "task_status", json!({"taskId": thread.0}));
+            let status = self.relay(
+                target,
+                "agentz_subthread_status",
+                json!({"threadId": thread.0}),
+            );
             let status = async move {
                 tokio::time::timeout(REMOTE_TASK_POLL_TIMEOUT, status)
                     .await
@@ -817,7 +824,7 @@ impl Server {
         )
     }
 
-    /// `agentz_pending_request` on a task delegated to another machine, by its id here: asked
+    /// `agentz_thread_questions` on a task delegated to another machine, by its id here: asked
     /// there of its thread, and answered with this id, the one its parent knows.
     pub(super) fn pending_request_elsewhere(
         &mut self,
@@ -830,7 +837,7 @@ impl Server {
         };
         let mut arguments = arguments.0.clone();
         arguments.insert("threadId".into(), json!(thread.0));
-        let answer = self.relay(target, "agentz_pending_request", Value::Object(arguments));
+        let answer = self.relay(target, "agentz_thread_questions", Value::Object(arguments));
         Some(Ok(Step::Background(
             async move {
                 let mut answer = answer.await.map_err(|mut failure| {
@@ -868,8 +875,8 @@ impl Server {
         };
         let cancelled = self.relay(
             target,
-            "task_cancel",
-            json!({"taskId": thread.0, "reason": reason}),
+            "agentz_subthread_cancel",
+            json!({"threadId": thread.0, "reason": reason}),
         );
         self.runtime.spawn(async move {
             if let Err(failure) = cancelled.await {
@@ -1053,7 +1060,7 @@ impl Server {
         )
     }
 
-    /// The other machines, for `orchestrator_capabilities`.
+    /// The other machines, for `agentz_agent_capabilities`.
     pub(super) fn add_machines(&self, caller: Caller, capabilities: &mut Value) {
         if caller.app.is_some() {
             return;
@@ -1085,13 +1092,13 @@ impl Server {
                 "agentz_thread_list without projectId lists the threads of every machine's \
                  projects, each with its machine. Pass machine to agentz_thread_read, \
                  agentz_thread_diff and agentz_workspace_list (with that machine's projectId) \
-                 to read there, and to orchestrator_capabilities for that machine's projects."
+                 to read there, and to agentz_agent_capabilities for that machine's projects."
             );
             return;
         }
         capabilities["features"]["otherMachines"] = json!(
             "Tools that take machine run on that machine's checkout of this project. Pass machine \
-             to orchestrator_capabilities for its agents. Run one-off commands there with \
+             to agentz_agent_capabilities for its agents. Run one-off commands there with \
              agentz_command_run. The terminal tools, agentz_command_run and \
              agentz_project_add also work on a machine without this project: open a terminal \
              there with agentz_terminal_start (machine and folder), clone the repository, then \

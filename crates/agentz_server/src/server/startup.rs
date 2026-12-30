@@ -62,6 +62,7 @@ impl Server {
         #[cfg(unix)]
         let mut config = config;
         let data_dir = config.data_dir;
+        crate::migrations::run(&data_dir)?;
         // Started empty instead, the server would take every thread for deleted, and remove
         // their transcripts and attachments as it starts.
         let mut projects = ProjectStore::load(Some(data_dir.join("state.json")))

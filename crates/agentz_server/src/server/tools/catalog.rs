@@ -94,7 +94,7 @@ const MACHINE_TARGET_TOOLS: [&str; 13] = [
     "agentz_machine_keep_running",
     "agentz_machine_update_server",
     "agentz_machine_restart",
-    "agentz_shared_use",
+    "agentz_settings_use_shared",
     "agentz_thread_move",
 ];
 

@@ -1,4 +1,4 @@
-//! Switching a delegated task's agent, account or model with `task_send`, as the user's
+//! Switching a delegated task's agent, account or model with `agentz_subthread_send`, as the user's
 //! model picker does.
 
 use super::*;
@@ -21,7 +21,7 @@ async fn task_send_switches_a_task_to_another_account_with_its_message() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "hello", "title": "Helper"}),
             )
             .await,
@@ -32,8 +32,8 @@ async fn task_send_switches_a_task_to_another_account_with_its_message() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(parent),
-            "task_send",
-            json!({"taskId": helper.0, "message": "next", "agentId": "nobody"}),
+            "agentz_subthread_send",
+            json!({"threadId": helper.0, "message": "next", "agentId": "nobody"}),
         )
         .await;
     assert_eq!(code, "provider_unavailable");
@@ -45,8 +45,8 @@ async fn task_send_switches_a_task_to_another_account_with_its_message() {
     let sent = client
         .tool(
             parent,
-            "task_send",
-            json!({"taskId": helper.0, "message": "next", "account": work.0.to_string()}),
+            "agentz_subthread_send",
+            json!({"threadId": helper.0, "message": "next", "account": work.0.to_string()}),
         )
         .await;
     assert_eq!(sent["delivery"], json!("started"), "{sent}");

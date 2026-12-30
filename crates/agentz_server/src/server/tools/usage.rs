@@ -1,4 +1,4 @@
-//! `agentz_usage`: how much of each account's limits is used, so an agent can choose where to
+//! `agentz_usage_limits`: how much of each account's limits is used, so an agent can choose where to
 //! send work. It answers from the reads agentZ already keeps (each account's last
 //! [`StatusRead`](agentz_protocol::accounts::StatusRead) in `agents/accounts.json`) and never
 //! reads an account itself, since some vendors (Antigravity's) ask not to be polled. Nothing
@@ -24,7 +24,7 @@ impl Server {
         };
         let now = SystemTime::now();
         let registry = self.registry_snapshot();
-        // As orchestrator_capabilities lists them: those agentZ runs, on accounts it keeps.
+        // As agentz_agent_capabilities lists them: those agentZ runs, on accounts it keeps.
         let agents: Vec<_> = registry
             .agents
             .iter()
@@ -167,13 +167,13 @@ fn windows_usage(windows: &[LimitWindow], now: SystemTime) -> Vec<Value> {
 
 pub(super) fn definitions() -> Vec<Value> {
     vec![json!({
-        "name": "agentz_usage",
+        "name": "agentz_usage_limits",
         "title": "Read agents' usage",
-        "description": "Tell how much of each account's usage limits is used, to choose which agent and account to send work to (agentId and account in delegate_task, agentz_thread_launch and the like). Lists each agent agentZ runs on this machine, then each of its accounts: its account key and name (as orchestrator_capabilities names them), whether it's logged in, its email and plan, each limit window (label, usedPercent, resetsAt, lengthSeconds), other pools of limits for some of its models when it has them, whether it's usedUp (at its limit, until usedUpUntil), when the reading was taken (readAt), and whether it's the agent's account for new threads (isDefault). These are the readings agentZ already took; this never asks the vendor.",
+        "description": "Tell how much of each account's usage limits is used, to choose which agent and account to send work to (agentId and account in agentz_subthread_start, agentz_thread_launch and the like). Lists each agent agentZ runs on this machine, then each of its accounts: its account key and name (as agentz_agent_capabilities names them), whether it's logged in, its email and plan, each limit window (label, usedPercent, resetsAt, lengthSeconds), other pools of limits for some of its models when it has them, whether it's usedUp (at its limit, until usedUpUntil), when the reading was taken (readAt), and whether it's the agent's account for new threads (isDefault). These are the readings agentZ already took; this never asks the vendor.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agentId": {"type": "string", "maxLength": 256, "description": "Only this agent, from orchestrator_capabilities."},
+                "agentId": {"type": "string", "maxLength": 256, "description": "Only this agent, from agentz_agent_capabilities."},
                 "account": {"type": "string", "maxLength": 256, "description": "Only this account, by its account key or name."},
             },
             "additionalProperties": false,

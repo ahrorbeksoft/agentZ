@@ -34,7 +34,7 @@ pub(super) fn action(
         "agentz_mcp_server_enable" => Some(mcp_server_enable(server, arguments)),
         "agentz_mcp_server_delete" => Some(mcp_server_delete(server, arguments)),
         "agentz_mcp_server_keep_off" => Some(mcp_server_keep_off(server, arguments)),
-        "agentz_shared_use" => Some(shared_use(arguments)),
+        "agentz_settings_use_shared" => Some(shared_use(arguments)),
         _ => None,
     }
 }
@@ -516,7 +516,7 @@ fn mcp_server_keep_off(
     ))
 }
 
-/// `agentz_shared_use`: a machine's own/Shared switch for one section, as Settings ›
+/// `agentz_settings_use_shared`: a machine's own/Shared switch for one section, as Settings ›
 /// Shared's rows show it.
 fn shared_use(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> {
     let machine = arg::text(arguments, "machine");
@@ -539,7 +539,7 @@ fn shared_use(arguments: &Map<String, Value>) -> Result<CatalogAction, Failure> 
                 "keep their own, leaving"
             }
         )],
-        format!("agentz_shared_use:{machine}:{section}"),
+        format!("agentz_settings_use_shared:{machine}:{section}"),
         SharedCall::UseShared {
             machine,
             section,

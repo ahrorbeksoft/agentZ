@@ -555,9 +555,9 @@ pub struct AgentView {
     subthread_changes_asked_for: HashMap<ThreadId, Option<SystemTime>>,
     _subthread_change_loads: HashMap<ThreadId, Task<()>>,
     /// The subthreads at work with a line in a card, which says what they do now: the agent's
-    /// own subagents and those `delegate_task` started.
+    /// own subagents and those `agentz_subthread_start` started.
     subagent_threads: HashMap<ThreadId, (Entity<AgentThread>, Subscription)>,
-    /// The subthreads each `delegate_task` or `delegate_tasks` call started, and each card of
+    /// The subthreads each `agentz_subthread_start` or `agentz_subthread_start_many` call started, and each card of
     /// the agent's own subagents, by the call's entry, in order.
     delegated_subthreads: BTreeMap<usize, Vec<ThreadId>>,
     /// How many rows the card of started subthreads, or how many results a notice, shows, by
@@ -587,7 +587,7 @@ pub struct AgentView {
     setup_cards: Vec<Entity<crate::setup_card::SetupCardView>>,
     /// The answered cards whose rows were remeasured for their folded line.
     folded_setup_cards: Vec<u64>,
-    /// The secrets the agent waits for (`request_secret`, design/secrets).
+    /// The secrets the agent waits for (`agentz_secret_request`, design/secrets).
     secret_cards: Vec<Entity<crate::secret_card::SecretCard>>,
     /// The question's, form's or secret's card that had the keys when last drawn.
     card_with_keys: Option<gpui::EntityId>,

@@ -218,9 +218,9 @@ fn agentzs_tools_open_what_they_made(cx: &mut TestAppContext) {
             vec![
                 Entry::UserMessage("Delegate it".into()),
                 mcp_call(
-                    "agentz___delegate_task",
+                    "agentz___agentz_subthread_start",
                     r#"{"task": "Research the bug", "title": "Research"}"#,
-                    r#"{"taskId": 7, "childThreadId": 7, "title": "Research"}"#,
+                    r#"{"threadId": 7, "childThreadId": 7, "title": "Research"}"#,
                 ),
             ],
             cx,

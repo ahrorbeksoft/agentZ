@@ -1,5 +1,5 @@
 //! Devin's fusion model grammar end to end (`design/devin-fusion`, plan §6):
-//! `orchestrator_capabilities`' `fusion` section over `MOCK_MODELS_FILE`, launching on a
+//! `agentz_agent_capabilities`' `fusion` section over `MOCK_MODELS_FILE`, launching on a
 //! pairing with `sidekick`, a `model` asking for `fusion` or a lead, the shared
 //! `default_fusion` and each account's remembered sidekick, and a requested effort the
 //! target model doesn't have failing the launch as `effort_unavailable` instead of running
@@ -75,7 +75,9 @@ async fn devin_server(models_file: PathBuf) -> Option<(TestServer, TestClient, T
 async fn delegate(client: &mut TestClient, parent: ThreadId, arguments: Value) -> Value {
     let mut arguments = arguments;
     arguments["mode"] = json!("wait");
-    client.tool(parent, "delegate_task", arguments).await
+    client
+        .tool(parent, "agentz_subthread_start", arguments)
+        .await
 }
 
 /// The ids a capabilities list (`models`, `fusion.leads`, …) names, in order.
@@ -90,12 +92,20 @@ fn ids(list: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `delegate_task`'s failure as the tool's failure value.
+/// `agentz_subthread_start`'s failure as the tool's failure value.
 async fn refusal(client: &mut TestClient, parent: ThreadId, arguments: Value) -> Value {
     let result = client
-        .call_tool(ToolCaller::Thread(parent), "delegate_task", arguments)
+        .call_tool(
+            ToolCaller::Thread(parent),
+            "agentz_subthread_start",
+            arguments,
+        )
         .await;
-    assert!(result.is_error, "delegate_task succeeded: {}", result.value);
+    assert!(
+        result.is_error,
+        "agentz_subthread_start succeeded: {}",
+        result.value
+    );
     result.value
 }
 
@@ -105,7 +115,7 @@ async fn capabilities_advertise_fusion() {
         return;
     };
     let capabilities = client
-        .tool(thread, "orchestrator_capabilities", json!({}))
+        .tool(thread, "agentz_agent_capabilities", json!({}))
         .await;
     let agent = &capabilities["agents"][0];
     // The `fusion-` pairings fold into `fusion`; every name loses its effort words.
@@ -163,7 +173,7 @@ async fn capabilities_advertise_the_recording() {
         return;
     };
     let capabilities = client
-        .tool(thread, "orchestrator_capabilities", json!({}))
+        .tool(thread, "agentz_agent_capabilities", json!({}))
         .await;
     let agent = &capabilities["agents"][0];
     assert_eq!(agent["models"].as_array().map(Vec::len), Some(67));
@@ -222,7 +232,7 @@ async fn a_lead_alone_uses_the_default_then_the_remembered_sidekick() {
         })
         .await;
     let capabilities = client
-        .tool(thread, "orchestrator_capabilities", json!({}))
+        .tool(thread, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(
         capabilities["agents"][0]["fusion"]["default"],
@@ -312,7 +322,7 @@ async fn an_effort_for_the_target_model() {
 
     // With two models' efforts learned and different, the capabilities say so.
     let capabilities = client
-        .tool(thread, "orchestrator_capabilities", json!({}))
+        .tool(thread, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(
         capabilities["agents"][0]["effortsDependOnModel"],
@@ -347,7 +357,7 @@ async fn an_effort_the_model_doesnt_have_fails() {
     let result = client
         .call_tool(
             ToolCaller::Thread(thread),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "write a haiku", "model": "gemini-4-neon-high", "effort": "max"}),
         )
         .await;
@@ -546,7 +556,7 @@ async fn hidden_models_stay_launchable() {
         )])))
         .await;
     let capabilities = client
-        .tool(thread, "orchestrator_capabilities", json!({}))
+        .tool(thread, "agentz_agent_capabilities", json!({}))
         .await;
     let agent = &capabilities["agents"][0];
     assert!(!ids(&agent["models"]).iter().any(|id| id == "swe-2-high"));
@@ -678,7 +688,7 @@ async fn fusion_memory_is_per_account() {
     // And in capabilities each account's entry only gets `sameAsAgent` when it offers what
     // the agent's does.
     let capabilities = client
-        .tool(thread, "orchestrator_capabilities", json!({}))
+        .tool(thread, "agentz_agent_capabilities", json!({}))
         .await;
     let accounts = capabilities["agents"][0]["accounts"]
         .as_array()
@@ -693,7 +703,7 @@ async fn fusion_memory_is_per_account() {
     assert_eq!(accounts[1]["sameAsAgent"], json!(true));
 }
 
-/// `agentz_thread_launch` takes the same `model`/`sidekick`/`effort` as `delegate_task`.
+/// `agentz_thread_launch` takes the same `model`/`sidekick`/`effort` as `agentz_subthread_start`.
 #[tokio::test(flavor = "multi_thread")]
 async fn thread_launch_takes_a_pairing() {
     let Some((_server, mut client, thread)) = devin_server(models_fixture()).await else {
@@ -765,7 +775,7 @@ async fn a_sidekick_pick_keeps_the_sessions_effort() {
 async fn speed_of_task(client: &mut TestClient, parent: ThreadId, arguments: Value) -> String {
     let done = delegate(client, parent, arguments).await;
     assert_eq!(done["status"], json!("completed"), "{done}");
-    let task = ThreadId(done["taskId"].as_u64().expect("a task id"));
+    let task = ThreadId(done["threadId"].as_u64().expect("a task id"));
     client.wait_until_ready(task).await;
     speed_of(client, task).expect("the model has speeds")
 }

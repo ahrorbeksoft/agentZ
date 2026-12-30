@@ -177,8 +177,10 @@ Agents › Mock, or write it to
   that trades speed for bytes. Stripping symbols and LTO are fine.
 - **No backwards compatibility.** The user updates the app and every machine's server together.
   Change the protocol, requests, state files and settings freely: no fallbacks for older servers
-  or apps, no old fields kept, no migrations. Only keep the user's data loading: a new field in a
-  state file gets `#[serde(default)]`, so an old file doesn't lose their threads.
+  or apps, no old fields kept. What's in the user's data directory is changed as t3code does (the
+  user's word of December 30, 2026): a numbered step in `agentz_server/src/migrations.rs` rewrites
+  it once as the server starts, and the rest of the code knows only the new form. A field that's
+  only added needs no step: it gets `#[serde(default)]`, so an old file still loads.
 - **Every login is agentZ's.** agentZ never runs an agent on its own login, the one its CLI
   shares, nor an agent it can't keep accounts for (the user's word of December 8, 2026):
   threads from before on an agent's own login are kept to read (Accounts in
@@ -321,7 +323,7 @@ From Zed's guidelines, which this code follows:
   prompts call agentZ's tools there with `mcp/message`; `mcp-cancel <tool> <json>` cancels
   the call as soon as it's sent ("MCP: error -32800"), and `mcp-progress <tool> <json>` counts
   how often the call said it was still at work ("MCP: progress 4"). `secret <json>` calls
-  `request_secret` that way, reported as Claude Agent reports an MCP call, and answers
+  `agentz_secret_request` that way, reported as Claude Agent reports an MCP call, and answers
   "Secret: <status>", once saved with each file's length and SHA-256, never the value, as it
   answers the message agentZ sends for a card answered after its call; `secret-cancel <json>`
   cancels the call as soon as it's sent, or through the bridge once a `give-up` file is in the

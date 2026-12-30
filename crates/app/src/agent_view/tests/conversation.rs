@@ -43,7 +43,7 @@ fn turns_with_a_notice(thread: &Entity<AgentThread>, cx: &mut VisualTestContext)
         if turn == 1 {
             notice = entries.len();
             entries.push(Entry::UserMessage(
-                "Delegated task 7 reached a terminal state. Use task_status with taskId 7 \
+                "Delegated task 7 reached a terminal state. Use agentz_subthread_status with threadId 7 \
                  to read the result."
                     .into(),
             ));

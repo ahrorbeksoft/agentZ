@@ -1,5 +1,5 @@
 //! Devin's fusion support in the agent-control tools (`design/devin-fusion`, plan §§3 and
-//! 5): how `orchestrator_capabilities` lists a Devin-grammar agent's models with its `fusion`
+//! 5): how `agentz_agent_capabilities` lists a Devin-grammar agent's models with its `fusion`
 //! section (decisions 4 B and 5 B), and how a launch or delegated task resolves `model`,
 //! `sidekick` and an `effort` meant for the model the session switches to.
 
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Failure, failure, model_choices};
 
-/// What a fusion pairing is, as `orchestrator_capabilities` says it (decision 5 B).
+/// What a fusion pairing is, as `agentz_agent_capabilities` says it (decision 5 B).
 const FUSION_ABOUT: &str = "Fusion: the lead plans, reviews and answers; the sidekick, which costs a fraction of the \
      lead, reads, edits and runs.";
 

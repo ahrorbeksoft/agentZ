@@ -1,4 +1,4 @@
-//! `request_secret` (design/secrets): the mock agent asks for secrets over its ACP connection,
+//! `agentz_secret_request` (design/secrets): the mock agent asks for secrets over its ACP connection,
 //! as Claude Agent would through agentZ's MCP server, and the test answers its cards as the
 //! user would from the app. Every value is searched for where it must never be.
 
@@ -92,7 +92,7 @@ async fn answer_to_message(client: &mut TestClient, connection: ConnectionId) ->
                 && matches!(
                     thread.entries(),
                     [.., Entry::UserMessage(sent), Entry::AgentMessage(_)]
-                        if sent.starts_with("The user answered your request_secret card")
+                        if sent.starts_with("The user answered your agentz_secret_request card")
                 )
         })
         .await;
@@ -188,7 +188,7 @@ async fn a_saved_secret_reaches_only_its_file() {
     let pending = client
         .tool(
             thread_id,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "list"}),
         )
         .await;
@@ -539,7 +539,11 @@ async fn fields_pasted_values_and_retries() {
         let arguments = arguments.clone();
         tokio::spawn(async move {
             asker
-                .call_tool(ToolCaller::Thread(thread_id), "request_secret", arguments)
+                .call_tool(
+                    ToolCaller::Thread(thread_id),
+                    "agentz_secret_request",
+                    arguments,
+                )
                 .await
         })
     };
@@ -558,7 +562,9 @@ async fn fields_pasted_values_and_retries() {
         .await;
     let first = first.await.expect("answered");
     assert!(!first.is_error, "{}", first.value);
-    let retried = client.tool(thread_id, "request_secret", arguments).await;
+    let retried = client
+        .tool(thread_id, "agentz_secret_request", arguments)
+        .await;
     assert_eq!(retried["file"], first.value["file"]);
     assert!(!first.value.to_string().contains("sudo-pass"));
 
@@ -567,7 +573,7 @@ async fn fields_pasted_values_and_retries() {
         client
             .tool_failure(
                 ToolCaller::Directory(server.project_dir.path().to_path_buf()),
-                "request_secret",
+                "agentz_secret_request",
                 json!({"label": "Token", "reason": "r"}),
             )
             .await,
@@ -577,7 +583,7 @@ async fn fields_pasted_values_and_retries() {
         client
             .tool_failure(
                 ToolCaller::Thread(thread_id),
-                "request_secret",
+                "agentz_secret_request",
                 json!({"label": "Token", "reason": "r", "url": "file:///etc/passwd"}),
             )
             .await,
@@ -608,9 +614,9 @@ async fn a_task_waits_for_its_card() {
     stop_calls_waiting(&server).await;
     let task = r#"secret {"label": "PIN", "reason": "Pairs the phone."}"#;
     let delegated = client
-        .tool(parent, "delegate_task", json!({"task": task}))
+        .tool(parent, "agentz_subthread_start", json!({"task": task}))
         .await;
-    let subthread = ThreadId(delegated["taskId"].as_u64().expect("a task"));
+    let subthread = ThreadId(delegated["threadId"].as_u64().expect("a task"));
     let asking = ConnectionId::Thread(subthread);
     client.subscribe_thread(asking).await;
     assert_eq!(
@@ -618,7 +624,11 @@ async fn a_task_waits_for_its_card() {
         "Secret: waiting_for_user"
     );
     let status = client
-        .tool(parent, "task_status", json!({"taskId": subthread.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": subthread.0}),
+        )
         .await;
     assert_ne!(status["status"], json!("completed"), "{status}");
 

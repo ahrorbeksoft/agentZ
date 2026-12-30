@@ -29,7 +29,7 @@ pub use wordings::{CATALOG_WORDINGS, CatalogWording, catalog_wording};
 /// catalog's.
 pub const ASKING_TOOLS: [&str; 29] = [
     "agentz_agent_uninstall",
-    "agentz_custom_agent_remove",
+    "agentz_agent_custom_remove",
     "agentz_account_use_limit_reset",
     "agentz_account_log_out",
     "agentz_account_remove",
@@ -347,12 +347,12 @@ pub fn settings_place(
     Some(match tool {
         "agentz_agent_install" | "agentz_agent_update" => agent()?,
         // A new custom agent has no id until it's saved.
-        "agentz_custom_agent_save" => agent().unwrap_or(SettingsPlace::Agents),
-        "agentz_agent_uninstall" | "agentz_registry_refresh" | "agentz_custom_agent_remove" => {
-            SettingsPlace::Agents
-        }
+        "agentz_agent_custom_save" => agent().unwrap_or(SettingsPlace::Agents),
+        "agentz_agent_uninstall"
+        | "agentz_agent_registry_refresh"
+        | "agentz_agent_custom_remove" => SettingsPlace::Agents,
         "agentz_agent_sessions_import" => agent()?,
-        "agentz_shared_use" => match text("section") {
+        "agentz_settings_use_shared" => match text("section") {
             Some("skills") => SettingsPlace::Skills,
             Some("mcp_servers") => SettingsPlace::McpServers,
             Some("thread_titles") => SettingsPlace::ThreadTitles,
@@ -376,13 +376,13 @@ pub fn settings_place(
         tool if tool.starts_with("agentz_machine_") && tool != "agentz_machine_list" => {
             SettingsPlace::Machines
         }
-        "agentz_cleanup_rules"
-        | "agentz_clean_up_now"
-        | "agentz_clean_build_output"
+        "agentz_storage_cleanup_rules"
+        | "agentz_storage_clean_up"
+        | "agentz_storage_clean_build_output"
         | "agentz_storage_clear" => SettingsPlace::Storage,
         "agentz_thread_order" => SettingsPlace::Threads,
-        "agentz_title_generation_set" => SettingsPlace::ThreadTitles,
-        "agentz_terminal_shell" => SettingsPlace::General,
+        "agentz_settings_title_generation" => SettingsPlace::ThreadTitles,
+        "agentz_settings_terminal_shell" => SettingsPlace::General,
         "agentz_settings_set" => setting_key_place(text("key")?)?,
         _ => return None,
     })

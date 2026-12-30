@@ -218,7 +218,7 @@ async fn changes_take_the_sessions_credential_and_a_top_level_thread() {
     let delegated = client
         .tool(
             thread_id,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "a delegated task"}),
         )
         .await;

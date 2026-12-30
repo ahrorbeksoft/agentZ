@@ -1,6 +1,6 @@
 //! Secrets a catalog call leaves to the user, with `{"ask": true, "label": "…"}` as a value of
 //! `env`, `headers` or `add` (`design/agent-control-everything`, topic 16 A): the call raises
-//! `request_secret`'s card (`tools/secret_requests.rs`) with a field for each, waits as that
+//! `agentz_secret_request`'s card (`tools/secret_requests.rs`) with a field for each, waits as that
 //! one does, and once the user saves, the tool's own action runs with the values in their
 //! places. So nothing of the change is made before, its other values included, and it's made
 //! by the same code as one that asks for nothing.
@@ -99,7 +99,7 @@ fn kept_in(server: &Server, tool: &Tool, arguments: &Map<String, Value>) -> Stri
 fn subject(server: &Server, tool: &Tool, arguments: &Map<String, Value>) -> String {
     match tool.name {
         "agentz_mcp_server_save" => format!("the MCP server {}", arg::text(arguments, "name")),
-        "agentz_custom_agent_save" => format!("the custom agent {}", arg::text(arguments, "name")),
+        "agentz_agent_custom_save" => format!("the custom agent {}", arg::text(arguments, "name")),
         _ => {
             let agent_id = AgentId::new(arg::text(arguments, "agentId"));
             format!("{}'s environment", server.agent_name(&agent_id))
@@ -185,7 +185,7 @@ impl Server {
             }
         }
         let changes_existing = self.setting_exists(tool.name, arguments);
-        if tool.name == "agentz_custom_agent_save"
+        if tool.name == "agentz_agent_custom_save"
             && !changes_existing
             && let Some(agent_id) = arg::opt_text(arguments, "agentId")
         {
@@ -245,7 +245,7 @@ impl Server {
                     .unwrap_or_else(|| arg::text(arguments, "name"));
                 self.mcp_servers.iter().any(|server| server.name == name)
             }
-            "agentz_custom_agent_save" => arg::opt_text(arguments, "agentId")
+            "agentz_agent_custom_save" => arg::opt_text(arguments, "agentId")
                 .is_some_and(|agent_id| self.custom_agents.contains_key(&AgentId::new(agent_id))),
             _ => true,
         }

@@ -9,7 +9,7 @@ use agentz_protocol::instructions::Instructions;
 use agentz_protocol::message_search::MessageSearch;
 use agentz_protocol::{Request, Response};
 
-use super::settings::project;
+use super::settings::{project, project_name};
 use super::{
     CatalogAction, Failure, Server, Start, Tool, answered, arg, bare, failure, invalid, request,
 };
@@ -153,6 +153,7 @@ fn project_skill_list(
                 .collect();
             Some(json!({
                 "projectId": project_id.0,
+                "projectName": project.name().to_string(),
                 "sharedWithEveryAgent": project.share_project_skills,
                 "skills": skills,
                 "error": found.error,
@@ -160,15 +161,6 @@ fn project_skill_list(
         },
     );
     Ok(bare(String::new(), Vec::new(), String::new(), start))
-}
-
-/// The project's name for the card and the log.
-fn project_name(server: &Server, project_id: projects::ProjectId) -> String {
-    server
-        .projects
-        .project(project_id)
-        .map(|project| project.name().to_string())
-        .unwrap_or_else(|| project_id.0.to_string())
 }
 
 fn project_skills_share(
@@ -187,7 +179,7 @@ fn project_skills_share(
         format!("agentz_project_skills_share:{}", project_id.0),
         request(
             Request::SetProjectSkills { project_id, on },
-            json!({"sharedWithEveryAgent": on}),
+            json!({"sharedWithEveryAgent": on, "projectName": name}),
         ),
     ))
 }
@@ -213,7 +205,7 @@ fn project_skill_keep_off(
                 name: skill.clone(),
                 off,
             },
-            json!({"name": skill, "keptOff": off}),
+            json!({"name": skill, "keptOff": off, "projectName": name}),
         ),
     ))
 }

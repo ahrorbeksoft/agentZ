@@ -658,6 +658,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 |---|---|---|
 | `state.json` | server | Projects, threads, workspaces, and the names of the connected apps that started or wrote in them |
 | `spaces.json` | server | From 0.8 and before, when agentZ had workspaces: the server makes its shells terminal threads as it starts, and removes it (Shells from a workspace, under Terminals) |
+| `migrations.json` | server | Which of the numbered changes to the kept data are done (`migrations.rs`, after t3code's `Migrations.ts`): each runs once as the server starts, and a server older than the data doesn't start on it |
 | `queues.json` | server | Each thread's queued messages, whether the first one steers, and those being sent that its conversation doesn't show yet |
 | `workspace-setups.json` | server | First messages waiting for their thread's new worktree or pasture, with how far each has come |
 | `terminal-agents.json` | server | The agent CLI each terminal thread runs, with its folder and session, to resume it after a restart |
@@ -682,7 +683,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `model-prices.json` | server | Model prices set on this machine (Stats › a model's Set Price), by model |
 | `auto-archive.json` | server | Days of inactivity after which threads are archived (Settings › Threads), a number or null |
 | `subthread-limit.json` | server | How many delegated tasks a thread runs at once (Settings › Subthreads › Subthreads at once), a number, or null for no limit |
-| `model-preferences.json` | server | Shared's model choices for each agent (hidden models and their order), a copy of the app's, so `orchestrator_capabilities` names only the models shown |
+| `model-preferences.json` | server | Shared's model choices for each agent (hidden models and their order), a copy of the app's, so `agentz_agent_capabilities` names only the models shown |
 | `instructions.md`, `instructions.json` | server | The user's own instructions for every agent and account (Settings › Instructions): the text and the "each agent's own" switch |
 | `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
 | `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
@@ -695,7 +696,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `moves/answers.json` | server | What this machine decided of each thread sent to it, imported as which thread or refused and why, by move. Never pruned: the other machine goes by it whenever it asks again |
 | `chats/<date>-<first words>-<id>/` | server | Each chat's folder, made with its first message and removed with the chat |
 | `artifacts/<id>/` | server | An artifact: `meta.json` (title, kind, versions, its thread and project), `pages/<version>.md` (a document) or `.json` (a design), each version's files (`files/<version>/`: a document's downloads, a design's pictures and pages), small copies of a design's pictures for the artifacts page (`thumbnails/<version>/`, made as they first show), and a design's picks (`picks/<version>.json`) |
-| `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `request_secret` card (or an agent passed as `value`, or the user added to a message), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
+| `secrets/files/<32 hex>`, `secrets/index.json` | server | Secrets the user gave in a `agentz_secret_request` card (or an agent passed as `value`, or the user added to a message), one owner-only file a value in a `0700` folder, deleted after 24 hours or sooner; the index (no values) names each file's thread and request (Secret requests) |
 | `artifacts/server.json`, `artifacts/theme.json`, `artifacts/design-defaults.json` | server | The pages server's port and token, kept so links keep working, the app's theme for pages, and the design defaults from Settings |
 | `node/` | server | Downloaded Node.js, when the machine has none new enough |
 | `server.sock`, `server.pid`, `server.lock`, `machine-id`, `logs/server.log` | server | The running server |
@@ -1915,8 +1916,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   new thread or a switch, though a thread on it picking it again changes nothing; a draft on
   it starts again on the account for new threads; and the agent pickers
   (`model_picker_targets`, but for a thread already on it), the composer's gauge and the
-  panel's usage, the Usage sheet, `orchestrator_capabilities`, `agentz_usage`, and
-  `delegate_task`'s and `agentz_thread_launch`'s `account` (refused, naming it paused) leave
+  panel's usage, the Usage sheet, `agentz_agent_capabilities`, `agentz_usage_limits`, and
+  `agentz_subthread_start`'s and `agentz_thread_launch`'s `account` (refused, naming it paused) leave
   it out. `agentz_account_list` names it `paused`, and its `defaultAccount` is the account new
   threads take. With every account paused, a new thread says so (`runs_on`). Threads already
   on it keep it and run. Turned on again, it's read at once and drafts waiting take it. Its
@@ -3846,7 +3847,16 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   Monitor, skills, ToolSearch; `tool_calls/small_calls.rs`) name the command, subagent or
   skill they're about, looked up in the conversation (`AgentView::referred` in
   `agent_view/described_calls.rs`), and those that say nothing to the user (loading or listing
-  tools, checking on a task) are a smaller, dimmer line without an icon. Describing a long
+  tools, checking on a task) are a smaller, dimmer line without an icon. Tools whose names
+  say little have words of their own (`tool_calls/known_tools.rs`): Claude's Artifact,
+  EnterWorktree, PushNotification and the like, Codex's JavaScript ("Ran JavaScript") and
+  servers that control the computer ("Took a screenshot", "Clicked at 120, 340"), which
+  t3code tells apart too. Claude's Workflow (ultracode; `tool_calls/workflow.rs`) is a row
+  with its script's name and how far it is ("Running the workflow Final look · Look · 1 of 4
+  agents done") that opens to what it's for, what it used, and each phase with its agents, as
+  t3code's card has them, never its script. Claude Agent reports the agents over ACP v2 only,
+  as Markdown it writes; over v1 the call ends once the workflow is launched, so the row says
+  "Started the workflow" and lists the script's phases. Describing a long
   answer costs, so each call's words are kept until it changes (`DescribedCalls`).
   While a call runs (`agent_view/tool_call_live.rs`, topic 33) its words shine and, from its
   first second, it says how long it has run, with Stop on hover where it can be stopped by
@@ -3859,7 +3869,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   say what they did (`OwnTool::sentence`): "Started a subthread:" and its title (looked up by
   thread id, never another machine's), "Starting a subthread…" while running, the base form
   when failed ("Couldn't start 2 subthreads" when the subthread limit had room for none of a
-  `delegate_tasks`), and rows that made a subthread, thread or terminal end in "Open". A folded run
+  `agentz_subthread_start_many`), and rows that made a subthread, thread or terminal end in "Open". A folded run
   counts them ("Started 3 subthreads"), first. Picked in `design/agentz-tools/`, a done row
   says what came of it after the sentence, dimmer (`OwnTool::result`: "3 agents", "2
   threads", "Completed in 2m 14s", "Exit 0 · 14s", "Pasture on agentz/brave-otter", or +12 −1 for a
@@ -3873,7 +3883,11 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   line each, its name dim, lists an item a line by their names), never as JSON; tools that
   only did something open to nothing. The setup catalog's tools, which a Claude caller is
   given as ordinary tools, read by their own names as if called through `agentz_tool_call`
-  (`titles::catalog_tool_in_title`), in the catalog's wording ("Removed the checkout …"). Their titles come from
+  (`titles::catalog_tool_in_title`), in the catalog's wording ("Removed the checkout …"), or, where that
+  doesn't say which thread, worktree, account or project, or on from off, in a sentence made of
+  the arguments and the answer (`tool_calls/setup_words.rs`: "Removed the worktree cart-fix",
+  "Kept the worktree cart-fix · it has uncommitted changes", "Paused Codex's account"), and one
+  that looked something up says how much it found ("3 matches"). Their titles come from
   `agentz_protocol::mcp_servers::AGENTZ_TOOLS`, which a server test keeps equal to its
   definitions.
 - **Opening a tool call** (`agent_view/tool_call.rs`'s `render_tool_call`, `render_tool_output`,
@@ -3958,7 +3972,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   edits it, ⌥⌘⌫ clears the queue (Ctrl-Shift-Alt-Enter, Ctrl-Alt-E and Ctrl-Alt-Backspace on
   Linux). They're in the shortcut sheet, and in the command palette only while there's a
   queue. Up in an empty composer edits the last message (see Composer).
-  Agents' messages (`task_send`, `agentz_thread_send` in `auto`) and tasks' results steer
+  Agents' messages (`agentz_subthread_send`, `agentz_thread_send` in `auto`) and tasks' results steer
   a running turn past the queue, and each keeps the turn going, so once a queued message
   (not a steering one) has waited five minutes they no longer steer it
   (`Queues::waited_too_long`, `QUEUED_MESSAGE_STEER_WINDOW`, t3code's #58381): they wait
@@ -4113,7 +4127,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   asking by call and the two changed messages follow t3code and the SDK's types, and were only
   tested with a fake CLI.
   agentZ's own tools hold a turn as any MCP call does. A message sent into a turn whose
-  `agentz_thread_wait`, `agentz_terminal_wait` or `delegate_task` in wait mode still waits ends
+  `agentz_thread_wait`, `agentz_terminal_wait` or `agentz_subthread_start` in wait mode still waits ends
   the wait half a second later (`Server::gives_way_to_a_message`), once it has reached the
   agent: the call answers as at its time limit, `timedOut: true`, and the agent reads the
   message with it. Each message ends only the first three such waits
@@ -4239,7 +4253,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   task goes on, waiting for such work (or on v1 for a tool call its turn left running), has no
   turn to cancel, so its Stop, in its composer or its row (`Request::Cancel`), stops the work it
   waits for (`AgentThread::stop_awaited_background`) and ends the task as a stopped turn does,
-  which its parent is told. Cancelling such a task (`task_cancel`, or stopping its parent with
+  which its parent is told. Cancelling such a task (`agentz_subthread_cancel`, or stopping its parent with
   its subthreads) stops that work too. A dev server it left running goes on.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
   behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.
@@ -4780,7 +4794,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   repository with the first message, as a project's new thread's are), and the thread
   remembers the folder it was started in (`Thread::started_in`). It has no Terminal starter or
   machine picker. The server's tools treat its folder as a project's path
-  (`orchestrator_capabilities` has no project). Terminals outside every project are in it too:
+  (`agentz_agent_capabilities` has no project). Terminals outside every project are in it too:
   those an agent or a chat opens in a folder, and shells from a workspace (Terminals).
 - **Kept threads** (`shell/kept_threads.rs`, `AgentView::set_kept`, `AgentThread::{add_view,
   set_view_kept}`, `server/thread_watching.rs`): switching threads is instant, as in t3code.
@@ -4856,7 +4870,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   the server's list (`registry_snapshot`), as it does when it starts. A custom
   agent's "⋯" menu has Configure… (the form, filled in) and Remove; the ACP Registry page
   leaves them out.
-  The form and `agentz_custom_agent_save` keep the variables on the command, which every
+  The form and `agentz_agent_custom_save` keep the variables on the command, which every
   session starts from, under its account's Environment and what the account's home and HTTPS
   exit set (`Server::check_and_keep_agent`). One that logs the agent in stays in the agent's
   own settings, which no session reads; other variables there, from older saves, show in the
@@ -5245,7 +5259,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   (`Server::use_shared_account_settings`). An account's model choices follow Shared's, the
   app's, unless it keeps its own (`agentz_protocol::models::followed`,
   `Server::followed_model_preferences`; Settings › Agents › an agent › Models), and
-  `orchestrator_capabilities` lists only the models they show (`design/model-visibility`,
+  `agentz_agent_capabilities` lists only the models they show (`design/model-visibility`,
   topic 15 C). A thread starts with its account's
   defaults. Those set in Settings come first; a choice made in a thread becomes the default
   only for what Settings leaves as "Last used" (`AgentSettings::{last_mode,
@@ -5253,8 +5267,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   2026, where Zed's last choice always becomes the default). A thread or task an agent starts
   takes its thread's speed in place of the last one used (Agent and model, below). Agent control lists each
   account with its models and modes when an agent has more than one
-  (`orchestrator_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
-  runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `create_threads` and `delegate_task`, the account for new
+  (`agentz_agent_capabilities`' `accounts`, keyed by id; it lists only the agents agentZ
+  runs, those with an account), takes an `account` (key or name) on `agentz_thread_launch`, `agentz_thread_launch_many` and `agentz_subthread_start`, the account for new
   threads otherwise, and checks a model against that account's options. An account offering
   what the agent's own entry does says `sameAsAgent` instead of repeating it. The default
   fusion pairing (`AgentSettings::default_fusion`, `AgentSettingsChange::SetDefaultFusion`)
@@ -5587,7 +5601,7 @@ as picked in `design/chats/`.
 - **agentZ's tools** (`server/tools.rs`'s `CHAT_TOOLS`): reading every project's threads,
   diffs and workspaces, and delegated tasks, terminals and commands in its own folder. The
   chat itself, not its tasks or subchats, also starts threads in a project it names
-  (`agentz_thread_launch`, `create_threads`) and messages, renames, pins and archives any
+  (`agentz_thread_launch`, `agentz_thread_launch_many`) and messages, renames, pins and archives any
   project's threads (`CHAT_THREAD_TOOLS`; `design/agent-control-everything` topic 12, which
   replaced `design/chats` topic 11 there); they're marked as the chat's. Its tool list has
   only what it may call (`Server::{chat_may_call, tool_definitions}`). On other machines,
@@ -5875,15 +5889,15 @@ for `t3_`.
   `agentz_terminal_wait` and long commands go on that way. A wait on the user relies on none of it:
   it lasts at most 50 seconds (`Server::card_wait`) and then answers `waiting_for_user`, the user's
   answer going to the agent as a message (the setup cards below, Secret requests), as
-  `delegate_task`'s ends at 45 (Subthreads). t3code raises Claude's and Codex's timeouts to 65
+  `agentz_subthread_start`'s ends at 45 (Subthreads). t3code raises Claude's and Codex's timeouts to 65
   minutes instead, which its own adapters can.
 - **Tools** (`server/tools.rs`, which runs a call and checks its caller; their definitions in
-  `tools/definitions.rs`): `orchestrator_capabilities` (each agent's models, efforts and modes,
+  `tools/definitions.rs`): `agentz_agent_capabilities` (each agent's models, efforts and modes,
   and each account's, or `sameAsAgent` for one that matches — and for Devin's model grammar a
   `fusion` section with the shown leads and sidekicks, the lead/sidekick combinations left
   out and the default pairing, plus `effortsDependOnModel` once models were seen offering
-  different effort lists; `tools/fusion.rs`), `agentz_usage` (`tools/usage.rs`: each agent agentZ runs, then each
-  of its accounts, as `orchestrator_capabilities` names them, with its login, email, plan,
+  different effort lists; `tools/fusion.rs`), `agentz_usage_limits` (`tools/usage.rs`: each agent agentZ runs, then each
+  of its accounts, as `agentz_agent_capabilities` names them, with its login, email, plan,
   limit windows and other pools, whether it's used up and until when, when it was read, and
   which is the account for new threads, so an agent can choose where to send work; filtered
   by `agentId` and `account`; answered from each account's last `StatusRead` and never read
@@ -5897,10 +5911,10 @@ for `t3_`.
   left out, as t3code's `b62f46778`; `tools/pages.rs`, also the catalog's agent sessions' and
   activity's lists'; `_read` and `_wait` take a thread whose agent isn't running from its
   transcript, without starting it, `server/kept_conversations.rs`),
-  `agentz_thread_launch` and `create_threads` (`tools/launch.rs`), `delegate_task` and
-  `delegate_tasks` (`tools/delegation.rs`), `task_status`, `task_send` and `task_cancel`
+  `agentz_thread_launch` and `agentz_thread_launch_many` (`tools/launch.rs`), `agentz_subthread_start` and
+  `agentz_subthread_start_many` (`tools/delegation.rs`), `agentz_subthread_status`, `agentz_subthread_send` and `agentz_subthread_cancel`
   (`tools/tasks.rs`), the messages that tell a parent its tasks ended or wait on a question
-  (`tools/follow_ups.rs`), `agentz_pending_request` (`tools/pending_requests.rs`; t3code's
+  (`tools/follow_ups.rs`), `agentz_thread_questions` (`tools/pending_requests.rs`; t3code's
   `t3_pending_request`: list, read and answer the questions a thread's agent waits on, its form
   elicitations; never a permission); workspace tools (`tools/workspaces.rs`); terminal
   tools after herdr's `pane` commands (`tools/terminals.rs`), where `agentz_terminal_start` with
@@ -5912,7 +5926,7 @@ for `t3_`.
   (cancelled, its turn stopped; `Step::EndsWithCall`); what it leaves running
   in the background holds the call up for only 200 ms more; `agentz_background_wait`
   (`tools/background_wait.rs`), which marks the thread's own background commands awaited
-  (Background tasks); `request_secret` (`tools/secret_requests.rs`, Secret requests);
+  (Background tasks); `agentz_secret_request` (`tools/secret_requests.rs`, Secret requests);
   `agentz_project_add`
   (`tools/project_tools.rs`), the app's Add Project, which looks the repository up before
   answering, and `agentz_project_list`, the machine's projects (id, name, path, repository,
@@ -6045,7 +6059,7 @@ for `t3_`.
   organizing a thread, reading its diff or its pending questions works across projects; a
   thread outside the caller's project names its `projectId` and `projectName`. The thread tools
   (`PROJECT_TOOLS`) take `project` (an id, a name only one project has, or a path) to list,
-  launch (`agentz_thread_launch`, `create_threads`) and list workspaces in another project,
+  launch (`agentz_thread_launch`, `agentz_thread_launch_many`) and list workspaces in another project,
   and a thread id given with it must be that project's (`Caller::named_project`). Without it
   they keep to the caller's project. A thread an agent launches there is marked as the
   caller's, as here. Chats and other agents' threads in no project
@@ -6073,7 +6087,7 @@ for `t3_`.
   it back and forth forever. The list leaves out a machine that doesn't answer in 10 seconds,
   with its error under `machines`. Thread tools need the project there (a checkout the app
   combines with it, sent in `Peers`); the terminal tools, `agentz_command_run`,
-  `agentz_project_add` and `agentz_usage` (`MACHINE_TOOLS`) work on any machine, relayed
+  `agentz_project_add` and `agentz_usage_limits` (`MACHINE_TOOLS`) work on any machine, relayed
   without a checkout
   (`ToolCaller::Relayed(None)`, which the app allows only to machines it told the server of, and
   which that machine's server lets reach nothing of a project). A command relayed without a
@@ -6085,17 +6099,17 @@ for `t3_`.
   and add it; when that's the caller's repository, the answer waits up to 10 seconds for the app
   to combine them and says whether it did (`combinedWithThisProject`).
 - **Tasks on another machine** (`prepare_elsewhere`, `start_elsewhere`, `delegate_from_elsewhere`):
-  `delegate_task` with `machine` starts the task's thread in that machine's checkout, with the
+  `agentz_subthread_start` with `machine` starts the task's thread in that machine's checkout, with the
   caller's agent and mode (`parentMode`, `parentModeOption`: never broader than the caller's)
   and the caller as its parent there (`Task::parent_machine`). That thread is no subthread of
   anything on its machine, whose server announces its end to nobody. Here a subthread with no
   agent stands for it (`Task::runs_on`), so the task's `taskId` is this machine's, and
-  `task_status` and `task_cancel` take it without `machine`. Every 5 seconds the server asks
-  the task's machine how it's going (`poll_remote_tasks`, with `task_status` there) and copies
+  `agentz_subthread_status` and `agentz_subthread_cancel` take it without `machine`. Every 5 seconds the server asks
+  the task's machine how it's going (`poll_remote_tasks`, with `agentz_subthread_status` there) and copies
   its title, model and state (working, waiting for approval or input) to the stand-in. Once
   the task is over there, its outcome ends the stand-in, which the parent then hears of as of
-  any task; a task whose thread there was deleted ends as Failed. `task_cancel` cancels it
-  there, and `task_send` sends it more work there (`task_send_elsewhere`), which reopens the
+  any task; a task whose thread there was deleted ends as Failed. `agentz_subthread_cancel` cancels it
+  there, and `agentz_subthread_send` sends it more work there (`task_send_elsewhere`), which reopens the
   stand-in until the task ends again. A stand-in counts toward its parent's subthread limit,
   and one over it isn't started there; the other machine's own limit doesn't count. Any thread
   may delegate there as it may here. It works only while the app is open:
@@ -6103,7 +6117,7 @@ for `t3_`.
 
 ### Secret requests
 
-`design/secrets` (decided), after t3code's `request_secret` (`SecretRequestCard.tsx`,
+`design/secrets` (decided), after t3code's `agentz_secret_request` (`SecretRequestCard.tsx`,
 `SecretRequests.ts`, `OrchestratorMcpService.requestSecret`). An agent asks the user for a
 login, token, PIN or sudo password in a private card on its thread, and gets back only the path
 of an owner-only file holding it, to read inside the command that needs it
@@ -6119,10 +6133,10 @@ of an owner-only file holding it, to read inside the command that needs it
 - **The tool** (`agentz_server/src/server/tools/secret_requests.rs`, also in `CHAT_TOOLS`): `label`,
   `reason`, `url` (http or https only), `placeholder`, `fields` (1 to 8, each masked unless `secret:
   false`), `value` and `clientRequestId`; its description is t3code's, but for `waiting_for_user`,
-  and `prompt_instructions` and `mcp_instructions` say when to call it, and `delegate_task`'s `task`
+  and `prompt_instructions` and `mcp_instructions` say when to call it, and `agentz_subthread_start`'s `task`
   says no secrets go in it. It adds a `SecretRequest` to the thread's state
   (`ThreadState::secret_requests`, `AgentThread::add_secret_request`, tied to the agent's tool call
-  by its title), and waits as `request_secret (wait)`, retried after every change like
+  by its title), and waits as `agentz_secret_request (wait)`, retried after every change like
   `agentz_thread_wait`. It returns `{"status": "saved", "file" | "files", "deletedAt", "note"}`, or
   `declined`, `cancelled` or `waiting_for_user` with a note for each (topic 14 A, `result_of`).
 - **The card stays until it's answered** (item 12 of December 26's list; the agent can't set how
@@ -6150,7 +6164,7 @@ of an owner-only file holding it, to read inside the command that needs it
 - **Into a setting** (`design/agent-control-everything`, topic 16 A;
   `tools/catalog/asked_secrets.rs`): a setup tool's `env`, `headers` or `add` takes `{"ask":
   true, "label": "…"}` for a value (`agentz_mcp_server_save`, `agentz_account_env`,
-  `agentz_custom_agent_save`), and the server raises the same card, a field for each, at most 8.
+  `agentz_agent_custom_save`), and the server raises the same card, a field for each, at most 8.
   Its request holds a `SecretSetting`: the tool, its arguments with the asks still in place (no
   secret among them), whether what it changes was there, and where in Settings the values are
   kept. Nothing of the call is done until the user saves (`Server::take_secret_answer`); then the
@@ -6170,20 +6184,20 @@ of an owner-only file holding it, to read inside the command that needs it
   its account or agent went, nothing is saved and the card closes (`SECRET_SETTING_GONE`,
   `SecretRequest::lost_its_setting`). Declined or closed, the call fails (`user_declined`). It
   waits, outlives its call, a restart and a handoff, and reuses the card of the very same call as
-  `request_secret` does, but needs no turn in progress and saves while the agent has failed. A call
+  `agentz_secret_request` does, but needs no turn in progress and saves while the agent has failed. A call
   for another `machine`, one for Shared's MCP servers, which the app keeps, and one from a connected app, which has no
   thread for the card, is refused, naming
   where to enter it: the value would have to be relayed.
 - **Pasted, and who may ask**: with `value` (a secret the user pasted), no card: the file at
   once. Only a thread asks (MCP, or `agentz-server call` with `AGENTZ_THREAD_ID`); a directory
-  or relayed caller is refused. No agent can read or answer a card: `agentz_pending_request` and
+  or relayed caller is refused. No agent can read or answer a card: `agentz_thread_questions` and
   the parent's question notices list forms only.
 - **Kept** (topic 8 A): the request, its outcome, when, and the files' paths, in the thread's
   state and transcript (`Transcript::secret_requests`; a restored card that was waiting still
   waits, and one whose files are gone is `Deleted`). The tool call's input keeps every
   argument but `value`, shown as `(hidden)` (`agent_thread/src/secret_requests.rs`
   `hide_secret_values`, applied wherever a raw input is kept): in any call, a text `value` beside
-  both a `label` and a `reason`, and beside either in a call something names `request_secret`, so
+  both a `label` and a `reason`, and beside either in a call something names `agentz_secret_request`, so
   other tools' options, which have a `label` and a `value`, stay. The agent's own session files
   keep what it sent, which agentZ can't change.
 - **Files** (`agentz_server/src/secret_files.rs`): `secrets/files/<32 hex>` (`0600`, created
@@ -6255,7 +6269,7 @@ of an owner-only file holding it, to read inside the command that needs it
 t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSubagentBar.tsx`).
 
 - A subthread is a thread with a `task` (`projects::Task`): parent, prompt, outcome. It
-  gets the task prompt only, and the parent's mode, never broader. `delegate_tasks` takes
+  gets the task prompt only, and the parent's mode, never broader. `agentz_subthread_start_many` takes
   up to 100 (each `task` with the shared `instructions` after it, its results in order,
   a `clientRequestId` that's each one's with `#1`, `#2`, … after it) and starts the first of
   them that the subthread limit has room for. A subthread may
@@ -6278,20 +6292,20 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   titles, message history and handoffs are built from the message as typed, and what an
   agent replays of them is dropped (`without_instructions`). In the user's words, a
   "subthread", a delegation, a hand-off to a child, or work in the background or for a long
-  time is always `delegate_task`/`delegate_tasks`, never the agent's own subagent tool. With
+  time is always `agentz_subthread_start`/`agentz_subthread_start_many`, never the agent's own subagent tool. With
   Agents use their own subagents on, the agent's own tool is only for same-agent work it
-  splits off by itself, unasked; off, every subagent is `delegate_task`. `delegate_task`'s and
-  `delegate_tasks`' descriptions and the `agentz` MCP server's instructions say the same (the
+  splits off by itself, unasked; off, every subagent is `agentz_subthread_start`. `agentz_subthread_start`'s and
+  `agentz_subthread_start_many`' descriptions and the `agentz` MCP server's instructions say the same (the
   bridge reads the setting from `AGENTZ_NATIVE_SUBAGENTS`, as it was when the agent started).
   Claude Agent's threads are also told, whatever their tools, who moves their commands to the
   background (Steer).
-- **Refused sends** (`read_only_subagent`, `refuse_steering_into_question`): `task_send` or
+- **Refused sends** (`read_only_subagent`, `refuse_steering_into_question`): `agentz_subthread_send` or
   `agentz_thread_send` to an agent's own subagent sends nothing, in t3code's words (#52350):
   it's read-only, `agentz_thread_read` shows its work, and its parent is told to use its own
   subagent tool, anyone else to message the parent. A message `agentz_thread_send` (`auto`)
-  or `task_send` would steer into a turn waiting on a question (a form elicitation) never
+  or `agentz_subthread_send` would steer into a turn waiting on a question (a form elicitation) never
   reaches it, so it's refused as t3code refuses it (#52085), naming the
-  `agentz_pending_request` read that shows it; `queue` still queues.
+  `agentz_thread_questions` read that shows it; `queue` still queues.
 - **Agent and model** (`Server::launch_spec`, `tools/fusion.rs`): a task runs on the agent,
   account and model
   it names (`agentId`, `account`, `model`), else on the delegating thread's agent and the
@@ -6306,7 +6320,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   Matching is case-insensitive, and a hidden model still launches when named exactly —
   by full id or `sidekick`.
   `effort` (also on `agentz_thread_launch` and
-  `create_threads`) sets the agent's thought-level setting (ACP's `thought_level` category:
+  `agentz_thread_launch_many`) sets the agent's thought-level setting (ACP's `thought_level` category:
   Devin's Thinking, Claude Agent's Effort) by its id or name, after the model, since an
   agent's efforts can change with it; it's checked against the target model's own list where
   the account learned it (`model_efforts`), failing then with `effort_unavailable`, and
@@ -6319,10 +6333,10 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   (the CLI outside a thread, a relayed call) starts as the user's own threads do.
   A task on another machine is sent the delegating thread's agent, since that machine has no
   calling thread to take it from.
-- **Ending the turn**: `delegate_task` and `delegate_tasks` return at once, with a `note`
+- **Ending the turn**: `agentz_subthread_start` and `agentz_subthread_start_many` return at once, with a `note`
   telling the agent to end its turn: the end of each task reaches it as a message.
   `agentz_thread_wait` on one's own task answers at once with its status and that note, and
-  `task_status` reads it mid-turn. `delegate_task` with t3code's `mode: "wait"` (only when the
+  `agentz_subthread_status` reads it mid-turn. `agentz_subthread_start` with t3code's `mode: "wait"` (only when the
   turn needs the result) waits instead (`Server::wait_for_task`, retried as the internal call
   `TASK_WAIT` through `Step::WaitAs`): until the task ends (its result then counts as
   delivered), its agent asks a question or for an approval, or `timeoutMs` (at most 45 s) is
@@ -6332,7 +6346,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
 - **Questions** (`tell_parents_of_questions`, t3code's `DelegatedTaskQuestionReactor`): a
   task whose agent asks a question (a form elicitation) wakes its parent once its turn ends
   with a message ("Delegated task 4 is blocked on a question…") naming the
-  `agentz_pending_request` call that reads and answers it. Each question is told once
+  `agentz_thread_questions` call that reads and answers it. Each question is told once
   (`Server::told_questions`); a wait that returned it told it already, and one answered or
   dismissed before the parent's turn ends isn't sent (`FollowUp::question`).
 - **Results and a running turn** (`send_follow_ups`, `can_steer_task_notice`,
@@ -6349,31 +6363,31 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   other agent, wait for the turn to end. A task counts as told (`Task::delivered`) only once the agent has the
   notice (`AgentThreadEvent::TaskNoticeSent`); until then the parent's thread holds it
   (`AgentThread::holds_task_notice`), and a notice that goes with the agent (a restart, a
-  failure, the server stopping) is told again. One the parent reads with `task_status` while
+  failure, the server stopping) is told again. One the parent reads with `agentz_subthread_status` while
   it waits, or whose task it sends more work, is dropped (`AgentThread::forget_task_notice`),
   so it doesn't cost the parent a turn.
 - **The subthread limit** (`server/subthread_limit.rs`, `over_subthread_limit` in
   `tools/delegation.rs`): a parent runs as many tasks at once as the setting allows (Subthreads
   at once, 4 by default, or No limit). One more isn't started, and nothing waits for a free
-  place (the user's request of December 26, 2026): `delegate_task` fails at once with
+  place (the user's request of December 26, 2026): `agentz_subthread_start` fails at once with
   `subthread_limit_reached`, which names the limit and each task running with its id and title,
-  so the agent waits for one to end, stops one or goes on without it. `delegate_tasks` starts
+  so the agent waits for one to end, stops one or goes on without it. `agentz_subthread_start_many` starts
   the first that fit, in order, and gives each of the others the error in its place, only the
   first of them naming what runs. A retry with the same `clientRequestId` starts those left, as
   far as there's room, and finds the rest. A task takes its place (`place_under_limit`,
   `StartingTask`) before its worktree is made or another machine is asked, so calls made
   together don't pass the limit between them, and nothing is made for one that isn't started.
-  An ended task that `task_send` runs again isn't held to the limit, but counts toward it.
+  An ended task that `agentz_subthread_send` runs again isn't held to the limit, but counts toward it.
   A task that an older server's `state.json` still has waiting ends as Cancelled when it's
   loaded (`task::never_started`), and its parent is told.
-- **More work** (`task_send`, picked in `design/subthreads-machines/`): the parent sends a
+- **More work** (`agentz_subthread_send`, picked in `design/subthreads-machines/`): the parent sends a
   task more work as a message from it, steered directly into a running turn when its agent
   supports steering (`AgentThread::steer_from`, `delivery: "steered"`, as `agentz_thread_send`
   in `auto` mode also does), otherwise queued behind the running turn, or starting one. An ended task runs again (`reopen_task`): its outcome
   and changes are cleared, and its parent is told again once it ends. `agentz_thread_send`
-  refuses subthreads and points to `task_send`. With `agentId`, `account`, `model`,
-  `sidekick` or `effort`, `task_send` first switches the task as the user's model picker does
-  (`switch_task` in `tools/tasks.rs`, resolved as `delegate_task`'s `launch_spec`, then
+  refuses subthreads and points to `agentz_subthread_send`. With `agentId`, `account`, `model`,
+  `sidekick` or `effort`, `agentz_subthread_send` first switches the task as the user's model picker does
+  (`switch_task` in `tools/tasks.rs`, resolved as `agentz_subthread_start`'s `launch_spec`, then
   `Server::switch_agent`): it goes on in the same thread and folder, its message going to the
   new agent with what that agent hasn't seen; a running task switches once its turn ends, and
   one on another machine is refused (the user's request of December 14, 2026, to move running
@@ -6382,11 +6396,11 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   it ended keeps its first result but is followed again while its thread works, and its mark
   and word say it works.
 - Finalization runs after every batch: a task ends when its child is idle with nothing queued
-  and no `task_send` work left, after which its changes are read from its checkpoints
+  and no `agentz_subthread_send` work left, after which its changes are read from its checkpoints
   (`read_task_changes`, `Task::changes`) before its parent is told. The parent hears, in one
   message for every task that ended meanwhile (`task_notice`, after t3code's), each task's
   id, title, end, how long it took, the files it changed and its own branch, with its result
-  while they fit in 16,000 bytes; the rest point to `task_status`, which also returns
+  while they fit in 16,000 bytes; the rest point to `agentz_subthread_status`, which also returns
   `canDelegate` and `changes`. Tasks unfinished at shutdown stay open when their child is
   continued after the restart (Continuing after restarts, under Machines) or was handed
   over live, and report to their parent as usual; the rest end as Interrupted
@@ -6395,7 +6409,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   task doesn't end while its agent still goes on by itself. On ACP v2 its thread waiting on
   background work it goes on with (`AgentThread::is_waiting`: an awaited command, a timer,
   or the 15 seconds after one ended) counts as busy, so `thread_status` says `running` (and
-  `task_status` `running`, `working`), the task ends once the agent went on with the result
+  `agentz_subthread_status` `running`, `working`), the task ends once the agent went on with the result
   and is idle, and its parent hears once, with that result. Any thread waiting so is busy:
   `agentz_thread_list` and `agentz_thread_wait` see it running, and a server update whose
   agent can't be handed over names it among the turns it would stop. On v1 nothing says so, so the
@@ -6407,7 +6421,7 @@ t3code's delegated tasks (`thread-lineage-and-context-transfer.md`, `ProviderSub
   its result's cost (`usage_update` with a cost, as Claude Agent ends each result) or 15
   seconds of silence. Claude Agent on v1 ends its turn while a background command runs and
   reports the command done, so its task still ends with the turn; once it goes on by itself,
-  the completed task runs again (`reopen_tasks_at_work`, as `task_send` reopens one): word of
+  the completed task runs again (`reopen_tasks_at_work`, as `agentz_subthread_send` reopens one): word of
   the earlier end the parent hasn't had is dropped, and it's told the new end with the
   result the agent went on to.
 - **How one stands** (`subthread_state.rs`; `design/small-and-wide`, topic 11 A, and
@@ -6747,7 +6761,7 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
   sent goes back to waiting with the reason. Its temporary branch is renamed after the
   thread's title once it has one (`workspaces::branch_for_title`, t3code's), unless the name
   is taken. Existing branches are worked on only in the worktree that has them, and agents'
-  threads (`create_threads`) get theirs at once.
+  threads (`agentz_thread_launch_many`) get theirs at once.
 - **Pastures** sync from the project (a fetch from its folder, rebase or merge, abort on
   conflict) and bring their branch back (cow's `sync` and `extract`). A sync is refused while a
   rebase, merge or the like is paused there, which its abort would end.
@@ -6793,7 +6807,7 @@ t3code's workspace model, herdr's folder layout and safe removal, cow's pastures
 - **A branch name that's taken** (`workspaces/free_branch.rs`; t3code's `freeBranchName`,
   166f7d6fc; `design/upstream-features/`, topic 11 B): a name the user types is refused ("the
   branch `fix-login` already exists; choose another name"), but an agent's (`workspaceStrategy.branch` in `agentz_thread_launch`,
-  `create_threads`, `delegate_task(s)` and `agentz_terminal_start`, and
+  `agentz_thread_launch_many`, `agentz_subthread_start(_many)` and `agentz_terminal_start`, and
   `agentz_workspace_handoff`'s `branch`) gets the first free `-2`, `-3`, …: no local branch of
   that name, none it nests under or that nests under it (one under a taken branch becomes a
   sibling, `fix-login/tests` as `fix-login-tests`), case aside, and no workspace folder of it
@@ -7194,7 +7208,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   background work its agent left (v2's `background` list, and its own subagents' sessions,
   each with whether the agent waits for it, `BackgroundTask::holds_turn`), whether it waits
   on a permission, a question or a login, and whether the user or the task's parent asked it
-  to stop (`stop_requested`: Stop, `agentz_thread_interrupt`, `task_cancel`). With agents'
+  to stop (`stop_requested`: Stop, `agentz_thread_interrupt`, `agentz_subthread_cancel`). With agents'
   queued messages (`follow_ups`) it goes in `unfinished-work.json`, written without the usual
   debounce as a turn starts (a crash saves nothing at that moment), debounced otherwise, and
   flushed when the server exits or hands off. The next server
@@ -8135,7 +8149,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
     (`agentz_account_defaults`, what copies or shares an account's
     settings, and picking an account whose new threads would never ask), for agents too.
     No tool has an app speak in the user's own name (`agentz_thread_edit`,
-    `agentz_thread_continue_at_reset`). `delegate_task` and the others of a calling thread aren't there, as an app has none.
+    `agentz_thread_continue_at_reset`). `agentz_subthread_start` and the others of a calling thread aren't there, as an app has none.
     An app's call has the limits of one: 8 at once, 10 threads working, answers of 50,000
     characters within 50 seconds. Starting and sending take a `clientRequestId`, so a call sent
     twice does it once; the last 200 of each app are remembered.

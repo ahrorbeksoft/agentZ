@@ -27,7 +27,7 @@ async fn delegate_task_waits_for_its_task_in_wait_mode() {
     let done = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "title": "Waited", "mode": "wait"}),
         )
         .await;
@@ -44,7 +44,7 @@ async fn delegate_task_waits_for_its_task_in_wait_mode() {
     let running = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "slow", "mode": "wait", "timeoutMs": 100}),
         )
         .await;
@@ -57,7 +57,7 @@ async fn delegate_task_waits_for_its_task_in_wait_mode() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(parent),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "mode": "block"}),
         )
         .await;
@@ -73,7 +73,11 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
 
     // A task that asks while its parent is idle wakes it, saying how to answer.
     let delegated = client
-        .tool(parent, "delegate_task", json!({"task": "question"}))
+        .tool(
+            parent,
+            "agentz_subthread_start",
+            json!({"task": "question"}),
+        )
         .await;
     let asking = task_id(&delegated);
     let label = format!("Delegated task {} is blocked on a question", asking.0);
@@ -88,7 +92,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     let listed = client
         .tool(
             parent,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "list", "threadId": asking.0}),
         )
         .await;
@@ -100,13 +104,17 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
             .any(|message| message.contains(&format!("requestId {request_id}")))
     );
     let status = client
-        .tool(parent, "task_status", json!({"taskId": asking.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": asking.0}),
+        )
         .await;
     assert_eq!(status["hasPendingQuestion"], json!(true), "{status}");
     let read = client
         .tool(
             parent,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "read", "threadId": asking.0, "requestId": request_id}),
         )
         .await;
@@ -119,7 +127,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(parent),
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "respond", "threadId": asking.0, "requestId": request_id,
                    "answers": {"nonsense": "x"}}),
         )
@@ -128,7 +136,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     client
         .tool(
             parent,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "respond", "threadId": asking.0, "requestId": request_id,
                    "answers": {"question_0": "Port it as is"}}),
         )
@@ -138,7 +146,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(parent),
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "read", "threadId": asking.0, "requestId": request_id}),
         )
         .await;
@@ -148,7 +156,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     let waited = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "question", "mode": "wait"}),
         )
         .await;
@@ -159,7 +167,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     let listed = client
         .tool(
             parent,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "list", "threadId": blocked.0}),
         )
         .await;
@@ -167,7 +175,7 @@ async fn delegate_task_questions_wake_the_parent_to_answer_them() {
     client
         .tool(
             parent,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "respond", "threadId": blocked.0, "requestId": request_id,
                    "answers": {"question_0": "Design round first (Recommended)"}}),
         )
@@ -248,7 +256,7 @@ async fn agents_delegate_tasks_to_subthreads() {
     let delegated = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "title": "Helper"}),
         )
         .await;
@@ -275,7 +283,11 @@ async fn agents_delegate_tasks_to_subthreads() {
         .wait_until(|client| client.task(helper).is_some_and(|task| task.delivered))
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": helper.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": helper.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"));
     assert_eq!(status["workState"], json!("result_available"));
@@ -315,7 +327,11 @@ async fn agents_delegate_tasks_to_subthreads() {
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": helper.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": helper.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"));
     assert_eq!(status["summary"], json!("Echo: hello"));
@@ -339,8 +355,8 @@ async fn agents_delegate_tasks_to_subthreads() {
     let sent = client
         .tool(
             parent,
-            "task_send",
-            json!({"taskId": helper.0, "message": "again"}),
+            "agentz_subthread_send",
+            json!({"threadId": helper.0, "message": "again"}),
         )
         .await;
     assert_eq!(sent["delivery"], json!("started"), "{sent}");
@@ -354,31 +370,35 @@ async fn agents_delegate_tasks_to_subthreads() {
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": helper.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": helper.0}),
+        )
         .await;
     assert_eq!(status["summary"], json!("Echo: again"));
 
     // A task's end is announced to the parent, as sent by the task.
     let started = client
-        .tool(parent, "delegate_task", json!({"task": "slow"}))
+        .tool(parent, "agentz_subthread_start", json!({"task": "slow"}))
         .await;
     let slow = task_id(&started);
     assert_eq!(started["status"], json!("running"), "{started}");
     let retried = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "slow", "clientRequestId": "once"}),
         )
         .await;
     let again = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "slow", "clientRequestId": "once"}),
         )
         .await;
-    assert_eq!(retried["taskId"], again["taskId"]);
+    assert_eq!(retried["threadId"], again["threadId"]);
     let once = task_id(&retried);
     let announced = task_notice(&mut client, parent, slow).await;
     // It isn't the user's, so the app doesn't show it.
@@ -390,7 +410,11 @@ async fn agents_delegate_tasks_to_subthreads() {
         .expect("the announcement's entry");
     assert!(parent_view.is_task_notice(announcement_index));
     let status = client
-        .tool(parent, "task_status", json!({"taskId": slow.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": slow.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"));
     assert_eq!(status["summary"], json!("One two three four five"));
@@ -401,24 +425,32 @@ async fn agents_delegate_tasks_to_subthreads() {
     // Cancelling ends the task without telling the parent.
     let cancelled = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "slow"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "slow"}))
             .await,
     );
     let cancel = client
         .tool(
             parent,
-            "task_cancel",
-            json!({"taskId": cancelled.0, "reason": "Not needed"}),
+            "agentz_subthread_cancel",
+            json!({"threadId": cancelled.0, "reason": "Not needed"}),
         )
         .await;
     assert_eq!(cancel["status"], json!("cancel_requested"));
     let status = client
-        .tool(parent, "task_status", json!({"taskId": cancelled.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": cancelled.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("cancelled"));
     assert_eq!(status["summary"], json!("Not needed"));
     let cancel = client
-        .tool(parent, "task_cancel", json!({"taskId": cancelled.0}))
+        .tool(
+            parent,
+            "agentz_subthread_cancel",
+            json!({"threadId": cancelled.0}),
+        )
         .await;
     assert_eq!(cancel["status"], json!("cancelled"));
 
@@ -429,7 +461,9 @@ async fn agents_delegate_tasks_to_subthreads() {
         "instructions": "Be brief.",
         "clientRequestId": "batch",
     });
-    let started = client.tool(parent, "delegate_tasks", batch.clone()).await;
+    let started = client
+        .tool(parent, "agentz_subthread_start_many", batch.clone())
+        .await;
     let batch_tasks: Vec<ThreadId> = started["tasks"]
         .as_array()
         .expect("the tasks")
@@ -444,14 +478,26 @@ async fn agents_delegate_tasks_to_subthreads() {
     client
         .wait_until(move |client| client.user_messages(first) == ["hello\n\nBe brief."])
         .await;
-    let retried = client.tool(parent, "delegate_tasks", batch).await;
-    assert_eq!(retried["tasks"][0]["taskId"], started["tasks"][0]["taskId"]);
-    assert_eq!(retried["tasks"][1]["taskId"], started["tasks"][1]["taskId"]);
+    let retried = client
+        .tool(parent, "agentz_subthread_start_many", batch)
+        .await;
+    assert_eq!(
+        retried["tasks"][0]["threadId"],
+        started["tasks"][0]["threadId"]
+    );
+    assert_eq!(
+        retried["tasks"][1]["threadId"],
+        started["tasks"][1]["threadId"]
+    );
     for task in &batch_tasks {
         task_notice(&mut client, parent, *task).await;
     }
     let status = client
-        .tool(parent, "task_status", json!({"taskId": batch_tasks[1].0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": batch_tasks[1].0}),
+        )
         .await;
     assert_eq!(status["summary"], json!("Echo: hello\n\nBe brief."));
 
@@ -459,26 +505,30 @@ async fn agents_delegate_tasks_to_subthreads() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(slow),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello"}),
         )
         .await;
     assert_eq!(code, "parent_not_active");
     let denied = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "slow"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "slow"}))
             .await,
     );
     let code = client
         .tool_failure(
             ToolCaller::Thread(denied),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello"}),
         )
         .await;
     assert_eq!(code, "capability_denied");
     client
-        .tool(parent, "task_cancel", json!({"taskId": denied.0}))
+        .tool(
+            parent,
+            "agentz_subthread_cancel",
+            json!({"threadId": denied.0}),
+        )
         .await;
 
     // A task that delegates ends only once its own task has ended and it has heard.
@@ -486,7 +536,7 @@ async fn agents_delegate_tasks_to_subthreads() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "slow", "canDelegate": true}),
             )
             .await,
@@ -494,7 +544,7 @@ async fn agents_delegate_tasks_to_subthreads() {
     client.wait_until_ready(outer).await;
     let inner = task_id(
         &client
-            .tool(outer, "delegate_task", json!({"task": "hello"}))
+            .tool(outer, "agentz_subthread_start", json!({"task": "hello"}))
             .await,
     );
     client
@@ -505,7 +555,11 @@ async fn agents_delegate_tasks_to_subthreads() {
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": outer.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": outer.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"));
     let summary = status["summary"].as_str().expect("the outer task's result");
@@ -521,15 +575,15 @@ async fn agents_delegate_tasks_to_subthreads() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(parent),
-            "task_status",
-            json!({"taskId": inner.0}),
+            "agentz_subthread_status",
+            json!({"threadId": inner.0}),
         )
         .await;
     assert_eq!(code, "task_not_found");
     let code = client
         .tool_failure(
             ToolCaller::Directory(server.project_dir.path().into()),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello"}),
         )
         .await;
@@ -537,7 +591,7 @@ async fn agents_delegate_tasks_to_subthreads() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(helper),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello"}),
         )
         .await;
@@ -564,7 +618,11 @@ async fn subthread_permission_requests_block_the_parent() {
     let parent = client.create_thread_in(project_id).await;
     let child = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "permission"}))
+            .tool(
+                parent,
+                "agentz_subthread_start",
+                json!({"task": "permission"}),
+            )
             .await,
     );
     let connection = ConnectionId::Thread(child);
@@ -583,7 +641,11 @@ async fn subthread_permission_requests_block_the_parent() {
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": child.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": child.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("waiting"));
     let tool_call_id = client.thread(connection).state.permission_requests[0]
@@ -604,7 +666,11 @@ async fn subthread_permission_requests_block_the_parent() {
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": child.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": child.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"));
 }
@@ -626,7 +692,11 @@ async fn a_tasks_question_shows_in_its_status() {
     client.wait_until_ready(parent).await;
 
     let asked = client
-        .tool(parent, "delegate_task", json!({"task": "question"}))
+        .tool(
+            parent,
+            "agentz_subthread_start",
+            json!({"task": "question"}),
+        )
         .await;
     let child = task_id(&asked);
     let waited = client
@@ -636,7 +706,7 @@ async fn a_tasks_question_shows_in_its_status() {
             json!({"threadId": child.0, "timeoutMs": 60_000}),
         )
         .await;
-    assert_eq!(waited["taskId"], json!(child.0), "{waited}");
+    assert_eq!(waited["threadId"], json!(child.0), "{waited}");
     assert!(waited["note"].is_string(), "{waited}");
 
     let connection = ConnectionId::Thread(child);
@@ -645,7 +715,11 @@ async fn a_tasks_question_shows_in_its_status() {
         .wait_until(|client| !client.thread(connection).elicitations().is_empty())
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": child.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": child.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("waiting"));
     assert_eq!(status["threadStatus"], json!("waiting_for_input"));
@@ -675,7 +749,11 @@ async fn a_tasks_question_shows_in_its_status() {
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": child.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": child.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"));
     assert_eq!(status["hasPendingQuestion"], json!(false));

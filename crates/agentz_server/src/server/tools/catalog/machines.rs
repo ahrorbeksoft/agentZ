@@ -328,7 +328,7 @@ fn device_revoke(
         format!("agentz_device_revoke:{id}"),
         request(
             Request::Network(NetworkRequest::Revoke(DeviceId(id.clone()))),
-            json!({"revoked": id}),
+            json!({"revoked": id, "name": device.name}),
         ),
     ))
 }

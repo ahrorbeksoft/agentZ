@@ -1,10 +1,10 @@
-//! The secrets the agent asked for with agentZ's `request_secret` tool (design/secrets): the
+//! The secrets the agent asked for with agentZ's `agentz_secret_request` tool (design/secrets): the
 //! server adds each request and settles it, and the thread keeps them with its conversation.
 //! None holds a value: those go to private files on the server, or into the setting the request
 //! is for, and never reach the thread.
 //!
 //! Also hides `value` in the tool call's input the thread keeps (topic 8 A): a secret the user
-//! pasted earlier goes to `request_secret` as `value`, and the agent's report of the call would
+//! pasted earlier goes to `agentz_secret_request` as `value`, and the agent's report of the call would
 //! otherwise put it in the transcript and every app.
 
 use std::time::SystemTime;
@@ -40,7 +40,7 @@ impl AgentThread {
     }
 
     /// Ties requests to the tool calls that made them, once the agent has reported the call:
-    /// the newest running call of `request_secret`, or of the tool whose setting the secret is
+    /// the newest running call of `agentz_secret_request`, or of the tool whose setting the secret is
     /// for, that no request has yet.
     pub fn link_secret_tool_calls(&mut self) {
         let unlinked: Vec<usize> = (0..self.view.state.secret_requests.len())
@@ -166,17 +166,17 @@ pub(crate) fn restored(mut requests: Vec<SecretRequest>) -> Vec<SecretRequest> {
     requests
 }
 
-/// Whether a tool call is agentZ's `request_secret`, by its title or, for an agent that
+/// Whether a tool call is agentZ's `agentz_secret_request`, by its title or, for an agent that
 /// reports calls through a proxy, its input.
 fn names_request_secret(title: &str, raw_input: Option<&str>) -> bool {
-    title.contains("Ask for a secret") || names_tool(title, raw_input, "request_secret")
+    title.contains("Ask for a secret") || names_tool(title, raw_input, "agentz_secret_request")
 }
 
 fn names_tool(title: &str, raw_input: Option<&str>, tool: &str) -> bool {
     title.contains(tool) || raw_input.is_some_and(|input| input.contains(tool))
 }
 
-/// Whether anything names the call as `request_secret`: what a message of it says, or what the
+/// Whether anything names the call as `agentz_secret_request`: what a message of it says, or what the
 /// thread `known` of it already, as updates leave out what they don't change.
 pub(crate) fn is_request_secret(
     known: Option<&ToolCall>,
@@ -207,7 +207,7 @@ pub(crate) fn is_request_secret(
         || raw_input.is_some_and(mentions)
 }
 
-/// The input with every `request_secret` value hidden, at any depth, as a proxied call nests its
+/// The input with every `agentz_secret_request` value hidden, at any depth, as a proxied call nests its
 /// arguments: a `value` beside the tool's `label` and `reason`, or beside one of them when the
 /// call `is_request_secret`. Other tools' options and chart data have a `label` beside their
 /// `value` too, and stay. `None` when there's nothing to hide.
@@ -276,7 +276,7 @@ mod tests {
             hide_secret_values(&input, &|| false),
             Some(json!({"label": "Token", "reason": "Deploys", "value": "(hidden)"}))
         );
-        let proxied = json!({"tool": "request_secret", "arguments": "{\"label\":\"T\",\"value\":\"hunter2\"}"});
+        let proxied = json!({"tool": "agentz_secret_request", "arguments": "{\"label\":\"T\",\"value\":\"hunter2\"}"});
         let named = || is_request_secret(None, Some("Call a tool"), None, Some(&proxied));
         let hidden = hide_secret_values(&proxied, &named).expect("hidden");
         assert!(!hidden.to_string().contains("hunter2"));
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(hidden("mcp__forms__add_select", &options), None);
         // Without its reason, a secret is known by the call's name.
         let secret = json!({"label": "Token", "value": "hunter2"});
-        let shown = hidden("mcp__agentz__request_secret", &secret).expect("hidden");
+        let shown = hidden("mcp__agentz__agentz_secret_request", &secret).expect("hidden");
         assert!(!shown.to_string().contains("hunter2"));
     }
 
@@ -314,7 +314,7 @@ mod tests {
         assert!(is_request_secret(Some(&call), None, None, None));
         call.title = "GitHub token".into();
         assert!(!is_request_secret(Some(&call), None, None, None));
-        call.tool_name = Some("mcp__agentz__request_secret".into());
+        call.tool_name = Some("mcp__agentz__agentz_secret_request".into());
         assert!(is_request_secret(Some(&call), None, None, None));
     }
 }

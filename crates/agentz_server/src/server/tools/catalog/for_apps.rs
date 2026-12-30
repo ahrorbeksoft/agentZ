@@ -19,7 +19,7 @@ const OPEN_APPS_TOOLS: [&str; 6] = [
     "agentz_machine_retry",
     "agentz_machine_update_server",
     "agentz_machine_update_all",
-    "agentz_shared_use",
+    "agentz_settings_use_shared",
     "agentz_thread_mark_unread",
 ];
 

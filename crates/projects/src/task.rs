@@ -276,9 +276,9 @@ mod tests {
     fn reads_how_a_notice_says_each_task_ended() {
         let notice = "Delegated task 384 (Server updates [by restart] (Windows 8 A)) [failed, 2h 7m, \
                       29 files changed +1913 -153, branch agentz/3d0c408b]:\nInternal error\n\n\
-                      Delegated task 38 [completed, 1m 2s]. Use task_status with taskId 38 to \
+                      Delegated task 38 [completed, 1m 2s]. Use agentz_subthread_status with threadId 38 to \
                       read the result.\n\n\
-                      Delegated task 5 reached a terminal state. Use task_status with taskId 5 \
+                      Delegated task 5 reached a terminal state. Use agentz_subthread_status with threadId 5 \
                       to read the result.";
         assert_eq!(announced_end(notice, ThreadId(384)), Some(TaskEnd::Failed));
         assert_eq!(

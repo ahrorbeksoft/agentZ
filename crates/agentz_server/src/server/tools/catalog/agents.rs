@@ -29,9 +29,9 @@ pub(super) fn action(
         "agentz_agent_install" => Some(agent_install(server, arguments)),
         "agentz_agent_update" => Some(agent_update(server, arguments)),
         "agentz_agent_uninstall" => Some(agent_uninstall(server, arguments)),
-        "agentz_registry_refresh" => Some(registry_refresh()),
-        "agentz_custom_agent_save" => Some(custom_agent_save(server, arguments)),
-        "agentz_custom_agent_remove" => Some(custom_agent_remove(server, arguments)),
+        "agentz_agent_registry_refresh" => Some(registry_refresh()),
+        "agentz_agent_custom_save" => Some(custom_agent_save(server, arguments)),
+        "agentz_agent_custom_remove" => Some(custom_agent_remove(server, arguments)),
         "agentz_agent_sessions_list" => Some(agent_sessions_list(server, arguments)),
         "agentz_agent_sessions_import" => Some(agent_sessions_import(server, arguments)),
         _ => None,
@@ -153,7 +153,7 @@ fn agent_uninstall(
     let agent_id = agent(server, arguments)?;
     if server.custom_agents.contains_key(&agent_id) {
         return Err(invalid(format!(
-            "{agent_id} is a custom agent; remove it with agentz_custom_agent_remove."
+            "{agent_id} is a custom agent; remove it with agentz_agent_custom_remove."
         )));
     }
     let state = server.registry.install_state(&agent_id);
@@ -184,7 +184,7 @@ fn registry_refresh() -> Result<CatalogAction, Failure> {
     Ok(bare(
         "Refresh the agents' registry".to_string(),
         Vec::new(),
-        "agentz_registry_refresh".to_string(),
+        "agentz_agent_registry_refresh".to_string(),
         request(
             Request::RefreshRegistry { if_stale: false },
             json!({"refreshed": true}),
@@ -239,7 +239,7 @@ fn custom_agent_save(
         } else {
             format!("A custom agent {name} runs {}", command.path.display())
         }],
-        format!("agentz_custom_agent_save:{target}"),
+        format!("agentz_agent_custom_save:{target}"),
         Box::new(move |server: &mut Server, finish| {
             let change = CustomAgentChange {
                 agent_id,
@@ -293,7 +293,7 @@ fn custom_agent_remove(
         vec![format!(
             "Threads stop being able to start {name}; they can be given another agent."
         )],
-        format!("agentz_custom_agent_remove:{agent_id}"),
+        format!("agentz_agent_custom_remove:{agent_id}"),
         request(
             Request::RemoveCustomAgent(agent_id.clone()),
             json!({"removed": name}),

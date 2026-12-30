@@ -29,7 +29,7 @@ pub(super) const PROJECT_TOOLS: [&str; 12] = [
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_launch",
-    "create_threads",
+    "agentz_thread_launch_many",
     "agentz_thread_send",
     "agentz_thread_wait",
     "agentz_thread_interrupt",
@@ -37,11 +37,11 @@ pub(super) const PROJECT_TOOLS: [&str; 12] = [
     "agentz_thread_organize",
     "agentz_thread_diff",
     "agentz_workspace_list",
-    "agentz_pending_request",
+    "agentz_thread_questions",
 ];
 
 /// The tools that start threads, which a chat has no project of its own for.
-const STARTS_THREADS: [&str; 2] = ["agentz_thread_launch", "create_threads"];
+const STARTS_THREADS: [&str; 2] = ["agentz_thread_launch", "agentz_thread_launch_many"];
 
 /// Makes a [`CHAT_THREAD_TOOLS`] tool's input schema a chat's: starting threads takes
 /// `project`, and none of them reaches another machine.

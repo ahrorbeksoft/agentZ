@@ -38,10 +38,10 @@ fn subthreads_started_together_share_a_card(cx: &mut TestAppContext) {
             vec![
                 Entry::UserMessage("Delegate it".into()),
                 mcp_call(
-                    "agentz___delegate_tasks",
+                    "agentz___agentz_subthread_start_many",
                     r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
-                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
-                            {"taskId": 11, "childThreadId": 11}]}"#,
+                    r#"{"tasks": [{"threadId": 10, "childThreadId": 10},
+                            {"threadId": 11, "childThreadId": 11}]}"#,
                 ),
                 Entry::AgentMessage("They're on it.".into()),
             ],
@@ -226,7 +226,7 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
     let tasks: Vec<String> = ids.iter().map(|_| r#"{"task": "Do it"}"#.into()).collect();
     let results: Vec<String> = ids
         .iter()
-        .map(|id| format!(r#"{{"taskId": {id}, "childThreadId": {id}}}"#))
+        .map(|id| format!(r#"{{"threadId": {id}, "childThreadId": {id}}}"#))
         .collect();
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     thread.update(cx, |thread, cx| {
@@ -234,7 +234,7 @@ fn a_card_of_many_subthreads_keeps_its_start_order(cx: &mut TestAppContext) {
             vec![
                 Entry::UserMessage("Delegate it".into()),
                 mcp_call(
-                    "agentz___delegate_tasks",
+                    "agentz___agentz_subthread_start_many",
                     &format!(r#"{{"tasks": [{}]}}"#, tasks.join(", ")),
                     &format!(r#"{{"tasks": [{}]}}"#, results.join(", ")),
                 ),
@@ -315,9 +315,9 @@ fn calls_one_after_another_share_a_card(cx: &mut TestAppContext) {
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let delegate = |id: u64| {
         let mut entry = mcp_call(
-            "agentz___delegate_task",
+            "agentz___agentz_subthread_start",
             r#"{"task": "Look into it"}"#,
-            &format!(r#"{{"taskId": {id}, "childThreadId": {id}}}"#),
+            &format!(r#"{{"threadId": {id}, "childThreadId": {id}}}"#),
         );
         if let Entry::ToolCall(tool_call) = &mut entry {
             tool_call.id = acp::ToolCallId::new(format!("delegate-{id}"));
@@ -462,9 +462,9 @@ fn a_result_shows_how_its_subthread_ended_then(cx: &mut TestAppContext) {
                 Entry::AgentMessage("Resuming it.".into()),
                 Entry::UserMessage(
                     "Delegated task 10 (Research: UI for child tasks) [interrupted, 3m 1s]. \
-                     Use task_status with taskId 10 to read the result.\n\n\
+                     Use agentz_subthread_status with threadId 10 to read the result.\n\n\
                      Delegated task 11 (Test: run the delegation tests) [failed, 1m 2s]. Use \
-                     task_status with taskId 11 to read the result."
+                     agentz_subthread_status with threadId 11 to read the result."
                         .into(),
                 ),
                 Entry::AgentMessage("Both stopped.".into()),

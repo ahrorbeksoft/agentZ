@@ -82,9 +82,9 @@ fn subagents_have_a_line_in_the_subthreads_card(cx: &mut TestAppContext) {
                 vec![
                     Entry::UserMessage("Build it".into()),
                     mcp_call(
-                        "agentz___delegate_task",
+                        "agentz___agentz_subthread_start",
                         r#"{"task": "Look into it"}"#,
-                        r#"{"taskId": 10, "childThreadId": 10}"#,
+                        r#"{"threadId": 10, "childThreadId": 10}"#,
                     ),
                     Entry::ToolCall(claude),
                 ],

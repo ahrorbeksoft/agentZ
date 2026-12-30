@@ -405,14 +405,14 @@
         <div class="visual">
           <div class="tools">
             <div class="head"><b>agentz</b><span>MCP server · every agent, every account</span></div>
-            <div class="tool"><code>delegate_tasks</code><span>Start subthreads on any agent, model and account</span></div>
-            <div class="tool"><code>agentz_usage</code><span>What's left on every account</span></div>
-            <div class="tool"><code>task_send</code><span>Give a running subthread more work</span></div>
+            <div class="tool"><code>agentz_subthread_start_many</code><span>Start subthreads on any agent, model and account</span></div>
+            <div class="tool"><code>agentz_usage_limits</code><span>What's left on every account</span></div>
+            <div class="tool"><code>agentz_subthread_send</code><span>Give a running subthread more work</span></div>
             <div class="tool"><code>agentz_thread_launch</code><span>Start a thread in any project</span></div>
             <div class="tool"><code>agentz_thread_read</code><span>Read another thread's conversation</span></div>
             <div class="tool"><code>agentz_command_run</code><span>Run a command and wait for its output</span></div>
             <div class="tool"><code>agentz_design_publish</code><span>Publish a design to pick from</span></div>
-            <pre><b>$ agentz-server call delegate_task</b> '{
+            <pre><b>$ agentz-server call agentz_subthread_start</b> '{
     "machine": "gpu-box", "agentId": "codex-acp",
     "task": "Retrain the ranker on last week’s clicks and report the eval."
   }'</pre>

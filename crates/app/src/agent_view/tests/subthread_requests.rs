@@ -30,9 +30,9 @@ fn open_asking(
     let entries = [
         Entry::UserMessage("Delegate it".into()),
         mcp_call(
-            "agentz___delegate_task",
+            "agentz___agentz_subthread_start",
             r#"{"task": "Look into it"}"#,
-            r#"{"taskId": 10, "childThreadId": 10}"#,
+            r#"{"threadId": 10, "childThreadId": 10}"#,
         ),
     ]
     .into_iter()

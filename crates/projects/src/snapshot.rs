@@ -21,7 +21,7 @@ pub struct ProjectsSnapshot {
     pub blocked_threads: Vec<ThreadId>,
     /// Threads whose agent asked for input (ACP's elicitation) that the user hasn't given.
     pub awaiting_input_threads: Vec<ThreadId>,
-    /// Threads with a secret card waiting (`request_secret`), also in
+    /// Threads with a secret card waiting (`agentz_secret_request`), also in
     /// `awaiting_input_threads`. A parent shows Awaiting input for its subthreads' cards, as
     /// they show in its conversation too, but not for their questions.
     #[serde(default)]

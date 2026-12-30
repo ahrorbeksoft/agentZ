@@ -44,7 +44,7 @@ pub struct Transcript {
     pub edits: Vec<ReplacedPart>,
     /// The instructions the agent has in its session ([`AgentThread::set_instructions`]).
     pub instructions: Option<DeliveredInstructions>,
-    /// The secrets asked for (`request_secret`), with their outcomes and files, never values.
+    /// The secrets asked for (`agentz_secret_request`), with their outcomes and files, never values.
     pub secret_requests: Vec<SecretRequest>,
     /// The user's last message, while the agent hasn't got it or its turn failed: Retry sends
     /// it, also once the thread or its server started again.

@@ -68,7 +68,7 @@ pub(super) fn argument_lines(
 fn ask(tool: &Tool) -> &str {
     match tool.name {
         "agentz_account_at_limit" => "Set what an account does at its limit",
-        "agentz_clean_build_output" => "Clean build output",
+        "agentz_storage_clean_build_output" => "Clean build output",
         "agentz_device_revoke" => "Revoke a device's pairing",
         "agentz_machine_icon" => "Set the machine's icon",
         "agentz_mcp_server_keep_off" => "Change where an MCP server is kept off",
@@ -77,7 +77,7 @@ fn ask(tool: &Tool) -> &str {
         "agentz_skill_create" => "Create a skill",
         "agentz_skill_keep_off" => "Change where a skill is kept off",
         "agentz_storage_clear" => "Clear a cache",
-        "agentz_terminal_shell" => "Change the shell new terminals start",
+        "agentz_settings_terminal_shell" => "Change the shell new terminals start",
         "agentz_thread_continue_at_reset" => "Change whether a thread goes on at its reset",
         "agentz_thread_order" => "Change the thread order",
         _ => tool

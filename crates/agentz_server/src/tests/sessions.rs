@@ -656,7 +656,7 @@ async fn deleting_a_thread_deletes_its_agents_sessions() {
     client.wait_until_ready(parent).await;
     let helper = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "hello"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "hello"}))
             .await,
     );
     client.wait_until_ready(helper).await;

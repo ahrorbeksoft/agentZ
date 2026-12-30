@@ -187,7 +187,10 @@ async fn a_chat_starts_and_changes_projects_threads() {
     let caller = ToolCaller::Thread(chat);
     for (name, arguments) in [
         ("agentz_thread_launch", json!({"prompt": "hello"})),
-        ("create_threads", json!({"threads": [{"prompt": "hello"}]})),
+        (
+            "agentz_thread_launch_many",
+            json!({"threads": [{"prompt": "hello"}]}),
+        ),
     ] {
         let code = client.tool_failure(caller.clone(), name, arguments).await;
         assert_eq!(code, "invalid_request", "{name}");
@@ -202,7 +205,7 @@ async fn a_chat_starts_and_changes_projects_threads() {
     let created = client
         .tool(
             chat,
-            "create_threads",
+            "agentz_thread_launch_many",
             json!({"threads": [{"prompt": "hello"}], "project": project_id.0}),
         )
         .await;
@@ -274,7 +277,7 @@ async fn a_chat_starts_and_changes_projects_threads() {
     let delegated = client
         .tool(
             chat,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "mode": "wait"}),
         )
         .await;

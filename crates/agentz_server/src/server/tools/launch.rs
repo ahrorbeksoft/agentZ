@@ -1,4 +1,4 @@
-//! Starting threads (`agentz_thread_launch`, `create_threads`): the agent, model, mode,
+//! Starting threads (`agentz_thread_launch`, `agentz_thread_launch_many`): the agent, model, mode,
 //! account and workspace a new thread gets, and its start once its workspace is ready.
 
 use agent_client_protocol::v1::schema as acp;

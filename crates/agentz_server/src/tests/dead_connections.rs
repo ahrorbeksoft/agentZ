@@ -145,7 +145,7 @@ async fn a_tasks_result_waits_for_the_agent_to_start_again() {
     let first = agent(&server, parent).await;
     let task = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "slow"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "slow"}))
             .await,
     );
     *network.lock().expect("the route") = on_card(CAFE);

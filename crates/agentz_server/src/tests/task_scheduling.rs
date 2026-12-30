@@ -32,7 +32,7 @@ async fn a_task_runs_on_its_parents_agent_and_model() {
         .await;
 
     let delegated = client
-        .tool(parent, "delegate_task", json!({"task": "hello"}))
+        .tool(parent, "agentz_subthread_start", json!({"task": "hello"}))
         .await;
     let task = task_id(&delegated);
     client.wait_until_ready(task).await;
@@ -66,7 +66,7 @@ async fn a_task_runs_at_the_effort_it_names() {
     client.wait_until_ready(parent).await;
 
     let capabilities = client
-        .tool(parent, "orchestrator_capabilities", json!({}))
+        .tool(parent, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(
         capabilities["agents"][0]["efforts"],
@@ -82,14 +82,18 @@ async fn a_task_runs_at_the_effort_it_names() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "settings", "effort": "High"}),
             )
             .await,
     );
     task_notice(&mut client, parent, task).await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": task.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": task.0}),
+        )
         .await;
     assert_eq!(
         status["summary"],
@@ -100,14 +104,18 @@ async fn a_task_runs_at_the_effort_it_names() {
     let delegated = client
         .tool(
             parent,
-            "delegate_tasks",
+            "agentz_subthread_start_many",
             json!({"tasks": [{"task": "settings", "effort": "low"}]}),
         )
         .await;
     let task = task_id(&delegated["tasks"][0]);
     task_notice(&mut client, parent, task).await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": task.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": task.0}),
+        )
         .await;
     assert_eq!(status["summary"], json!("Settings: sonnet low"), "{status}");
 
@@ -126,7 +134,7 @@ async fn a_task_runs_at_the_effort_it_names() {
     let result = client
         .call_tool(
             ToolCaller::Thread(parent),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "effort": "max"}),
         )
         .await;
@@ -178,7 +186,7 @@ async fn a_task_over_the_subthread_limit_fails_saying_what_runs() {
         &client
             .tool(
                 parent,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "running", "title": "Long build"}),
             )
             .await,
@@ -191,7 +199,9 @@ async fn a_task_over_the_subthread_limit_fails_saying_what_runs() {
         ],
         "clientRequestId": "batch",
     });
-    let started = client.tool(parent, "delegate_tasks", batch.clone()).await;
+    let started = client
+        .tool(parent, "agentz_subthread_start_many", batch.clone())
+        .await;
     let fits = task_id(&started["tasks"][0]);
     let error = &started["tasks"][1]["error"];
     assert_eq!(error["code"], json!("subthread_limit_reached"), "{started}");
@@ -210,7 +220,7 @@ async fn a_task_over_the_subthread_limit_fails_saying_what_runs() {
     let refused = client
         .call_tool(
             ToolCaller::Thread(parent),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello"}),
         )
         .await;
@@ -223,9 +233,15 @@ async fn a_task_over_the_subthread_limit_fails_saying_what_runs() {
     assert_eq!(subthreads(&client, parent), [build, fits]);
 
     client
-        .tool(parent, "task_cancel", json!({"taskId": build.0}))
+        .tool(
+            parent,
+            "agentz_subthread_cancel",
+            json!({"threadId": build.0}),
+        )
         .await;
-    let retried = client.tool(parent, "delegate_tasks", batch).await;
+    let retried = client
+        .tool(parent, "agentz_subthread_start_many", batch)
+        .await;
     assert_eq!(task_id(&retried["tasks"][0]), fits, "{retried}");
     assert_eq!(retried["tasks"][1]["title"], json!("Over"), "{retried}");
     assert!(retried["tasks"][2]["error"].is_object(), "{retried}");
@@ -257,8 +273,16 @@ async fn a_task_whose_worktree_is_being_made_counts_toward_the_limit() {
         })
     };
     let (one, two) = futures::join!(
-        client.call_tool(ToolCaller::Thread(parent), "delegate_task", delegate("one")),
-        other.call_tool(ToolCaller::Thread(parent), "delegate_task", delegate("two")),
+        client.call_tool(
+            ToolCaller::Thread(parent),
+            "agentz_subthread_start",
+            delegate("one")
+        ),
+        other.call_tool(
+            ToolCaller::Thread(parent),
+            "agentz_subthread_start",
+            delegate("two")
+        ),
     );
     let (started, refused) = match one.is_error {
         true => (two, one),
@@ -296,7 +320,11 @@ async fn with_no_limit_every_task_starts() {
     let count = agentz_protocol::DEFAULT_SUBTHREAD_LIMIT as usize + 1;
     let tasks = vec![json!({"task": "running"}); count];
     let started = client
-        .tool(parent, "delegate_tasks", json!({"tasks": tasks}))
+        .tool(
+            parent,
+            "agentz_subthread_start_many",
+            json!({"tasks": tasks}),
+        )
         .await;
     for index in 0..count {
         assert_eq!(
@@ -319,7 +347,7 @@ async fn stopping_a_parent_with_its_subthreads_stops_them_all() {
     let started = client
         .tool(
             parent,
-            "delegate_tasks",
+            "agentz_subthread_start_many",
             json!({"tasks": [{"task": "running"}, {"task": "running"}]}),
         )
         .await;

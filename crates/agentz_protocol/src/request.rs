@@ -523,7 +523,7 @@ pub enum Request {
         elicitation: u64,
         action: acp::ElicitationAction,
     },
-    /// Answers a secret card (`request_secret`, design/secrets): saves the values to their
+    /// Answers a secret card (`agentz_secret_request`, design/secrets): saves the values to their
     /// private files on the thread's server, or declines. Its errors are only the
     /// `SECRET_*` messages of [`crate::thread`], never what was typed.
     AnswerSecretRequest {
@@ -532,7 +532,7 @@ pub enum Request {
         answer: crate::thread::SecretAnswer,
     },
     /// Saves a secret the user adds to a message (`design/upstream-features`, topic 5 A) to a
-    /// private file of the thread, as a `request_secret` answer's, and answers
+    /// private file of the thread, as a `agentz_secret_request` answer's, and answers
     /// [`Response::SecretFile`] with its path. Its only error is `SECRET_NOT_STORED`.
     SaveMessageSecret {
         connection: ConnectionId,
@@ -1041,7 +1041,7 @@ pub enum Request {
     SetAlwaysAllowedTools(Vec<String>),
     /// Shared's model preferences for each agent: the models its pickers leave out, in the
     /// user's order. The app's setting, given to each server as it connects
-    /// and as it changes, for what `orchestrator_capabilities` tells agents.
+    /// and as it changes, for what `agentz_agent_capabilities` tells agents.
     SetModelPreferences(BTreeMap<agents::AgentId, models::ModelPreferences>),
     /// Whether agents are asked for ACP v2 before v1 (Settings › General › Experimental). The
     /// app's setting, given to each server as it connects and as it changes. Agents started

@@ -128,11 +128,11 @@ async fn threads_work_in_worktrees_and_pastures() {
     let delegated = client
         .tool(
             thread,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "write b.txt hi", "workspaceStrategy": {"type": "worktree", "branch": "task"}}),
         )
         .await;
-    let task = ThreadId(delegated["taskId"].as_u64().expect("a task id"));
+    let task = ThreadId(delegated["threadId"].as_u64().expect("a task id"));
     let task_folder = client
         .project_thread(task)
         .and_then(|thread| thread.workspace.clone())
@@ -424,7 +424,7 @@ async fn threads_started_in_panes_work_in_any_folder() {
     client.prompt_and_wait(in_src, "write a.txt hi").await;
     assert!(src.join("a.txt").exists());
     let capabilities = client
-        .tool(in_src, "orchestrator_capabilities", json!({}))
+        .tool(in_src, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(capabilities["projectId"], Value::Null);
     assert_eq!(capabilities["projectPath"], json!(src));

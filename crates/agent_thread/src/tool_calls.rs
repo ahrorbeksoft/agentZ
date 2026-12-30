@@ -563,7 +563,7 @@ fn raw_input_text(
     value: &serde_json::Value,
     is_request_secret: &dyn Fn() -> bool,
 ) -> Option<String> {
-    // A secret passed to `request_secret` is never kept (design/secrets topic 8 A).
+    // A secret passed to `agentz_secret_request` is never kept (design/secrets topic 8 A).
     let hidden = hide_secret_values(value, is_request_secret);
     let value = hidden.as_ref().unwrap_or(value);
     match value {

@@ -170,9 +170,13 @@ async fn a_delegated_subthread_picked_mid_turn_switches_the_same_way() {
     let parent = client.create_thread_in(project_id).await;
     client.wait_until_ready(parent).await;
     let delegated = client
-        .tool(parent, "delegate_task", json!({"task": "permission"}))
+        .tool(
+            parent,
+            "agentz_subthread_start",
+            json!({"task": "permission"}),
+        )
         .await;
-    let child = ThreadId(delegated["taskId"].as_u64().expect("taskId"));
+    let child = ThreadId(delegated["threadId"].as_u64().expect("threadId"));
     let connection = ConnectionId::Thread(child);
     client.subscribe_thread(connection).await;
     client

@@ -372,7 +372,7 @@ async fn steer_reaches_a_v2_agent_while_its_command_runs() {
     assert_eq!(state.background_tasks.len(), 1, "the command goes on");
 }
 
-/// `task_send` steers a running subthread directly when its agent takes messages mid-turn,
+/// `agentz_subthread_send` steers a running subthread directly when its agent takes messages mid-turn,
 /// keeping the parent thread as the message's sender.
 #[tokio::test(flavor = "multi_thread")]
 async fn task_send_steers_a_running_subthread_when_its_agent_supports_steering() {
@@ -394,9 +394,13 @@ async fn task_send_steers_a_running_subthread_when_its_agent_supports_steering()
     client.wait_until_ready(parent).await;
 
     let delegated = client
-        .tool(parent, "delegate_task", json!({"task": "permission"}))
+        .tool(
+            parent,
+            "agentz_subthread_start",
+            json!({"task": "permission"}),
+        )
         .await;
-    let child = ThreadId(delegated["taskId"].as_u64().expect("taskId"));
+    let child = ThreadId(delegated["threadId"].as_u64().expect("threadId"));
     let connection = ConnectionId::Thread(child);
     client.subscribe_thread(connection).await;
     client
@@ -409,8 +413,8 @@ async fn task_send_steers_a_running_subthread_when_its_agent_supports_steering()
     let sent = client
         .tool(
             parent,
-            "task_send",
-            json!({"taskId": child.0, "message": "use queue"}),
+            "agentz_subthread_send",
+            json!({"threadId": child.0, "message": "use queue"}),
         )
         .await;
     assert_eq!(sent["delivery"], json!("steered"), "{sent}");

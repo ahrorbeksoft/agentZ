@@ -46,7 +46,7 @@ impl TestClient {
         self.offered_tools(thread_id)
             .await
             .iter()
-            .find(|tool| tool["name"] == "delegate_task")
+            .find(|tool| tool["name"] == "agentz_subthread_start")
             .and_then(|tool| tool["description"].as_str())
             .unwrap_or_default()
             .to_string()
@@ -151,7 +151,9 @@ async fn threads_are_offered_the_tools_open_to_them() {
     client.wait_until_ready(thread).await;
     let task = async |client: &mut TestClient, can_delegate: bool| {
         let arguments = json!({"task": "hello", "canDelegate": can_delegate});
-        let started = client.tool(thread, "delegate_task", arguments).await;
+        let started = client
+            .tool(thread, "agentz_subthread_start", arguments)
+            .await;
         ThreadId(started["childThreadId"].as_u64().expect("its thread"))
     };
     let subthread = task(&mut client, false).await;
@@ -170,7 +172,7 @@ async fn threads_are_offered_the_tools_open_to_them() {
     };
     assert_eq!(
         lacks(&offered(subthread).await),
-        ["delegate_task", "delegate_tasks"]
+        ["agentz_subthread_start", "agentz_subthread_start_many"]
     );
     assert!(lacks(&offered(delegating).await).is_empty());
     let chats = offered(chat).await;
@@ -183,7 +185,7 @@ async fn threads_are_offered_the_tools_open_to_them() {
     for open in [
         "agentz_thread_launch",
         "agentz_thread_send",
-        "delegate_task",
+        "agentz_subthread_start",
         "agentz_tool_search",
         "agentz_tool_call",
     ] {
@@ -241,8 +243,8 @@ async fn sends_to_an_agents_own_subagent_are_refused() {
     let refusal = client
         .tool_refusal(
             parent,
-            "task_send",
-            json!({"taskId": subagent.0, "message": "more"}),
+            "agentz_subthread_send",
+            json!({"threadId": subagent.0, "message": "more"}),
         )
         .await;
     assert!(refusal.starts_with(&own), "{refusal}");
@@ -301,7 +303,11 @@ async fn steering_into_a_question_is_refused() {
     };
 
     let delegated = client
-        .tool(parent, "delegate_task", json!({"task": "question"}))
+        .tool(
+            parent,
+            "agentz_subthread_start",
+            json!({"task": "question"}),
+        )
         .await;
     let task = task_id(&delegated);
     client.subscribe_thread(ConnectionId::Thread(task)).await;
@@ -311,14 +317,14 @@ async fn steering_into_a_question_is_refused() {
     let refusal = client
         .tool_refusal(
             parent,
-            "task_send",
-            json!({"taskId": task.0, "message": "go on"}),
+            "agentz_subthread_send",
+            json!({"threadId": task.0, "message": "go on"}),
         )
         .await;
     let blocked = |thread_id: ThreadId| {
         format!(
             "Nothing was sent: thread {0} is waiting on a question, and a message cannot reach \
-             it. Read the question with agentz_pending_request action read, threadId {0}, and \
+             it. Read the question with agentz_thread_questions action read, threadId {0}, and \
              requestId ",
             thread_id.0
         )

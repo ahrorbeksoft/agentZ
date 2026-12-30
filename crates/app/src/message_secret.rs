@@ -2,7 +2,7 @@
 //! `AddSecretDialog`): Secret… in the composer's paperclip menu and `/secret` open "Add a
 //! secret", with the value (masked, with Show) and a name filled in from a known key shape
 //! ([`key_shapes`]). Add to Message sends the value once to the thread's server, which writes
-//! it to an owner-only file as a `request_secret` answer's (`secret_files.rs`), and the
+//! it to an owner-only file as a `agentz_secret_request` answer's (`secret_files.rs`), and the
 //! message gets a key chip naming the secret and its file. The agent is told only those.
 //!
 //! The dialog keeps nothing it was given: Add to Message reads the value, puts an empty field

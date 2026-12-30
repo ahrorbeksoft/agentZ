@@ -864,6 +864,14 @@ pub struct AgentSnapshot {
     blocked_actions: Vec<BlockedAction>,
 }
 
+impl AgentSnapshot {
+    /// The conversation, for a server that keeps it in another form than the one that handed
+    /// it over.
+    pub fn entries_mut(&mut self) -> &mut [Entry] {
+        &mut self.view.entries
+    }
+}
+
 /// A thread's agent, handed to another server: the snapshot and the agent's pipes.
 #[cfg(unix)]
 pub struct HandedOffAgent {

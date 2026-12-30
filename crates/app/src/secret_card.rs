@@ -1,4 +1,4 @@
-//! The card an agent's `request_secret` shows (design/secrets, topics 1 to 4 A): t3code's
+//! The card an agent's `agentz_secret_request` shows (design/secrets, topics 1 to 4 A): t3code's
 //! `SecretRequestCard` inside agentZ's form card frame (`elicitation_card.rs`). Its header
 //! has a lock and the request's label; its body the reason, "Open {host}" with the address
 //! under it, and a field for each value, masked with an eye to show it unless the value isn't

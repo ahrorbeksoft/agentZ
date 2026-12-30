@@ -146,7 +146,7 @@ fn live_output(text: &str) -> Option<&str> {
 }
 
 /// A message the agent sent of a call, as JSON with ACP's `sessionUpdate` named, long strings
-/// cut short and `request_secret`'s values hidden, as its input is: it's kept with the
+/// cut short and `agentz_secret_request`'s values hidden, as its input is: it's kept with the
 /// thread and sent to every app.
 pub(crate) fn sent_json(
     update: &str,

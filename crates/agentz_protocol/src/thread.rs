@@ -185,7 +185,7 @@ pub struct ThreadState {
     pub auth_status: Option<AuthStatus>,
     /// Requests for input from the agent, oldest first.
     pub elicitations: Vec<Elicitation>,
-    /// Secrets the agent asked for with `request_secret`, oldest first: the pending ones show
+    /// Secrets the agent asked for with `agentz_secret_request`, oldest first: the pending ones show
     /// as cards, the rest as their tool calls' outcomes. None holds a value.
     pub secret_requests: Vec<SecretRequest>,
     /// The agent's notices that haven't been dismissed, oldest first.

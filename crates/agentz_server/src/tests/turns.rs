@@ -718,11 +718,11 @@ async fn a_delegated_task_is_not_asked_for_prompt_suggestions() {
     let started = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             serde_json::json!({"task": "suggest Ship it"}),
         )
         .await;
-    let child = projects::ThreadId(started["taskId"].as_u64().expect("the task's thread"));
+    let child = projects::ThreadId(started["threadId"].as_u64().expect("the task's thread"));
     let connection = ConnectionId::Thread(child);
     client.subscribe_thread(connection).await;
     // The mock only echoes the prompt when it isn't told suggestions are taken.

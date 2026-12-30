@@ -389,7 +389,11 @@ async fn files_stay_while_a_subthread_works_there() {
     client.prompt_and_wait(thread_id, "write a.txt hi").await;
     let task = task_id(
         &client
-            .tool(thread_id, "delegate_task", json!({"task": "running"}))
+            .tool(
+                thread_id,
+                "agentz_subthread_start",
+                json!({"task": "running"}),
+            )
             .await,
     );
     client.subscribe_thread(ConnectionId::Thread(task)).await;

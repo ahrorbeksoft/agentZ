@@ -14,8 +14,8 @@ MCP servers on the ACP connection (MCP-over-ACP), and calls the first of those i
 said it was still at work.
 "mcp-reported <count> <tool> <json arguments>" is "mcp" with the call made that many times, each
 reported first, as agents do. What's sent into the turn meanwhile is taken in once it ends.
-"secret <json arguments>" calls agentZ's `request_secret` that way, reporting the call as Claude
-Agent does (titled `mcp__agentz__request_secret`, the arguments as `rawInput`), and replies
+"secret <json arguments>" calls agentZ's `agentz_secret_request` that way, reporting the call as Claude
+Agent does (titled `mcp__agentz__agentz_secret_request`, the arguments as `rawInput`), and replies
 "Secret: <status>"; once saved, with each file's length and SHA-256 ("Secret: saved, 7
 characters, sha256 …", by field with `fields`), never the value. "secret-cancel <json>" cancels
 the call as soon as it's sent, as "mcp-cancel" does (to a stdio server, with MCP's
@@ -1824,20 +1824,20 @@ def call_mcp_tool(name=None, arguments=None, cancel=False, server_name=None):
 
 secret_calls = 0
 # The marks of the message agentZ sends for a card answered after its call.
-SECRET_ANSWERED = "The user answered your request_secret card "
+SECRET_ANSWERED = "The user answered your agentz_secret_request card "
 
 
 def ask_for_secret(session_id, arguments, cancel):
-    """Calls `request_secret` as Claude Agent reports an MCP call, and says what came back: the
+    """Calls `agentz_secret_request` as Claude Agent reports an MCP call, and says what came back: the
     status, and for each saved file its length and SHA-256, never the value."""
     global secret_calls
     secret_calls += 1
     # Another after a restart of the agent, which starts the count again.
     call_id = f"secret-{os.getpid()}-{secret_calls}"
     update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id,
-                        "title": "mcp__agentz__request_secret", "kind": "other",
+                        "title": "mcp__agentz__agentz_secret_request", "kind": "other",
                         "status": "in_progress", "rawInput": json.loads(arguments)})
-    answer = call_mcp_tool("request_secret", json.loads(arguments), cancel=cancel)
+    answer = call_mcp_tool("agentz_secret_request", json.loads(arguments), cancel=cancel)
     update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
                         "status": "completed",
                         "content": [{"type": "content",

@@ -72,21 +72,21 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         "the agent"
     ),
     (
-        "agentz_registry_refresh",
+        "agentz_agent_registry_refresh",
         "Refresh the registry",
         "Refreshing the registry",
         "Refreshed the registry",
         []
     ),
     (
-        "agentz_custom_agent_save",
+        "agentz_agent_custom_save",
         "Save the custom agent",
         "Saving the custom agent",
         "Saved the custom agent",
         ["name", "agentId"]
     ),
     (
-        "agentz_custom_agent_remove",
+        "agentz_agent_custom_remove",
         "Remove the custom agent",
         "Removing the custom agent",
         "Removed the custom agent",
@@ -341,7 +341,7 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         ["name"]
     ),
     (
-        "agentz_shared_use",
+        "agentz_settings_use_shared",
         "Switch Shared's section",
         "Switching Shared's section",
         "Switched Shared's section",
@@ -470,21 +470,21 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         []
     ),
     (
-        "agentz_cleanup_rules",
+        "agentz_storage_cleanup_rules",
         "Change the cleanup rules",
         "Changing the cleanup rules",
         "Changed the cleanup rules",
         []
     ),
     (
-        "agentz_clean_up_now",
+        "agentz_storage_clean_up",
         "Clean up now",
         "Cleaning up now",
         "Cleaned up",
         []
     ),
     (
-        "agentz_clean_build_output",
+        "agentz_storage_clean_build_output",
         "Clean the build output",
         "Cleaning the build output",
         "Cleaned the build output",
@@ -683,7 +683,7 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         []
     ),
     (
-        "agentz_model_price",
+        "agentz_usage_model_price",
         "Set the price of",
         "Setting the price of",
         "Set the price of",
@@ -711,14 +711,14 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         ["key"]
     ),
     (
-        "agentz_terminal_shell",
+        "agentz_settings_terminal_shell",
         "Change the terminal shell",
         "Changing the terminal shell",
         "Changed the terminal shell",
         ["shell"]
     ),
     (
-        "agentz_title_generation_set",
+        "agentz_settings_title_generation",
         "Change title generation",
         "Changing title generation",
         "Changed title generation",

@@ -50,7 +50,7 @@ impl AgentView {
     }
 
     /// Who sent a message from another thread's agent: a subthread's task comes from its
-    /// parent, and messages sent with `task_send` or `agentz_thread_send` name their thread
+    /// parent, and messages sent with `agentz_subthread_send` or `agentz_thread_send` name their thread
     /// (t3code's `linkedSender`). The user's own have none.
     pub(super) fn message_sender(&self, index: usize, cx: &App) -> Option<SharedString> {
         if self.is_task_message(index, cx) {

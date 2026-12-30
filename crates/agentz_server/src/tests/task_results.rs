@@ -39,12 +39,16 @@ async fn a_parent_completes_after_its_last_task() {
 
     let blocked = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "permission"}))
+            .tool(
+                parent,
+                "agentz_subthread_start",
+                json!({"task": "permission"}),
+            )
             .await,
     );
     let quick = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "hello"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "hello"}))
             .await,
     );
     client
@@ -109,7 +113,7 @@ async fn tasks_running_when_the_server_stops_end_as_interrupted_with_continuing_
     let parent = client.create_thread_in(project_id).await;
     let child = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "slow"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "slow"}))
             .await,
     );
     client.ok(Request::Shutdown).await;
@@ -142,7 +146,11 @@ async fn tasks_running_when_the_server_stops_end_as_interrupted_with_continuing_
         })
         .await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": child.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": child.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("interrupted"));
 }
@@ -175,7 +183,7 @@ async fn delegate_and_end(client: &mut TestClient, parent: ThreadId, task: &str)
     let delegated = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": task, "title": "Helper"}),
         )
         .await;
@@ -249,7 +257,7 @@ async fn a_tasks_result_steers_its_parents_running_turn() {
     let delegated = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "title": "Helper"}),
         )
         .await;
@@ -313,7 +321,7 @@ async fn a_tasks_result_stays_out_of_the_queue_and_reaches_a_running_command() {
     let delegated = client
         .tool(
             parent,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "title": "Helper"}),
         )
         .await;
@@ -418,7 +426,7 @@ async fn a_tasks_result_waiting_for_its_parents_turn_is_told_after_a_restart() {
         .await;
 }
 
-/// A result the parent reads with task_status while it waits for the turn to end isn't told
+/// A result the parent reads with agentz_subthread_status while it waits for the turn to end isn't told
 /// again: that would cost the parent a turn for what it knows.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_result_read_while_it_waits_for_the_turn_is_not_told_again() {
@@ -431,7 +439,11 @@ async fn a_result_read_while_it_waits_for_the_turn_is_not_told_again() {
     let connection = ConnectionId::Thread(parent);
     let helper = delegate_and_end(&mut client, parent, "hello").await;
     let status = client
-        .tool(parent, "task_status", json!({"taskId": helper.0}))
+        .tool(
+            parent,
+            "agentz_subthread_status",
+            json!({"threadId": helper.0}),
+        )
         .await;
     assert_eq!(status["summary"], json!("Echo: hello"));
 
@@ -460,8 +472,8 @@ async fn more_work_for_a_task_replaces_its_result_waiting_for_the_turn() {
     client
         .tool(
             parent,
-            "task_send",
-            json!({"taskId": helper.0, "message": "again"}),
+            "agentz_subthread_send",
+            json!({"threadId": helper.0, "message": "again"}),
         )
         .await;
     client

@@ -729,7 +729,7 @@ async fn an_agent_taken_over_starts_again_on_the_same_acp_version() {
     assert!(view.state.supports_steering);
 }
 
-/// On the agent's ACP connection, as Claude Agent takes agentZ's tools, a `request_secret` that
+/// On the agent's ACP connection, as Claude Agent takes agentZ's tools, a `agentz_secret_request` that
 /// waits crosses over with the turn: the new server gets the call again, and the user's answer
 /// goes to it.
 #[tokio::test(flavor = "multi_thread")]

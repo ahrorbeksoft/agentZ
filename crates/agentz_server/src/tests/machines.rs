@@ -85,7 +85,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     ];
 
     let capabilities = caller
-        .tool(orchestrator, "orchestrator_capabilities", json!({}))
+        .tool(orchestrator, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(capabilities["machine"]["name"], json!("mac"));
     assert_eq!(capabilities["otherMachines"][0]["name"], json!("devbox"));
@@ -100,7 +100,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     let remote_capabilities = caller
         .tool(
             orchestrator,
-            "orchestrator_capabilities",
+            "agentz_agent_capabilities",
             json!({"machine": "DevBox"}),
         )
         .await;
@@ -240,7 +240,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     let delegated = caller
         .tool(
             orchestrator,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hi", "machine": "devbox"}),
         )
         .await;
@@ -254,7 +254,11 @@ async fn agents_work_on_other_machines_through_the_app() {
         .wait_until(|client| client.task(task).is_some_and(|task| task.outcome.is_some()))
         .await;
     let status = caller
-        .tool(orchestrator, "task_status", json!({"taskId": task.0}))
+        .tool(
+            orchestrator,
+            "agentz_subthread_status",
+            json!({"threadId": task.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("completed"), "{status}");
     assert_eq!(status["summary"], json!("Echo: hi"));
@@ -309,7 +313,7 @@ async fn agents_work_on_other_machines_through_the_app() {
         &caller
             .tool(
                 orchestrator,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "permission", "machine": "devbox"}),
             )
             .await,
@@ -323,7 +327,11 @@ async fn agents_work_on_other_machines_through_the_app() {
         })
         .await;
     let status = caller
-        .tool(orchestrator, "task_status", json!({"taskId": asking.0}))
+        .tool(
+            orchestrator,
+            "agentz_subthread_status",
+            json!({"threadId": asking.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("waiting"));
     assert_eq!(status["threadStatus"], json!("waiting_for_approval"));
@@ -332,7 +340,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     let code = caller
         .tool_failure(
             ToolCaller::Thread(orchestrator),
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hi", "machine": "devbox"}),
         )
         .await;
@@ -346,8 +354,8 @@ async fn agents_work_on_other_machines_through_the_app() {
     let cancel = caller
         .tool(
             orchestrator,
-            "task_cancel",
-            json!({"taskId": asking.0, "reason": "Not needed"}),
+            "agentz_subthread_cancel",
+            json!({"threadId": asking.0, "reason": "Not needed"}),
         )
         .await;
     assert_eq!(cancel["status"], json!("cancel_requested"));
@@ -360,7 +368,11 @@ async fn agents_work_on_other_machines_through_the_app() {
         })
         .await;
     let status = caller
-        .tool(orchestrator, "task_status", json!({"taskId": asking.0}))
+        .tool(
+            orchestrator,
+            "agentz_subthread_status",
+            json!({"threadId": asking.0}),
+        )
         .await;
     assert_eq!(status["status"], json!("cancelled"));
     assert_eq!(status["summary"], json!("Not needed"));
@@ -371,7 +383,7 @@ async fn agents_work_on_other_machines_through_the_app() {
         &caller
             .tool(
                 orchestrator,
-                "delegate_task",
+                "agentz_subthread_start",
                 json!({"task": "question", "machine": "devbox"}),
             )
             .await,
@@ -388,8 +400,8 @@ async fn agents_work_on_other_machines_through_the_app() {
     let status = caller
         .tool(
             orchestrator,
-            "task_status",
-            json!({"taskId": questioning.0}),
+            "agentz_subthread_status",
+            json!({"threadId": questioning.0}),
         )
         .await;
     assert_eq!(status["hasPendingQuestion"], json!(true), "{status}");
@@ -397,7 +409,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     let read = caller
         .tool(
             orchestrator,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "read", "threadId": questioning.0, "requestId": request_id}),
         )
         .await;
@@ -406,7 +418,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     caller
         .tool(
             orchestrator,
-            "agentz_pending_request",
+            "agentz_thread_questions",
             json!({"action": "respond", "threadId": questioning.0, "requestId": request_id,
                    "answers": {"question_0": "Port it as is"}}),
         )
@@ -438,7 +450,7 @@ async fn agents_work_on_other_machines_through_the_app() {
     let created = caller
         .tool(
             orchestrator,
-            "create_threads",
+            "agentz_thread_launch_many",
             json!({"machine": "devbox", "threads": [{"title": "One"}, {"title": "Two"}]}),
         )
         .await;
@@ -540,7 +552,7 @@ async fn agents_set_up_a_project_on_another_machine() {
     );
 
     let capabilities = caller
-        .tool(orchestrator, "orchestrator_capabilities", json!({}))
+        .tool(orchestrator, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(
         capabilities["otherMachines"][0]["hasThisProject"],
@@ -614,7 +626,11 @@ async fn agents_set_up_a_project_on_another_machine() {
     assert_eq!(ran["machine"], json!("devbox"));
     // So does reading the accounts' usage there.
     let usage = caller
-        .tool(orchestrator, "agentz_usage", json!({"machine": "devbox"}))
+        .tool(
+            orchestrator,
+            "agentz_usage_limits",
+            json!({"machine": "devbox"}),
+        )
         .await;
     assert_eq!(usage["machine"], json!("devbox"));
     assert_eq!(usage["agents"][0]["accounts"][0]["account"], json!("1"));

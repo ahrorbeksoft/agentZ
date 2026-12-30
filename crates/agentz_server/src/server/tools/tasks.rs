@@ -1,5 +1,5 @@
-//! The caller's delegated tasks once started: more work for one (`task_send`), cancelling it
-//! (`task_cancel`), and its status and result (`task_status`).
+//! The caller's delegated tasks once started: more work for one (`agentz_subthread_send`), cancelling it
+//! (`agentz_subthread_cancel`), and its status and result (`agentz_subthread_status`).
 
 use std::time::SystemTime;
 
@@ -15,7 +15,7 @@ use super::{
     failure, invalid, timestamp,
 };
 
-/// `task_send`'s arguments that switch the task's agent, account or model first.
+/// `agentz_subthread_send`'s arguments that switch the task's agent, account or model first.
 const SWITCH_KEYS: [&str; 4] = ["agentId", "account", "model", "effort"];
 
 impl Server {
@@ -23,7 +23,7 @@ impl Server {
     /// running turn, or starting one. An ended task runs again, and its parent is told again
     /// once it ends.
     pub(super) fn task_send(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
-        let task = self.task(caller, arguments.thread_id("taskId")?)?;
+        let task = self.task(caller, arguments.thread_id("threadId")?)?;
         let message = arguments
             .string("message", MAX_PROMPT_CHARS)?
             .ok_or_else(|| invalid("message is required."))?
@@ -86,14 +86,14 @@ impl Server {
             "started"
         };
         Ok(Step::Done(json!({
-            "taskId": task.0,
+            "threadId": task.0,
             "delivery": delivery,
             "status": self.task_status(task).0,
             "note": END_TURN_NOTE,
         })))
     }
 
-    /// Switches a task to the agent, account, model or effort `task_send` names, as the
+    /// Switches a task to the agent, account, model or effort `agentz_subthread_send` names, as the
     /// user's model picker does ([`Server::switch_agent`]): it goes on in the same thread and
     /// folder, a running turn first ending on the agent it started on. Unnamed, the agent is
     /// the task's own.
@@ -145,7 +145,7 @@ impl Server {
             "thread_not_sendable",
             format!(
                 "Nothing was sent: thread {0} is waiting on a question, and a message cannot \
-                 reach it. Read the question with agentz_pending_request action read, threadId \
+                 reach it. Read the question with agentz_thread_questions action read, threadId \
                  {0}, and requestId {1}. Answer it with action respond only when the answer \
                  follows from the user's instructions; otherwise ask the user. Never guess an \
                  answer.",
@@ -227,7 +227,7 @@ impl Server {
     }
 
     pub(super) fn task_cancel(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
-        let task = self.task(caller, arguments.thread_id("taskId")?)?;
+        let task = self.task(caller, arguments.thread_id("threadId")?)?;
         let reason = arguments.string("reason", 2_000)?.map(String::from);
         if let Some(outcome) = self
             .projects
@@ -236,7 +236,7 @@ impl Server {
             .and_then(|task| task.outcome.as_ref())
         {
             return Ok(Step::Done(json!({
-                "taskId": task.0,
+                "threadId": task.0,
                 "status": outcome.end.as_str(),
             })));
         }
@@ -244,7 +244,7 @@ impl Server {
         self.reach_remote_task(task)?;
         self.cancel_task(task, reason);
         Ok(Step::Done(json!({
-            "taskId": task.0,
+            "threadId": task.0,
             "status": "cancel_requested",
         })))
     }
@@ -318,7 +318,7 @@ impl Server {
 
     /// A task the caller delegated.
     pub(super) fn task(&self, caller: Caller, task: Option<ThreadId>) -> Result<ThreadId, Failure> {
-        let task = task.ok_or_else(|| invalid("taskId is required."))?;
+        let task = task.ok_or_else(|| invalid("threadId is required."))?;
         let thread = self.projects.thread(task);
         match thread.and_then(|thread| thread.task.as_ref()) {
             Some(delegated)
@@ -342,16 +342,16 @@ impl Server {
         }
     }
 
-    /// The task as `delegate_task` and `task_status` describe it. With `acknowledge`, an
+    /// The task as `agentz_subthread_start` and `agentz_subthread_status` describe it. With `acknowledge`, an
     /// ended task's result counts as delivered to the parent.
     pub(super) fn task_result(&mut self, task: ThreadId, acknowledge: bool) -> Value {
         let (status, work_state) = self.task_status(task);
         let thread_status = self.task_thread_status(task);
         let Some(thread) = self.projects.thread(task) else {
-            return json!({"taskId": task.0, "status": "cancelled"});
+            return json!({"threadId": task.0, "status": "cancelled"});
         };
         let Some(delegated) = thread.task.as_ref() else {
-            return json!({"taskId": task.0});
+            return json!({"threadId": task.0});
         };
         // Only a running task's question: an ended task's thread may ask in a later turn.
         let pending_questions = if delegated.outcome.is_none() {
@@ -389,7 +389,7 @@ impl Server {
                 .is_some_and(|task| task.outcome.is_none())
         });
         let result = json!({
-            "taskId": task.0,
+            "threadId": task.0,
             "childThreadId": task.0,
             "title": thread.title,
             "status": status,

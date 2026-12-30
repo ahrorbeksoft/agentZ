@@ -107,7 +107,7 @@ async fn an_agents_sessions_list_a_page_at_a_time() {
     );
 }
 
-/// `agentz_custom_agent_save`'s `command` is a plain string; the saved agent lists.
+/// `agentz_agent_custom_save`'s `command` is a plain string; the saved agent lists.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_custom_agent_saves_a_string_command() {
     let Some(server) = catalog_server() else {
@@ -124,7 +124,7 @@ async fn a_custom_agent_saves_a_string_command() {
     let saved = client
         .call_tool(
             caller.clone(),
-            "agentz_custom_agent_save",
+            "agentz_agent_custom_save",
             json!({
                 "name": "Helper Agent",
                 "command": mock.path.to_string_lossy(),
@@ -151,7 +151,7 @@ async fn a_custom_agent_saves_a_string_command() {
             arguments[key] = value.clone();
         }
         let saved = client
-            .call_tool(caller.clone(), "agentz_custom_agent_save", arguments)
+            .call_tool(caller.clone(), "agentz_agent_custom_save", arguments)
             .await;
         assert!(!saved.is_error, "{}", saved.value);
     }
@@ -200,7 +200,7 @@ async fn a_custom_agents_variables_reach_its_sessions() {
     let saved = client
         .call_tool(
             caller,
-            "agentz_custom_agent_save",
+            "agentz_agent_custom_save",
             json!({"agentId": "mock", "name": "Mock", "command": path,
                    "env": {"HTTP_PROXY": "http://127.0.0.1:8"}}),
         )
@@ -291,7 +291,7 @@ async fn server_settings_read_and_cleanup_stays_local() {
     let set = client
         .call_tool(
             caller.clone(),
-            "agentz_cleanup_rules",
+            "agentz_storage_cleanup_rules",
             json!({"rules": {"archived": "never", "inactive_days": 30}}),
         )
         .await;
@@ -474,7 +474,7 @@ async fn null_resets_what_a_tool_says_it_does() {
             json!({"agentId": "mock", "account": 1, "models": null}),
         ),
         (
-            "agentz_model_price",
+            "agentz_usage_model_price",
             json!({"model": "sonnet", "price": null}),
         ),
         ("agentz_machine_icon", json!({"icon": null})),

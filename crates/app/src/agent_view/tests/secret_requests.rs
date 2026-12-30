@@ -7,7 +7,7 @@ use agentz_protocol::thread::{SecretRequest, SecretStatus};
 
 use super::*;
 
-const TITLE: &str = "mcp__agentz__request_secret";
+const TITLE: &str = "mcp__agentz__agentz_secret_request";
 
 fn secret_call(status: acp::ToolCallStatus) -> Entry {
     Entry::ToolCall(ToolCall {

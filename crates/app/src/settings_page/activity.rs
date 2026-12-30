@@ -153,7 +153,7 @@ pub(super) fn activity_details(
 fn allowed_title(tool: &str) -> &str {
     match tool {
         "agentz_agent_uninstall" => "Uninstall an agent",
-        "agentz_custom_agent_remove" => "Remove a custom agent",
+        "agentz_agent_custom_remove" => "Remove a custom agent",
         "agentz_account_use_limit_reset" => "Use a limit reset",
         "agentz_account_log_out" => "Log out an account",
         "agentz_account_remove" => "Remove an account",

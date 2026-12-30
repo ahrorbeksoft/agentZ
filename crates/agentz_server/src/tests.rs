@@ -810,7 +810,7 @@ async fn eventually(what: &str, done: impl Fn() -> bool) {
 }
 
 fn task_id(result: &Value) -> ThreadId {
-    ThreadId(result["taskId"].as_u64().expect("a task id"))
+    ThreadId(result["threadId"].as_u64().expect("a task id"))
 }
 
 /// The message that told the parent of the task's end, once it has.

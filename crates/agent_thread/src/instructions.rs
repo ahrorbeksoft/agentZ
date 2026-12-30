@@ -114,7 +114,7 @@ mod tests {
     /// Replayed one block at a time or all in one, the message is the user's alone.
     #[test]
     fn replays_drop_the_instructions() {
-        let start = format!("{INSTRUCTIONS_START}Use delegate_task.{INSTRUCTIONS_END}");
+        let start = format!("{INSTRUCTIONS_START}Use agentz_subthread_start.{INSTRUCTIONS_END}");
         assert_eq!(without_instructions(text(&start)), None);
         assert_eq!(without_instructions(text(REQUEST_END)), None);
         assert_eq!(

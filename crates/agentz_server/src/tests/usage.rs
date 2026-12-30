@@ -866,7 +866,7 @@ async fn a_thread_waiting_for_the_reset_still_continues_after_the_agent_goes_on_
     );
 }
 
-/// `agentz_usage` tells agents each account's last reading: its login, plan, windows and
+/// `agentz_usage_limits` tells agents each account's last reading: its login, plan, windows and
 /// whether it's used up, filtered by agent or account. It never reads an account itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn agents_read_each_accounts_usage() {
@@ -914,7 +914,7 @@ async fn agents_read_each_accounts_usage() {
     // Read anew, the second account would have usage left, but the tool keeps to the reading.
     std::fs::write(personal.join("windows"), windows(10)).expect("its limit resets");
 
-    let usage = client.tool(thread, "agentz_usage", json!({})).await;
+    let usage = client.tool(thread, "agentz_usage_limits", json!({})).await;
     let agent = &usage["agents"][0];
     assert_eq!(agent["agentId"], json!("mock"), "{usage}");
     assert_eq!(agent["defaultAccount"], json!("1"));
@@ -943,7 +943,7 @@ async fn agents_read_each_accounts_usage() {
     let filtered = client
         .tool(
             thread,
-            "agentz_usage",
+            "agentz_usage_limits",
             json!({"agentId": "mock", "account": "HOME@example.com"}),
         )
         .await;
@@ -953,14 +953,14 @@ async fn agents_read_each_accounts_usage() {
     assert_eq!(accounts.len(), 1, "{filtered}");
     assert_eq!(accounts[0]["account"], json!("2"));
     let by_key = client
-        .tool(thread, "agentz_usage", json!({"account": 1}))
+        .tool(thread, "agentz_usage_limits", json!({"account": 1}))
         .await;
     assert_eq!(by_key["agents"][0]["accounts"][0]["account"], json!("1"));
 
     let code = client
         .tool_failure(
             ToolCaller::Thread(thread),
-            "agentz_usage",
+            "agentz_usage_limits",
             json!({"agentId": "missing"}),
         )
         .await;
@@ -968,7 +968,7 @@ async fn agents_read_each_accounts_usage() {
     let code = client
         .tool_failure(
             ToolCaller::Thread(thread),
-            "agentz_usage",
+            "agentz_usage_limits",
             json!({"account": "9"}),
         )
         .await;

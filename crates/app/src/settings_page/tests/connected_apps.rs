@@ -297,7 +297,7 @@ fn activity_leads_to_the_thread_an_app_started(cx: &mut TestAppContext) {
                     app: Some("Codex".into()),
                     thread_title: String::new(),
                     agent: String::new(),
-                    tool: "agentz_create_threads".into(),
+                    tool: "agentz_agentz_thread_launch_many".into(),
                     summary: format!("Started {A_THREAD}"),
                     allowed: false,
                     machine: "test-host".into(),

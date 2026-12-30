@@ -246,7 +246,7 @@ impl AgentThread {
     }
 
     /// Drops word of `task`'s end that hasn't reached the agent, as the agent read it with
-    /// `task_status` or sent the task more work. A notice of other tasks too still goes. One
+    /// `agentz_subthread_status` or sent the task more work. A notice of other tasks too still goes. One
     /// already sent into the turn still goes as a message, but no longer counts as its notice.
     pub fn forget_task_notice(&mut self, task: projects::ThreadId) {
         for prompt in &mut self.steered_prompts {

@@ -417,8 +417,9 @@ impl Server {
     /// Takes over the agents the server before handed over, as threads that go on with their
     /// sessions and turns.
     pub(super) fn adopt_agents(&mut self, agents: Vec<HandedOffThread>, pipes: Vec<AgentPipes>) {
-        for (handed, pipes) in agents.into_iter().zip(pipes) {
+        for (mut handed, pipes) in agents.into_iter().zip(pipes) {
             let thread_id = handed.thread_id;
+            crate::migrations::rename_tools_in(handed.agent.entries_mut());
             let terminal_host = self.agent_terminal_host(thread_id);
             let adopted = AgentThread::adopt(
                 self.runtime.clone(),

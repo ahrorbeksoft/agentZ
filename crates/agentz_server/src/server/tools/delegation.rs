@@ -1,4 +1,4 @@
-//! Delegating tasks (`delegate_task`, `delegate_tasks`): each runs in a subthread of the
+//! Delegating tasks (`agentz_subthread_start`, `agentz_subthread_start_many`): each runs in a subthread of the
 //! caller's thread, on this machine or another. One over the limit (`subthread_limit.rs`)
 //! isn't started: its error names the limit and what runs.
 
@@ -55,7 +55,7 @@ impl Server {
                     Step::Wait(_) => Step::WaitAs {
                         timeout,
                         name: TASK_WAIT,
-                        arguments: json!({"taskId": task.0}),
+                        arguments: json!({"threadId": task.0}),
                     },
                     step => step,
                 });
@@ -67,7 +67,7 @@ impl Server {
         })
     }
 
-    /// A `delegate_task` in wait mode, after t3code's: done once the task has ended (its
+    /// A `agentz_subthread_start` in wait mode, after t3code's: done once the task has ended (its
     /// result then counts as delivered, so the parent isn't sent it again), or its agent asks
     /// a question or for an approval, which it can't go on without; or once the time is up
     /// (`waitTimedOut`), which leaves the task running.
@@ -349,7 +349,7 @@ impl Server {
             format!(
                 "Not started: this thread already runs as many subthreads at once as the user \
                  allows ({limit}). Running: {}. Wait for one to end (end the turn; its end wakes \
-                 this thread) or stop one with task_cancel, then delegate this again, or go on \
+                 this thread) or stop one with agentz_subthread_cancel, then delegate this again, or go on \
                  without it.",
                 running.join(", "),
             ),
@@ -433,7 +433,7 @@ impl Server {
 
     /// A task a thread on another machine delegated, relayed by the app: a thread of this
     /// project whose parent is there ([`Task::parent_machine`]), with the parent's mode. The
-    /// parent's server follows it with `task_status`, so nobody here is told of its end.
+    /// parent's server follows it with `agentz_subthread_status`, so nobody here is told of its end.
     fn delegate_from_elsewhere(&mut self, caller: Caller, arguments: &Arguments) -> Outcome {
         let project_id = caller.project()?;
         let parent = arguments

@@ -2,7 +2,7 @@
 //! by themselves (`Request::SetNativeSubagents`, t3code's `nativeSubagents`), on by default.
 //! Off, every subagent is a subthread. Kept in `native-subagents.json`. It changes what agents
 //! are told: the instructions their sessions' prompts bring
-//! ([`crate::orchestration_instructions`]), the `agentz` MCP server's, and `delegate_task`'s
+//! ([`crate::orchestration_instructions`]), the `agentz` MCP server's, and `agentz_subthread_start`'s
 //! description.
 
 use std::path::{Path, PathBuf};

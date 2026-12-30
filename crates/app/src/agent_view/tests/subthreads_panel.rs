@@ -385,10 +385,10 @@ fn a_cards_row_shows_its_latest_line(cx: &mut TestAppContext) {
             vec![
                 Entry::UserMessage("Delegate it".into()),
                 mcp_call(
-                    "agentz___delegate_tasks",
+                    "agentz___agentz_subthread_start_many",
                     r#"{"tasks": [{"task": "Look into it"}, {"task": "Test it"}]}"#,
-                    r#"{"tasks": [{"taskId": 10, "childThreadId": 10},
-                            {"taskId": 11, "childThreadId": 11}]}"#,
+                    r#"{"tasks": [{"threadId": 10, "childThreadId": 10},
+                            {"threadId": 11, "childThreadId": 11}]}"#,
                 ),
             ],
             cx,

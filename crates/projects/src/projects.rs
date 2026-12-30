@@ -360,7 +360,7 @@ pub struct ProjectStore {
     blocked_threads: HashSet<ThreadId>,
     /// Threads with a request for input waiting. Not persisted either.
     awaiting_input_threads: HashSet<ThreadId>,
-    /// Threads with a secret card waiting (`request_secret`), which their parents show too.
+    /// Threads with a secret card waiting (`agentz_secret_request`), which their parents show too.
     /// Not persisted either.
     secret_threads: HashSet<ThreadId>,
     /// Threads whose work goes on after their turn. Not persisted either.

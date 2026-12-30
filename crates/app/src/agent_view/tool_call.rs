@@ -456,7 +456,7 @@ impl AgentView {
             .filter(|_| !needs_confirmation)
             .map(|answer| render_answer_line(index, answer, cx))
             .or_else(|| match &kind {
-                // `request_secret`, or a setup tool that asked for a setting's secret.
+                // `agentz_secret_request`, or a setup tool that asked for a setting's secret.
                 ToolCallKind::Own { .. } => self.render_secret_outcome(index, tool_call, cx),
                 _ => None,
             });

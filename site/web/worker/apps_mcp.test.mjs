@@ -382,7 +382,7 @@ test("what every machine answers the same goes to one that's there", async () =>
     // A tool the Worker doesn't know may change something, so it's tried once.
     box.answer = mac.answer;
     calls.length = 0;
-    await call(env, token, "delegate_task", { task: "x" });
+    await call(env, token, "agentz_subthread_start", { task: "x" });
     assert.equal(calls.length, 1);
   } finally {
     world.end();

@@ -1,4 +1,4 @@
-//! `request_secret` (design/secrets), t3code's tool of that name: an agent asks the user for a
+//! `agentz_secret_request` (design/secrets), t3code's tool of that name: an agent asks the user for a
 //! secret in a private card on its thread, and gets back only the path of an owner-only file
 //! holding it ([`crate::secret_files`]), to read inside the command that needs it. A secret
 //! the user already pasted goes to a file the same way with `value`, with no card.
@@ -11,7 +11,7 @@
 //! answered, or the agent gave up on it sooner) the user's answer goes to the agent as a
 //! message, with the result the call would have given. A script's call (the CLI outside a
 //! thread's agent) waits for as long as the script does, and its card goes with it: there's
-//! nobody to tell. No agent can read or answer a card: `agentz_pending_request` lists forms
+//! nobody to tell. No agent can read or answer a card: `agentz_thread_questions` lists forms
 //! only.
 //!
 //! [`Server::answer_secret_request`] and [`Server::delete_secret_files`] are the card's side,
@@ -38,9 +38,9 @@ use super::{
     timestamp,
 };
 
-/// What a `request_secret` with a card goes on as once the card shows: a wait for its answer.
+/// What a `agentz_secret_request` with a card goes on as once the card shows: a wait for its answer.
 /// Not a tool agents are offered.
-pub(super) const SECRET_WAIT: &str = "request_secret (wait)";
+pub(super) const SECRET_WAIT: &str = "agentz_secret_request (wait)";
 
 const MAX_LABEL_CHARS: usize = 80;
 const MAX_REASON_CHARS: usize = 600;
@@ -230,7 +230,7 @@ impl Server {
         Ok(Step::Done(saved_result(&files, deleted_at)))
     }
 
-    /// A waiting `request_secret`, retried after each change.
+    /// A waiting `agentz_secret_request`, retried after each change.
     pub(super) fn wait_for_secret(&mut self, arguments: &Arguments, timed_out: bool) -> Outcome {
         let thread_id = arguments
             .thread_id("threadId")?
@@ -337,7 +337,7 @@ impl Server {
         let tool = request
             .setting
             .as_ref()
-            .map_or("request_secret", |setting| setting.tool.as_str());
+            .map_or("agentz_secret_request", |setting| setting.tool.as_str());
         let text = format!(
             "The user answered your {tool} card \"{}\": {}",
             request.label,
@@ -731,7 +731,7 @@ pub(super) fn definitions() -> Vec<Value> {
         "additionalProperties": false,
     });
     vec![json!({
-        "name": "request_secret",
+        "name": "agentz_secret_request",
         "title": "Ask for a secret",
         "description": "Ask the user for secrets in a private card, one value per single-line field; never combine values in one. Open it, don't offer it. Returns `file`: an owner-only file to read only inside the command that uses it, e.g. `adb pair <ip:port> \"$(cat <file>)\"`. Never print, copy or move it. Asked how to give you a secret: call this now. Sign-in or setup page: `url`. The card waits as long as the user needs: `waiting_for_user` means a message brings `file` later, so don't ask again. A secret the user pasted in this thread, for a subthread or a script: `value`. Never from an old thread.",
         "inputSchema": {

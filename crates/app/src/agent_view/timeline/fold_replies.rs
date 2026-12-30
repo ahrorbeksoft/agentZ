@@ -60,7 +60,7 @@ fn patterns() -> anyhow::Result<Patterns> {
         list_item: regex::Regex::new(r"(?m)^\s*(?:[-*+]|\d+\.)\s+\S")?,
         question_tool: regex::Regex::new(r"(?i)(?:^|[._:/-])(?:askuserquestion|ask_question)$")?,
         interactive_pause_tool: regex::Regex::new(
-            r"(?i)(?:^|[._:/-])(?:askuserquestion|ask_question|request_secret)$",
+            r"(?i)(?:^|[._:/-])(?:askuserquestion|ask_question|agentz_secret_request)$",
         )?,
         // Tools an agent calls to wait or tidy up after it has already answered: t3code's,
         // with agentZ's own tools in place of T3's.

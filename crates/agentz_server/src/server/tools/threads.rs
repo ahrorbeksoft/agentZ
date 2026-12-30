@@ -103,7 +103,7 @@ impl Server {
                 .collect();
             let changes = if self.chat_may_call(caller, "agentz_thread_launch") {
                 "On this machine it can also start threads in a project (agentz_thread_launch \
-                 and create_threads, with project), and message, rename, pin and archive any \
+                 and agentz_thread_launch_many, with project), and message, rename, pin and archive any \
                  project's threads by threadId."
             } else {
                 "It can't start, message or change other threads."
@@ -572,7 +572,7 @@ impl Server {
             }
             return Err(failure(
                 "thread_not_sendable",
-                "The thread is a delegated task. Use task_send, task_status or task_cancel.",
+                "The thread is a delegated task. Use agentz_subthread_send, agentz_subthread_status or agentz_subthread_cancel.",
             ));
         }
         self.ready_for_message(thread_id, "thread")?;

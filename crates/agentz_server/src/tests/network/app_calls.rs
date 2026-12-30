@@ -46,7 +46,7 @@ async fn call_with(port: u16, headers: &str, credential: &str, body: &str) -> (u
 }
 
 async fn call(port: u16, credential: &str) -> (u16, Value) {
-    let body = r#"{"tool": "orchestrator_capabilities", "arguments": {}}"#;
+    let body = r#"{"tool": "agentz_agent_capabilities", "arguments": {}}"#;
     call_with(port, "", credential, body).await
 }
 

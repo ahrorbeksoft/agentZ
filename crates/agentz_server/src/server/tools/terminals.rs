@@ -419,14 +419,14 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_list",
             "title": "List agentZ terminals",
-            "description": "List the terminals in the calling thread's project: terminal threads, which run a shell or a command such as an agent CLI (agent is the one detected), and the terminal drawers of agent threads that have one running. Terminals in no project are listed too, on a machine without this project as well. status is not_started, running or exited, with the exit code or signal once exited.",
+            "description": "List the user's terminals in the calling thread's project, the ones in agentZ's window that they see and type into, not a shell of yours: terminal threads, which run a shell or a command such as an agent CLI (agent is the one detected), and the terminal drawers of agent threads that have one running. Terminals in no project are listed too, on a machine without this project as well. status is not_started, running or exited, with the exit code or signal once exited.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
             "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true},
         }),
         json!({
             "name": "agentz_terminal_start",
             "title": "Start an agentZ terminal",
-            "description": "Start a terminal thread in this project that the user can see and type into, for long-running work such as dev servers, watchers or another agent's CLI. command runs in the user's login shell and the terminal ends with it; without it the terminal runs an interactive shell. It works in this thread's folder unless workspaceStrategy says otherwise. With folder it opens there instead, in no project. Use that for work outside this project, such as cloning a repository on another machine before adding it with agentz_project_add. Use agentz_terminal_send to type into it and agentz_terminal_read or agentz_terminal_wait to see its output. For a one-off command whose output you need, use your own command tool on this machine and agentz_command_run on another.",
+            "description": "Open a terminal in agentZ's window for the user, who sees it and types into it: only when they ask for one, or for something they want to watch, such as a dev server or another agent's CLI. Never for your own commands: run those in your own shell, or with agentz_command_run on another machine. It's a terminal thread in this project. command runs in the user's login shell and the terminal ends with it; without it the terminal runs an interactive shell. It works in this thread's folder unless workspaceStrategy says otherwise. With folder it opens there instead, in no project. Use that for work outside this project, such as cloning a repository on another machine before adding it with agentz_project_add. Use agentz_terminal_send to type into it and agentz_terminal_read or agentz_terminal_wait to see its output.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -453,7 +453,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_send",
             "title": "Type into an agentZ terminal",
-            "description": "Type into a terminal: text first, pasted as a terminal paste (bracketed when the program asks for it), then keys in order, then enter when submit is true. Keys are names such as enter, tab, escape, backspace, up, down, pageup, ctrl-c, ctrl-d, alt-b, shift-tab, f5 or a single character. To run a shell command, send it as text with submit=true. A terminal whose process has exited takes no input. Returns the terminal's status; read it afterwards for the output.",
+            "description": "Type into one of the user's terminals, in front of them: only one they asked you to use, or that you opened for them. Text goes first, pasted as a terminal paste (bracketed when the program asks for it), then keys in order, then enter when submit is true. Keys are names such as enter, tab, escape, backspace, up, down, pageup, ctrl-c, ctrl-d, alt-b, shift-tab, f5 or a single character. To run a shell command, send it as text with submit=true. A terminal whose process has exited takes no input. Returns the terminal's status; read it afterwards for the output.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -469,7 +469,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_read",
             "title": "Read an agentZ terminal",
-            "description": "Read a terminal's text and how many lines it has, with its status, command and folder. Starts a drawer or terminal thread that isn't running yet.",
+            "description": "Read what one of the user's terminals shows and how many lines it has, with its status, command and folder. Starts a drawer or terminal thread that isn't running yet.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -484,7 +484,7 @@ pub(super) fn definitions() -> Vec<Value> {
         json!({
             "name": "agentz_terminal_wait",
             "title": "Wait for an agentZ terminal",
-            "description": "Wait until a terminal's text contains match, or its process exits, then return the text as agentz_terminal_read does, with matched. Without match it waits for the process to exit. Text already there counts, including a command line you typed, so match on output the command line doesn't contain. timeoutMs defaults to 60 seconds; a timeout, or a message sent into this turn, returns timedOut=true and leaves the terminal running.",
+            "description": "Wait until one of the user's terminals shows match, or its process exits, then return the text as agentz_terminal_read does, with matched. Without match it waits for the process to exit. Text already there counts, including a command line you typed, so match on output the command line doesn't contain. timeoutMs defaults to 60 seconds; a timeout, or a message sent into this turn, returns timedOut=true and leaves the terminal running.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

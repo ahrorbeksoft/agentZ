@@ -29,7 +29,7 @@ pub(in crate::server::tools::catalog) const AREAS: [Area; 14] = [
     ),
     area(
         "terminals",
-        "Restart or stop a terminal, and the local servers threads started",
+        "The user's terminals, in agentZ's window: restart or stop one. And the local servers threads started",
         &["terminal_", "local_server_"],
     ),
     area(
@@ -40,7 +40,7 @@ pub(in crate::server::tools::catalog) const AREAS: [Area; 14] = [
     area(
         "agents",
         "Install, update and remove agents, custom ones, and their earlier sessions",
-        &["agent_", "registry_", "custom_agent_"],
+        &["agent_"],
     ),
     area(
         "accounts",
@@ -61,23 +61,19 @@ pub(in crate::server::tools::catalog) const AREAS: [Area; 14] = [
     area(
         "storage",
         "What agentZ keeps on disk, and cleaning up",
-        &["storage_", "cleanup_", "clean_"],
+        &["storage_"],
     ),
     area(
         "usage",
         "What agents used, and prices of models",
-        &["usage_", "model_"],
+        &["usage_"],
     ),
     area(
         "artifacts",
         "Published documents and designs",
         &["artifact_"],
     ),
-    area(
-        "settings",
-        "agentZ's settings, one by one",
-        &["settings_", "shared_", "title_"],
-    ),
+    area("settings", "agentZ's settings, one by one", &["settings_"]),
     area(
         "activity",
         "What agents and apps changed lately",
@@ -119,7 +115,7 @@ mod tests {
                 area.name
             );
         }
-        assert_eq!(area_of("agentz_model_price"), "usage");
-        assert_eq!(area_of("agentz_custom_agent_save"), "agents");
+        assert_eq!(area_of("agentz_usage_model_price"), "usage");
+        assert_eq!(area_of("agentz_agent_custom_save"), "agents");
     }
 }

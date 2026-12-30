@@ -67,7 +67,7 @@ pub fn moved_handoff(
     }
     if moved.had_secrets {
         facts.push_str(
-            " The secrets it was given stayed there too: ask for them again with request_secret \
+            " The secrets it was given stayed there too: ask for them again with agentz_secret_request \
              when you need them.",
         );
     }

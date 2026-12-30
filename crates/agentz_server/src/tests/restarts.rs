@@ -142,7 +142,7 @@ async fn a_delegated_task_is_continued_and_reports_to_its_parent() {
     let parent = client.create_thread_in(project_id).await;
     let child = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "running"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "running"}))
             .await,
     );
     // Its agent has the task: one still to be sent goes itself, in place of a continuation.
@@ -197,7 +197,7 @@ async fn a_task_saved_waiting_its_turn_is_cancelled_and_its_parent_told() {
     let parent = client.create_thread_in(project_id).await;
     let done = task_id(
         &client
-            .tool(parent, "delegate_task", json!({"task": "hello"}))
+            .tool(parent, "agentz_subthread_start", json!({"task": "hello"}))
             .await,
     );
     client

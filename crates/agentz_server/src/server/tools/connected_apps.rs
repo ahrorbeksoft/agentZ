@@ -38,8 +38,8 @@ pub(super) struct AppCaller {
 
 /// The tools an app may call, and how much it needs to be let do.
 const TOOLS: [(&str, AppLevel); 26] = [
-    ("orchestrator_capabilities", AppLevel::Read),
-    ("agentz_usage", AppLevel::Read),
+    ("agentz_agent_capabilities", AppLevel::Read),
+    ("agentz_usage_limits", AppLevel::Read),
     ("agentz_project_list", AppLevel::Read),
     ("agentz_thread_list", AppLevel::Read),
     ("agentz_artifact_list", AppLevel::Read),
@@ -48,11 +48,11 @@ const TOOLS: [(&str, AppLevel); 26] = [
     ("agentz_thread_wait", AppLevel::Read),
     ("agentz_workspace_list", AppLevel::Read),
     ("agentz_artifact_read", AppLevel::Read),
-    ("agentz_pending_request", AppLevel::Read),
+    ("agentz_thread_questions", AppLevel::Read),
     (catalog::SEARCH_TOOL, AppLevel::Read),
     (catalog::CALL_TOOL, AppLevel::Read),
     ("agentz_thread_launch", AppLevel::Full),
-    ("create_threads", AppLevel::Full),
+    ("agentz_thread_launch_many", AppLevel::Full),
     ("agentz_thread_send", AppLevel::Full),
     ("agentz_thread_interrupt", AppLevel::Full),
     ("agentz_thread_update", AppLevel::Full),
@@ -69,7 +69,7 @@ const TOOLS: [(&str, AppLevel); 26] = [
 /// Those that start or say something, which an app sending them twice mustn't do twice.
 const ONCE: [&str; 3] = [
     "agentz_thread_launch",
-    "create_threads",
+    "agentz_thread_launch_many",
     "agentz_thread_send",
 ];
 
@@ -77,11 +77,11 @@ pub(in crate::server) const REQUEST_ID: &str = "clientRequestId";
 
 /// The agents' tools that belong to a calling thread, and what an app does instead.
 const INSIDE: [(&str, &str); 13] = [
-    ("delegate_task", START_INSTEAD),
-    ("delegate_tasks", START_INSTEAD),
-    ("task_status", START_INSTEAD),
-    ("task_cancel", START_INSTEAD),
-    ("task_send", START_INSTEAD),
+    ("agentz_subthread_start", START_INSTEAD),
+    ("agentz_subthread_start_many", START_INSTEAD),
+    ("agentz_subthread_status", START_INSTEAD),
+    ("agentz_subthread_cancel", START_INSTEAD),
+    ("agentz_subthread_send", START_INSTEAD),
     ("agentz_workspace_status", ASK_INSTEAD),
     ("agentz_workspace_handoff", ASK_INSTEAD),
     ("agentz_workspace_sync", ASK_INSTEAD),
@@ -91,7 +91,7 @@ const INSIDE: [(&str, &str); 13] = [
         "Use agentz_thread_wait or agentz_terminal_wait.",
     ),
     (
-        "request_secret",
+        "agentz_secret_request",
         "Ask the thread that needs the secret to request it, and the user gives it in agentZ.",
     ),
     ("agentz_document_publish", ASK_INSTEAD),
@@ -120,7 +120,7 @@ pub(in crate::server) fn level_needed(
     };
     match name {
         // Anything but looking at a question answers it.
-        "agentz_pending_request"
+        "agentz_thread_questions"
             if !matches!(
                 arguments.get("action").and_then(Value::as_str),
                 Some("list" | "read")

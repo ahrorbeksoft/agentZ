@@ -238,7 +238,7 @@ async fn environments_take_typed_secrets() {
     let id = call_started(
         &mut client,
         caller,
-        "agentz_custom_agent_save",
+        "agentz_agent_custom_save",
         json!({
             "name": "Helper Agent",
             "command": mock.path.to_string_lossy(),
@@ -520,7 +520,7 @@ async fn give_the_mock_a_secret(
     let id = call_started(
         &mut asker,
         caller,
-        "agentz_custom_agent_save",
+        "agentz_agent_custom_save",
         json!({
             "agentId": "mock",
             "name": "Mock",
@@ -556,7 +556,7 @@ async fn a_failed_change_doesnt_tell_a_kept_secret() {
     let failed = asker
         .call_tool(
             caller.clone(),
-            "agentz_custom_agent_save",
+            "agentz_agent_custom_save",
             json!({"agentId": "mock", "name": "Mock", "command": "/bin/sh",
                    "args": ["-c", "env >&2; exit 1"]}),
         )
@@ -569,7 +569,7 @@ async fn a_failed_change_doesnt_tell_a_kept_secret() {
     let failed = asker
         .call_tool(
             caller,
-            "agentz_custom_agent_save",
+            "agentz_agent_custom_save",
             json!({"name": "Other", "command": "/bin/sh", "env": {"MODE": "fast"},
                    "args": ["-c", "echo no such module >&2; exit 1"]}),
         )

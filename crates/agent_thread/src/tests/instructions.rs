@@ -14,7 +14,7 @@ async fn instructions_go_with_a_sessions_first_prompt() {
     let Some(command) = mock_agent(&[history_file]) else {
         return;
     };
-    let instructions = "Use delegate_task for subthreads.".to_string();
+    let instructions = "Use agentz_subthread_start for subthreads.".to_string();
     let mut first = start(command.clone(), None);
     first.update(|thread| thread.set_instructions(Some(instructions.clone())));
     first
@@ -73,7 +73,7 @@ async fn a_prompt_starting_with_a_path_brings_them() {
         return;
     };
     let mut thread = start(command, None);
-    thread.update(|thread| thread.set_instructions(Some("Use delegate_task.".into())));
+    thread.update(|thread| thread.set_instructions(Some("Use agentz_subthread_start.".into())));
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;

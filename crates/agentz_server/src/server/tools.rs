@@ -8,7 +8,7 @@
 //! its agent is idle, waits on no background work it goes on with, and its own tasks have
 //! ended and been announced to it (`tools/task_holds.rs`); the result is the
 //! agent's last message, or the error. The parent hears of the end in a message sent to it once
-//! it's idle, with the results, or through `task_status`; it never waits in a tool call, so it
+//! it's idle, with the results, or through `agentz_subthread_status`; it never waits in a tool call, so it
 //! ends its turn instead. Both the outcome and whether the parent has it are saved, so a
 //! restart loses neither. A thread runs at most [`Server::subthread_limit`] tasks at once; one
 //! more isn't started, and its error says what runs.
@@ -81,7 +81,7 @@ use super::{ClientId, FollowUp, Input, Server};
 use workspaces::{AskedWorkspace, Folder, Placement, asked_workspace, workspace_strategy};
 
 const MAX_BATCH_THREADS: usize = 20;
-/// Tasks `delegate_tasks` takes: with no subthread limit, a project done in one go can start
+/// Tasks `agentz_subthread_start_many` takes: with no subthread limit, a project done in one go can start
 /// this many.
 const MAX_BATCH_TASKS: usize = 100;
 const MAX_PROMPT_CHARS: usize = 120_000;
@@ -96,19 +96,19 @@ const DEFAULT_CHARS_PER_ITEM: u64 = 4_000;
 const MAX_CHARS_PER_ITEM: u64 = 50_000;
 pub(super) const MAX_LAST_MESSAGE_CHARS: usize = 8_000;
 /// How much of the ended tasks' results a parent's notice carries, as in t3code; the rest are
-/// left to `task_status`.
+/// left to `agentz_subthread_status`.
 const MAX_NOTICE_RESULT_BYTES: usize = 16_000;
 /// Said with every delegation, as t3code's tools say it: the parent hears of each end.
 const END_TURN_NOTE: &str = "This thread is sent a message with each task's result once it \
      ends, sent into this turn if this agent takes messages mid-turn and otherwise queued until \
-     it ends, so end the turn instead of polling, waiting or spawning watchers. Use task_status \
+     it ends, so end the turn instead of polling, waiting or spawning watchers. Use agentz_subthread_status \
      only when the result is needed mid-turn.";
-/// The longest `delegate_task` waits for its task in wait mode, as t3code's: a timeout ends the
+/// The longest `agentz_subthread_start` waits for its task in wait mode, as t3code's: a timeout ends the
 /// wait, not the task.
 const MAX_TASK_WAIT: Duration = Duration::from_millis(45_000);
-/// What a `delegate_task` in wait mode goes on as once its task has started: a wait for that
+/// What a `agentz_subthread_start` in wait mode goes on as once its task has started: a wait for that
 /// task ([`Server::wait_for_task`]). Not a tool agents are offered.
-const TASK_WAIT: &str = "delegate_task (wait)";
+const TASK_WAIT: &str = "agentz_subthread_start (wait)";
 /// How long a call that only waits goes on once a message comes into its turn: the message
 /// first has to reach the agent, or it'd be taken in only after the next step (t3code's
 /// `SECRET_REQUEST_STEER_DELIVERY_WAIT_MS`).
@@ -150,7 +150,7 @@ struct KeptResult {
 fn sent_message(name: &str, arguments: &Arguments) -> Option<(Value, Value)> {
     let target = match name {
         "agentz_thread_send" => "threadId",
-        "task_send" => "taskId",
+        "agentz_subthread_send" => "threadId",
         _ => return None,
     };
     let argument = |name: &str| arguments.0.get(name).cloned().unwrap_or_default();
@@ -232,17 +232,17 @@ impl Caller {
 /// What a chat, its tasks and its subchats may call: reading every project's threads, diffs and
 /// workspaces, and delegated tasks, terminals and commands in its own folder.
 const CHAT_TOOLS: [&str; 24] = [
-    "orchestrator_capabilities",
-    "agentz_usage",
+    "agentz_agent_capabilities",
+    "agentz_usage_limits",
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_diff",
     "agentz_workspace_list",
-    "delegate_task",
-    "delegate_tasks",
-    "task_status",
-    "task_cancel",
-    "task_send",
+    "agentz_subthread_start",
+    "agentz_subthread_start_many",
+    "agentz_subthread_status",
+    "agentz_subthread_cancel",
+    "agentz_subthread_send",
     "agentz_terminal_list",
     "agentz_terminal_start",
     "agentz_terminal_send",
@@ -250,7 +250,7 @@ const CHAT_TOOLS: [&str; 24] = [
     "agentz_terminal_wait",
     "agentz_command_run",
     "agentz_background_wait",
-    "request_secret",
+    "agentz_secret_request",
     "agentz_document_publish",
     "agentz_design_publish",
     "agentz_artifact_list",
@@ -263,7 +263,7 @@ const CHAT_TOOLS: [&str; 24] = [
 /// project it names, and changing any project's threads, or its own title and place.
 const CHAT_THREAD_TOOLS: [&str; 5] = [
     "agentz_thread_launch",
-    "create_threads",
+    "agentz_thread_launch_many",
     "agentz_thread_send",
     "agentz_thread_update",
     "agentz_thread_organize",
@@ -273,8 +273,8 @@ const CHAT_THREAD_TOOLS: [&str; 5] = [
 /// a change to another machine takes the user's yes (the same topic), and these tools have no
 /// card to ask with.
 pub(super) const CHAT_RELAYED_TOOLS: [&str; 8] = [
-    "orchestrator_capabilities",
-    "agentz_usage",
+    "agentz_agent_capabilities",
+    "agentz_usage_limits",
     "agentz_thread_list",
     "agentz_thread_read",
     "agentz_thread_diff",
@@ -688,14 +688,14 @@ impl Server {
             return answer;
         }
         let step = match name {
-            "orchestrator_capabilities" => self.capabilities(caller).map(|step| match step {
+            "agentz_agent_capabilities" => self.capabilities(caller).map(|step| match step {
                 Step::Done(mut capabilities) => {
                     self.add_machines(caller, &mut capabilities);
                     Step::Done(capabilities)
                 }
                 step => step,
             }),
-            "agentz_usage" => self.usage(&arguments),
+            "agentz_usage_limits" => self.usage(&arguments),
             "agentz_thread_list" => match self.thread_list(caller, &arguments)? {
                 Step::Done(local) => Ok(self.list_everywhere(caller, &arguments, local)),
                 step => Ok(step),
@@ -715,23 +715,23 @@ impl Server {
                     )))
                 })
             }
-            "create_threads" => self.create_threads(caller, &arguments),
+            "agentz_thread_launch_many" => self.create_threads(caller, &arguments),
             "agentz_thread_send" => self.thread_send(caller, &arguments),
             "agentz_thread_wait" => self.thread_wait(caller, &arguments, timed_out),
             "agentz_thread_interrupt" => self.thread_interrupt(caller, &arguments),
             "agentz_thread_update" => self.thread_update(caller, &arguments),
             "agentz_thread_organize" => self.thread_organize(caller, &arguments),
-            "delegate_task" => self.delegate_task(caller, &arguments),
-            "delegate_tasks" => self.delegate_tasks(caller, &arguments),
-            "task_send" => self.task_send(caller, &arguments),
-            "task_status" => {
-                let task = self.task(caller, arguments.thread_id("taskId")?)?;
+            "agentz_subthread_start" => self.delegate_task(caller, &arguments),
+            "agentz_subthread_start_many" => self.delegate_tasks(caller, &arguments),
+            "agentz_subthread_send" => self.task_send(caller, &arguments),
+            "agentz_subthread_status" => {
+                let task = self.task(caller, arguments.thread_id("threadId")?)?;
                 Ok(Step::Done(self.task_result(task, true)))
             }
-            "task_cancel" => self.task_cancel(caller, &arguments),
-            "agentz_pending_request" => self.pending_request(caller, &arguments),
+            "agentz_subthread_cancel" => self.task_cancel(caller, &arguments),
+            "agentz_thread_questions" => self.pending_request(caller, &arguments),
             TASK_WAIT => {
-                let task = self.task(caller, arguments.thread_id("taskId")?)?;
+                let task = self.task(caller, arguments.thread_id("threadId")?)?;
                 self.wait_for_task(task, timed_out)
             }
             "agentz_thread_diff" => self.thread_diff_tool(caller, &arguments),
@@ -747,7 +747,7 @@ impl Server {
             "agentz_terminal_wait" => self.terminal_wait(caller, &arguments, timed_out),
             "agentz_command_run" => self.command_run(caller, &arguments),
             "agentz_background_wait" => self.background_wait(caller, &arguments),
-            "request_secret" => self.request_secret(caller, &arguments),
+            "agentz_secret_request" => self.request_secret(caller, &arguments),
             secret_requests::SECRET_WAIT => self.wait_for_secret(&arguments, timed_out),
             "agentz_project_add" => self.project_add(&arguments),
             "agentz_project_list" => self.project_list(caller),
@@ -1077,7 +1077,7 @@ fn account_key(account: Option<AccountId>) -> String {
     account.map(|id| id.to_string()).unwrap_or_default()
 }
 
-/// The models a thread with these settings can pick, as `orchestrator_capabilities` lists them:
+/// The models a thread with these settings can pick, as `agentz_agent_capabilities` lists them:
 /// those the user shows in the pickers. Devin's `fusion-` pairings are folded into
 /// `fusion.leads`/`sidekicks` instead, and every name loses its effort words.
 fn advertised_models(
@@ -1211,7 +1211,11 @@ impl Server {
         let delegates = task.is_none_or(delegation::may_delegate);
         list.retain(|tool| {
             let name = tool["name"].as_str().unwrap_or_default();
-            delegates || !matches!(name, "delegate_task" | "delegate_tasks")
+            delegates
+                || !matches!(
+                    name,
+                    "agentz_subthread_start" | "agentz_subthread_start_many"
+                )
         });
         if thread.is_some_and(|thread| thread.agent_id.as_deref() == Some("claude-acp")) {
             let changes_agentz =

@@ -51,7 +51,10 @@ impl KeyedCall {
                 argument("parentThreadId"),
             ),
             sent: sent_message(name, arguments),
-            keeps_answer: !matches!(name, "delegate_task" | "delegate_tasks"),
+            keeps_answer: !matches!(
+                name,
+                "agentz_subthread_start" | "agentz_subthread_start_many"
+            ),
         }))
     }
 }

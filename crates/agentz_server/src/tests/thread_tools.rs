@@ -25,7 +25,7 @@ async fn agents_manage_the_threads_of_their_project() {
         .await;
 
     let capabilities = client
-        .tool(orchestrator, "orchestrator_capabilities", json!({}))
+        .tool(orchestrator, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(capabilities["currentThreadId"], json!(orchestrator.0));
     assert_eq!(capabilities["agentId"], json!("mock"));
@@ -250,7 +250,7 @@ async fn agents_launch_threads_on_an_account() {
 
     // With one account, there's none to choose.
     let capabilities = client
-        .tool(orchestrator, "orchestrator_capabilities", json!({}))
+        .tool(orchestrator, "agentz_agent_capabilities", json!({}))
         .await;
     assert_eq!(capabilities["agents"][0]["accounts"], Value::Null);
 
@@ -299,7 +299,7 @@ async fn agents_launch_threads_on_an_account() {
         .await;
 
     let capabilities = client
-        .tool(orchestrator, "orchestrator_capabilities", json!({}))
+        .tool(orchestrator, "agentz_agent_capabilities", json!({}))
         .await;
     let accounts = capabilities["agents"][0]["accounts"]
         .as_array()
@@ -368,7 +368,7 @@ async fn agents_launch_threads_on_an_account() {
         })
         .await;
     let capabilities = client
-        .tool(orchestrator, "orchestrator_capabilities", json!({}))
+        .tool(orchestrator, "agentz_agent_capabilities", json!({}))
         .await;
     let shown: Vec<Vec<Value>> = capabilities["agents"][0]["accounts"]
         .as_array()
@@ -430,7 +430,7 @@ async fn agents_launch_threads_on_an_account() {
     let delegated = client
         .tool(
             orchestrator,
-            "delegate_task",
+            "agentz_subthread_start",
             json!({"task": "hello", "account": side.0}),
         )
         .await;
@@ -688,13 +688,13 @@ async fn a_retry_waits_for_the_call_still_at_work() {
             "threadId",
         ),
         (
-            "delegate_task",
+            "agentz_subthread_start",
             json!({
                 "clientRequestId": "one",
                 "task": "hello",
                 "workspaceStrategy": {"type": "worktree"},
             }),
-            "taskId",
+            "threadId",
         ),
     ] {
         let (first, retried) = tokio::join!(

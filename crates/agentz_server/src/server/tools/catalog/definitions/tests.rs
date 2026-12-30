@@ -65,9 +65,9 @@ fn every_setting_and_section_opens_its_page() {
             "usage_filters",
         ])
     );
-    let sections: Vec<Option<SettingsPlace>> = choices("agentz_shared_use", "section")
+    let sections: Vec<Option<SettingsPlace>> = choices("agentz_settings_use_shared", "section")
         .iter()
-        .map(|section| place("agentz_shared_use", "section", section))
+        .map(|section| place("agentz_settings_use_shared", "section", section))
         .collect();
     assert_eq!(
         sections,
