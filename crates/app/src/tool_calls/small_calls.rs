@@ -12,6 +12,7 @@ use ui::IconName;
 
 use super::answer::{Block, Fact, FactValue, blocks, cut};
 use super::json_words::words_of_key;
+use super::known_tools::{Known, claude_tool, server_tool};
 use super::mcp::{count_of, failure, is_identifier, request_lines, subject_in};
 use super::row_parts::{ActionLabel, CallState, LabelPart};
 use super::titles::antigravity_tool_name;
@@ -58,6 +59,8 @@ enum Tool {
     Skill,
     ListTools,
     ListAgents,
+    /// One whose name says little, in words of its own ([`super::known_tools`]).
+    Known,
     /// Any other, by its name's words.
     Named,
 }
@@ -66,6 +69,14 @@ pub(super) struct SmallCall {
     tool: Tool,
     name: String,
     input: Value,
+}
+
+/// Codex's JavaScript tool comes by its bare name too.
+fn known(name: &str, input: &Value) -> Option<Known> {
+    claude_tool(name, input).or_else(|| match name {
+        "js" => server_tool("", name, input),
+        _ => None,
+    })
 }
 
 /// Until when a watcher runs, and that it ends with its command.
@@ -105,6 +116,7 @@ impl SmallCall {
                 Tool::Skill
             }
             _ if title.starts_with("Listed MCP tools") => Tool::ListTools,
+            _ if known(name, &raw_input(tool_call).unwrap_or(Value::Null)).is_some() => Tool::Known,
             // A tool ACP says no more of than its name.
             _ if matches!(tool_call.kind, acp::ToolKind::Other)
                 && tool_call.diffs.is_empty()
@@ -153,7 +165,7 @@ impl SmallCall {
             Tool::Watch | Tool::Check => IconName::Activity,
             Tool::Skill => IconName::Book,
             Tool::ListAgents => IconName::Bot,
-            Tool::Named => IconName::Wrench,
+            Tool::Known | Tool::Named => IconName::Wrench,
         }
     }
 
@@ -312,6 +324,9 @@ impl SmallCall {
                 "Listing the agents",
                 "Listed the agents",
             ])],
+            Tool::Known => known(&self.name, &self.input)
+                .map(|known| known.parts(state))
+                .unwrap_or_default(),
             Tool::Named => {
                 let phrase = ToolPhrase::of(&self.name, "");
                 let subject = subject_in(&self.input);
@@ -454,7 +469,7 @@ impl SmallCall {
                     facts.push(Fact::code("Tools", tools.join(", ")));
                 }
             }
-            Tool::ListAgents | Tool::Named => {
+            Tool::ListAgents | Tool::Known | Tool::Named => {
                 facts.extend(request_lines(&self.input).into_iter().map(|line| Fact {
                     name: words_of_key(line.name.as_deref().unwrap_or("query")),
                     value: FactValue::Words(cut(&line.value, 10 * ANSWER)),

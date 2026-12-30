@@ -18,17 +18,20 @@ mod answer;
 pub mod commands;
 mod described;
 mod json_words;
+mod known_tools;
 mod mcp;
 mod own_results;
 pub mod reads;
 mod row_parts;
 mod sentence;
+mod setup_words;
 mod small_calls;
 pub mod terminal_text;
 mod titles;
 mod tool_words;
 mod usage_view;
 mod web;
+mod workflow;
 
 pub use answer::{Block, Fact, FactValue, Item, Page, without_scheme};
 pub use described::{Described, describe, described_label, markdown_source, reference};
@@ -97,12 +100,14 @@ impl ToolCallKind {
         }
     }
 
-    /// The subthreads a `delegate_task` or `delegate_tasks` call started, in order, once it
+    /// The subthreads a `agentz_subthread_start` or `agentz_subthread_start_many` call started, in order, once it
     /// has, or the one its agent's own subagent works in. A task on another machine has a
     /// thread here too, which its id is.
     pub fn delegated_subthreads(&self) -> Vec<ThreadId> {
         let started = |output: &Value| {
-            thread_id_in(output.get("childThreadId")).or_else(|| thread_id_in(output.get("taskId")))
+            ["childThreadId", "threadId"]
+                .iter()
+                .find_map(|key| thread_id_in(output.get(key)))
         };
         match self {
             Self::Own {
@@ -129,7 +134,7 @@ impl ToolCallKind {
 
 /// A command or a change to a file, never one of agentZ's tools: its title is the command
 /// or the path, which may name a tool without being one (a commit message that mentions
-/// `request_secret`). Codex and Antigravity report an MCP server's tool as a command too, but
+/// `agentz_secret_request`). Codex and Antigravity report an MCP server's tool as a command too, but
 /// its input names it.
 fn is_command_or_file(tool_call: &ToolCall) -> bool {
     if is_mcp_command(tool_call) {
@@ -166,13 +171,13 @@ pub fn own_tool_named_in(tool_call: &ToolCall) -> Option<OwnTool> {
     }
 }
 
-/// Whether the call is `delegate_task` or `delegate_tasks`, whose subthreads show in a card
+/// Whether the call is `agentz_subthread_start` or `agentz_subthread_start_many`, whose subthreads show in a card
 /// apart from the work around it, as a subagent's does.
 pub fn is_delegation(tool_call: &ToolCall) -> bool {
     // Told apart by name before the input is parsed, as most calls aren't one.
     let title = tool_call.title.as_str();
     if ![
-        "delegate_task",
+        "agentz_subthread_start",
         "Delegate a child task",
         "Delegate child tasks",
     ]
@@ -354,7 +359,7 @@ impl OwnTool {
     }
 
     /// The tool whose count a folded run of work gives for this one: a thread made by
-    /// `create_threads` counts with those `agentz_thread_launch` made.
+    /// `agentz_thread_launch_many` counts with those `agentz_thread_launch` made.
     pub fn fold_group(self) -> Self {
         match self {
             Self::CreateThreads => Self::ThreadLaunch,
@@ -437,7 +442,7 @@ impl OwnTool {
         }
     }
 
-    /// How many things a call counts for in a folded run: `create_threads` makes several.
+    /// How many things a call counts for in a folded run: `agentz_thread_launch_many` makes several.
     pub fn fold_count(self, arguments: &Value) -> usize {
         match self {
             Self::CreateThreads => arguments

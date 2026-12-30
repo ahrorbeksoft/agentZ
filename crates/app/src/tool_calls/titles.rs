@@ -74,9 +74,9 @@ pub(super) fn antigravity_tool_name(title: &str) -> Option<&str> {
 }
 
 /// agentZ's tool a call's title names: its bare name, or a title that names the `agentz` server
-/// with one of agentZ's tools, however the agent joins them ("mcp__agentz__delegate_task",
-/// "agentz/delegate_task", "delegate_task (agentz MCP Server)", Antigravity's "Run
-/// mcp_agentz_delegate_task?"). ACP gives no tool name, and only agentZ's own tool names count,
+/// with one of agentZ's tools, however the agent joins them ("mcp__agentz__agentz_subthread_start",
+/// "agentz/agentz_subthread_start", "agentz_subthread_start (agentz MCP Server)", Antigravity's "Run
+/// mcp_agentz_agentz_subthread_start?"). ACP gives no tool name, and only agentZ's own tool names count,
 /// so the match can be loose.
 pub(super) fn own_tool_in_title(title: &str) -> Option<OwnTool> {
     tool_in_title(title, OwnTool::named)

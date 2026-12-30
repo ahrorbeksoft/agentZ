@@ -241,7 +241,7 @@ fn a_tool_nobody_knows_reads_as_its_name() {
     };
     assert_eq!(describe(&stopped, &Referred::default()), None);
     // A title that's a sentence is the agent's own, and stays.
-    let sentence = call("Workflow: Verify the release", json!({}), "");
+    let sentence = call("Verify: the release", json!({}), "");
     assert_eq!(describe(&sentence, &Referred::default()), None);
 }
 

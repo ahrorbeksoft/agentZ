@@ -13,6 +13,7 @@ use super::mcp::{McpCall, RequestLine};
 use super::row_parts::{ActionLabel, CallState};
 use super::small_calls::{Reference, Referred, SmallCall};
 use super::web::{self, WebCall};
+use super::workflow::Workflow;
 use super::{commands, own_tool_named_in};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +35,7 @@ enum Kind {
     Mcp(McpCall),
     Web(WebCall),
     Small(SmallCall),
+    Workflow(Workflow),
 }
 
 impl Kind {
@@ -52,6 +54,9 @@ impl Kind {
             .is_some_and(|answer| answer.asked().is_some())
         {
             return None;
+        }
+        if let Some(workflow) = Workflow::of(tool_call) {
+            return Some(Self::Workflow(workflow));
         }
         if let Some(call) = McpCall::of(tool_call) {
             return Some(Self::Mcp(call));
@@ -120,6 +125,17 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
             blocks: call.blocks(tool_call, referred),
             request: Vec::new(),
         },
+        Kind::Workflow(workflow) => Described {
+            label: workflow.label(tool_call),
+            icon: IconName::Network,
+            is_quiet: false,
+            tells_progress: false,
+            blocks: match failed {
+                true => blocks(&tool_call.text),
+                false => workflow.blocks(),
+            },
+            request: Vec::new(),
+        },
     })
 }
 
@@ -135,6 +151,7 @@ pub fn described_label(tool_call: &ToolCall) -> Option<ActionLabel> {
             call.label(tool_call, pages)
         }
         Kind::Small(call) => call.label(tool_call, &Referred::default()),
+        Kind::Workflow(workflow) => workflow.label(tool_call),
     })
 }
 

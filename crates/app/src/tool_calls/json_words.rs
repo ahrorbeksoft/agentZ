@@ -15,9 +15,15 @@ const MAX_ITEMS: usize = 20;
 const MAX_VALUE: usize = 160;
 
 /// Keys whose values name what an item is, in the order they're tried.
-const NAME_KEYS: [&str; 8] = [
-    "name", "title", "label", "path", "id", "threadId", "key", "email",
+const NAME_KEYS: [&str; 9] = [
+    "name", "title", "label", "path", "text", "id", "threadId", "key", "email",
 ];
+
+/// Whether a key holds one of agentZ's ids, which are for agents to pass on and say nothing to
+/// the user beside a name.
+fn is_id(key: &str) -> bool {
+    key == "id" || key.ends_with("Id")
+}
 
 /// `output` as lines of words.
 pub fn parts(output: &Value) -> Vec<OwnPart> {
@@ -32,7 +38,11 @@ pub fn parts(output: &Value) -> Vec<OwnPart> {
 
 fn object_parts(fields: &Map<String, Value>, prefix: &str) -> Vec<OwnPart> {
     let mut parts = Vec::new();
+    let has_more = fields.keys().any(|key| !is_id(key));
     for (key, value) in fields {
+        if is_id(key) && has_more {
+            continue;
+        }
         let label = format!("{prefix}{}", words_of_key(key));
         match value {
             Value::Null => {}
@@ -107,6 +117,7 @@ fn item_spans(fields: &Map<String, Value>) -> Vec<Span> {
     let details: Vec<String> = fields
         .iter()
         .filter(|(key, value)| Some(&key.as_str()) != name_key && is_scalar(value))
+        .filter(|(key, _)| name_key.is_none_or(|name_key| is_id(name_key)) || !is_id(key))
         .filter(|(_, value)| !value.is_null())
         .take(4)
         .map(|(key, value)| {
@@ -246,6 +257,19 @@ mod tests {
                 "proton | connected no",
             ]
         );
+    }
+
+    /// Its ids are for the agent to pass on.
+    #[test]
+    fn ids_are_left_out_beside_a_name() {
+        let output = json!({"threadId": 8, "messages": [
+            {"id": 3, "threadId": 8, "text": "Then the tests", "waiting": true}
+        ]});
+        assert_eq!(
+            text(&parts(&output)),
+            ["Messages | 1 item", "Then the tests | waiting yes"]
+        );
+        assert_eq!(text(&parts(&json!({"threadId": 8}))), ["Thread id | 8"]);
     }
 
     #[test]

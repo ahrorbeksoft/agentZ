@@ -6,6 +6,7 @@ use projects::ThreadId;
 use serde_json::Value;
 
 use super::row_parts::{CallState, Sentence, Subject, Verbs, typed};
+use super::setup_words::setup_words;
 use super::{OwnTool, text_in, thread_id_in};
 
 impl OwnTool {
@@ -77,11 +78,34 @@ impl OwnTool {
                 None,
                 None,
             ),
-            Self::ThreadList => (
-                verbs("List threads", "Listing threads", "Listed threads"),
-                None,
-                None,
-            ),
+            Self::ThreadList => match arguments.get("parentThreadId") {
+                Some(parent) if !parent.is_null() => (
+                    verbs(
+                        "List what's under",
+                        "Listing what's under",
+                        "Listed what's under",
+                    ),
+                    thread("parentThreadId", "a thread", "a thread"),
+                    None,
+                ),
+                _ => {
+                    let which = match argument("state").as_deref() {
+                        Some("snoozed") => "snoozed threads",
+                        Some("archived") => "archived threads",
+                        Some("any") => "all threads",
+                        _ => "threads",
+                    };
+                    (
+                        verbs(
+                            &format!("List {which}"),
+                            &format!("Listing {which}"),
+                            &format!("Listed {which}"),
+                        ),
+                        None,
+                        None,
+                    )
+                }
+            },
             Self::ThreadRead => (
                 verbs("Read", "Reading", "Read"),
                 thread("threadId", "a thread", "a thread"),
@@ -144,11 +168,16 @@ impl OwnTool {
                 thread("threadId", "a thread", "a thread"),
                 None,
             ),
-            Self::ThreadInterrupt => (
-                verbs("Interrupt", "Interrupting", "Interrupted"),
-                thread("threadId", "a thread", "a thread"),
-                None,
-            ),
+            Self::ThreadInterrupt => {
+                if arguments.get("withSubthreads").and_then(Value::as_bool) == Some(true) {
+                    object = Some(("and".to_string(), Subject::plain("its subthreads")));
+                }
+                (
+                    verbs("Interrupt", "Interrupting", "Interrupted"),
+                    thread("threadId", "a thread", "a thread"),
+                    None,
+                )
+            }
             Self::ThreadUpdate => {
                 let target = if thread_id_in(arguments.get("threadId")).is_some() {
                     "a thread"
@@ -186,7 +215,7 @@ impl OwnTool {
                 None,
             ),
             Self::DelegateTask => {
-                let thread_id = opened("childThreadId").or_else(|| opened("taskId"));
+                let thread_id = opened("childThreadId").or_else(|| opened("threadId"));
                 (
                     verbs(
                         "Start a subthread:",
@@ -219,7 +248,7 @@ impl OwnTool {
                         let thread_id = started
                             .and_then(|task| {
                                 thread_id_in(task.get("childThreadId"))
-                                    .or_else(|| thread_id_in(task.get("taskId")))
+                                    .or_else(|| thread_id_in(task.get("threadId")))
                             })
                             .filter(|_| !is_remote);
                         (
@@ -320,12 +349,12 @@ impl OwnTool {
             ),
             Self::TaskStatus => (
                 verbs("Check on", "Checking on", "Checked on"),
-                thread("taskId", "a subthread", "a subthread"),
+                thread("threadId", "a subthread", "a subthread"),
                 None,
             ),
             Self::TaskCancel => (
                 verbs("Stop", "Stopping", "Stopped"),
-                thread("taskId", "a subthread", "a subthread"),
+                thread("threadId", "a subthread", "a subthread"),
                 None,
             ),
             Self::TaskSend => (
@@ -334,12 +363,23 @@ impl OwnTool {
                     "Sending more work to",
                     "Sent more work to",
                 ),
-                thread("taskId", "a subthread", "a subthread"),
+                thread("threadId", "a subthread", "a subthread"),
                 None,
             ),
             Self::PendingRequest => (
-                verbs("Answer", "Answering", "Answered"),
-                thread("threadId", "a question", "a question"),
+                match argument("action").as_deref() {
+                    Some("list" | "read") => verbs(
+                        "Read the questions of",
+                        "Reading the questions of",
+                        "Read the questions of",
+                    ),
+                    _ => verbs(
+                        "Answer a question of",
+                        "Answering a question of",
+                        "Answered a question of",
+                    ),
+                },
+                thread("threadId", "a thread", "a thread"),
                 None,
             ),
             Self::TerminalList => (
@@ -455,15 +495,35 @@ impl OwnTool {
                 None,
                 None,
             ),
-            Self::ToolSearch => (
-                verbs(
-                    "Search agentZ's tools:",
-                    "Searching agentZ's tools:",
-                    "Searched agentZ's tools:",
+            Self::ToolSearch => match (argument("query"), argument("area")) {
+                (Some(query), _) => (
+                    verbs(
+                        "Search agentZ's tools:",
+                        "Searching agentZ's tools:",
+                        "Searched agentZ's tools:",
+                    ),
+                    Some(Subject::title(query)),
+                    None,
                 ),
-                argument("query").map(Subject::title),
-                None,
-            ),
+                (None, Some(area)) => (
+                    verbs(
+                        "List agentZ's tools for",
+                        "Listing agentZ's tools for",
+                        "Listed agentZ's tools for",
+                    ),
+                    Some(Subject::title(area.replace('_', " "))),
+                    None,
+                ),
+                (None, None) => (
+                    verbs(
+                        "List agentZ's tools",
+                        "Listing agentZ's tools",
+                        "Listed agentZ's tools",
+                    ),
+                    None,
+                    None,
+                ),
+            },
             // A catalog tool says what it does in its own words ("Installed Codex"), and
             // once it's done links to where its change shows in Settings.
             Self::ToolCall => {
@@ -474,24 +534,33 @@ impl OwnTool {
                         if let (Some(name), Value::Object(inner)) = (&name, &inner) {
                             setting = settings_place(name, inner);
                         }
-                        let named = wording.subject.iter().find_map(|key| {
-                            let text = text_in(inner.get(*key))?;
-                            Some(match *key {
-                                "agentId" => {
-                                    agent_name(&AgentId::new(text.clone())).unwrap_or(text)
-                                }
-                                _ => text,
-                            })
-                        });
-                        let subject = match named {
-                            Some(named) => Some(Subject::title(named)),
-                            None => wording.stand_in.map(Subject::plain),
-                        };
-                        (
-                            verbs(wording.base, wording.present, wording.past),
-                            subject,
-                            None,
-                        )
+                        let title = |thread_id| title_of(Some(thread_id));
+                        let said = name
+                            .as_deref()
+                            .and_then(|name| setup_words(name, &inner, output, &title, agent_name));
+                        if let Some(said) = said {
+                            object = said.object;
+                            (said.verbs, said.subject, None)
+                        } else {
+                            let named = wording.subject.iter().find_map(|key| {
+                                let text = text_in(inner.get(*key))?;
+                                Some(match *key {
+                                    "agentId" => {
+                                        agent_name(&AgentId::new(text.clone())).unwrap_or(text)
+                                    }
+                                    _ => text,
+                                })
+                            });
+                            let subject = match named {
+                                Some(named) => Some(Subject::title(named)),
+                                None => wording.stand_in.map(Subject::plain),
+                            };
+                            (
+                                verbs(wording.base, wording.present, wording.past),
+                                subject,
+                                None,
+                            )
+                        }
                     }
                     None => (
                         verbs(

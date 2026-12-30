@@ -30,12 +30,12 @@ fn the_tools_are_the_protocols_in_order() {
     }
 }
 
-/// A command whose text names a tool (a commit message about `request_secret`, in a
+/// A command whose text names a tool (a commit message about `agentz_secret_request`, in a
 /// checkout of agentZ) is a command, not that tool.
 #[test]
 fn a_command_naming_a_tool_is_a_command() {
     let mut command = tool_call(
-        "git add crates/agentz_client && git commit -m \"request_secret's value was kept\"",
+        "git add crates/agentz_client && git commit -m \"agentz_secret_request's value was kept\"",
         Some(json!({"command": "git commit"})),
         None,
     );
@@ -47,12 +47,12 @@ fn a_command_naming_a_tool_is_a_command() {
 #[test]
 fn agentzs_tools_are_known_in_every_spelling() {
     for title in [
-        "agentz___delegate_task",
-        "mcp__agentz__delegate_task",
-        "delegate_task (agentz MCP Server)",
-        "agentz_delegate_task",
-        "agentz-delegate_task",
-        "delegate_task",
+        "agentz___agentz_subthread_start",
+        "mcp__agentz__agentz_subthread_start",
+        "agentz_subthread_start (agentz MCP Server)",
+        "agentz_agentz_subthread_start",
+        "agentz-agentz_subthread_start",
+        "agentz_subthread_start",
     ] {
         assert!(
             matches!(
@@ -112,12 +112,12 @@ fn own_tool_of(tool_call: &ToolCall) -> Option<(OwnTool, Value)> {
 #[test]
 fn antigravitys_titles_name_agentzs_tools() {
     for title in [
-        "Run mcp_agentz_delegate_task",
-        "Running mcp_agentz_delegate_task",
-        "Run mcp_agentz_delegate_task?",
-        "Running delegate_task",
-        "MCP Tool delegate_task",
-        "MCP Tool agentz_delegate_task",
+        "Run mcp_agentz_agentz_subthread_start",
+        "Running mcp_agentz_agentz_subthread_start",
+        "Run mcp_agentz_agentz_subthread_start?",
+        "Running agentz_subthread_start",
+        "MCP Tool agentz_subthread_start",
+        "MCP Tool agentz_agentz_subthread_start",
     ] {
         assert_eq!(
             own_tool_of(&tool_call(title, None, None)).map(|(tool, _)| tool),
@@ -154,13 +154,15 @@ fn antigravitys_proxied_calls_to_agentzs_tools_are_unwrapped() {
         "Running call_mcp_tool",
         "Run call_mcp_tool",
         "Run call_mcp_tool?",
-        "MCP Tool delegate_tasks",
+        "MCP Tool agentz_subthread_start_many",
     ] {
         let call = tool_call(
             title,
-            Some(json!({"ServerName": "agentz", "ToolName": "delegate_tasks",
-                        "Arguments": {"tasks": [{"task": "hello"}, {"task": "slow"}]}})),
-            Some(r#"{"tasks": [{"taskId": 7}, {"taskId": 8}]}"#),
+            Some(
+                json!({"ServerName": "agentz", "ToolName": "agentz_subthread_start_many",
+                        "Arguments": {"tasks": [{"task": "hello"}, {"task": "slow"}]}}),
+            ),
+            Some(r#"{"tasks": [{"threadId": 7}, {"threadId": 8}]}"#),
         );
         let Some((tool, arguments)) = own_tool_of(&call) else {
             panic!("{title}");
@@ -182,7 +184,7 @@ fn antigravitys_proxied_calls_to_agentzs_tools_are_unwrapped() {
     let single = tool_call(
         "Running call_mcp_tool",
         Some(
-            json!({"ServerName": "agentz", "ToolName": "mcp_agentz_delegate_task",
+            json!({"ServerName": "agentz", "ToolName": "mcp_agentz_agentz_subthread_start",
                     "Arguments": "{\"task\": \"hello\"}"}),
         ),
         None,
@@ -228,10 +230,12 @@ fn antigravitys_proxied_calls_to_other_servers_are_named_by_their_tool() {
     );
     // Another server's tool of the same name as agentZ's isn't agentZ's.
     let lookalike = tool_call(
-        "MCP Tool delegate_task",
-        Some(json!({"ServerName": "other", "ToolName": "delegate_task",
-                    "Arguments": {"task": "hello"}})),
-        Some(r#"{"taskId": 7}"#),
+        "MCP Tool agentz_subthread_start",
+        Some(
+            json!({"ServerName": "other", "ToolName": "agentz_subthread_start",
+                    "Arguments": {"task": "hello"}}),
+        ),
+        Some(r#"{"threadId": 7}"#),
     );
     assert!(matches!(ToolCallKind::of(&lookalike), ToolCallKind::Plain));
     assert!(!is_delegation(&lookalike));
@@ -435,7 +439,7 @@ fn agentzs_tools_say_what_they_did() {
     let started = say(
         OwnTool::DelegateTask,
         json!({"task": "Find how child tasks should look", "title": "Research"}),
-        Some(json!({"taskId": 12, "childThreadId": 12, "title": "Research"})),
+        Some(json!({"threadId": 12, "childThreadId": 12, "title": "Research"})),
         CallState::Done,
     );
     assert_eq!(
@@ -487,7 +491,7 @@ fn agentzs_tools_say_what_they_did() {
     assert_eq!(
         batch(
             json!([{"task": "x"}, {"task": "y"}]),
-            json!([{"taskId": 12}, refused])
+            json!([{"threadId": 12}, refused])
         ),
         "Started 1 of 2 subthreads"
     );
@@ -552,7 +556,7 @@ fn agentzs_tools_say_what_they_did() {
         ),
         (
             OwnTool::TaskStatus,
-            json!({"taskId": 12}),
+            json!({"threadId": 12}),
             "Checked on Research: UI for child tasks",
         ),
         (
@@ -1148,7 +1152,7 @@ fn catalog_calls_say_what_they_changed() {
         "Renamed the project"
     );
     assert_eq!(
-        say("agentz_model_price", json!({"model": "gpt-5"})),
+        say("agentz_usage_model_price", json!({"model": "gpt-5"})),
         "Set the price of gpt-5"
     );
     assert_eq!(say("agentz_agent_install", json!({})), "Installed an agent");

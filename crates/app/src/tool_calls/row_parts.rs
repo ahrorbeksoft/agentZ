@@ -160,6 +160,9 @@ impl ThreadLine {
             text_in(thread.get("agentName")),
             text_in(thread.get("model")),
             words.map(|words| words.to_lowercase()),
+            // What isn't a main, active thread says what it is and how it stands.
+            text_in(thread.get("kind")).filter(|kind| kind != "thread"),
+            text_in(thread.get("state")).filter(|state| state != "active"),
         ]
         .into_iter()
         .flatten()

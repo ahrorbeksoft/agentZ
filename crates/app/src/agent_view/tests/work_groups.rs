@@ -53,9 +53,9 @@ fn a_run_of_work_is_summarized_as_t3code_does() {
     // agentZ's own tools count what they made, first.
     let subthread = |index: usize| {
         let mut entry = mcp_call(
-            "agentz___delegate_task",
+            "agentz___agentz_subthread_start",
             r#"{"task": "Research"}"#,
-            r#"{"taskId": 7, "childThreadId": 7}"#,
+            r#"{"threadId": 7, "childThreadId": 7}"#,
         );
         if let Entry::ToolCall(tool_call) = &mut entry {
             tool_call.id = acp::ToolCallId::new(format!("delegate-{index}"));
@@ -577,8 +577,10 @@ fn a_call_waiting_behind_a_command_shows_once(cx: &mut TestAppContext) {
         tool_call.status = acp::ToolCallStatus::InProgress;
         tool_call.title = "ToolSearch".into();
         tool_call.tool_name = Some("ToolSearch".into());
-        tool_call.raw_input =
-            Some(serde_json::json!({"query": "select:request_secret,task_send"}).to_string());
+        tool_call.raw_input = Some(
+            serde_json::json!({"query": "select:agentz_secret_request,agentz_subthread_send"})
+                .to_string(),
+        );
     }
     let named = |view: &Entity<AgentView>, cx: &mut VisualTestContext| {
         view.read_with(cx, |view, cx| {

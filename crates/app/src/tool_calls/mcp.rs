@@ -7,6 +7,7 @@ use agentz_protocol::thread::ToolCall;
 use serde_json::{Map, Value};
 
 use super::answer::{cut, is_link, listed, unwrapped, without_scheme};
+use super::known_tools::server_tool;
 use super::row_parts::{ActionLabel, CallState, LabelPart};
 use super::titles::ProxiedMcpCall;
 use super::tool_words::{ToolPhrase, is_plural, is_verb, words_of};
@@ -72,8 +73,12 @@ impl McpCall {
                 .find_map(|text| json_in(text))
                 .and_then(|answer| outcome(&answer, &phrase, &self.tool, subject.as_ref())),
         };
-        let mut parts = vec![LabelPart::Words(phrase.words(state, subject.is_some()))];
-        parts.extend(subject);
+        let known = server_tool(&self.server, &self.tool, &self.arguments);
+        let parts = known.map(|known| known.parts(state)).unwrap_or_else(|| {
+            let mut parts = vec![LabelPart::Words(phrase.words(state, subject.is_some()))];
+            parts.extend(subject);
+            parts
+        });
         ActionLabel {
             parts,
             detail: Some(self.server.clone()).filter(|server| !server.is_empty()),

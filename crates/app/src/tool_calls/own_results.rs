@@ -7,6 +7,7 @@ use super::row_parts::{
     OwnPart, OwnResult, Span, ThreadLine, code_spans, counted, exit_words, printed_lines,
     terminal_line, thread_status, workspace_kind,
 };
+use super::setup_words::found;
 use super::{OwnTool, text_in};
 use crate::project_store::ThreadStatus;
 
@@ -187,7 +188,22 @@ impl OwnTool {
                     .sum();
                 words(counted(accounts, "account", "accounts"))
             }
-            Self::ToolSearch => words(counted(count("tools")?, "tool", "tools")),
+            Self::ToolSearch => {
+                let in_areas = || {
+                    let areas = output.get("areas").and_then(Value::as_array)?;
+                    let tools = areas
+                        .iter()
+                        .filter_map(|area| area.get("tools").and_then(Value::as_array));
+                    Some(tools.map(Vec::len).sum())
+                };
+                let tools = count("tools").or_else(in_areas)?;
+                words(counted(tools, "tool", "tools"))
+            }
+            Self::ToolCall => found(output).and_then(words),
+            Self::PendingRequest => {
+                let asked = count("requests").or_else(|| count("questions"))?;
+                words(counted(asked, "question", "questions"))
+            }
             Self::ThreadLaunch
             | Self::ThreadSend
             | Self::ThreadInterrupt
@@ -199,10 +215,8 @@ impl OwnTool {
             | Self::WorkspaceBringBack
             | Self::TaskCancel
             | Self::TaskSend
-            | Self::PendingRequest
             | Self::TerminalStart
             | Self::TerminalSend
-            | Self::ToolCall
             // Its outcome shows under its row, from the request the thread keeps.
             | Self::RequestSecret => None,
         }
