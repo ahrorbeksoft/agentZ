@@ -174,7 +174,8 @@ impl ProjectStore {
     }
 
     /// A thread's status counts its subthreads': it's where their requests are answered, and
-    /// it works while they do.
+    /// it works while they do, unless it waits itself: a workflow's agents are subthreads, and
+    /// the thread that waits for them says so, as its conversation does.
     pub fn thread_status(&self, id: ThreadId) -> Option<ThreadStatus> {
         let thread = self.store.thread(id)?;
         if thread.is_moving() {
@@ -194,31 +195,47 @@ impl ProjectStore {
         if self.store.is_thread_or_subthread_awaiting_input(id) {
             return Some(ThreadStatus::AwaitingInput);
         }
-        if self
-            .store
-            .thread_and_subthreads(id)
-            .into_iter()
-            .any(|id| self.store.is_thread_working(id))
-        {
+        let finished = thread
+            .completed_at
+            .filter(|completed_at| self.is_completion_unseen(id, *completed_at))
+            .map(|_| ThreadStatus::finished(thread));
+        // A failure, or a turn that stopped at a block, comes before the work it left.
+        let waits = self.store.is_thread_waiting(id)
+            && !self.store.is_thread_working(id)
+            && thread.failure.is_none()
+            && local_move != Some(&LocalMove::Failed)
+            && finished != Some(ThreadStatus::AwaitingInput);
+        if waits {
+            return Some(ThreadStatus::Waiting);
+        }
+        if self.has_turn_running(id) {
             return Some(ThreadStatus::Working);
         }
         // Over the background work a failed turn left: that ends by itself, and this doesn't.
-        if let Some(failure) = self.store.thread(id)?.failure {
+        if let Some(failure) = thread.failure {
             return Some(ThreadStatus::Failed(failure));
         }
         if local_move == Some(&LocalMove::Failed) {
             return Some(ThreadStatus::Failed(TurnFailure::CouldNotMove));
         }
-        let thread = self.store.thread(id)?;
-        let finished = thread
-            .completed_at
-            .filter(|completed_at| self.is_completion_unseen(id, *completed_at))
-            .map(|_| ThreadStatus::finished(thread));
-        // Nor does it get a turn that stopped at a block past it.
-        if self.store.is_thread_waiting(id) && finished != Some(ThreadStatus::AwaitingInput) {
-            return Some(ThreadStatus::Waiting);
-        }
         finished
+    }
+
+    /// Whether a turn runs in the thread or a subthread of it.
+    fn has_turn_running(&self, id: ThreadId) -> bool {
+        self.store
+            .thread_and_subthreads(id)
+            .into_iter()
+            .any(|id| self.store.is_thread_working(id))
+    }
+
+    /// Whether the thread shows as Working, or as Waiting while subthreads of it work.
+    pub fn is_at_work(&self, id: ThreadId) -> bool {
+        match self.thread_status(id) {
+            Some(ThreadStatus::Working) => true,
+            Some(ThreadStatus::Waiting) => self.has_turn_running(id),
+            _ => false,
+        }
     }
 
     /// Shows a move the thread's server doesn't know of, or that there's none any more.

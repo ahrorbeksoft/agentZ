@@ -509,8 +509,9 @@ pub(crate) struct Server {
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are told agentZ takes their predictions of the next prompt.
     prompt_suggestions: bool,
-    /// The workflows followed, by their run's folder ([`workflow_runs`]).
-    workflow_runs: std::collections::HashSet<std::path::PathBuf>,
+    /// The workflows followed, by their run's folder ([`workflow_runs`]): the thread whose agent
+    /// runs each, and the tool call.
+    workflow_runs: std::collections::HashMap<std::path::PathBuf, (ThreadId, String)>,
     /// What agents still ask for in a mode that approves everything is allowed.
     approve_in_bypass: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves.

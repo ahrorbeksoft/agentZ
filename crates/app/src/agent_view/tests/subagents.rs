@@ -358,3 +358,36 @@ fn a_workflows_agents_have_lines_under_their_phases(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*in_panel.borrow(), [ThreadId(12)]);
 }
+
+/// A workflow's call that failed before any agent started is a failed call's row, which opens to
+/// the error: its card would only say "Started".
+#[gpui::test]
+fn a_workflow_that_never_started_shows_its_error(cx: &mut TestAppContext) {
+    let (view, cx) = open_in(subthreads_snapshot(&[]), 2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let show = |status: acp::ToolCallStatus, cx: &mut VisualTestContext| {
+        let mut call = subagent_call("wf", "Workflow", status);
+        call.tool_name = Some("Workflow".to_string());
+        call.text = vec!["Script error: phase is not defined".into()];
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(
+                vec![
+                    Entry::UserMessage("Look it over".into()),
+                    Entry::ToolCall(call),
+                ],
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    };
+    show(acp::ToolCallStatus::InProgress, cx);
+    assert!(cx.debug_bounds("workflow-1").is_some());
+    show(acp::ToolCallStatus::Failed, cx);
+    assert!(cx.debug_bounds("workflow-1").is_none());
+    let row = cx.debug_bounds("tool-call-row-1").expect("the call's row");
+    if cx.debug_bounds("tool-call-output-1").is_none() {
+        cx.simulate_click(row.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("tool-call-output-1").is_some());
+}

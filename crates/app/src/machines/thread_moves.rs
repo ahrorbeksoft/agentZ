@@ -18,7 +18,7 @@ use projects::{ProjectId, Thread};
 use util::ResultExt as _;
 
 use super::{MachineId, Machines, MachinesEvent, ThreadKey};
-use crate::project_store::{LocalMove, ThreadStatus};
+use crate::project_store::LocalMove;
 use crate::server_client::{MachineStatus, ServerClient};
 
 /// How long after an answer that didn't come the other machine is asked again.
@@ -709,11 +709,11 @@ async fn wait_for_turn(
         let (sender, changed) = oneshot::channel();
         let (is_accepted, works) = this.update(cx, |this, cx| {
             this.thread_moves.waiting.push(sender);
-            let status = this
+            let is_at_work = this
                 .projects(key.machine, cx)
-                .and_then(|store| store.read(cx).thread_status(key.thread));
+                .is_some_and(|store| store.read(cx).is_at_work(key.thread));
             // Without its machine, asking says why.
-            let works = status == Some(ThreadStatus::Working) && this.is_online(key.machine, cx);
+            let works = is_at_work && this.is_online(key.machine, cx);
             (this.is_accepted(key, id, cx), works)
         })?;
         if !is_accepted {

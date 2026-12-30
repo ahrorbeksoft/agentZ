@@ -66,10 +66,8 @@ impl ThreadInspector {
         if chats.is_empty() {
             return None;
         }
-        let working = chats
-            .iter()
-            .filter(|row| row.status == Some(ThreadStatus::Working))
-            .count();
+        let store = self.store.read(cx);
+        let working = chats.iter().filter(|row| store.is_at_work(row.id)).count();
         Some(
             v_flex()
                 .debug_selector(|| "inspector-chats".into())

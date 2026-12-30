@@ -154,8 +154,7 @@ impl ThreadInspector {
                 let task = thread.task.as_ref()?;
                 // An ended task the user messaged works again, and its row shows what it does
                 // now, as one that never ended does.
-                let at_work = task.outcome.is_none()
-                    || store.thread_status(id) == Some(ThreadStatus::Working);
+                let at_work = task.outcome.is_none() || store.is_at_work(id);
                 at_work.then(|| {
                     let (client, working) = working_thread(&self.client, thread, cx);
                     (id, client, working)

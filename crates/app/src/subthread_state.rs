@@ -149,10 +149,11 @@ impl RowWord {
 
 /// Whether an ended task works again, as the user or its parent messaged it.
 fn works_again(store: &ProjectStore, thread: &projects::Thread) -> bool {
-    matches!(
-        store.thread_status(thread.id),
-        Some(ThreadStatus::Working | ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)
-    )
+    store.is_at_work(thread.id)
+        || matches!(
+            store.thread_status(thread.id),
+            Some(ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput)
+        )
 }
 
 /// How long a subthread has worked, "1h 12m", or worked in all, "8.4s". None for an ended one

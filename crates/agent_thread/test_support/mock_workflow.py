@@ -1,7 +1,7 @@
-"""The mock's `workflow [seconds]` prompt: a run of Claude's Workflow tool, as Claude Code
+"""The mock's `workflow [seconds] [delay]` prompt: a run of Claude's Workflow tool, as Claude Code
 writes it down in the agent's home and Claude Agent tells of it. Three agents over two phases,
 each at work for that many seconds: `look:cart` reads a file and answers in words,
-`look:pay route` in fields, and `disprove:cart` fails."""
+`look:pay route` in fields, and `disprove:cart` fails. The first start `delay` seconds after the launch."""
 import json
 import os
 import time
@@ -60,7 +60,7 @@ def report(states, seconds):
     return "\n\n".join(lines)
 
 
-def run(home, session_id, seconds, tell, stop):
+def run(home, session_id, seconds, tell, stop, delay=0):
     """Runs its agents, one phase after another, and says how it goes through `tell`."""
     base = folder(home, session_id)
     path = os.path.join(base, "subagents", "workflows", "wf_mock-1")
@@ -72,6 +72,7 @@ def run(home, session_id, seconds, tell, stop):
                {"type": kind, "isSidechain": True, "agentId": agent,
                 "uuid": f"{agent}-{time.monotonic_ns()}", "message": message})
 
+    stop.wait(delay)
     for phase in ["Look", "Disprove"]:
         agents = [agent for agent in AGENTS if agent[2] == phase]
         for agent, label, _, prompt, _ in agents:

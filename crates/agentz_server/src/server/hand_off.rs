@@ -198,6 +198,7 @@ impl Server {
         let mut agent_pipes = Vec::new();
         let mut handed_threads = HashSet::default();
         for thread_id in &pending.threads {
+            let workflows = self.followed_workflows(*thread_id);
             let Some(thread) = self.threads.get_mut(thread_id) else {
                 continue;
             };
@@ -224,6 +225,7 @@ impl Server {
                         token,
                         mcp_token,
                         mcp_routes,
+                        workflows,
                     });
                     agent_pipes.push(AgentPipes {
                         stdin: handed.stdin,
@@ -480,7 +482,7 @@ impl Server {
             });
             self.threads.insert(thread_id, thread);
             self.thread_changed(connection);
-            self.follow_workflows_again(thread_id);
+            self.follow_workflows_again(thread_id, handed.workflows);
         }
     }
 }

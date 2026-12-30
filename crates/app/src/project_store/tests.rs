@@ -63,6 +63,34 @@ impl Demo {
     }
 }
 
+fn parent_and_child(demo: &mut Demo) -> (ThreadId, ThreadId) {
+    let parent = demo
+        .server
+        .add_thread(demo.project, "Parent", None)
+        .expect("thread");
+    let child = demo
+        .server
+        .add_subthread(
+            projects::Task {
+                parent,
+                prompt: "Look into it".into(),
+                client_request_id: None,
+                outcome: None,
+                delivered: false,
+                agent_session: None,
+                runs_on: None,
+                workflow: None,
+                parent_machine: None,
+                stoppable: false,
+                can_delegate: false,
+                changes: None,
+            },
+            None,
+        )
+        .expect("subthread");
+    (parent, child)
+}
+
 #[gpui::test]
 fn a_thread_waiting_for_input_asks_for_attention(cx: &mut TestAppContext) {
     let mut demo = Demo::new(cx);
@@ -198,30 +226,7 @@ fn a_thread_left_snoozed_asks_for_attention_only_when_it_needs_the_user(cx: &mut
 #[gpui::test]
 fn subthreads_ask_for_no_attention(cx: &mut TestAppContext) {
     let mut demo = Demo::new(cx);
-    let parent = demo
-        .server
-        .add_thread(demo.project, "Parent", None)
-        .expect("thread");
-    let child = demo
-        .server
-        .add_subthread(
-            projects::Task {
-                parent,
-                prompt: "Look into it".into(),
-                client_request_id: None,
-                outcome: None,
-                delivered: false,
-                agent_session: None,
-                runs_on: None,
-                workflow: None,
-                parent_machine: None,
-                stoppable: false,
-                can_delegate: false,
-                changes: None,
-            },
-            None,
-        )
-        .expect("subthread");
+    let (parent, child) = parent_and_child(&mut demo);
     assert_eq!(demo.show(parent, cx), None);
 
     demo.server.set_thread_working(child, true);
@@ -236,6 +241,33 @@ fn subthreads_ask_for_no_attention(cx: &mut TestAppContext) {
     demo.server.set_thread_working(child, false);
     demo.show(parent, cx);
     assert!(demo.attention().is_empty());
+}
+
+/// A thread waiting for its workflow says so while the workflow's agents work, as its
+/// conversation does, and still counts as at work: it can't move to another machine then.
+#[gpui::test]
+fn a_thread_waits_for_its_working_subthreads(cx: &mut TestAppContext) {
+    let mut demo = Demo::new(cx);
+    let (parent, child) = parent_and_child(&mut demo);
+    demo.server.set_thread_working(parent, true);
+    demo.server.set_thread_working(child, true);
+    demo.server.set_thread_waiting(parent, true);
+    assert_eq!(demo.show(parent, cx), Some(ThreadStatus::Working));
+
+    demo.server.set_thread_working(parent, false);
+    assert_eq!(demo.show(parent, cx), Some(ThreadStatus::Waiting));
+    let is_at_work = |cx: &mut TestAppContext| {
+        demo.store
+            .read_with(cx, |store, _| store.is_at_work(parent))
+    };
+    assert!(is_at_work(cx));
+    demo.server.set_thread_blocked(child, true);
+    assert_eq!(demo.show(parent, cx), Some(ThreadStatus::PendingApproval));
+    demo.server.set_thread_blocked(child, false);
+
+    demo.server.set_thread_working(child, false);
+    assert_eq!(demo.show(parent, cx), Some(ThreadStatus::Waiting));
+    assert!(!is_at_work(cx));
 }
 
 /// Nothing changes in the app's copy, or is sent, while the thread's machine isn't connected:

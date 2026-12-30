@@ -60,7 +60,13 @@ impl AgentView {
             }
             return self.render_subthread_card(batch, cx);
         }
-        if !needs_confirmation && let Some(shown) = self.workflows.get(&index) {
+        // One that failed before any agent started says why in a row, as any call does.
+        if !needs_confirmation
+            && let Some(shown) = self.workflows.get(&index)
+            && !(matches!(tool_call.status, acp::ToolCallStatus::Failed)
+                && shown.subthreads.is_empty()
+                && !shown.workflow.has_agents())
+        {
             let workflow = shown.workflow.clone();
             return self.render_workflow_card(index, tool_call, &workflow, cx);
         }

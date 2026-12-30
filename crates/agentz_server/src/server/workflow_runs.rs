@@ -11,6 +11,7 @@ use projects::{TaskEnd, ThreadId, WorkflowAgent};
 use util::ResultExt as _;
 
 use super::Server;
+use crate::handoff::HandedOffWorkflow;
 use crate::workflow_files::{RunReader, Step, run_folder};
 
 /// How often a run's files are read.
@@ -47,26 +48,49 @@ impl Server {
     }
 
     /// Goes on following the workflows of a thread whose agent the server before handed over.
-    /// What it read of agents still at work is read again.
-    pub(super) fn follow_workflows_again(&mut self, thread_id: ThreadId) {
-        let mut runs: Vec<(String, PathBuf)> = self
-            .projects
-            .subthreads(thread_id)
+    /// What it read of agents still at work is read again. `handed` are those it followed, one
+    /// with no agent yet too, which no subthread names.
+    pub(super) fn follow_workflows_again(
+        &mut self,
+        thread_id: ThreadId,
+        handed: Vec<HandedOffWorkflow>,
+    ) {
+        let mut runs: Vec<(String, PathBuf)> = handed
             .into_iter()
-            .filter_map(|thread| thread.task.as_ref())
-            .filter_map(|task| task.workflow.as_ref())
-            .map(|workflow| (workflow.call.clone(), workflow.folder.clone()))
+            .map(|workflow| (workflow.call, workflow.folder))
             .collect();
-        runs.dedup();
+        runs.extend(
+            self.projects
+                .subthreads(thread_id)
+                .into_iter()
+                .filter_map(|thread| thread.task.as_ref())
+                .filter_map(|task| task.workflow.as_ref())
+                .map(|workflow| (workflow.call.clone(), workflow.folder.clone())),
+        );
+        // One followed already is passed over.
         for (call, folder) in runs {
             self.follow_workflow(thread_id, call, folder);
         }
     }
 
+    /// The thread's workflows followed now, for the server that takes its agent over.
+    pub(super) fn followed_workflows(&self, thread_id: ThreadId) -> Vec<HandedOffWorkflow> {
+        self.workflow_runs
+            .iter()
+            .filter(|(_, (thread, _))| *thread == thread_id)
+            .map(|(folder, (_, call))| HandedOffWorkflow {
+                call: call.clone(),
+                folder: folder.clone(),
+            })
+            .collect()
+    }
+
     fn follow_workflow(&mut self, thread_id: ThreadId, call: String, folder: PathBuf) {
-        if !self.workflow_runs.insert(folder.clone()) {
+        if self.workflow_runs.contains_key(&folder) {
             return;
         }
+        self.workflow_runs
+            .insert(folder.clone(), (thread_id, call.clone()));
         let mut reader = RunReader::new(folder);
         // Those it knows from before: a done one's conversation is kept, and one at work starts
         // over, as what was read of it isn't known.

@@ -6588,7 +6588,11 @@ Picked in `design/agent-subagents/`, after t3code's child threads; how they show
   of its own: the workflow's card, at its call, has a line for each agent as the subthreads'
   card does, under its phase, whose line folds them. A phase is open while its agents work.
   Without subthreads (a conversation from another machine or from before) the lines are as
-  Claude Agent told them, and open nothing.
+  Claude Agent told them, and open nothing. A call that failed before any agent started is a
+  failed call's row, with its error, in place of the card. A server handing over names the
+  runs it follows (`HandedOffThread::workflows`), so one with no agent yet goes on too. While
+  they work, the thread shows as Waiting, not Working, in the sidebar as in its conversation
+  (`ProjectStore::thread_status`; `is_at_work` still counts them, for moving the thread).
 
 ### Diffs
 

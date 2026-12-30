@@ -82,6 +82,16 @@ pub(crate) struct HandedOffThread {
     /// The sessions those servers opened under it, which the agent goes on using.
     #[serde(default)]
     pub mcp_routes: Vec<crate::mcp_proxy::HandedOffRoute>,
+    /// The workflows it runs, which the new server goes on following.
+    #[serde(default)]
+    pub workflows: Vec<HandedOffWorkflow>,
+}
+
+/// A workflow at work: the tool call that runs it, and the folder it's written down in.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct HandedOffWorkflow {
+    pub call: String,
+    pub folder: PathBuf,
 }
 
 /// An agent's stdin, stdout and stderr.

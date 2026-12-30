@@ -107,10 +107,8 @@ impl Machines {
         if !can_go || !self.has_machine_beside(key.machine, cx) {
             return None;
         }
-        let works = matches!(
-            store.thread_status(key.thread),
-            Some(ThreadStatus::Working | ThreadStatus::Moving)
-        );
+        let works = store.is_at_work(key.thread)
+            || store.thread_status(key.thread) == Some(ThreadStatus::Moving);
         let waits = thread.accepted_move().is_some();
         Some(
             !works && !waits && self.is_online(key.machine, cx) && self.running_move(key).is_none(),

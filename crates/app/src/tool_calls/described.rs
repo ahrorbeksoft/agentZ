@@ -133,8 +133,13 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
             icon: IconName::Network,
             is_quiet: false,
             tells_progress: false,
-            // Its card shows its agents (`agent_view/workflow_card.rs`).
-            blocks: Vec::new(),
+            // Its card shows its agents (`agent_view/workflow_card.rs`), and one that failed
+            // before it had any opens to the error.
+            blocks: if failed {
+                blocks(&tool_call.text)
+            } else {
+                Vec::new()
+            },
             request: Vec::new(),
         },
     })

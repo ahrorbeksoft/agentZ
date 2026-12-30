@@ -1142,6 +1142,36 @@ async fn a_workflows_agents_go_on_with_the_new_server() {
     assert_eq!(kinds, ["prompt", "step", "answer"]);
 }
 
+/// A workflow handed over before its first agent started is followed all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflow_with_no_agent_yet_goes_on_with_the_new_server() {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({"MOCK_ACP_V2": "1"})) else {
+        return;
+    };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    let is_ready = |view: &ThreadView| *view.status() == ConnectionStatus::Ready;
+    wait_for_thread(&mut events, thread, &mut view, is_ready).await;
+    prompt(&connection, thread, "workflow 1 8").await;
+    let has_launched = |view: &ThreadView| {
+        !view.is_working() && agent_text(view).contains("Started the workflow.")
+    };
+    wait_for_thread(&mut events, thread, &mut view, has_launched).await;
+
+    let (connection, _events, _) = hand_off(connection, &socket, thread).await;
+    workflow_agents_once(&connection, |agents| agents.is_empty()).await;
+    let all_ended = |agents: &[projects::Thread]| {
+        let ended = |agent: &projects::Thread| {
+            let task = agent.task.as_ref();
+            task.is_some_and(|task| task.outcome.is_some())
+        };
+        agents.len() == 3 && agents.iter().all(ended)
+    };
+    workflow_agents_once(&connection, all_ended).await;
+}
+
 /// The threads of a workflow's agents, once they're as asked, in the order they started.
 async fn workflow_agents_once(
     connection: &Connection,

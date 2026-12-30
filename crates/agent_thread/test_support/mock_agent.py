@@ -24,7 +24,7 @@ its turn until an `end-turn` one is: "Secret: gave up"). The message agentZ send
 card its call no longer waits on is answered with "Secret: …" too. A prompt of "background" ends its turn at
 once, then goes on streaming a "." every half second for six seconds, as Claude Agent's
 background tasks report after the turn, and ends that with a usage update with its cost, as
-Claude Agent ends each result. "workflow [seconds]" runs a workflow of three agents as Claude Code does,
+Claude Agent ends each result. "workflow [seconds] [delay]" runs a workflow of three agents as Claude Code does,
 written down in the agent's home (`mock_workflow.py`). "background-task [seconds]" runs a command in the background
 for a second (or the seconds given) and ends its turn. Once the command is done, it says so a
 word at a time with no prompt, as Claude Agent goes on when a background task ends (reporting
@@ -1044,7 +1044,7 @@ def run_background_task(session_id, task_id, tool_call_id, seconds, stop):
     send_state(session_id, "idle", stopReason="end_turn")
 
 
-def start_workflow(request_id, session_id, seconds):
+def start_workflow(request_id, session_id, seconds, delay=0):
     """A Workflow call, which on v1 is over once the run is launched and on v2 with the run."""
     # No cache of it beside the sources.
     sys.dont_write_bytecode = True
@@ -1083,7 +1083,7 @@ def start_workflow(request_id, session_id, seconds):
     send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
     stop = threading.Event()
     threading.Thread(target=mock_workflow.run, daemon=True,
-                     args=(os.environ["MOCK_HOME"], session_id, seconds, tell, stop)).start()
+                     args=(os.environ["MOCK_HOME"], session_id, seconds, tell, stop, delay)).start()
 
 
 def listed_sessions():
@@ -2600,7 +2600,7 @@ for message in incoming():
                              daemon=True).start()
         elif prompt_text == "workflow" or prompt_text.startswith("workflow "):
             start_workflow(message["id"], params["sessionId"],
-                           float((prompt_text.split() + ["1"])[1]))
+                           *[float(word) for word in prompt_text.split()[1:] or ["1"]])
         elif prompt_text == "subagents" or prompt_text.startswith("subagents "):
             words = prompt_text.split()[1:]
             flags = ("permission", "resume")

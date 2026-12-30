@@ -134,6 +134,11 @@ impl Workflow {
         self.phases.iter().flat_map(|phase| &phase.agents)
     }
 
+    /// Whether its call told of any agent.
+    pub fn has_agents(&self) -> bool {
+        self.agents().next().is_some()
+    }
+
     /// "Review · 5 of 9 agents done".
     fn progress(&self, state: CallState) -> Option<String> {
         let (all, done) = counts(self.agents());
