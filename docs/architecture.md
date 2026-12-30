@@ -3845,12 +3845,8 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   say little have words of their own (`tool_calls/known_tools.rs`): Claude's Artifact,
   EnterWorktree, PushNotification and the like, Codex's JavaScript ("Ran JavaScript") and
   servers that control the computer ("Took a screenshot", "Clicked at 120, 340"), which
-  t3code tells apart too. Claude's Workflow (ultracode; `tool_calls/workflow.rs`) is a row
-  with its script's name and how far it is ("Running the workflow Final look · Look · 1 of 4
-  agents done") that opens to what it's for, what it used, and each phase with its agents, as
-  t3code's card has them, never its script. Claude Agent reports the agents over ACP v2 only,
-  as Markdown it writes; over v1 the call ends once the workflow is launched, so the row says
-  "Started the workflow" and lists the script's phases. Describing a long
+  t3code tells apart too. Claude's Workflow (ultracode) has a card of its own (Workflows, under Agents' own subagents).
+  Describing a long
   answer costs, so each call's words are kept until it changes (`DescribedCalls`).
   While a call runs (`agent_view/tool_call_live.rs`, topic 33) its words shine and, from its
   first second, it says how long it has run, with Stop on hover where it can be stopped by
@@ -6574,6 +6570,25 @@ Picked in `design/agent-subagents/`, after t3code's child threads; how they show
   with t3code's read-only bar in place of a composer (`render_read_only_bar`), and with no Stop
   unless its agent lets agentZ stop it. Its changes count as the parent's. The sidebar's count has
   it only while it runs (`Task::is_listed`), with no model of its own.
+
+- **Workflows** (`crates/agentz_server/src/workflow_files.rs` with `workflow_files/transcript.rs`,
+  `server/workflow_runs.rs`, `app/src/agent_view/workflow_card.rs`, `tool_calls/workflow.rs`):
+  Claude's Workflow tool ("ultracode") runs a script of many agents, which Claude Agent
+  reports only as text on the call, and only over ACP v2. Each is one of the agent's own
+  subagents here, as in t3code (`workflowAgentTranscript.ts`): the call's answer names the
+  run's folder ("Transcript dir: …", `AgentThreadEvent::WorkflowLaunched`), and the server
+  reads it every second, up to 8 MB of a file at once, while the run and its agent go on, if
+  it's in the account's home:
+  `journal.jsonl` for the agents' starts and results and `agent-<id>.jsonl` for their
+  conversations, which become the updates Claude Agent would send. A result in fields is told
+  in words. The run is over once `<session>/workflows/<run>.json` is written, which says which
+  agents failed; one tried again ends the first as failed. A new server goes on with the runs
+  of the agents it takes over (`follow_workflows_again`), reading those still at work from
+  their start. The subthread's `Task::workflow` names the call and the phase, so it has no card
+  of its own: the workflow's card, at its call, has a line for each agent as the subthreads'
+  card does, under its phase, whose line folds them. A phase is open while its agents work.
+  Without subthreads (a conversation from another machine or from before) the lines are as
+  Claude Agent told them, and open nothing.
 
 ### Diffs
 

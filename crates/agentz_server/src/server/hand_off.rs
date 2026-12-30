@@ -480,6 +480,7 @@ impl Server {
             });
             self.threads.insert(thread_id, thread);
             self.thread_changed(connection);
+            self.follow_workflows_again(thread_id);
         }
     }
 }

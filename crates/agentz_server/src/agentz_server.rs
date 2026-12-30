@@ -71,6 +71,7 @@ mod usage_history;
 mod windows_processes;
 #[cfg(windows)]
 pub mod windows_spawn;
+mod workflow_files;
 mod workspace_shells;
 mod workspaces;
 

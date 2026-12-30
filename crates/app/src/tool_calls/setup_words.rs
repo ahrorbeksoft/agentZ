@@ -570,7 +570,10 @@ fn when(until: &str) -> Option<String> {
 pub(super) fn found(output: &Value) -> Option<String> {
     // Why a worktree was kept.
     if let Some(reason) = text_in(output.get("needsForce")) {
-        return Some(reason);
+        let reason = reason.trim_end_matches('.');
+        let mut characters = reason.chars();
+        let first = characters.next()?;
+        return Some(first.to_lowercase().collect::<String>() + characters.as_str());
     }
     let nouns = [
         ("matches", "match", "matches"),

@@ -30,7 +30,8 @@ pub use snapshot::{
 };
 pub use snooze::{indefinitely, is_indefinite};
 pub use task::{
-    RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, announced_end, notice_label,
+    RemoteThread, Task, TaskChanges, TaskEnd, TaskOutcome, WorkflowAgent, announced_end,
+    notice_label,
 };
 pub use thread::{
     AgentSession, ImportedSession, LoginIdentity, Mentioned, NEW_THREAD_TITLE, NextAgent,

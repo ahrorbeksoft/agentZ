@@ -779,8 +779,8 @@ pub(super) fn live_thought_line(markdown: &str) -> String {
 
 /// Whether an entry is the agent's work between messages, which t3code groups: tool calls and
 /// thoughts. The plan's marker draws nothing, so it doesn't split a run. A subagent's row stands
-/// on its own, so several at once show side by side, and so does a tool call that changed the
-/// agent's mode, with the line marking the change under it.
+/// on its own, so several at once show side by side, and so do a workflow's card and a tool call
+/// that changed the agent's mode, with the line marking the change under it.
 pub(super) fn is_work(entry: &Entry) -> bool {
     match entry {
         Entry::ToolCall(tool_call) => {
@@ -788,6 +788,7 @@ pub(super) fn is_work(entry: &Entry) -> bool {
                 && tool_call.mode_switch.is_none()
                 && tool_calls::published_artifact(tool_call).is_none()
                 && !tool_calls::is_delegation(tool_call)
+                && !tool_calls::is_workflow(tool_call)
         }
         Entry::AgentThought(_) | Entry::Plan => true,
         Entry::UserMessage(_) | Entry::AgentMessage(_) | Entry::Compaction(_) | Entry::Unloaded => {
@@ -825,6 +826,7 @@ fn group_icon(steps: &[Entry]) -> IconName {
         WorkAction::Command => IconName::ToolTerminal,
         WorkAction::CodeSearch => IconName::MagnifyingGlass,
         WorkAction::Web => IconName::ToolWeb,
+        WorkAction::Computer => IconName::Screen,
         WorkAction::Own(_) => IconName::AgentZ,
         WorkAction::Other => IconName::Wrench,
     }
@@ -851,6 +853,8 @@ enum WorkAction {
     Command,
     CodeSearch,
     Web,
+    /// Clicking, typing and looking at the screen.
+    Computer,
     /// One of agentZ's tools, by the group it counts in.
     Own(OwnTool),
     Other,
@@ -864,6 +868,9 @@ impl WorkAction {
             ToolCallKind::Own { tool, .. } => return Self::Own(tool.fold_group()),
             ToolCallKind::Subagent(_) => return Self::Other,
             ToolCallKind::Plain => {}
+        }
+        if tool_calls::uses_computer(tool_call) {
+            return Self::Computer;
         }
         match tool_call.kind {
             acp::ToolKind::Read => Self::Read,
@@ -882,7 +889,7 @@ impl WorkAction {
         match self {
             Self::Command | Self::Edit => 0,
             Self::Own(tool) if tool.leads_summary() => 0,
-            Self::Read | Self::CodeSearch | Self::Web => 1,
+            Self::Read | Self::CodeSearch | Self::Web | Self::Computer => 1,
             Self::Own(_) | Self::Other => 2,
         }
     }
@@ -891,6 +898,12 @@ impl WorkAction {
         let plural = |count: usize, one: &str, many: &str| {
             format!("{count} {}", if count == 1 { one } else { many })
         };
+        // One that a count says nothing of says what it did, as its row does.
+        if let (Self::Other | Self::Own(OwnTool::ToolCall), [tool_call]) = (self, tool_calls)
+            && let Some(words) = tool_calls::done_words(tool_call)
+        {
+            return words;
+        }
         match self {
             Self::Read => format!("Read {}", plural(tool_calls.len(), "file", "files")),
             Self::Edit => {
@@ -916,6 +929,7 @@ impl WorkAction {
                 "Searched the web {}",
                 plural(tool_calls.len(), "time", "times")
             ),
+            Self::Computer => "Used the computer".to_string(),
             Self::Own(tool) => {
                 let count = tool_calls
                     .iter()

@@ -1,6 +1,6 @@
 //! A task delegated to a subthread, and how it ended.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -42,6 +42,9 @@ pub struct Task {
     /// `cancel` capability).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stoppable: bool,
+    /// Set on an agent of a workflow its parent's agent runs (Claude's Workflow tool).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowAgent>,
     /// The parent let it delegate tasks of its own (`canDelegate`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_delegate: bool,
@@ -49,6 +52,17 @@ pub struct Task {
     /// and when it couldn't be read: outside git, or before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<TaskChanges>,
+}
+
+/// Where an agent of a workflow belongs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowAgent {
+    /// The tool call that runs the workflow, in the parent's conversation.
+    pub call: String,
+    /// The phase it works in, by its title; empty for none.
+    pub phase: String,
+    /// The folder its agent writes the run down in.
+    pub folder: PathBuf,
 }
 
 /// The tasks a state file still marks `queued`: until December 27, 2026, one over the subthread
@@ -131,6 +145,7 @@ impl Task {
             delivered: self.delivered,
             agent_session: self.agent_session.clone(),
             runs_on: self.runs_on.clone(),
+            workflow: self.workflow.clone(),
             parent_machine: self.parent_machine.clone(),
             stoppable: self.stoppable,
             can_delegate: self.can_delegate,

@@ -38,6 +38,7 @@ impl AgentView {
         let shown: HashSet<ThreadId> = self
             .delegated_subthreads
             .values()
+            .chain(self.workflows.values().map(|shown| &shown.subthreads))
             .flatten()
             .copied()
             .filter(|thread_id| {
@@ -69,10 +70,20 @@ impl AgentView {
     /// Follows the subthreads this thread started as they run and end: their cards and result
     /// rows show their state, and the end of the conversation how many it waits for.
     pub(super) fn sync_delegated_cards(&mut self, cx: &mut Context<Self>) {
+        // A workflow starts its agents as it goes.
+        let started: Vec<_> = self
+            .workflows
+            .values()
+            .map(|shown| self.workflow_subthreads(&shown.call, cx))
+            .collect();
+        for (shown, subthreads) in self.workflows.values_mut().zip(started) {
+            shown.subthreads = subthreads;
+        }
         let thread = self.thread.read(cx);
         let rows: Vec<usize> = self
             .delegated_subthreads
             .keys()
+            .chain(self.workflows.keys())
             .copied()
             .chain(
                 thread

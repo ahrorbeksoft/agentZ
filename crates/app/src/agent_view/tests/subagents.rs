@@ -20,6 +20,7 @@ fn subagent_snapshot(running: bool) -> ProjectsSnapshot {
         delivered: true,
         agent_session: Some("subagent-session".into()),
         runs_on: None,
+        workflow: None,
         parent_machine: None,
         stoppable: false,
         can_delegate: false,
@@ -300,4 +301,60 @@ fn a_main_thread_has_no_parent_to_open(cx: &mut TestAppContext) {
         );
     });
     assert!(cx.debug_bounds("thread-lineage-crumbs").is_none());
+}
+
+/// A workflow's agents have lines in its card, under their phases: one whose agents are done is
+/// folded. A click on a line opens the agent's conversation.
+#[gpui::test]
+fn a_workflows_agents_have_lines_under_their_phases(cx: &mut TestAppContext) {
+    let mut snapshot = subthreads_snapshot(&[]);
+    for (id, title, phase, running) in [
+        (12, "look:cart", "Look", false),
+        (13, "disprove:cart", "Disprove", true),
+    ] {
+        let template = subagent_snapshot(running);
+        let mut agent = template.threads.last().expect("the subagent").clone();
+        agent.id = ThreadId(id);
+        agent.title = title.into();
+        if let Some(task) = &mut agent.task {
+            task.agent_session = Some(format!("workflow:wf_1:{id}"));
+            task.workflow = Some(projects::WorkflowAgent {
+                call: "wf".into(),
+                phase: phase.into(),
+                folder: "/runs/wf_1".into(),
+            });
+        }
+        snapshot.threads.push(agent);
+    }
+    let (view, cx) = open_in(snapshot, 2, false, cx);
+    let in_panel = opened_in_panel(&view, cx);
+    let mut call = subagent_call("wf", "Workflow", acp::ToolCallStatus::InProgress);
+    call.tool_name = Some("Workflow".to_string());
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Look it over".into()),
+                Entry::ToolCall(call),
+            ],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("workflow-1").is_some());
+    assert!(cx.debug_bounds("subthread-batch-row-13").is_some());
+    assert!(
+        cx.debug_bounds("subthread-batch-row-12").is_none(),
+        "its phase is done"
+    );
+    let look = cx.debug_bounds("workflow-phase-1-Look").expect("the phase");
+    cx.simulate_click(look.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let row = cx
+        .debug_bounds("subthread-batch-row-12")
+        .expect("its agent, once opened");
+    cx.simulate_click(row.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(*in_panel.borrow(), [ThreadId(12)]);
 }

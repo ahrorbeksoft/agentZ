@@ -77,7 +77,7 @@ pub use projects::ThreadId;
 /// Raised by hand when frames change in a way the other side would refuse (a request, response
 /// or event it doesn't know, a field changed or removed). A client and server whose versions
 /// differ can only update the server, over the [`bare`] protocol, which never changes.
-pub const PROTOCOL_VERSION: u32 = 8;
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// [`ServerWelcome::capabilities`]: the server can hand its terminals to the binary installed
 /// now and exit ([`Request::HandOff`]), so updating it keeps them running.

@@ -83,7 +83,10 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
     Some(match kind {
         Kind::Mcp(call) => Described {
             label: call.label(tool_call),
-            icon: IconName::Wrench,
+            icon: match super::uses_computer(tool_call) {
+                true => IconName::Screen,
+                false => IconName::Wrench,
+            },
             is_quiet: false,
             tells_progress: true,
             blocks: if tool_call.is_running() {
@@ -130,10 +133,8 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
             icon: IconName::Network,
             is_quiet: false,
             tells_progress: false,
-            blocks: match failed {
-                true => blocks(&tool_call.text),
-                false => workflow.blocks(),
-            },
+            // Its card shows its agents (`agent_view/workflow_card.rs`).
+            blocks: Vec::new(),
             request: Vec::new(),
         },
     })

@@ -30,10 +30,10 @@ use super::tool_call::{command_text, is_plan};
 
 /// The card's rows, and its header.
 const ROW_HEIGHT: Rems = rems(2.25);
-const HEADER_HEIGHT: Rems = rems(2.);
-const TITLE_SIZE: f32 = 13.;
+pub(super) const HEADER_HEIGHT: Rems = rems(2.);
+pub(super) const TITLE_SIZE: f32 = 13.;
 /// The card's corners inside its border, for what is filled up to them: nothing clips it.
-const INNER_RADIUS: Pixels = px(7.);
+pub(super) const INNER_RADIUS: Pixels = px(7.);
 
 /// A subthread's line in the card.
 struct StartedRow {
@@ -329,6 +329,63 @@ impl AgentView {
             about: (!about.is_empty()).then(|| about.join(" · ").into()),
             line,
         })
+    }
+
+    /// The line of one of a workflow's agents, in the workflow's card.
+    pub(super) fn render_workflow_agent(
+        &self,
+        index: usize,
+        thread_id: ThreadId,
+        is_last: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let row = StartedRow {
+            // The card says what they are.
+            is_agents_own: false,
+            ..self.started_row(index, index, thread_id, cx)?
+        };
+        Some(self.render_started_subthread(index, row, is_last, cx))
+    }
+
+    /// The line of a workflow's agent this machine has no thread of, as its agent told of it.
+    pub(super) fn render_told_agent(
+        &self,
+        agent: &tool_calls::WorkflowAgent,
+        state: SubthreadState,
+        cx: &App,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let line = agent.now.clone().map(LinePart::plain);
+        h_flex()
+            .min_h(ROW_HEIGHT)
+            .px_3()
+            .gap(px(9.))
+            .border_t_1()
+            .border_color(colors.border)
+            .child(SubthreadMark::new(
+                state,
+                self.agent_icon(Color::Muted, cx),
+                colors.editor_background,
+            ))
+            .child(
+                Label::new(agent.name.clone())
+                    .size(LabelSize::Custom(rems_from_px(TITLE_SIZE)))
+                    .weight(gpui::FontWeight::MEDIUM)
+                    .truncate(),
+            )
+            .child(render_line(
+                format!("workflow-told-{}", agent.name),
+                line.into_iter().collect(),
+                Color::Placeholder,
+                false,
+                cx,
+            ))
+            .child(
+                state
+                    .row_word(state.word(), agent.time.map(format_duration))
+                    .render(),
+            )
+            .into_any_element()
     }
 
     /// The first thing the subthread waits for the user to answer, and how it stands by it:

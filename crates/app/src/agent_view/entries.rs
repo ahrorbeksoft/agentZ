@@ -2,6 +2,7 @@
 //! entries as they arrive and change, so the list only remeasures what changed.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema as acp;
@@ -22,6 +23,7 @@ use crate::tool_calls::{Block, ToolCallKind};
 
 use super::rendered_markdown::{as_code_block, as_streaming_code_block};
 use super::tool_call::is_plan;
+use super::workflow_card::ShownWorkflow;
 use super::{AgentView, MarkdownKey, PendingMarkdownAppend, timeline};
 
 /// The most lines of a command's terminal a tool call shows.
@@ -51,6 +53,9 @@ impl AgentView {
             self.opened_groups.clear();
             self.delegated_subthreads
                 .retain(|index, _| *index < entry_count);
+            self.workflows.retain(|index, _| *index < entry_count);
+            self.workflow_phases
+                .retain(|(index, _), _| *index < entry_count);
             self.markdown_keys_by_entry
                 .retain(|index, _| *index < entry_count);
             // A message that takes a removed one's place starts as any does.
@@ -360,6 +365,7 @@ impl AgentView {
                 }};
             }
             self.delegated_subthreads.remove(&index);
+            self.workflows.remove(&index);
             match entry {
                 // An agent may replay a continued thread's first message with what it brought.
                 // Its images show where they are in it, as the composer's chips.
@@ -415,6 +421,14 @@ impl AgentView {
                     // A subagent's text is its report and a plan to approve is the plan, both
                     // written in markdown.
                     let kind = ToolCallKind::of(tool_call);
+                    if let Some(workflow) = crate::tool_calls::Workflow::of(tool_call) {
+                        let shown = ShownWorkflow {
+                            subthreads: self.workflow_subthreads(&tool_call.id, cx),
+                            call: tool_call.id.clone(),
+                            workflow: Rc::new(workflow),
+                        };
+                        self.workflows.insert(index, shown);
+                    }
                     let subthreads = kind.delegated_subthreads();
                     if !subthreads.is_empty() {
                         self.delegated_subthreads.insert(index, subthreads);

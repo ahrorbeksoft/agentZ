@@ -108,6 +108,7 @@ mod usage;
 mod who_answers;
 mod work_group_steps;
 mod work_groups;
+mod workflow_card;
 mod workspace_setup;
 
 pub(crate) use agent_picker::agent_on_machine;
@@ -560,6 +561,10 @@ pub struct AgentView {
     /// The subthreads each `agentz_subthread_start` or `agentz_subthread_start_many` call started, and each card of
     /// the agent's own subagents, by the call's entry, in order.
     delegated_subthreads: BTreeMap<usize, Vec<ThreadId>>,
+    /// The workflows the agent ran, by their calls' entries, and how the user left the phases
+    /// of their cards.
+    workflows: BTreeMap<usize, workflow_card::ShownWorkflow>,
+    workflow_phases: HashMap<(usize, String), workflow_card::PhaseView>,
     /// How many rows the card of started subthreads, or how many results a notice, shows, by
     /// its entry, once the user asked for more than [`SUBTHREADS_INITIAL_COUNT`].
     shown_subthreads: HashMap<usize, usize>,
@@ -995,6 +1000,8 @@ impl AgentView {
             _subthread_change_loads: HashMap::default(),
             subagent_threads: HashMap::default(),
             delegated_subthreads: BTreeMap::new(),
+            workflows: BTreeMap::new(),
+            workflow_phases: HashMap::default(),
             shown_subthreads: HashMap::default(),
             drawer: None,
             is_drawer_open: false,

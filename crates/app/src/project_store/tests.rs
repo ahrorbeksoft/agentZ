@@ -213,6 +213,7 @@ fn subthreads_ask_for_no_attention(cx: &mut TestAppContext) {
                 delivered: false,
                 agent_session: None,
                 runs_on: None,
+                workflow: None,
                 parent_machine: None,
                 stoppable: false,
                 can_delegate: false,

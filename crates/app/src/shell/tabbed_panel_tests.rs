@@ -106,6 +106,7 @@ fn a_subthreads_tab_has_its_mark(cx: &mut TestAppContext) {
                 delivered: false,
                 agent_session: None,
                 runs_on: None,
+                workflow: None,
                 parent_machine: None,
                 stoppable: false,
                 can_delegate: false,

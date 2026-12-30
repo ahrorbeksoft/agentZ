@@ -79,6 +79,7 @@ mod title_requests;
 mod tools;
 mod usage_reads;
 mod usage_stats_requests;
+mod workflow_runs;
 mod workspace_cleanup;
 mod workspace_requests;
 mod workspace_setup;
@@ -508,6 +509,8 @@ pub(crate) struct Server {
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
     /// Agents are told agentZ takes their predictions of the next prompt.
     prompt_suggestions: bool,
+    /// The workflows followed, by their run's folder ([`workflow_runs`]).
+    workflow_runs: std::collections::HashSet<std::path::PathBuf>,
     /// What agents still ask for in a mode that approves everything is allowed.
     approve_in_bypass: bool,
     /// Agents use their own subagents for same-agent work they split off by themselves.

@@ -43,6 +43,7 @@ pub use row_parts::{
 pub use small_calls::{Reference, Referred};
 pub use titles::plain_label;
 use titles::{ProxiedMcpCall, catalog_tool_in_title, is_mcp_proxy_title, own_tool_in_title};
+pub use workflow::{Workflow, WorkflowAgent, WorkflowPhase, is_workflow};
 
 /// What a tool call is, for its row.
 pub enum ToolCallKind {
@@ -213,6 +214,62 @@ impl SubagentCall {
             subthread: tool_call.subthread?,
         })
     }
+}
+
+/// Whether the call controlled the computer.
+pub fn uses_computer(tool_call: &ToolCall) -> bool {
+    let named = |name: &str| {
+        let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
+        Some(known_tools::is_computer(server) || tool == "computer")
+    };
+    tool_call.tool_name.as_deref().and_then(named) == Some(true)
+}
+
+/// What a finished call did, in its row's words, without what came of it. The user's names for
+/// threads and agents aren't looked up.
+pub fn done_words(tool_call: &ToolCall) -> Option<String> {
+    let parts: Vec<String> = match ToolCallKind::of(tool_call) {
+        ToolCallKind::Own {
+            tool,
+            arguments,
+            output,
+        } => {
+            // An agent's id is its name and "-acp".
+            let agent_name = |id: &agentz_protocol::agents::AgentId| {
+                let id = id.0.trim_end_matches("-acp").replace('-', " ");
+                Some(ui::utils::capitalize(&id))
+            };
+            let sentence = tool.sentence(
+                &arguments,
+                output.as_ref(),
+                CallState::of_call(tool_call),
+                &|_| None,
+                &agent_name,
+            );
+            let mut parts = vec![sentence.verb];
+            parts.extend(sentence.subject.map(|subject| subject.text));
+            if let Some((joint, object)) = sentence.object {
+                parts.extend([joint, object.text]);
+            }
+            parts
+        }
+        ToolCallKind::Subagent(_) => return None,
+        ToolCallKind::Plain => described_label(tool_call)?
+            .parts
+            .into_iter()
+            .map(|part| match part {
+                LabelPart::Words(text)
+                | LabelPart::Name(text)
+                | LabelPart::Code(text)
+                | LabelPart::Title(text) => text,
+            })
+            .collect(),
+    };
+    let words: Vec<&str> = parts
+        .iter()
+        .flat_map(|part| part.split_whitespace())
+        .collect();
+    Some(answer::cut(&words.join(" "), 60)).filter(|words| !words.is_empty())
 }
 
 /// Whether the call is one of the agent's own subagents ([`SubagentCall`]).
@@ -437,7 +494,7 @@ impl OwnTool {
                 "Searched agentZ's tools",
                 "Searched agentZ's tools {} times",
             ),
-            Self::ToolCall => counted("Called an agentZ tool", "Called {} agentZ tools"),
+            Self::ToolCall => counted("Changed something in agentZ", "Did {} things in agentZ"),
             Self::RequestSecret => counted("Asked for a secret", "Asked for {} secrets"),
         }
     }

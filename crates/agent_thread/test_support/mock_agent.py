@@ -24,7 +24,8 @@ its turn until an `end-turn` one is: "Secret: gave up"). The message agentZ send
 card its call no longer waits on is answered with "Secret: …" too. A prompt of "background" ends its turn at
 once, then goes on streaming a "." every half second for six seconds, as Claude Agent's
 background tasks report after the turn, and ends that with a usage update with its cost, as
-Claude Agent ends each result. "background-task [seconds]" runs a command in the background
+Claude Agent ends each result. "workflow [seconds]" runs a workflow of three agents as Claude Code does,
+written down in the agent's home (`mock_workflow.py`). "background-task [seconds]" runs a command in the background
 for a second (or the seconds given) and ends its turn. Once the command is done, it says so a
 word at a time with no prompt, as Claude Agent goes on when a background task ends (reporting
 that it runs, then `idle`, on ACP v2), and ends with a usage update with its cost. On ACP v2
@@ -1041,6 +1042,46 @@ def run_background_task(session_id, task_id, tool_call_id, seconds, stop):
         time.sleep(0.2)
     send_result_cost(session_id)
     send_state(session_id, "idle", stopReason="end_turn")
+
+
+def start_workflow(request_id, session_id, seconds):
+    """A Workflow call, which on v1 is over once the run is launched and on v2 with the run."""
+    import mock_workflow
+    call_id = f"workflow-{request_id}"
+    update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id, "title": "Workflow",
+                        "kind": "other", "status": "in_progress",
+                        "_meta": {"claudeCode": {"toolName": "Workflow"}},
+                        "rawInput": {"script": mock_workflow.SCRIPT}})
+
+    def content(text):
+        return [{"type": "content", "content": {"type": "text", "text": text}}]
+
+    def tell(text, is_over):
+        # Claude Agent tells of a run only on v2.
+        if not v2:
+            return
+        if is_over:
+            v2_background[session_id] = [item for item in v2_background.get(session_id, [])
+                                         if item.get("toolCallId") != call_id]
+        update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                            "title": "Workflow: Look over the checkout",
+                            "content": content(text),
+                            **({"status": "completed"} if is_over else {})})
+        if is_over:
+            send_state(session_id, "idle")
+
+    launched = mock_workflow.launch(os.environ["MOCK_HOME"], session_id)
+    if v2:
+        v2_background.setdefault(session_id, []).append({"type": "tool_call",
+                                                         "toolCallId": call_id})
+    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                        "content": content(launched),
+                        **({} if v2 else {"status": "completed"})})
+    update(session_id, text_chunk("agent_message_chunk", "Started the workflow."))
+    send({"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}})
+    stop = threading.Event()
+    threading.Thread(target=mock_workflow.run, daemon=True,
+                     args=(os.environ["MOCK_HOME"], session_id, seconds, tell, stop)).start()
 
 
 def listed_sessions():
@@ -2555,6 +2596,9 @@ for message in incoming():
             threading.Thread(target=run_background_task,
                              args=(session_id, task_id, tool_call_id, seconds, stop),
                              daemon=True).start()
+        elif prompt_text == "workflow" or prompt_text.startswith("workflow "):
+            start_workflow(message["id"], params["sessionId"],
+                           float((prompt_text.split() + ["1"])[1]))
         elif prompt_text == "subagents" or prompt_text.startswith("subagents "):
             words = prompt_text.split()[1:]
             flags = ("permission", "resume")

@@ -344,7 +344,8 @@ impl Server {
                 }
                 (
                     ConnectionId::Thread(_),
-                    event @ (AgentThreadEvent::SubagentStarted(_)
+                    event @ (AgentThreadEvent::WorkflowLaunched { .. }
+                    | AgentThreadEvent::SubagentStarted(_)
                     | AgentThreadEvent::SubagentUpdate { .. }
                     | AgentThreadEvent::SubagentPrompted { .. }
                     | AgentThreadEvent::SubagentEnded { .. }),

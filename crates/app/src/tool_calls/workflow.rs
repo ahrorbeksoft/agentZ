@@ -3,24 +3,22 @@
 //! writes that as Markdown (`workflow-progress.ts`): a summary, the last activity, what it used,
 //! then each phase as a heading over its agents.
 
-use std::rc::Rc;
+use std::time::Duration;
 
 use agentz_protocol::thread::ToolCall;
 use serde_json::Value;
 use ui::utils::capitalize;
 
-use super::answer::{Block, Fact, Item, cut};
 use super::row_parts::{ActionLabel, CallState, LabelPart};
 use super::{raw_input, text_in};
-
-/// How much of what an agent does now is shown.
-const NOW: usize = 80;
+use crate::subthread_state::SubthreadState;
+use crate::times::format_duration;
 
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Workflow {
+pub struct Workflow {
     name: Option<String>,
-    description: Option<String>,
-    phases: Vec<Phase>,
+    pub description: Option<String>,
+    pub phases: Vec<WorkflowPhase>,
     /// "4,003 tokens · 2 tool calls · 1s".
     used: Option<String>,
     /// Its call says only that it was launched: ACP v1's ends there, the workflow at work.
@@ -28,17 +26,18 @@ pub(super) struct Workflow {
 }
 
 #[derive(Debug, Default, PartialEq)]
-struct Phase {
-    title: String,
-    agents: Vec<Agent>,
+pub struct WorkflowPhase {
+    pub title: String,
+    pub agents: Vec<WorkflowAgent>,
 }
 
 #[derive(Debug, PartialEq)]
-struct Agent {
-    name: String,
+pub struct WorkflowAgent {
+    pub name: String,
     state: AgentState,
-    /// What it used, and what it does now.
-    details: String,
+    pub time: Option<Duration>,
+    /// What it does now.
+    pub now: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,15 +48,11 @@ enum AgentState {
 }
 
 impl Workflow {
-    pub(super) fn of(tool_call: &ToolCall) -> Option<Self> {
-        let title = tool_call.title.trim();
-        let is_workflow = match tool_call.tool_name.as_deref() {
-            Some(name) if !name.is_empty() => name == "Workflow",
-            _ => title == "Workflow" || title.starts_with("Workflow: "),
-        };
-        if !is_workflow {
+    pub fn of(tool_call: &ToolCall) -> Option<Self> {
+        if !is_workflow(tool_call) {
             return None;
         }
+        let title = tool_call.title.trim();
         let mut workflow = Self::in_script(tool_call);
         for text in &tool_call.text {
             workflow.read_progress(text);
@@ -93,7 +88,7 @@ impl Workflow {
             description: quoted_after(about, "description:").map(|(text, _)| text),
             phases: titles(phases)
                 .into_iter()
-                .map(|title| Phase {
+                .map(|title| WorkflowPhase {
                     title,
                     agents: Vec::new(),
                 })
@@ -114,15 +109,15 @@ impl Workflow {
                         let phase = self.phases.remove(index);
                         self.phases.push(phase);
                     }
-                    None => self.phases.push(Phase {
+                    None => self.phases.push(WorkflowPhase {
                         title: title.to_string(),
                         agents: Vec::new(),
                     }),
                 }
-            } else if let Some(agent) = line.strip_prefix("- ").and_then(Agent::of) {
+            } else if let Some(agent) = line.strip_prefix("- ").and_then(WorkflowAgent::of) {
                 match self.phases.last_mut() {
                     Some(phase) => phase.agents.push(agent),
-                    None => self.phases.push(Phase {
+                    None => self.phases.push(WorkflowPhase {
                         title: String::new(),
                         agents: vec![agent],
                     }),
@@ -135,7 +130,7 @@ impl Workflow {
         }
     }
 
-    fn agents(&self) -> impl Iterator<Item = &Agent> {
+    fn agents(&self) -> impl Iterator<Item = &WorkflowAgent> {
         self.phases.iter().flat_map(|phase| &phase.agents)
     }
 
@@ -160,7 +155,7 @@ impl Workflow {
             });
         }
         let now = self.phases.iter().find(|phase| {
-            let running = |agent: &Agent| agent.state == AgentState::Running;
+            let running = |agent: &WorkflowAgent| agent.state == AgentState::Running;
             !phase.title.is_empty() && phase.agents.iter().any(running)
         });
         let done = format!("{done} of {all} {agents} done");
@@ -168,6 +163,22 @@ impl Workflow {
             Some(phase) => format!("{} · {done}", phase.title),
             None => done,
         })
+    }
+
+    /// Its name: the script gives it as a file's, "december-26-backlog".
+    pub fn title(&self) -> String {
+        match self.name.as_deref() {
+            Some(name) if name.contains(' ') => name.to_string(),
+            Some(name) => capitalize(&name.replace(['-', '_'], " ")),
+            None => "Workflow".to_string(),
+        }
+    }
+
+    /// "412,300 tokens · 96 tool calls · 6m 21s".
+    pub fn used(&self) -> Option<String> {
+        let (used, seconds) = self.used.as_deref()?.rsplit_once(" · ")?;
+        let time = Duration::from_secs(seconds.strip_suffix('s')?.parse().ok()?);
+        Some(format!("{used} · {}", format_duration(time)))
     }
 
     pub(super) fn label(&self, tool_call: &ToolCall) -> ActionLabel {
@@ -178,56 +189,27 @@ impl Workflow {
             CallState::Done if self.is_launch => "Started the workflow",
             CallState::Done => "Ran the workflow",
         };
-        let name = self.name.as_deref().map(|name| {
-            // The script names it as a file: "december-26-backlog".
-            match name.contains(' ') {
-                true => name.to_string(),
-                false => capitalize(&name.replace(['-', '_'], " ")),
-            }
-        });
         let mut parts = vec![LabelPart::Words(verb.to_string())];
-        parts.extend(name.map(LabelPart::Name));
+        parts.extend(self.name.is_some().then(|| LabelPart::Name(self.title())));
         ActionLabel {
             parts,
             detail: None,
             outcome: self.progress(state),
         }
     }
+}
 
-    /// What it's for and used, then each phase with its agents. Never the script.
-    pub(super) fn blocks(&self) -> Vec<Block> {
-        let mut blocks = Vec::new();
-        let facts: Vec<Fact> = [("For", &self.description), ("Used", &self.used)]
-            .into_iter()
-            .filter_map(|(name, value)| Some(Fact::words(name, value.clone()?)))
-            .collect();
-        if !facts.is_empty() {
-            blocks.push(Block::Facts(facts));
-        }
-        for phase in &self.phases {
-            let (all, done) = counts(phase.agents.iter());
-            let stands = match all {
-                0 => "not started".to_string(),
-                all if all == done => "done".to_string(),
-                all => format!("{done} of {all} done"),
-            };
-            if !phase.title.is_empty() {
-                blocks.push(Block::Words(format!("{} · {stands}", phase.title)));
-            }
-            if all > 0 {
-                let items = phase.agents.iter().map(|agent| Item {
-                    name: agent.name.clone(),
-                    details: agent.details.clone(),
-                });
-                blocks.push(Block::Items(Rc::new(items.collect())));
-            }
-        }
-        blocks
+/// Whether the call runs a workflow, known before its script is read.
+pub fn is_workflow(tool_call: &ToolCall) -> bool {
+    let title = tool_call.title.trim();
+    match tool_call.tool_name.as_deref() {
+        Some(name) if !name.is_empty() => name == "Workflow",
+        _ => title == "Workflow" || title.starts_with("Workflow: "),
     }
 }
 
 /// How many there are, and how many are done with.
-fn counts<'a>(agents: impl Iterator<Item = &'a Agent>) -> (usize, usize) {
+fn counts<'a>(agents: impl Iterator<Item = &'a WorkflowAgent>) -> (usize, usize) {
     agents.fold((0, 0), |(all, done), agent| {
         (
             all + 1,
@@ -236,37 +218,44 @@ fn counts<'a>(agents: impl Iterator<Item = &'a Agent>) -> (usize, usize) {
     })
 }
 
-impl Agent {
+impl WorkflowAgent {
     /// "two: done · 14,629 tokens · 0 tool calls · 1s", "three: running · Bash: echo 3".
     fn of(line: &str) -> Option<Self> {
         let mut parts = line.split(" · ");
         // The label may hold a colon itself ("look:merges").
         let (name, state) = parts.next()?.rsplit_once(": ")?;
-        let (state, retried) = match state.split_once(" (attempt ") {
-            Some((state, attempt)) => (state, Some(attempt.trim_end_matches(')'))),
-            None => (state, None),
-        };
+        let state = state
+            .split_once(" (attempt ")
+            .map_or(state, |(state, _)| state);
         let kind = match state {
             "running" | "start" | "queued" | "pending" => AgentState::Running,
             "done" | "completed" => AgentState::Done,
             _ => AgentState::Failed,
         };
-        let mut details = vec![match kind {
-            AgentState::Running => "Working".to_string(),
-            AgentState::Done => "Done".to_string(),
-            AgentState::Failed => capitalize(state),
-        }];
-        details.extend(retried.map(|attempt| format!("try {attempt}")));
-        details.extend(
-            parts
-                .filter(|part| !part.starts_with("0 "))
-                .map(|part| cut(part, NOW)),
-        );
-        Some(Self {
+        let mut agent = Self {
             name: name.to_string(),
             state: kind,
-            details: details.join(" · "),
-        })
+            time: None,
+            now: None,
+        };
+        for part in parts {
+            if let Some(seconds) = part.strip_suffix('s').and_then(|part| part.parse().ok()) {
+                agent.time = Some(Duration::from_secs(seconds));
+            } else if !part.ends_with(" tokens") && !part.ends_with(" tool calls") {
+                agent.now = Some(part.to_string());
+            }
+        }
+        Some(agent)
+    }
+
+    /// How it stands, in a workflow that's still at work or over.
+    pub fn state(&self, is_running: bool) -> SubthreadState {
+        match self.state {
+            AgentState::Running if is_running => SubthreadState::Working,
+            AgentState::Running => SubthreadState::Stopped,
+            AgentState::Done => SubthreadState::Completed,
+            AgentState::Failed => SubthreadState::Failed,
+        }
     }
 }
 
@@ -346,21 +335,22 @@ mod tests {
         (words.join(" "), label.outcome)
     }
 
-    fn sheet(call: &ToolCall) -> Vec<String> {
-        let blocks = Workflow::of(call).expect("a workflow").blocks();
-        let lines = blocks.iter().flat_map(|block| match block {
-            Block::Facts(facts) => facts
-                .iter()
-                .map(|fact| format!("{}: {:?}", fact.name, fact.value))
-                .collect(),
-            Block::Words(words) => vec![words.clone()],
-            Block::Items(items) => items
-                .iter()
-                .map(|item| format!("- {}: {}", item.name, item.details))
-                .collect(),
-            other => panic!("nothing else is shown: {other:?}"),
+    /// Each phase with its agents: how each stands, for how long, and what it does now.
+    fn agents(call: &ToolCall) -> Vec<(String, Vec<String>)> {
+        let workflow = Workflow::of(call).expect("a workflow");
+        let phases = workflow.phases.iter().map(|phase| {
+            let agents = phase.agents.iter().map(|agent| {
+                format!(
+                    "{} {:?} {:?} {}",
+                    agent.name,
+                    agent.state(call.is_running()),
+                    agent.time.map(|time| time.as_secs()),
+                    agent.now.as_deref().unwrap_or("-"),
+                )
+            });
+            (phase.title.clone(), agents.collect())
         });
-        lines.collect()
+        phases.collect()
     }
 
     #[test]
@@ -382,19 +372,32 @@ mod tests {
             )
         );
         assert_eq!(
-            sheet(&call),
+            agents(&call),
             [
-                "For: Words(\"Last look, then each finding's check\")",
-                "Used: Words(\"4,003 tokens · 2 tool calls · 61s\")",
-                "Look · 1 of 2 done",
-                "- look:merges: Done · 14,629 tokens · 1s",
-                "- look:walk: Working · try 2 · Bash: echo 3",
-                "Disprove · not started",
+                (
+                    "Look".to_string(),
+                    vec![
+                        "look:merges Completed Some(1) -".to_string(),
+                        "look:walk Working None Bash: echo 3".to_string(),
+                    ]
+                ),
+                ("Disprove".to_string(), Vec::new()),
             ]
         );
+        let workflow = Workflow::of(&call).expect("a workflow");
+        assert_eq!(
+            workflow.used().as_deref(),
+            Some("4,003 tokens · 2 tool calls · 1m 1s")
+        );
+        // Over, none of its agents is still at work.
+        let over = ToolCall {
+            status: acp::ToolCallStatus::Completed,
+            ..call.clone()
+        };
+        assert!(agents(&over)[0].1[1].starts_with("look:walk Stopped"));
     }
 
-    /// Before the first report there's only its script, which is never shown.
+    /// Before the first report there's only its script.
     #[test]
     fn a_workflow_that_just_started_shows_its_phases() {
         let started = "Workflow launched in background. Task ID: wz7vx0cqj";
@@ -411,8 +414,13 @@ mod tests {
             ..call.clone()
         };
         assert_eq!(row(&launched).0, "Started the workflow Final look");
-        assert_eq!(sheet(&call).len(), 3);
-        assert!(!sheet(&call).concat().contains("export const"));
+        assert_eq!(
+            agents(&call),
+            [
+                ("Look".to_string(), Vec::new()),
+                ("Disprove".to_string(), Vec::new())
+            ]
+        );
     }
 
     #[test]

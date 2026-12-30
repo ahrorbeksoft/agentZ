@@ -134,10 +134,16 @@ impl AgentThread {
                     },
                 )
             }
-            acp::SessionUpdate::ToolCall(tool_call) => self.upsert_tool_call(tool_call),
+            acp::SessionUpdate::ToolCall(tool_call) => {
+                let call = tool_call.tool_call_id.clone();
+                self.upsert_tool_call(tool_call);
+                self.note_workflow_launch(&call);
+            }
             acp::SessionUpdate::ToolCallUpdate(update) => {
                 let blocked = BlockedCall::of(&update);
+                let call = update.tool_call_id.clone();
                 self.apply_tool_call_update(update);
+                self.note_workflow_launch(&call);
                 if let Some(blocked) = blocked {
                     self.note_blocked_action(blocked);
                 }

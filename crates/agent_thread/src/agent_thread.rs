@@ -48,6 +48,7 @@ mod turns;
 mod unprompted_work;
 mod updates;
 mod wire;
+mod workflows;
 
 pub use attachments::{AttachmentWriter, Attachments};
 pub use background_work::BackgroundWait;
@@ -184,6 +185,9 @@ pub enum AgentThreadEvent {
     /// The connection paused after [`AgentThread::pause`], with everything the agent sent
     /// before handled: the thread can be handed off.
     Paused,
+    /// The agent runs a workflow (Claude's Workflow tool) with the tool call `call`, whose
+    /// agents it writes down in `folder` rather than reports.
+    WorkflowLaunched { call: String, folder: PathBuf },
     /// The agent started one of its own subagents, in a session of its own.
     SubagentStarted(Subagent),
     /// What the agent sent in a subagent's session, for its subthread.

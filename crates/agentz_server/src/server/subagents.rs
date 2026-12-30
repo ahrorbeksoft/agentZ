@@ -11,7 +11,7 @@ use agent_thread::{AgentThread, AgentThreadEvent, Subagent};
 use agentz_protocol::ConnectionId;
 use agentz_protocol::thread::Entry;
 use gpui_shared_string::SharedString;
-use projects::{Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId};
+use projects::{Task, TaskEnd, TaskOutcome, ThreadCreator, ThreadId, WorkflowAgent};
 use util::ResultExt as _;
 
 use super::tools::{MAX_LAST_MESSAGE_CHARS, last_agent_message, truncate};
@@ -21,6 +21,9 @@ impl Server {
     /// What the thread's agent reported about its subagents.
     pub(super) fn subagent_event(&mut self, thread_id: ThreadId, event: AgentThreadEvent) {
         match event {
+            AgentThreadEvent::WorkflowLaunched { call, folder } => {
+                self.workflow_launched(thread_id, call, &folder)
+            }
             AgentThreadEvent::SubagentStarted(subagent) => {
                 self.subagent_started(thread_id, subagent)
             }
@@ -88,19 +91,29 @@ impl Server {
             .as_deref()
             .and_then(|session| self.subagent_thread(thread_id, session))
             .unwrap_or(thread_id);
-        let Some(owner) = self.projects.thread(thread_id) else {
+        let Some(subthread) = self.add_subagent_thread(thread_id, parent, &subagent, None) else {
             return;
         };
-        let agent_id = owner.agent_id.clone();
-        let account = owner.account;
-        let Some(agent_name) = self
-            .threads
-            .get(&thread_id)
-            .map(|thread| thread.agent_name().clone())
-        else {
-            return;
-        };
-        let Some(subthread) = self.projects.add_subthread(
+        if let Some(parent_thread) = self.threads.get_mut(&parent) {
+            parent_thread.add_subagent_card(&subagent, subthread);
+            self.changed_connections
+                .insert(ConnectionId::Thread(parent));
+        }
+    }
+
+    /// A subthread for a subagent of `owner`'s agent, under `parent`, at work.
+    pub(super) fn add_subagent_thread(
+        &mut self,
+        owner: ThreadId,
+        parent: ThreadId,
+        subagent: &Subagent,
+        workflow: Option<WorkflowAgent>,
+    ) -> Option<ThreadId> {
+        let record = self.projects.thread(owner)?;
+        let agent_id = record.agent_id.clone();
+        let account = record.account;
+        let agent_name = self.threads.get(&owner)?.agent_name().clone();
+        let subthread = self.projects.add_subthread(
             Task {
                 parent,
                 // It follows (`SubagentPrompted`).
@@ -112,29 +125,22 @@ impl Server {
                 runs_on: None,
                 parent_machine: None,
                 stoppable: subagent.stoppable,
+                workflow,
                 can_delegate: false,
                 changes: None,
             },
             agent_id,
-        ) else {
-            return;
-        };
+        )?;
         self.projects
             .set_custom_title(subthread, thread_title_from_prompt(&subagent.name));
         self.projects.set_thread_account(subthread, account);
-        let Some(cwd) = self.projects.thread_folder(subthread) else {
-            return;
-        };
+        let cwd = self.projects.thread_folder(subthread)?;
         let mut thread = AgentThread::subagent(agent_name, cwd);
         thread.set_attachments(self.attachments_for_thread(subthread));
         thread.start_subagent(None);
         self.threads.insert(subthread, thread);
         self.thread_changed(ConnectionId::Thread(subthread));
-        if let Some(parent_thread) = self.threads.get_mut(&parent) {
-            parent_thread.add_subagent_card(&subagent, subthread);
-            self.changed_connections
-                .insert(ConnectionId::Thread(parent));
-        }
+        Some(subthread)
     }
 
     /// The subagent in `subthread` works again, with a new card in its parent's conversation
@@ -167,6 +173,22 @@ impl Server {
             self.changed_connections
                 .insert(ConnectionId::Thread(parent));
         }
+    }
+
+    /// The conversation of a subagent still at work starts empty, to be read again from its
+    /// beginning.
+    pub(super) fn start_subagent_over(&mut self, subthread: ThreadId) {
+        let agent_name = self
+            .threads
+            .get(&self.subagent_owner(subthread))
+            .map(|thread| thread.agent_name().clone());
+        let (Some(agent_name), Some(cwd)) = (agent_name, self.projects.thread_folder(subthread))
+        else {
+            return;
+        };
+        let thread = self.restored_subagent_thread(subthread, agent_name, cwd, true);
+        self.threads.insert(subthread, thread);
+        self.thread_changed(ConnectionId::Thread(subthread));
     }
 
     /// Asks the agent that runs the subagent in `subthread` to stop it, if it lets agentZ.

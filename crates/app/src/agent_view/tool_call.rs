@@ -60,6 +60,10 @@ impl AgentView {
             }
             return self.render_subthread_card(batch, cx);
         }
+        if !needs_confirmation && let Some(shown) = self.workflows.get(&index) {
+            let workflow = shown.workflow.clone();
+            return self.render_workflow_card(index, tool_call, &workflow, cx);
+        }
         // A publish's row is the artifact's card, or for a page it later republished a line
         // (design/artifacts, topics 1 and 2).
         if !needs_confirmation

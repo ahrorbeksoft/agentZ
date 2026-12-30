@@ -1069,3 +1069,94 @@ async fn a_setup_card_left_open_folds_in_the_new_server() {
     .await;
     assert_eq!(open_card(&view), None);
 }
+
+/// A workflow goes on across an update: its agents at work are followed by the new server, each
+/// still once and with each step once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workflows_agents_go_on_with_the_new_server() {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({"MOCK_ACP_V2": "1"})) else {
+        return;
+    };
+    let project_dir = tempfile::tempdir().expect("temp dir");
+    let socket = data_dir.path().join("server.sock");
+    let (connection, mut events) = connect_app(&socket).await.expect("connects");
+    let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
+    let is_ready = |view: &ThreadView| *view.status() == ConnectionStatus::Ready;
+    wait_for_thread(&mut events, thread, &mut view, is_ready).await;
+    prompt(&connection, thread, "workflow 4").await;
+    // Both first ones were read: their prompts are there to be read twice.
+    let at_work = |agents: &[projects::Thread]| agents.len() == 2;
+    let agents = workflow_agents_once(&connection, at_work).await;
+    let cart = ConnectionId::Thread(agents[0].id);
+    let read = |view: &ThreadView| view.entries().len() == 2;
+    follow(&connection, &mut events, cart, read).await;
+
+    let (connection, mut events, _) = hand_off(connection, &socket, thread).await;
+    let all_ended = |agents: &[projects::Thread]| {
+        let ended = |agent: &projects::Thread| {
+            let task = agent.task.as_ref();
+            task.is_some_and(|task| task.outcome.is_some())
+        };
+        agents.len() == 3 && agents.iter().all(ended)
+    };
+    let ended = workflow_agents_once(&connection, all_ended).await;
+    let ids = |agents: &[projects::Thread]| agents.iter().map(|agent| agent.id).collect::<Vec<_>>();
+    assert_eq!(ids(&ended[..2]), ids(&agents));
+    let view = follow(&connection, &mut events, cart, |_| true).await;
+    let kinds: Vec<&str> = view
+        .entries()
+        .iter()
+        .map(|entry| match entry {
+            Entry::UserMessage(_) => "prompt",
+            Entry::ToolCall(_) => "step",
+            Entry::AgentMessage(_) => "answer",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["prompt", "step", "answer"]);
+}
+
+/// The threads of a workflow's agents, once they're as asked, in the order they started.
+async fn workflow_agents_once(
+    connection: &Connection,
+    is_so: impl Fn(&[projects::Thread]) -> bool,
+) -> Vec<projects::Thread> {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let response = connection.request(Request::SubscribeSession).await;
+        let Ok(Response::Session(session)) = response else {
+            panic!("expected the session");
+        };
+        let mut agents: Vec<_> = session
+            .projects
+            .threads
+            .into_iter()
+            .filter(|thread| {
+                let task = thread.task.as_ref();
+                task.is_some_and(|task| task.workflow.is_some())
+            })
+            .collect();
+        agents.sort_by_key(|agent| agent.id);
+        if is_so(&agents) {
+            return agents;
+        }
+        assert!(Instant::now() < deadline, "{agents:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A thread's conversation, once it's as asked.
+async fn follow(
+    connection: &Connection,
+    events: &mut futures::channel::mpsc::UnboundedReceiver<Event>,
+    thread: ConnectionId,
+    is_so: impl Fn(&ThreadView) -> bool,
+) -> ThreadView {
+    let response = connection.request(Request::SubscribeThread(thread)).await;
+    let Ok(Response::Thread(window)) = response else {
+        panic!("expected the thread");
+    };
+    let mut view = window.into_view();
+    wait_for_thread(events, thread, &mut view, is_so).await;
+    view
+}

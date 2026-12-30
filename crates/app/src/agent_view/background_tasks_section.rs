@@ -116,7 +116,18 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let thread = self.thread.read(cx);
-        let tasks = listed_background_tasks(&thread.state.background_tasks);
+        let mut tasks = listed_background_tasks(&thread.state.background_tasks);
+        // A workflow by its name, as its card has it: its call is titled "Workflow".
+        for task in &mut tasks {
+            let call = task.tool_call_id.as_ref();
+            let shown = self
+                .workflows
+                .values()
+                .find(|shown| Some(&shown.call) == call);
+            if let Some(shown) = shown {
+                task.name = shown.workflow.title().into();
+            }
+        }
         let Some(line) = BackgroundWorkLine::new(&tasks) else {
             // The next work starts folded, as t3code's line does when it comes back.
             self.background_work_details.open = false;

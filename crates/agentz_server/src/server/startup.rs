@@ -300,6 +300,7 @@ impl Server {
             unreadable_files,
             model_preferences,
             prompt_suggestions,
+            workflow_runs: Default::default(),
             approve_in_bypass,
             native_subagents,
             instructions,
