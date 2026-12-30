@@ -1046,6 +1046,8 @@ def run_background_task(session_id, task_id, tool_call_id, seconds, stop):
 
 def start_workflow(request_id, session_id, seconds):
     """A Workflow call, which on v1 is over once the run is launched and on v2 with the run."""
+    # No cache of it beside the sources.
+    sys.dont_write_bytecode = True
     import mock_workflow
     call_id = f"workflow-{request_id}"
     update(session_id, {"sessionUpdate": "tool_call", "toolCallId": call_id, "title": "Workflow",

@@ -272,34 +272,8 @@ async fn a_project_is_cloned_and_its_skills_listed() {
     };
     let app = App::works(&server);
     let source = tempfile::tempdir().expect("temp dir");
-    let skill = source.path().join(".claude/skills/brew");
-    std::fs::create_dir_all(&skill).expect("a folder");
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: brew\ndescription: Makes tea.\n---\nBoil water.\n",
-    )
-    .expect("a skill");
-    for arguments in [
-        vec!["init", "-q"],
-        vec!["add", "-A"],
-        vec![
-            "-c",
-            "user.name=T",
-            "-c",
-            "user.email=t@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "First",
-        ],
-    ] {
-        let status = std::process::Command::new("git")
-            .args(&arguments)
-            .current_dir(source.path())
-            .status()
-            .expect("git runs");
-        assert!(status.success(), "{arguments:?}");
-    }
+    let skill = "---\nname: brew\ndescription: Makes tea.\n---\nBoil water.\n";
+    make_repository(source.path(), &[(".claude/skills/brew/SKILL.md", skill)]).await;
     let folder = tempfile::tempdir().expect("temp dir");
     let path = folder.path().join("tea");
     let arguments = json!({

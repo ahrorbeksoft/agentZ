@@ -392,7 +392,7 @@ mod tests {
         // Over, none of its agents is still at work.
         let over = ToolCall {
             status: acp::ToolCallStatus::Completed,
-            ..call.clone()
+            ..call
         };
         assert!(agents(&over)[0].1[1].starts_with("look:walk Stopped"));
     }
