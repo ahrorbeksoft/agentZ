@@ -234,7 +234,7 @@ git push origin v0.1.0
 and both kinds of Mac), a DMG per kind of Mac and the x86_64 Linux app, each with only its
 own server, and publishes them with the servers and `SHA256SUMS` as a GitHub release. The
 app downloads the server for a machine of another kind from its release. The website in `site/` deploys to GitHub Pages from
-`.github/workflows/pages.yml` whenever it changes on `main`. `install.sh` always fetches from
+`.github/workflows/pages.yml`, run by hand. `install.sh` always fetches from
 the latest release, so there's no update server.
 
 ## Credits and license
