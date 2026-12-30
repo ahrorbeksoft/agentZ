@@ -134,6 +134,7 @@ impl WebWindow {
             ("display", "block"),
             ("outline", "none"),
             ("touch-action", "none"),
+            ("-webkit-tap-highlight-color", "transparent"),
             ("-webkit-touch-callout", "none"),
             ("user-select", "none"),
             ("-webkit-user-select", "none"),

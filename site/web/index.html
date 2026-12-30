@@ -231,6 +231,13 @@
           14px/1.4 system-ui,
           -apple-system,
           sans-serif;
+        /* The app draws everything itself, on one canvas. A phone's browser takes the page for
+           one big button as the cursor is a button's (gpui_web sets it on the body), and tints
+           all of it on a tap; a press that lasts would select the page as text. */
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
       }
 
       #loader {

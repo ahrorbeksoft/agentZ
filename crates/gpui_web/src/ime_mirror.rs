@@ -104,6 +104,9 @@ impl ImeMirror {
         style.set_property("width", "1px").ok();
         style.set_property("height", "1px").ok();
         style.set_property("opacity", "0").ok();
+        // Safari types nothing into a field that takes over its page's `none`.
+        style.set_property("user-select", "text").ok();
+        style.set_property("-webkit-user-select", "text").ok();
         // Android Chrome zooms the visual viewport onto a focused text input
         // whose font is smaller than 16px; with page zoom disabled the user
         // can never zoom back out, so keep the hidden IME input at 16px.
