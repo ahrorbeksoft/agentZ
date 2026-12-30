@@ -7087,7 +7087,10 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   to open" over the composer, the title bar marks it, and breadcrumbs say "Update required".
   Update Server asks it for the hand-off over a bare connection of its own (the binary
   connecting installed over SSH, or this Mac's bundle's), then reconnects at once; a failed
-  hand-off asks as above.
+  hand-off asks as above. Once it has handed over,
+  the old server answers nobody (`server.handed_off()` in the accept loop), and as those of
+  0.9.0 and before still do for a moment, the app tries every half second for 20 seconds after
+  it asked for an update (`ServerClient::retry_after_update`), not after 30.
 - **Machines settings** (`settings_page/machines_page.rs`, `machine_modal.rs`, `machine_icon_picker.rs`,
   t3code's `ConnectionsSettings.tsx` and `EnvironmentRow`): one row per machine with its icon,
   name, and one line of transport, status and (when an update is installed) the server's

@@ -555,6 +555,9 @@ async fn serve(
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
+                // The server it handed over to takes who connects now. Its version may be
+                // another, and an app this one answered would think it needs an update still.
+                Ok(stream) if server.handed_off() => drop(stream),
                 Ok(stream) => connections.serve(&server, stream),
                 Err(error) => {
                     log::error!("failed to accept a connection: {error}");

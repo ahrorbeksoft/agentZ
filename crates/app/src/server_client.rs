@@ -89,6 +89,10 @@ const STABLE_CONNECTION_PERIOD: Duration = Duration::from_secs(60);
 /// tried again every couple of seconds, as Wi-Fi comes back.
 const WAKE_RECOVERY_PERIOD: Duration = Duration::from_secs(30);
 const WAKE_RETRY_DELAY: Duration = Duration::from_secs(2);
+/// While a server takes over from the one before, connecting may still reach that one: for this
+/// long after an update started, a machine too old to connect to is tried again right away.
+const TAKEOVER_PERIOD: Duration = Duration::from_secs(20);
+const TAKEOVER_RETRY_DELAY: Duration = Duration::from_millis(500);
 /// How long a connection has to answer a ping after the Mac wakes (herdr's
 /// `HEARTBEAT_TIMEOUT`).
 const PING_TIMEOUT: Duration = Duration::from_secs(10);
@@ -277,6 +281,8 @@ pub struct ServerClient {
     check_connection: Option<mpsc::UnboundedSender<CheckConnection>>,
     /// When the Mac last woke from sleep.
     woke_at: Option<Instant>,
+    /// When its server last started to hand over to a new one.
+    update_started_at: Option<Instant>,
     /// What the server was last told of the other machines, this connection.
     peers_sent: Option<Peers>,
     /// Server-owned agent-behavior settings as last reported by this machine's server.
@@ -395,6 +401,7 @@ impl ServerClient {
                 retry_now: None,
                 check_connection: None,
                 woke_at: None,
+                update_started_at: None,
                 peers_sent: None,
                 model_preferences: BTreeMap::new(),
                 prompt_suggestions: false,
@@ -805,6 +812,29 @@ impl ServerClient {
     /// attention.
     pub fn retry(&mut self) {
         self.stop_waiting(Retry::Asked);
+    }
+
+    /// Connects to the server that's taking over from the one an update was asked of. A
+    /// machine too old to connect to waits to retry otherwise.
+    pub fn retry_after_update(&mut self) {
+        self.update_started_at = Some(Instant::now());
+        self.retry();
+    }
+
+    /// How long to wait before connecting again once it failed, or was refused, as `status`
+    /// says, with `backoff` for one that's only gone.
+    fn retry_wait(&self, status: &MachineStatus, backoff: Duration) -> Duration {
+        let since = |at: Option<Instant>, period| at.is_some_and(|at| at.elapsed() < period);
+        match status {
+            MachineStatus::NeedsUpdate { .. } if since(self.update_started_at, TAKEOVER_PERIOD) => {
+                TAKEOVER_RETRY_DELAY
+            }
+            MachineStatus::Attention { .. } | MachineStatus::NeedsUpdate { .. } => {
+                ATTENTION_RETRY_DELAY
+            }
+            _ if since(self.woke_at, WAKE_RECOVERY_PERIOD) => backoff.min(WAKE_RETRY_DELAY),
+            _ => backoff,
+        }
     }
 
     fn stop_waiting(&mut self, why: Retry) {

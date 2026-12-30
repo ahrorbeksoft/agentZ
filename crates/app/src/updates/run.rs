@@ -351,8 +351,7 @@ async fn update_server(
                     "handing off"
                 };
                 set_state(this, index, RowState::Working(step.into()), cx);
-                // A machine too old to connect to waits to retry; the new server is there now.
-                client.update(cx, |client, _| client.retry());
+                client.update(cx, |client, _| client.retry_after_update());
                 return match wait_until_back(&client, before, cx).await {
                     Ok(()) => RowState::Done,
                     Err(reason) => RowState::Failed(reason.into()),

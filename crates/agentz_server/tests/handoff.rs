@@ -1070,6 +1070,32 @@ async fn a_setup_card_left_open_folds_in_the_new_server() {
     assert_eq!(open_card(&view), None);
 }
 
+/// Once it has handed over, the old server answers nobody: an app of a new version it answered
+/// would think its server needs an update still.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_old_server_answers_nobody_once_it_handed_over() {
+    let Some(data_dir) = start_with_the_mock(serde_json::json!({})) else {
+        return;
+    };
+    let socket = data_dir.path().join("server.sock");
+    let (connection, _events) = connect_app(&socket).await.expect("connects");
+    let old_pid = connection.welcome().pid;
+    let response = connection
+        .request(Request::HandOff {
+            stop_running_turns: false,
+            executable: None,
+        })
+        .await;
+    assert_eq!(response.expect("hands off"), Response::Ok);
+    let mut answers = 0;
+    while answers < 40 {
+        if let Ok((connection, _events)) = connect_app(&socket).await {
+            assert_ne!(connection.welcome().pid, old_pid);
+            answers += 1;
+        }
+    }
+}
+
 /// A workflow goes on across an update: its agents at work are followed by the new server, each
 /// still once and with each step once.
 #[tokio::test(flavor = "multi_thread")]

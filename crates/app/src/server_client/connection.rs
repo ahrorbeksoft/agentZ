@@ -33,9 +33,9 @@ use super::relay_access;
 #[cfg(target_family = "wasm")]
 use super::web::{Connector, InstallOver};
 use super::{
-    ATTENTION_RETRY_DELAY, CheckConnection, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus,
-    REMOTE_MAX_RETRY_DELAY, REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient,
-    ServerClientEvent, Transport, WAKE_RECOVERY_PERIOD, WAKE_RETRY_DELAY,
+    CheckConnection, MAX_RETRY_DELAY, MIN_RETRY_DELAY, MachineStatus, REMOTE_MAX_RETRY_DELAY,
+    REMOTE_MIN_RETRY_DELAY, Retry, STABLE_CONNECTION_PERIOD, ServerClient, ServerClientEvent,
+    Transport,
 };
 #[cfg(not(target_family = "wasm"))]
 use native::{Connector, InstallOver};
@@ -789,22 +789,12 @@ pub(super) async fn maintain_connection(
             Err(status) => status,
         };
         let (retry_now, retry_requested) = oneshot::channel();
-        let Ok((label, woke_recently)) = this.update(cx, |this, cx| {
+        let Ok((label, wait)) = this.update(cx, |this, cx| {
             this.retry_now = Some(retry_now);
             this.disconnected(status.clone(), cx);
-            let woke_recently = this
-                .woke_at
-                .is_some_and(|woke_at| woke_at.elapsed() < WAKE_RECOVERY_PERIOD);
-            (this.label.clone(), woke_recently)
+            (this.label.clone(), this.retry_wait(&status, delay))
         }) else {
             return;
-        };
-        let wait = match &status {
-            MachineStatus::Attention { .. } | MachineStatus::NeedsUpdate { .. } => {
-                ATTENTION_RETRY_DELAY
-            }
-            _ if woke_recently => delay.min(WAKE_RETRY_DELAY),
-            _ => delay,
         };
         log::warn!("{label}: {status:?}; retrying in {wait:?}");
         let mut asked = false;

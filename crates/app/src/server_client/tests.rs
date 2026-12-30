@@ -136,6 +136,27 @@ fn waking_retries_and_checks_machines_over_ssh(cx: &mut TestAppContext) {
     assert_eq!(check_requests.try_recv(), Ok(CheckConnection::Woke));
 }
 
+/// Right after an update a server too old to connect to is the one that's handing over, so the
+/// new one is tried again soon, not in half a minute.
+#[gpui::test]
+fn the_server_taking_over_is_tried_again_soon(cx: &mut TestAppContext) {
+    let client = cx.update(|cx| {
+        crate::init_for_test(cx);
+        ServerClient::new_for_test(MachineId::Local, "devbox".into(), cx)
+    });
+    let too_old = MachineStatus::NeedsUpdate {
+        server_version: "0.9.0".into(),
+    };
+    let backoff = Duration::from_secs(1);
+    client.update(cx, |client, _| {
+        assert_eq!(client.retry_wait(&too_old, backoff), ATTENTION_RETRY_DELAY);
+        client.retry_after_update();
+        assert_eq!(client.retry_wait(&too_old, backoff), TAKEOVER_RETRY_DELAY);
+        let gone = MachineStatus::Reconnecting("closed".into());
+        assert_eq!(client.retry_wait(&gone, backoff), backoff);
+    });
+}
+
 /// t3code's `NetworkChanged`: joining another network tries the routes above the one in use
 /// now, asks the connection to answer, and has a machine waiting to reconnect tried now.
 #[gpui::test]

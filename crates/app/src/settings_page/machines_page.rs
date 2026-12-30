@@ -90,9 +90,8 @@ impl SettingsPage {
             };
             this.update(cx, |this, _| this.updating.remove(&machine))
                 .ok();
-            // A machine too old to connect to waits to retry; the new server is there now.
             if matches!(result, Ok(ServerUpdate::Started)) {
-                client.update(cx, |client, _| client.retry());
+                client.update(cx, |client, _| client.retry_after_update());
             }
             // The old server took its terminals and agents back, so it keeps running them
             // (herdr's failed live handoff); restarting applies the update anyway, ending them.
