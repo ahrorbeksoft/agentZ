@@ -35,10 +35,13 @@ env:
   # No debug info, for smaller build caches: a panic still names its file and line.
   CARGO_PROFILE_DEV_DEBUG: 0
 
+# Not on a release's push: its code was checked on its branch, and these would take the runners
+# the release builds on.
 jobs:
   # Clippy, the app's tests and the rest's run at once, each compiling only what it checks.
   lint:
     name: Format and clippy
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +59,7 @@ jobs:
 
   test-app:
     name: Test the app
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -75,6 +79,7 @@ jobs:
 
   test-server:
     name: Test the server and libraries
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -94,6 +99,7 @@ jobs:
 
   web:
     name: Check web app
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

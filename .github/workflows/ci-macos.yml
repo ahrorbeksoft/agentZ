@@ -35,11 +35,14 @@ env:
   # No debug info, for smaller build caches: a panic still names its file and line.
   CARGO_PROFILE_DEV_DEBUG: 0
 
+# Not on a release's push: its code was checked on its branch, and these would take the runners
+# the release builds on.
 jobs:
   # Two jobs of about the same length rather than more: GitHub cancels a job no macOS runner
   # takes within 15 minutes, and has few to give.
   app:
     name: Clippy and test the app
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +63,7 @@ jobs:
 
   server:
     name: Test the server and libraries
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7

@@ -31,9 +31,12 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# Not on a release's push: its code was checked on its branch, and these would take the runners
+# the release builds on.
 jobs:
   checks:
     name: Check and test
+    if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

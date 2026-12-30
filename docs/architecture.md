@@ -455,7 +455,9 @@ for the server's designated requirement, so it survives updates as the app's doe
   changes only `docs/`, `design/` or the root's Markdown starts none of them, and one that
   changes only those and `site/` starts `ci.yml` alone; the two files there that are compiled
   in (`design/devin-fusion/session-new.json`, `site/icon.svg`) are named in each workflow's
-  `paths`, where a new one must go too.
+  `paths`, where a new one must go too. A release's push (its last commit starts with
+  "Release ") runs none of them, as they'd take the Mac runners its builds wait for: run them
+  on the branch before (`gh workflow run ci.yml --ref <branch>`, and the other two).
 - **Releases** (`.github/workflows/release.yml`): pushing a new workspace version in
   `Cargo.toml` to main with its tag (`git push origin main v<version>`; one version for the
   app and `agentz-server`, which the Machines settings show side by side) releases it. The tag
