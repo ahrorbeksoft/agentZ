@@ -41,6 +41,8 @@ mod attention;
 mod back_stack;
 #[cfg(target_family = "wasm")]
 mod browser;
+#[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+mod browser_tab;
 mod changes_panel;
 #[cfg(test)]
 mod connect_app_tests;
@@ -406,6 +408,10 @@ impl Shell {
                 },
             ),
             cx.observe_in(&machines, window, |this, _, window, cx| {
+                #[cfg(target_family = "wasm")]
+                if !window.is_visible() {
+                    this.sync_tab(window, cx);
+                }
                 this.forget_deleted_threads(cx);
                 // Close views (and stop their agents) for threads that were deleted, removed
                 // along with their project, or whose machine was removed. Archived threads stay
@@ -868,7 +874,7 @@ impl Render for Shell {
         {
             self.sync_route(window, cx);
             self.sync_phone_history(window, cx);
-            self.sync_badge(cx);
+            self.sync_tab(window, cx);
         }
         self.sync_window(window, cx);
         ui::utils::set_touch_sizes(crate::responsive::has_phone_chrome(window), cx);

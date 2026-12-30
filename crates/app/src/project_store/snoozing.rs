@@ -36,6 +36,11 @@ impl ProjectStore {
         });
     }
 
+    /// Whether the thread stays snoozed though its turn ended, until it needs the user.
+    pub fn is_snooze_kept(&self, id: ThreadId) -> bool {
+        self.store.is_snooze_kept(id, crate::clock::now())
+    }
+
     /// Whether Snooze is offered for the thread (t3code's `canSnooze`): an agent thread in the
     /// list, neither snoozed already nor waiting for the user, which would hide what it asks.
     pub fn can_snooze_thread(&self, id: ThreadId) -> bool {

@@ -499,6 +499,24 @@ fn threads_waiting_on_the_user_count_whatever_the_sidebar_shows(cx: &mut TestApp
     cx.update(|_, cx| Machines::set_scope(Scope::Chats, cx));
     cx.run_until_parked();
     assert_eq!(waiting(cx), [1, 2, 3]);
+
+    // The tab counts the rest as the sidebar shows them: work waited for is work, and a turn
+    // that ended counts until it's seen.
+    stopped.stopped_at_block = false;
+    let mut standing = snapshot(&stopped);
+    standing.working_threads = vec![ThreadId(4), ThreadId(5)];
+    standing.waiting_threads = vec![ThreadId(3)];
+    standing.awaiting_input_threads = Vec::new();
+    show_snapshot(&store, standing, cx);
+    let counts = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let counts = Machines::global(cx).read(cx).thread_counts(cx);
+            (counts.waiting, counts.working, counts.finished)
+        })
+    };
+    assert_eq!(counts(cx), (1, 2, 1));
+    store.update(cx, |store, cx| store.mark_viewed(ThreadId(2), cx));
+    assert_eq!(counts(cx), (1, 2, 0));
 }
 
 /// Chats are cards among the threads, by when they were last active, archived and snoozed

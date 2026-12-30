@@ -7,6 +7,7 @@ use std::time::Duration;
 use gpui::{Context, Window};
 
 use super::back_stack::{BackEntry, HistoryStep, next_step};
+use super::browser_tab::TabMark;
 use super::{Shell, ThreadView};
 use crate::responsive::has_phone_chrome;
 use crate::web_routes::Route;
@@ -16,7 +17,7 @@ impl Shell {
     /// Keeps what's typed and shown as the page goes to the background, where a phone may end
     /// it without a word.
     pub(crate) fn keep_all_when_hidden(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.observe_window_visibility(window, |this, visibility, _, cx| {
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
             if visibility.is_visible() {
                 return;
             }
@@ -28,6 +29,8 @@ impl Shell {
             for client in this.machines.read(cx).clients().to_vec() {
                 client.update(cx, |client, cx| client.write_local_copy_now(cx));
             }
+            // What was about to be drawn won't be until the tab shows again.
+            this.sync_tab(window, cx);
         })
         .detach();
     }
@@ -467,16 +470,15 @@ impl Shell {
             }
         }
         history::mark_ready();
-        // Signed in without Remember me, the browser's history keeps no thread's title or
-        // address: a public computer's next user could read them there (`browser_data.rs`).
+        // Signed in without Remember me, the browser's history keeps no thread's address, nor
+        // its title: a public computer's next user could read them there (`browser_data.rs`).
         // Back and Forward then stay on the page.
         let remembered = crate::web_storage::is_remembered();
-        let (path, title) = if remembered {
-            (route.path(), self.route_title(route, cx))
+        let path = if remembered {
+            route.path()
         } else {
-            ("/".to_string(), "agentZ".to_string())
+            "/".to_string()
         };
-        history::show_title(&title);
         if has_phone_chrome(window) {
             // `sync_phone_history` keeps the address with the rest of a phone's entries.
             history::SHOWN.with(|shown| *shown.borrow_mut() = Some(path));
@@ -497,14 +499,26 @@ impl Shell {
 }
 
 impl Shell {
-    /// t3code's favicon badge in a browser: the count of threads waiting on the user, on the
-    /// tab's icon.
-    pub(super) fn sync_badge(&self, cx: &gpui::App) {
+    /// Shows what the threads do on the tab (`browser_tab.rs`). Called as the shell draws, and as
+    /// threads change while the tab is in the background, where the browser draws nothing: that's
+    /// when the tab is all the user sees.
+    pub(super) fn sync_tab(&self, window: &Window, cx: &gpui::App) {
         thread_local! {
-            static SHOWN: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+            static SHOWN: std::cell::Cell<Option<TabMark>> = const { std::cell::Cell::new(None) };
         }
-        let count = self.machines.read(cx).waiting_threads(cx).count();
-        if SHOWN.with(|shown| shown.replace(Some(count))) == Some(count) {
+        let counts = self.machines.read(cx).thread_counts(cx);
+        if !history::has_pending_route() {
+            // Signed in without Remember me, the browser's history keeps no thread's title, as
+            // it keeps no address ([`Self::sync_route`]).
+            let route = if crate::web_storage::is_remembered() {
+                self.current_route(window)
+            } else {
+                Route::Home
+            };
+            history::show_title(&self.tab_title(route, counts, cx));
+        }
+        let mark = TabMark::of(counts);
+        if SHOWN.with(|shown| shown.get()) == mark {
             return;
         }
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
@@ -513,27 +527,17 @@ impl Shell {
         let Ok(Some(icon)) = document.query_selector("link[rel=icon]") else {
             return;
         };
-        let href = if count == 0 {
-            "/icon.svg".to_string()
-        } else {
-            // The page's own icon (`site/icon.svg`) with the count over its corner: a favicon
-            // drawn from an SVG loads nothing else, so it's all in one.
-            const ICON: &str = include_str!("../../../../site/icon.svg");
-            let label = if count > 9 {
-                "9+".to_string()
-            } else {
-                count.to_string()
-            };
-            let badge = format!(
-                "<circle cx=\"760\" cy=\"264\" r=\"264\" fill=\"#e5484d\"/>\
-                 <text x=\"760\" y=\"370\" font-family=\"sans-serif\" font-size=\"300\" \
-                 font-weight=\"700\" fill=\"white\" text-anchor=\"middle\">{label}</text></svg>"
-            );
-            let svg = ICON.trim_end().trim_end_matches("</svg>").to_string() + &badge;
-            let encoded =
-                percent_encoding::utf8_percent_encode(&svg, percent_encoding::NON_ALPHANUMERIC);
-            format!("data:image/svg+xml,{encoded}")
-        };
-        icon.set_attribute("href", &href).ok();
+        let href = mark.map_or_else(
+            || "/icon.svg".to_string(),
+            |mark| {
+                let svg = mark.icon();
+                let encoded =
+                    percent_encoding::utf8_percent_encode(&svg, percent_encoding::NON_ALPHANUMERIC);
+                format!("data:image/svg+xml,{encoded}")
+            },
+        );
+        if icon.set_attribute("href", &href).is_ok() {
+            SHOWN.with(|shown| shown.set(mark));
+        }
     }
 }

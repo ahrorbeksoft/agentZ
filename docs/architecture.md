@@ -7823,18 +7823,23 @@ leaves out): what works, how each was tried, and what's left out and why.
   could use, so it's refused with why.
 - **Routes** (`web_routes.rs`, `shell/browser.rs`): the address bar follows the view, as
   t3code's `/$environmentId/$threadId` does: a thread is `/<machine>/<thread>` and Settings
-  `/settings`. Opening one pushes a history entry, the browser's
-  Back and Forward show the entry's view (`popstate`), the tab's title is the thread's, and a
-  reload or a pasted link opens the same view once its machine connects (waiting up to 30 s, unless the machine
-  answers without the thread).
+  `/settings`. Opening one pushes a history entry, the browser's Back and Forward show the
+  entry's view (`popstate`), the tab's title is the thread's, and a reload or a pasted link
+  opens the same view once its machine connects (waiting up to 30 s, unless the machine answers
+  without the thread).
 - **Notifications** (`gpui_web/src/notifications.rs`): the browser's Notification API behind
   GPUI's system notifications, shown only while the page isn't the focused, visible one, as
   t3code's are. Settings › Notifications' switch asks for the permission, says how to allow a
   refused one (t3code's words), and a click on a notification brings the tab forward and opens
   its thread. Chrome on Android refuses a page's own notifications, so there the service worker
-  shows them and tells the page of a click (`sw.js`' `notificationclick`). The favicon carries a
-  red badge with the number of threads waiting, in any project (`Shell::sync_badge`,
-  `Machines::waiting_threads`), as t3code's does.
+  shows them and tells the page of a click (`sw.js`' `notificationclick`).
+- **The tab** (`shell/browser_tab.rs`, `Shell::sync_tab`; `design/web-tab`): its icon has a red
+  number while threads wait on the user (t3code's favicon badge), else a blue dot while any
+  works, else a green one once one finished unseen, counted on every machine and in any project
+  (`Machines::thread_counts`; Waiting counts as working, as in the sidebar). Its title is the
+  thread's, after "(2)" while threads wait on the user, or "✓" once the open one finished
+  unseen; with no thread open, or only a draft, "3 working · agentZ". A browser draws nothing in
+  a background tab, so there it follows the machines' changes instead of the shell's drawing.
 - **Keys**: one build serves Macs and PCs, so the web platform tells GPUI the host
   (`Keystroke::set_static_bindings_host_os`) and `secondary!` is GPUI's `secondary-` there,
   ⌘ in a Mac's browser and Ctrl elsewhere; bindings and hints that differ by platform ask

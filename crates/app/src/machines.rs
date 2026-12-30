@@ -37,7 +37,7 @@ mod thread_filter;
 mod thread_lists;
 pub(crate) mod thread_moves;
 
-pub use thread_lists::by_latest_activity;
+pub use thread_lists::{ThreadCounts, by_latest_activity};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum MachineId {

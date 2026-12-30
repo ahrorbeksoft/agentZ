@@ -16,6 +16,16 @@ use super::project_groups::CachedProjectGroups;
 use super::thread_moves::CopyPlace;
 use super::{MachineId, Machines, ProjectGroup, ProjectKey, Scope, ThreadKey};
 
+/// How many threads stand each way ([`Machines::thread_counts`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThreadCounts {
+    /// On the user, for an answer or a yes.
+    pub waiting: usize,
+    pub working: usize,
+    /// And not seen yet.
+    pub finished: usize,
+}
+
 impl Machines {
     /// The scope, or all projects when its project is gone, or chats are while they're off. A
     /// project combined or split off since keeps its scope, by the group it's in now.
@@ -300,6 +310,44 @@ impl Machines {
         &'a self,
         cx: &'a App,
     ) -> impl Iterator<Item = (MachineId, ThreadStatus, &'a Thread)> {
+        self.threads_with_status(cx).filter(|(_, status, _)| {
+            matches!(
+                status,
+                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
+            )
+        })
+    }
+
+    /// How many threads wait on the user, work or finished unseen, on every machine and in any
+    /// project, for the web app's tab.
+    #[cfg_attr(not(any(test, target_family = "wasm")), allow(dead_code))]
+    pub fn thread_counts(&self, cx: &App) -> ThreadCounts {
+        let mut counts = ThreadCounts::default();
+        for (machine, status, thread) in self.threads_with_status(cx) {
+            match status {
+                ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput => counts.waiting += 1,
+                // As the sidebar's Working has them.
+                ThreadStatus::Working | ThreadStatus::Moving | ThreadStatus::Waiting => {
+                    counts.working += 1
+                }
+                // One left snoozed over the user's message asks for nothing as it ends.
+                ThreadStatus::Completed => {
+                    let is_kept = self
+                        .projects(machine, cx)
+                        .is_some_and(|store| store.read(cx).is_snooze_kept(thread.id));
+                    counts.finished += usize::from(!is_kept);
+                }
+                ThreadStatus::Failed(_) => {}
+            }
+        }
+        counts
+    }
+
+    /// The top-level threads that show a status, wherever they are, in no order.
+    fn threads_with_status<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = (MachineId, ThreadStatus, &'a Thread)> {
         let chats_enabled = Self::chats_enabled(cx);
         self.listed_threads(cx)
             .filter_map(move |(machine, thread)| {
@@ -313,11 +361,7 @@ impl Machines {
                 }
                 let store = self.projects(machine, cx)?;
                 let status = store.read(cx).thread_status(thread.id)?;
-                matches!(
-                    status,
-                    ThreadStatus::PendingApproval | ThreadStatus::AwaitingInput
-                )
-                .then_some((machine, status, thread))
+                Some((machine, status, thread))
             })
     }
 
