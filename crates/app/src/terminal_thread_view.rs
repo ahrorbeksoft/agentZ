@@ -263,7 +263,10 @@ impl TerminalThreadView {
             .when(!self.is_panel_tab, |menu| {
                 menu.item(
                     item("Changes", IconName::Diff)
-                        .action(Box::new(ToggleDiff))
+                        // Elsewhere the shell takes its key, Ctrl-D, which ends it.
+                        .when(cx.platform_info().is_mac(), |item| {
+                            item.action(Box::new(ToggleDiff))
+                        })
                         .handler(|window, cx| window.dispatch_action(Box::new(ToggleDiff), cx)),
                 )
             })

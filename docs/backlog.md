@@ -26,3 +26,17 @@ Russian with the second one active. Every xkb layout gives the shortcut its comm
 reads keys (`gpui_linux/src/linux/platform.rs`).
 
 Left to try: a full GNOME or KDE session, where the desktop could take Ctrl-, itself.
+
+### Small ones from the last look at 0.9.0
+
+Each seen in the app or read in the code on December 30, 2026; 0.8.3 has them too.
+
+- After an update, a parent thread is told of its subthread's open question a second time, which
+  starts one more turn: `told_questions` starts empty (`server/startup.rs`) and isn't handed over.
+- With This Computer's server older than the app, the window says "No projects yet" as if everything
+  were gone, while the title bar offers Update.
+- The menu that arranges Details' blocks, opened in the floating Details, comes back with it after
+  Escape closed both (`panel_blocks.menu` stays set).
+- Over a terminal thread's Changes the header names its folder twice ("api / api / Changes"), where
+  the thread's own header says "api / Terminal".
+- A dialog's main button in dark shows no focus ring, as the ring has the button's color.

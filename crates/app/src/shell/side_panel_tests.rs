@@ -1094,12 +1094,8 @@ fn a_phone_keeps_only_what_it_draws(cx: &mut TestAppContext) {
     assert!(!is_shown("diff-panel", cx));
 }
 
-/// Undo Revert's key works from the whole window while Changes shows it, but not under Settings
-/// or behind another tab, where nothing says what it would bring back.
-#[gpui::test]
-fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
-    let (shell, cx) = open_five(cx);
-    let client = cx.update(|_, cx| Machines::local(cx));
+/// Has the server say that a revert can be undone, and undo it when asked.
+fn answer_undo(client: &Entity<ServerClient>, cx: &mut VisualTestContext) {
     client.update(cx, |client, _| {
         client.answer_for_test(|request| match request {
             Request::ThreadDiff { .. } | Request::UndoRevert { .. } => {
@@ -1120,6 +1116,15 @@ fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
             _ => None,
         });
     });
+}
+
+/// Undo Revert's key works from the whole window while Changes shows it, but not under Settings
+/// or behind another tab, where nothing says what it would bring back.
+#[gpui::test]
+fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_undo(&client, cx);
     let undos = |cx: &mut VisualTestContext| {
         let sent = client.read_with(cx, |client, _| client.sent_for_test());
         sent.iter()
@@ -1147,4 +1152,34 @@ fn undo_reverts_key_works_while_changes_shows_it(cx: &mut TestAppContext) {
     open_file(&shell, PAY, cx);
     press_undo(cx);
     assert_eq!(undos(cx), 1, "behind a file");
+}
+
+/// Details counts what the thread changed again once a revert, or its undo, changed it: no turn
+/// ends then.
+#[gpui::test]
+fn details_counts_the_changes_again_after_a_revert(cx: &mut TestAppContext) {
+    let (shell, cx) = open_five(cx);
+    let client = cx.update(|_, cx| Machines::local(cx));
+    answer_undo(&client, cx);
+    press(ToggleSidePanel, cx);
+    let counts = |cx: &mut VisualTestContext| {
+        let sent = client.read_with(cx, |client, _| client.sent_for_test());
+        sent.iter()
+            .filter(|request| matches!(request, Request::ThreadChanges { .. }))
+            .count()
+    };
+    // Whether Details shows beside the panel or only once it's closed.
+    let counts_on_return = |cx: &mut VisualTestContext| {
+        press(ToggleSidePanel, cx);
+        let counted = counts(cx);
+        press(ToggleSidePanel, cx);
+        counted
+    };
+    let before = counts_on_return(cx);
+    assert_eq!(counts_on_return(cx), before, "nothing changed");
+    shell.update_in(cx, |shell, window, cx| {
+        window.focus(&shell.focus_handle, cx)
+    });
+    press(UndoRevert, cx);
+    assert_eq!(counts_on_return(cx), before + 1);
 }

@@ -11,6 +11,7 @@ use util::ResultExt as _;
 
 use super::{SettingsPage, SettingsPageEvent};
 use crate::confirm_dialog::ConfirmRequest;
+use crate::machines::MachineId;
 use crate::server_client::{MachineStatus, ServerClient, ServerUpdate};
 
 /// t3code's `HANDOFF_TIMEOUT_MS`: how long a server has to come back.
@@ -100,8 +101,8 @@ async fn restart_one(
     wait_until_back(client, before, cx).await
 }
 
-/// Waits for the machine's server to be a new one (another process, or version), connected
-/// or asking for an update, as t3code waits for the host to come back.
+/// Waits for the machine's server to be a new one (another process, or version), connected,
+/// asking for an update or too new for this app, as t3code waits for the host to come back.
 pub(crate) async fn wait_until_back(
     client: &Entity<ServerClient>,
     before: (Option<u32>, Option<String>),
@@ -112,10 +113,13 @@ pub(crate) async fn wait_until_back(
         cx.background_executor().timer(BACK_POLL_INTERVAL).await;
         waited += BACK_POLL_INTERVAL;
         let is_back = client.read_with(cx, |client, _| {
-            matches!(
+            let is_new = matches!(
                 client.status(),
                 MachineStatus::Online | MachineStatus::NeedsUpdate { .. }
-            ) && client.running_server() != before
+            ) && client.running_server() != before;
+            // Another machine's speaks a newer protocol than this app, which is updated after
+            // it. This computer's has the app relaunched at once (`updates/catch_up.rs`).
+            is_new || (client.machine() != MachineId::Local && client.newer_server().is_some())
         });
         if is_back {
             return Ok(());

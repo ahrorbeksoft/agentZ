@@ -110,9 +110,7 @@ impl AgentView {
                     cx,
                 )
                 .on_click(cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                    if let Some(inspector) = &this.inspector {
-                        inspector.update(cx, |inspector, cx| inspector.reload_base_changes(cx));
-                    }
+                    this.reload_base_changes(cx);
                     this.open_phone_sheet(PhoneSheet::Details, window, cx);
                 }))
                 .into_any_element(),

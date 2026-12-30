@@ -167,6 +167,15 @@ impl SnoozeUnit {
         }
     }
 
+    /// Its label after `amount`, as in "1 hour".
+    pub(crate) fn label_after(self, amount: &str) -> &'static str {
+        let label = self.label();
+        match amount.trim() {
+            "1" => label.strip_suffix('s').unwrap_or(label),
+            _ => label,
+        }
+    }
+
     pub(crate) fn minutes(self) -> u32 {
         match self {
             Self::Minutes => 1,
@@ -413,6 +422,8 @@ mod tests {
 
     #[test]
     fn a_duration_is_a_positive_amount() {
+        assert_eq!(SnoozeUnit::Hours.label_after("1"), "hour");
+        assert_eq!(SnoozeUnit::Hours.label_after("10"), "hours");
         assert_eq!(snooze_duration("2", SnoozeUnit::Hours), Some(2 * HOUR));
         assert_eq!(
             snooze_duration(" 1.5 ", SnoozeUnit::Hours),

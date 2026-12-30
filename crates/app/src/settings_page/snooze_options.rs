@@ -475,6 +475,7 @@ impl SettingsPage {
         let is_invalid = row.typed(cx).is_none();
         let fields = if current_day.is_none() {
             let current = row.unit;
+            let label = current.label_after(row.amount.read(cx).text());
             let units = ContextMenu::build(window, cx, move |mut menu, _, _| {
                 for unit in SnoozeUnit::ALL {
                     let page = page.clone();
@@ -502,7 +503,7 @@ impl SettingsPage {
                     div()
                         .debug_selector(move || format!("snooze-option-unit-{index}"))
                         .child(
-                            DropdownMenu::new(("snooze-option-unit", id), current.label(), units)
+                            DropdownMenu::new(("snooze-option-unit", id), label, units)
                                 .settings_select(),
                         ),
                 )

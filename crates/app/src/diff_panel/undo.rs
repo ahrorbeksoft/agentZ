@@ -204,6 +204,9 @@ impl DiffPanel {
             ))),
             Err(error) => Some(RevertProblem::Failed(format!("{error:#}"))),
         };
+        if !matches!(problem, Some(RevertProblem::ChangedSince)) {
+            cx.emit(super::DiffPanelEvent::Reverted);
+        }
         // One that failed can have changed what there is to undo.
         if load || matches!(problem, Some(RevertProblem::Failed(_))) {
             self.reload(cx);

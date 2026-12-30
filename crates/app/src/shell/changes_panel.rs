@@ -103,6 +103,14 @@ impl Shell {
                             this.pending_file_open = Some((key.machine, path.clone(), *line));
                             cx.notify();
                         }
+                        // Details counts the thread's changes, which no turn's end tells it of.
+                        DiffPanelEvent::Reverted => {
+                            if let Some(ThreadView::Agent(view)) =
+                                this.open_threads.get(&key).map(|open| &open.view)
+                            {
+                                view.update(cx, |view, cx| view.reload_base_changes(cx));
+                            }
+                        }
                     },
                 ),
             ]

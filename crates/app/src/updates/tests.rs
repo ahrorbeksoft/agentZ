@@ -254,6 +254,30 @@ fn update_moves_this_macs_server_then_restarts(cx: &mut TestAppContext) {
     });
 }
 
+/// The new server may speak a newer protocol than this app, which is updated after it: it's
+/// back all the same, though the app can't connect to it.
+#[gpui::test]
+fn a_server_too_new_for_the_app_was_updated(cx: &mut TestAppContext) {
+    let (machines, cx) = open_shell(cx, Response::Ok);
+    click(cx, "update-button");
+    click(cx, "update-dialog-update");
+    assert_eq!(machines.devbox_hand_offs.borrow().len(), 1);
+    cx.update(|_, cx| {
+        machines.devbox.update(cx, |client, cx| {
+            client.set_newer_server_for_test("9.9.9", cx)
+        })
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let updates = updates(cx);
+    cx.update(|_, cx| assert!(updates.read(cx).failures().is_empty()));
+    assert_eq!(
+        machines.local_hand_offs.borrow().len(),
+        1,
+        "the next one's turn"
+    );
+}
+
 /// A server that isn't back 2 minutes after handing off fails on the button, named, with
 /// its reason in the list and Retry, which asks it again (topic 10 D).
 #[gpui::test]

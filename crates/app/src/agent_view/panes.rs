@@ -374,6 +374,13 @@ impl AgentView {
         }
     }
 
+    /// Has Details count the thread's changes again.
+    pub(crate) fn reload_base_changes(&self, cx: &mut Context<Self>) {
+        if let Some(inspector) = &self.inspector {
+            inspector.update(cx, |inspector, cx| inspector.reload_base_changes(cx));
+        }
+    }
+
     /// A phone's Open Terminal: opens the thread's terminals under it, focused, or closes them.
     pub(crate) fn toggle_terminal_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_drawer_open {

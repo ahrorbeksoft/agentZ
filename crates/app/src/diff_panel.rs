@@ -71,6 +71,8 @@ pub enum DiffPanelEvent {
         path: std::path::PathBuf,
         line: Option<u32>,
     },
+    /// A revert or its undo is done, so the thread's changes are others.
+    Reverted,
 }
 
 impl gpui::EventEmitter<DiffPanelEvent> for DiffPanel {}
