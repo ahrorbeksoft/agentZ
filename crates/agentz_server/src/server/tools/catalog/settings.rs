@@ -61,13 +61,12 @@ fn key(arguments: &Map<String, Value>) -> Result<String, Failure> {
 }
 
 /// The server-kept settings `settings_get`/`_set` name.
-pub(super) const SERVER_KEYS: [&str; 12] = [
+pub(super) const SERVER_KEYS: [&str; 11] = [
     "thread_order",
     "terminal_shell",
     "title_generation",
     "cleanup_rules",
     "model_preferences",
-    "acp_v2",
     "prompt_suggestions",
     "continue_after_restarts",
     "native_subagents",
@@ -112,7 +111,6 @@ fn settings_get(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
             serde_json::to_value(&server.storage.cleanup.rules).unwrap_or_default()
         }
         "model_preferences" => serde_json::to_value(&server.model_preferences).unwrap_or_default(),
-        "acp_v2" => json!(server.acp_v2),
         "prompt_suggestions" => json!(server.prompt_suggestions),
         "continue_after_restarts" => json!(server.restarts.enabled),
         "native_subagents" => json!(server.native_subagents),
@@ -209,11 +207,6 @@ fn settings_set(server: &Server, arguments: &Map<String, Value>) -> Result<Catal
                 Request::SetModelPreferences(preferences),
                 value,
             ));
-        }
-        "acp_v2" => {
-            let enabled: bool = serde_json::from_value(value.clone())
-                .map_err(|error| invalid(format!("acp_v2: {error}")))?;
-            return Ok(server_setting("acp_v2", Request::SetAcpV2(enabled), value));
         }
         "prompt_suggestions" => {
             let enabled: bool = serde_json::from_value(value.clone())

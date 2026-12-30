@@ -441,7 +441,7 @@ impl Server {
                 }
             };
             let session_account = self.projects.thread(thread_id).and_then(|record| {
-                thread.set_asks_for(self.acp_v2, self.suggests_prompts(record));
+                thread.set_prompt_suggestions(self.suggests_prompts(record));
                 Some(AgentAccount {
                     agent_id: AgentId::new(record.agent_id.clone()?),
                     account: record.account,

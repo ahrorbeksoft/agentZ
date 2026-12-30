@@ -20,9 +20,6 @@ async fn delegating_parent(v2: bool) -> Option<(TestServer, TestClient, ThreadId
         panic!("expected a session snapshot");
     };
     client.projects = Some(session.projects);
-    if v2 {
-        client.ok(Request::SetAcpV2(true)).await;
-    }
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     client.wait_until_ready(parent).await;

@@ -637,7 +637,6 @@ fn a_fresh_client_sends_no_agent_behavior_set_requests_on_connect(cx: &mut gpui:
                     matches!(
                         request,
                         Request::SetModelPreferences(_)
-                            | Request::SetAcpV2(_)
                             | Request::SetPromptSuggestions(_)
                             | Request::SetContinueAfterRestarts(_)
                             | Request::SetApproveInBypass(_)

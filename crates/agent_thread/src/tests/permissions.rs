@@ -15,7 +15,7 @@ async fn approving_in(mode: &str) -> Option<TestThread> {
 }
 
 async fn approving_with(command: AgentCommand, mode: &str) -> Option<TestThread> {
-    let mut thread = start_asking(command, None, false);
+    let mut thread = start(command, None);
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;

@@ -429,10 +429,10 @@ fn the_subthread_limit_steps_past_16_to_no_limit(cx: &mut TestAppContext) {
     assert_eq!(limit(cx), Some(16));
 }
 
-/// ACP v2 is off until switched on in General's Experimental section, and goes through Shared to
+/// Suggest next prompt is off until switched on in General's Experimental section, and goes through Shared to
 /// machines that follow it without pushing defaults on connect.
 #[gpui::test]
-fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
+fn the_next_prompt_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     let (local, devbox) = machines_with_copies(cx);
     cx.update(|cx| {
         for client in [&local, &devbox] {
@@ -452,7 +452,7 @@ fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
                 .into_iter()
                 .rev()
                 .find_map(|request| match request {
-                    Request::SetAcpV2(acp_v2) => Some(acp_v2),
+                    Request::SetPromptSuggestions(suggests) => Some(suggests),
                     _ => None,
                 })
         })
@@ -460,7 +460,9 @@ fn the_acp_v2_switch_goes_to_every_machine(cx: &mut TestAppContext) {
     assert_eq!(last_sent(&local, cx), None);
     assert_eq!(last_sent(&devbox, cx), None);
 
-    let bounds = cx.debug_bounds("acp-v2").expect("the switch is shown");
+    let bounds = cx
+        .debug_bounds("prompt-suggestions")
+        .expect("the switch is shown");
     cx.simulate_click(bounds.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     for client in [&local, &devbox] {

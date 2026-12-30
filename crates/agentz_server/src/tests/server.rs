@@ -262,7 +262,6 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
         panic!("expected the session");
     };
     assert!(initial.model_preferences.is_empty());
-    assert!(!initial.acp_v2);
     assert!(!initial.prompt_suggestions);
     assert!(initial.continue_after_restarts);
     assert!(!initial.approve_in_bypass);
@@ -304,7 +303,6 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
     writer
         .ok(Request::SetModelPreferences(preferences.clone()))
         .await;
-    writer.ok(Request::SetAcpV2(true)).await;
     writer.ok(Request::SetPromptSuggestions(true)).await;
     writer.ok(Request::SetContinueAfterRestarts(false)).await;
     writer.ok(Request::SetApproveInBypass(true)).await;
@@ -321,10 +319,6 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
                 .events
                 .iter()
                 .any(|event| matches!(event, Event::ModelPreferences(p) if p == &preferences))
-                && client
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, Event::AcpV2(true)))
                 && client
                     .events
                     .iter()
@@ -371,7 +365,6 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
         panic!("expected the session");
     };
     assert_eq!(restarted.model_preferences, preferences);
-    assert!(restarted.acp_v2);
     assert!(restarted.prompt_suggestions);
     assert!(!restarted.continue_after_restarts);
     assert!(restarted.approve_in_bypass);
@@ -386,7 +379,6 @@ async fn agent_behavior_settings_survive_a_restart_and_new_clients_keep_them() {
         panic!("expected the session");
     };
     assert_eq!(again.model_preferences, preferences);
-    assert!(again.acp_v2);
     assert!(again.prompt_suggestions);
     assert!(!again.continue_after_restarts);
     assert!(!again.native_subagents);

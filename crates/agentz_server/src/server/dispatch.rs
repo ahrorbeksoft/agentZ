@@ -281,7 +281,6 @@ impl Server {
             | Request::SetSubthreadLimit(_)
             | Request::SetAlwaysAllowedTools(_)
             | Request::SetModelPreferences(_)
-            | Request::SetAcpV2(_)
             | Request::SetPromptSuggestions(_)
             | Request::SetNativeSubagents(_)
             | Request::SetContinueAfterRestarts(_)

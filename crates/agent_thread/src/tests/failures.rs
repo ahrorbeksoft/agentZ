@@ -192,7 +192,6 @@ async fn a_message_outlives_an_agent_that_cant_start() {
         None,
         None,
         None,
-        true,
         false,
     ));
     thread.update(|thread| {

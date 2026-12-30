@@ -29,10 +29,9 @@ impl Server {
         account: Option<AccountId>,
     ) {
         let command = self.agent_command(&agent_id, account, true);
-        let acp_v2 = self.acp_v2;
         self.spawn_then(
             async move {
-                let listing = agent_thread::list_sessions(command, acp_v2).await?;
+                let listing = agent_thread::list_sessions(command).await?;
                 // Projects' folders are canonical, and agents may report `/tmp` for
                 // `/private/tmp`.
                 Ok(match listing {
@@ -186,9 +185,8 @@ impl Server {
             }
             let command = self.agent_command(&agent_id, Some(account), true);
             let session_ids = session_ids.into_iter().map(acp::SessionId::new).collect();
-            let acp_v2 = self.acp_v2;
             self.runtime.spawn(async move {
-                let deletion = agent_thread::delete_sessions(command, acp_v2, session_ids)
+                let deletion = agent_thread::delete_sessions(command, session_ids)
                     .await
                     .with_context(|| {
                         format!("deleting {}'s sessions of deleted threads", agent_id.0)

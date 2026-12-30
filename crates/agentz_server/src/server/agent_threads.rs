@@ -305,7 +305,6 @@ impl Server {
             previous_session,
             Some(self.agent_terminal_host(thread_id)),
             Some(self.agent_mcp_host()),
-            self.acp_v2,
             prompt_suggestions,
         );
         agent_thread.set_agent_version(self.agent_version(&agent_id));

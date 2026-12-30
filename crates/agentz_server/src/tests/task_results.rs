@@ -226,7 +226,6 @@ async fn a_tasks_result_steers_its_parents_running_turn() {
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };
@@ -298,7 +297,6 @@ async fn a_tasks_result_stays_out_of_the_queue_and_reaches_a_running_command() {
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let Response::Session(session) = client.ok(Request::SubscribeSession).await else {
         panic!("expected a session snapshot");
     };

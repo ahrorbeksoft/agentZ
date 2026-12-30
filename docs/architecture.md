@@ -686,7 +686,6 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `model-preferences.json` | server | Shared's model choices for each agent (hidden models and their order), a copy of the app's, so `agentz_agent_capabilities` names only the models shown |
 | `instructions.md`, `instructions.json` | server | The user's own instructions for every agent and account (Settings › Instructions): the text and the "each agent's own" switch |
 | `native-subagents.json` | server | Whether agents use their own subagents for same-agent work they split off by themselves (Agents use their own subagents, no Settings row yet), true or false |
-| `acp-v2.json` | server | Whether agents are asked for ACP v2 (Settings › General › Experimental › ACP v2), true or false |
 | `continue-after-restarts.json` | server | Whether threads a restart cut short are continued (Settings › General › Server › Continue threads after restarts), true or false |
 | `approve-in-bypass.json` | server | Whether what agents still ask for in a mode that approves everything is allowed without the user (Settings › General › Server › Approve everything in Bypass permissions), true or false; Claude Code's proxy reads it too |
 | `unfinished-work.json` | server | Each thread's work a restart would cut short (its turn, what its agent left in the background, whether it waits on the user or was asked to stop, the restarts that continued it, whether its message waits for the agent still), turns a restart cut short that their conversations don't say yet, and agents' messages queued for threads |
@@ -1411,11 +1410,6 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   machine's server in `native-subagents.json`, reported in `Session::native_subagents`, broadcast
   via `Event::NativeSubagents`, and edited via `Request::SetNativeSubagents` (shared with
   `SharedSection::Subthreads`). See Subthreads for what agents are told.
-- **ACP v2** (Settings › General › Experimental, a switch, off by default;
-  `agentz_server::server::acp_v2`): owned by each machine's server in `acp-v2.json`, reported in
-  `Session::acp_v2`, broadcast via `Event::AcpV2`, and edited via `Request::SetAcpV2` (shared
-  across machines with `SharedSection::General`). Agents started after it changes use it. See
-  ACP v2 under Threads for what it does.
 - **Continue threads after restarts** (Settings › General › Server, a switch, on by default,
   t3code's Settings › Maintenance one; `agentz_server::server::restarts`): owned by each machine's
   server in `continue-after-restarts.json`, reported in `Session::continue_after_restarts`,
@@ -4256,17 +4250,15 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   which its parent is told. Cancelling such a task (`agentz_subthread_cancel`, or stopping its parent with
   its subthreads) stops that work too. A dev server it left running goes on.
 - **ACP v2** (`agent_thread/src/acp_v2.rs` with `acp_v2/`, `connection.rs`, `wire.rs`; Zed's `agent_servers/src/acp/v2.rs`,
-  behind its `acp-beta` flag): experimental, as most agents' v2 isn't stable yet.
-  With the ACP v2 switch on (Settings › General › Experimental), agentZ asks every agent for v2
-  in `initialize` (`AgentThread::start`'s `acp_v2`, and the server's agent info and session
-  listing) and speaks v1 with the SDK, rewriting each message between the two as it passes the
-  wire (`Translator`); off, it asks for v1 only (`Translator::v1`). An agent that answers v1
-  goes on unchanged on the same connection; one that refuses v2 with `-32022` (Zed's
-  `v1_only_mismatch`), or whose reply says v2 but doesn't read as the SDK's v2
-  `InitializeResponse` (Antigravity 1.5.2 labels v1's answer version 2; Zed's #67357,
-  `INVALID_V2_INITIALIZE`), gets a new process spoken to in v1. Of the installed agents only Claude
-  Agent has a v2 surface (0.94.0, behind `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2`, which its
-  description sets only while the switch is on: `AgentDescription::acp_v2_variables`). On v2 a load is `session/resume` with `replayFrom` (whole
+  behind its `acp-beta` flag): agentZ asks every agent for v2 in `initialize`, with v1's fields
+  beside v2's, and speaks v1 with the SDK, rewriting each message between the two as it passes
+  the wire (`Translator`). An agent that answers v1 goes on unchanged on the same connection
+  (Antigravity 1.6.2, Grok 1.0 and Qoder 1.2 do, asked on December 30, 2026). One that answers
+  with an error (`-32022` where it knows versions, Zed's `v1_only_mismatch`; any other from one
+  that doesn't know what it's asked), or whose reply says v2 but doesn't read as the SDK's v2
+  `InitializeResponse` (Antigravity 1.5.2 labeled v1's answer version 2; Zed's #67357), gets a
+  new process spoken to in v1. Claude Agent (0.120.1) and Codex (2.18.0) answer v2; Claude's
+  says its v2 isn't frozen yet. On v2 a load is `session/resume` with `replayFrom` (whole
   messages, replayed as v1's chunks), logins are `auth/login` and `auth/logout`, config options
   go by `configId`, tool calls come as patches (`tool_call_update`, content chunks, and the
   agent's own terminals, shown by their output, CRLF read as one line end), plans by id as v1's

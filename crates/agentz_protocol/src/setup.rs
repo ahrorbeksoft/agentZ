@@ -416,7 +416,6 @@ fn setting_key_place(key: &str) -> Option<SettingsPlace> {
         | "project_grouping_overrides"
         | "show_repository_owner"
         | "terminal_shell"
-        | "acp_v2"
         | "prompt_suggestions"
         | "continue_after_restarts" => SettingsPlace::General,
         "title_generation" => SettingsPlace::ThreadTitles,

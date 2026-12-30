@@ -628,7 +628,6 @@ async fn background_work_the_restart_stopped_is_named() {
     command.env.insert("MOCK_ACP_V2".into(), "1".into());
     let server = start(&command);
     let mut client = connect_with_session(&server).await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);

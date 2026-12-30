@@ -117,14 +117,6 @@ fn ready(command: AgentCommand) -> CommandFuture {
 }
 
 fn start(command: AgentCommand, previous_session: Option<acp::SessionId>) -> TestThread {
-    start_asking(command, previous_session, true)
-}
-
-fn start_asking(
-    command: AgentCommand,
-    previous_session: Option<acp::SessionId>,
-    acp_v2: bool,
-) -> TestThread {
     TestThread::new(AgentThread::start(
         tokio::runtime::Handle::current(),
         "Mock".into(),
@@ -133,7 +125,6 @@ fn start_asking(
         previous_session,
         None,
         None,
-        acp_v2,
         false,
     ))
 }

@@ -6,7 +6,6 @@ use agent_client_protocol::v1::schema as acp;
 use super::*;
 
 fn start_suggesting(command: AgentCommand, prompt_suggestions: bool) -> TestThread {
-    let acp_v2 = command.env.contains_key("MOCK_ACP_V2");
     TestThread::new(AgentThread::start(
         tokio::runtime::Handle::current(),
         "Mock".into(),
@@ -15,7 +14,6 @@ fn start_suggesting(command: AgentCommand, prompt_suggestions: bool) -> TestThre
         None,
         None,
         None,
-        acp_v2,
         prompt_suggestions,
     ))
 }

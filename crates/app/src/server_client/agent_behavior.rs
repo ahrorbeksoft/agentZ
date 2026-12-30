@@ -61,7 +61,6 @@ impl ServerClient {
         SharedGeneralSettings {
             continue_after_restarts: self.continue_after_restarts,
             approve_in_bypass: self.approve_in_bypass,
-            acp_v2: self.acp_v2,
             prompt_suggestions: self.prompt_suggestions,
         }
     }
@@ -106,15 +105,6 @@ impl ServerClient {
             next.remove(agent_id);
         }
         self.choose_model_preferences(next, cx);
-    }
-
-    pub fn choose_acp_v2(&mut self, acp_v2: bool, cx: &mut Context<Self>) {
-        if acp_v2 == self.acp_v2 {
-            return;
-        }
-        self.send(Request::SetAcpV2(acp_v2), cx);
-        self.acp_v2 = acp_v2;
-        cx.notify();
     }
 
     pub fn choose_prompt_suggestions(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -221,7 +211,6 @@ impl ServerClient {
         }
         self.choose_continue_after_restarts(settings.continue_after_restarts, cx);
         self.choose_approve_in_bypass(settings.approve_in_bypass, cx);
-        self.choose_acp_v2(settings.acp_v2, cx);
         self.choose_prompt_suggestions(settings.prompt_suggestions, cx);
     }
 
@@ -295,13 +284,6 @@ impl ServerClient {
         if preferences != self.model_preferences {
             self.model_preferences = preferences;
             self.settings_revision += 1;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn set_acp_v2_state(&mut self, acp_v2: bool, cx: &mut Context<Self>) {
-        if acp_v2 != self.acp_v2 {
-            self.acp_v2 = acp_v2;
             cx.notify();
         }
     }

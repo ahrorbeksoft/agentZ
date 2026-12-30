@@ -54,7 +54,6 @@ pub enum SessionDeletion {
 /// lines it printed: a request it never read stays unanswered.
 async fn ask_agent<T>(
     command: impl Future<Output = Result<AgentCommand>>,
-    acp_v2: bool,
     timeout: Duration,
     too_late: &str,
     ask: impl AsyncFnOnce(Connected) -> Result<T>,
@@ -74,7 +73,6 @@ async fn ask_agent<T>(
             None,
             None,
             &mut agent_tasks,
-            acp_v2,
             false,
         )
         .await?;
@@ -127,13 +125,9 @@ async fn ask_agent<T>(
 }
 
 /// What the agent says it is (ACP's `agentInfo`).
-pub async fn agent_info(
-    command: AgentCommand,
-    acp_v2: bool,
-) -> Result<Option<acp::Implementation>> {
+pub async fn agent_info(command: AgentCommand) -> Result<Option<acp::Implementation>> {
     ask_agent(
         std::future::ready(Ok(command)),
-        acp_v2,
         AGENT_INFO_TIMEOUT,
         "the agent didn't answer `initialize` in time",
         async |connected| Ok(connected.agent_info),
@@ -142,10 +136,9 @@ pub async fn agent_info(
 }
 
 /// The agent's sessions, every page of them, as Zed's thread import collects them.
-pub async fn list_sessions(command: CommandFuture, acp_v2: bool) -> Result<SessionListing> {
+pub async fn list_sessions(command: CommandFuture) -> Result<SessionListing> {
     ask_agent(
         command,
-        acp_v2,
         LIST_SESSIONS_TIMEOUT,
         "the agent didn't list its sessions in time",
         async |connected| {
@@ -185,12 +178,10 @@ pub async fn list_sessions(command: CommandFuture, acp_v2: bool) -> Result<Sessi
 /// as deleted, as Zed takes it.
 pub async fn delete_sessions(
     command: CommandFuture,
-    acp_v2: bool,
     sessions: Vec<acp::SessionId>,
 ) -> Result<SessionDeletion> {
     ask_agent(
         command,
-        acp_v2,
         DELETE_SESSIONS_TIMEOUT,
         "the agent didn't delete its sessions in time",
         async |connected| {

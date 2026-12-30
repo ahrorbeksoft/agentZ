@@ -709,7 +709,7 @@ async fn lists_an_agents_sessions() {
     let Some(mut command) = mock_agent(&[]) else {
         return;
     };
-    let unsupported = list_sessions(ready(command.clone()), true)
+    let unsupported = list_sessions(ready(command.clone()))
         .await
         .expect("listing");
     assert!(matches!(unsupported, SessionListing::Unsupported));
@@ -733,7 +733,7 @@ async fn lists_an_agents_sessions() {
         "MOCK_SESSIONS_FILE".into(),
         sessions_file.to_string_lossy().into_owned(),
     );
-    let SessionListing::Listed(listed) = list_sessions(ready(command.clone()), true)
+    let SessionListing::Listed(listed) = list_sessions(ready(command.clone()))
         .await
         .expect("listing")
     else {
@@ -767,7 +767,7 @@ async fn lists_an_agents_sessions() {
             .to_string_lossy()
             .into_owned(),
     );
-    let logged_out = list_sessions(ready(command), true).await.expect("listing");
+    let logged_out = list_sessions(ready(command)).await.expect("listing");
     assert!(matches!(logged_out, SessionListing::LoggedOut));
 }
 
@@ -781,10 +781,9 @@ async fn listing_says_why_the_agent_exited() {
         "-c".into(),
         "import sys; sys.exit('no such module: agent')".into(),
     ];
-    let listing =
-        tokio::time::timeout(Duration::from_secs(10), list_sessions(ready(command), true))
-            .await
-            .expect("an answer as the agent exits");
+    let listing = tokio::time::timeout(Duration::from_secs(10), list_sessions(ready(command)))
+        .await
+        .expect("an answer as the agent exits");
     let error = format!("{:#}", listing.expect_err("the agent exited"));
     assert!(error.contains("no such module: agent"), "{error}");
 }
@@ -797,7 +796,7 @@ async fn deletes_an_agents_sessions() {
         return;
     };
     let session = |id: &str| acp::SessionId::new(id.to_string());
-    let unsupported = delete_sessions(ready(command.clone()), true, vec![session("listed-1")])
+    let unsupported = delete_sessions(ready(command.clone()), vec![session("listed-1")])
         .await
         .expect("deleting");
     assert_eq!(unsupported, SessionDeletion::Unsupported);
@@ -820,14 +819,13 @@ async fn deletes_an_agents_sessions() {
     );
     let deleted = delete_sessions(
         ready(command.clone()),
-        false,
         vec![session("listed-1"), session("listed-1")],
     )
     .await
     .expect("deleting");
     assert_eq!(deleted, SessionDeletion::Deleted);
     command.env.insert("MOCK_ACP_V2".into(), "1".into());
-    let deleted = delete_sessions(ready(command.clone()), true, vec![session("listed-3")])
+    let deleted = delete_sessions(ready(command.clone()), vec![session("listed-3")])
         .await
         .expect("deleting on v2");
     assert_eq!(deleted, SessionDeletion::Deleted);
@@ -835,8 +833,7 @@ async fn deletes_an_agents_sessions() {
         std::fs::read_to_string(&deleted_file).expect("the deleted sessions"),
         "listed-1\nlisted-3\n"
     );
-    let SessionListing::Listed(listed) =
-        list_sessions(ready(command), true).await.expect("listing")
+    let SessionListing::Listed(listed) = list_sessions(ready(command)).await.expect("listing")
     else {
         panic!("the mock agent lists its sessions");
     };

@@ -628,7 +628,6 @@ fn mock_accounts() -> crate::AgentDescription {
         login_variables: vec!["MOCK_API_KEY".into()],
         // Its External account's home is the user's: tests that link skills name their own.
         variables: BTreeMap::new(),
-        acp_v2_variables: BTreeMap::new(),
         skills_folders: Vec::new(),
         outside_skills_folders: Vec::new(),
         commands_folders: Vec::new(),

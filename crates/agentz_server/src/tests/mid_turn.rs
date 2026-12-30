@@ -245,7 +245,6 @@ async fn a_steered_message_ends_the_turns_wait_for_a_thread() {
     };
     let mut client = server.connect().await;
     client.ok(Request::SubscribeSession).await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let busy = client.create_thread_in(project_id).await;
     client.wait_until_ready(busy).await;

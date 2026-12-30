@@ -61,7 +61,6 @@ impl Server {
             artifacts: self.artifacts_snapshot(),
             https_exit: self.network.exit_listens(),
             model_preferences: self.model_preferences.clone(),
-            acp_v2: self.acp_v2,
             prompt_suggestions: self.prompt_suggestions,
             continue_after_restarts: self.restarts.enabled,
             approve_in_bypass: self.approve_in_bypass,

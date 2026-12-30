@@ -77,15 +77,12 @@ impl Server {
                 command.env.insert(variable, value);
             }
         }
-        self.spawn_then(
-            agent_thread::agent_info(probe, self.acp_v2),
-            move |server, info| {
-                let saved = info.context(DID_NOT_START).and_then(|info| {
-                    server.keep_custom_agent(agent_id, &name, command, login_env, info)
-                });
-                done(server, saved);
-            },
-        );
+        self.spawn_then(agent_thread::agent_info(probe), move |server, info| {
+            let saved = info.context(DID_NOT_START).and_then(|info| {
+                server.keep_custom_agent(agent_id, &name, command, login_env, info)
+            });
+            done(server, saved);
+        });
     }
 
     fn keep_custom_agent(

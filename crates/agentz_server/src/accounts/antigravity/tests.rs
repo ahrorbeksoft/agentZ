@@ -306,7 +306,7 @@ impl FakeCli {
             .collect(),
             ..AgentCommand::default()
         };
-        description().apply(&mut command, BTreeMap::new(), &self.home(), None, false);
+        description().apply(&mut command, BTreeMap::new(), &self.home(), None);
         prepare_with(&mut command, &self.home(), &self.cli);
         command
     }
@@ -592,13 +592,7 @@ fn accounts_keep_their_login_in_their_home() {
         ..AgentCommand::default()
     };
     let home = Path::new("/data/accounts/antigravity-acp/2");
-    description().apply(
-        &mut command,
-        BTreeMap::new(),
-        home,
-        Some("key".into()),
-        false,
-    );
+    description().apply(&mut command, BTreeMap::new(), home, Some("key".into()));
     assert_eq!(
         command.env.get("GEMINI_HOME").map(PathBuf::from),
         Some(home.join(".gemini"))

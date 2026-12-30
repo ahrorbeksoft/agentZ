@@ -46,7 +46,7 @@ fn notices(thread: &TestThread) -> Vec<(acp::NoticeSeverity, String, Option<Stri
 }
 
 async fn ready_thread() -> Option<TestThread> {
-    let mut thread = start_asking(mock_agent(&[])?, None, false);
+    let mut thread = start(mock_agent(&[])?, None);
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
         .await;

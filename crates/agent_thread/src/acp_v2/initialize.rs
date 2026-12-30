@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{INVALID_V2_INITIALIZE, Translator, Version, error_line};
+use super::{Translator, Version, error_line};
 
 impl Translator {
     /// The agent answered `initialize`: v2 goes on translated, anything else as it is.
@@ -37,7 +37,6 @@ impl Translator {
                 json!({
                     "code": -32700,
                     "message": "agentZ couldn't read the agent's ACP v2 initialize reply",
-                    "data": {INVALID_V2_INITIALIZE: true},
                 }),
             )];
         }

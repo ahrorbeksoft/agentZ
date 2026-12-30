@@ -21,11 +21,21 @@ struct Step {
 }
 
 /// In order, their ids going up by one from 1.
-const STEPS: [Step; 1] = [Step {
-    id: 1,
-    name: "rename tools",
-    run: rename_tools::run,
-}];
+const STEPS: [Step; 2] = [
+    Step {
+        id: 1,
+        name: "rename tools",
+        run: rename_tools::run,
+    },
+    Step {
+        id: 2,
+        name: "drop the ACP v2 switch",
+        run: |data_dir| match std::fs::remove_file(data_dir.join("acp-v2.json")) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        },
+    },
+];
 
 /// The last step that's done.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]

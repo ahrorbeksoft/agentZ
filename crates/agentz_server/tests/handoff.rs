@@ -702,8 +702,7 @@ async fn hands_agents_to_a_new_server() {
     .await;
 }
 
-/// An agent taken over starts again as the server before would have started it: asked for ACP v2
-/// while that's switched on.
+/// An agent taken over starts again as the server before would have started it, on ACP v2.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_taken_over_starts_again_on_the_same_acp_version() {
     let Some(data_dir) = start_with_the_mock(serde_json::json!({"MOCK_ACP_V2": "1"})) else {
@@ -712,8 +711,6 @@ async fn an_agent_taken_over_starts_again_on_the_same_acp_version() {
     let project_dir = tempfile::tempdir().expect("temp dir");
     let socket = data_dir.path().join("server.sock");
     let (connection, mut events) = connect_app(&socket).await.expect("connects");
-    let response = connection.request(Request::SetAcpV2(true)).await;
-    assert_eq!(response.expect("switches"), Response::Ok);
     let (thread, mut view) = open_thread(&connection, project_dir.path()).await;
     let is_ready = |view: &ThreadView| *view.status() == ConnectionStatus::Ready;
     wait_for_thread(&mut events, thread, &mut view, is_ready).await;

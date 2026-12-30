@@ -2,7 +2,6 @@
 
 mod account_requests;
 mod account_sync;
-mod acp_v2;
 mod agent_commands;
 mod agent_switches;
 mod agent_threads;
@@ -507,8 +506,6 @@ pub(crate) struct Server {
     unreadable_files: Vec<projects::UnreadableFile>,
     /// Shared's model preferences for each agent, the app's.
     model_preferences: BTreeMap<AgentId, agentz_protocol::models::ModelPreferences>,
-    /// Agents are asked for ACP v2 before v1.
-    acp_v2: bool,
     /// Agents are told agentZ takes their predictions of the next prompt.
     prompt_suggestions: bool,
     /// What agents still ask for in a mode that approves everything is allowed.

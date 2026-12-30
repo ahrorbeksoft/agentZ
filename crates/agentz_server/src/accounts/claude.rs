@@ -108,8 +108,6 @@ pub(super) fn description() -> AgentDescription {
         normal_home: ".claude".into(),
         login_variables: LOGIN_VARIABLES.iter().copied().map(String::from).collect(),
         variables: BTreeMap::new(),
-        // Its ACP v2 surface is behind this until it's done.
-        acp_v2_variables: BTreeMap::from([("CLAUDE_AGENT_ACP_EXPERIMENTAL_V2".into(), "1".into())]),
         skills_folders: vec!["skills".into()],
         outside_skills_folders: Vec::new(),
         commands_folders: vec!["commands".into()],
@@ -837,7 +835,7 @@ with open(os.path.join(reads, "usage.jsonl")) as file:
             ..AgentCommand::default()
         };
         let home = Path::new("/data/accounts/claude-acp/2");
-        description().apply(&mut command, BTreeMap::new(), home, None, false);
+        description().apply(&mut command, BTreeMap::new(), home, None);
         assert_eq!(
             command.env.get("CLAUDE_CONFIG_DIR").map(String::as_str),
             Some("/data/accounts/claude-acp/2")

@@ -281,7 +281,6 @@ pub struct ServerClient {
     peers_sent: Option<Peers>,
     /// Server-owned agent-behavior settings as last reported by this machine's server.
     model_preferences: BTreeMap<AgentId, ModelPreferences>,
-    acp_v2: bool,
     prompt_suggestions: bool,
     continue_after_restarts: bool,
     approve_in_bypass: bool,
@@ -398,7 +397,6 @@ impl ServerClient {
                 woke_at: None,
                 peers_sent: None,
                 model_preferences: BTreeMap::new(),
-                acp_v2: false,
                 prompt_suggestions: false,
                 continue_after_restarts: true,
                 approve_in_bypass: false,

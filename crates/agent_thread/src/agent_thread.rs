@@ -596,9 +596,6 @@ pub struct AgentThread {
     /// Whether an `auth/status_update` or login transition superseded a pending initial
     /// `auth/status` probe.
     auth_status_updated: bool,
-    /// The agent is asked for ACP v2 before v1 (Settings › General › Experimental), for each
-    /// start of it.
-    acp_v2: bool,
     /// The agent is told agentZ takes its predicted next prompts (Settings › General ›
     /// Experimental), for each start of it.
     prompt_suggestions: bool,
@@ -968,7 +965,6 @@ impl AgentThread {
             checked_logged_in: None,
             pending_auth_status: None,
             auth_status_updated: false,
-            acp_v2: false,
             prompt_suggestions: false,
             key_method: None,
             terminal_login: None,
@@ -1044,10 +1040,10 @@ impl AgentThread {
         self.mcp_servers = mcp_servers;
     }
 
-    /// What the agent is asked for from its next start on, as [`Self::start`] takes them: for
-    /// an adopted agent, whose snapshot doesn't bring them, as the switches may have changed.
-    pub fn set_asks_for(&mut self, acp_v2: bool, prompt_suggestions: bool) {
-        self.acp_v2 = acp_v2;
+    /// Whether the agent is asked for its predicted next prompts from its next start on, as
+    /// [`Self::start`] takes it: for an adopted agent, whose snapshot doesn't bring it, as the
+    /// switch may have changed.
+    pub fn set_prompt_suggestions(&mut self, prompt_suggestions: bool) {
         self.prompt_suggestions = prompt_suggestions;
     }
 

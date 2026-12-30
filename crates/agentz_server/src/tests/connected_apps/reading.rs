@@ -165,7 +165,7 @@ async fn a_call_never_leaves_the_machine_it_came_to() {
         ),
         (
             "agentz_tool_call",
-            catalog("agentz_settings_get", json!({"key": "acp_v2"})),
+            catalog("agentz_settings_get", json!({"key": "prompt_suggestions"})),
         ),
     ] {
         let answer = app.call(tool, arguments.clone()).await;

@@ -568,47 +568,6 @@ async fn expect_mcp_servers(client: &mut TestClient, server: &TestServer, expect
         .await;
 }
 
-/// ACP v2 is experimental: agents are asked for it only once it's on, and the server keeps the
-/// setting.
-#[tokio::test(flavor = "multi_thread")]
-async fn agents_are_asked_for_acp_v2_only_once_it_is_on() {
-    let Some(mut command) = mock_agent() else {
-        return;
-    };
-    command.env.insert("MOCK_ACP_V2".into(), "1".into());
-    let Some(server) = TestServer::start_with_agent(
-        tempfile::tempdir().expect("temp dir"),
-        tempfile::tempdir().expect("temp dir"),
-        command,
-    ) else {
-        return;
-    };
-    let mut client = server.connect().await;
-    let project_id = client.add_project(server.project_dir.path()).await;
-    // The mock takes messages into its turn only on v2.
-    let on_v1 = client.create_thread_in(project_id).await;
-    client.wait_until_ready(on_v1).await;
-    assert!(
-        !client
-            .thread(ConnectionId::Thread(on_v1))
-            .state
-            .supports_steering
-    );
-
-    client.ok(Request::SetAcpV2(true)).await;
-    let on_v2 = client.create_thread_in(project_id).await;
-    client.wait_until_ready(on_v2).await;
-    assert!(
-        client
-            .thread(ConnectionId::Thread(on_v2))
-            .state
-            .supports_steering
-    );
-    let kept = std::fs::read_to_string(server.data_dir.path().join("acp-v2.json"))
-        .expect("the setting is kept");
-    assert_eq!(kept.trim(), "true");
-}
-
 /// A new thread's session opens on its account's defaults, for an agent that takes them with
 /// `session/new`, in the order the agent listed its options to an earlier thread.
 #[tokio::test(flavor = "multi_thread")]

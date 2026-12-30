@@ -174,11 +174,8 @@ async fn an_edited_message_replaces_the_conversation_from_there() {
     assert_eq!(entries, replaced);
 }
 
-/// A thread in a worktree of its own, where files can go back, with `agent` on ACP v2 if `v2`.
-async fn thread_in_a_worktree(
-    agent: AgentCommand,
-    v2: bool,
-) -> Option<(TestServer, TestClient, ThreadId)> {
+/// A thread in a worktree of its own, where files can go back.
+async fn thread_in_a_worktree(agent: AgentCommand) -> Option<(TestServer, TestClient, ThreadId)> {
     let server = TestServer::start_with_agent(
         tempfile::tempdir().expect("temp dir"),
         tempfile::tempdir().expect("temp dir"),
@@ -191,9 +188,6 @@ async fn thread_in_a_worktree(
         panic!("expected a session snapshot");
     };
     client.projects = Some(session.projects);
-    if v2 {
-        client.ok(Request::SetAcpV2(true)).await;
-    }
     let project_id = client.add_project(repository).await;
     let Response::ThreadCreated(thread_id) = client
         .ok(Request::CreateThread {
@@ -230,7 +224,7 @@ async fn an_edit_puts_back_the_files_changed_since_the_message() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, false).await else {
+    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command).await else {
         return;
     };
     client.prompt_and_wait(thread_id, "write a.txt hi").await;
@@ -302,7 +296,7 @@ async fn files_stay_when_the_agent_refuses_an_edit() {
     };
     command.env.insert("MOCK_REWIND".into(), "fail".into());
     command.env.insert("MOCK_ACP_V2".into(), "1".into());
-    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, true).await else {
+    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command).await else {
         return;
     };
     client.prompt_and_wait(thread_id, "hello").await;
@@ -338,8 +332,7 @@ async fn files_go_back_once_the_agent_has_rewound() {
         };
         command.env.insert("MOCK_REWIND".into(), "1".into());
         command.env.insert("MOCK_ACP_V2".into(), "1".into());
-        let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, true).await
-        else {
+        let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command).await else {
             return;
         };
         client.prompt_and_wait(thread_id, "hello").await;
@@ -383,7 +376,7 @@ async fn files_stay_while_a_subthread_works_there() {
     let Some(command) = mock_agent() else {
         return;
     };
-    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command, false).await else {
+    let Some((_server, mut client, thread_id)) = thread_in_a_worktree(command).await else {
         return;
     };
     client.prompt_and_wait(thread_id, "write a.txt hi").await;
@@ -440,7 +433,6 @@ async fn editing_a_message_with_a_rewind_cursor_rewinds_in_place() {
         };
         let mut client = server.connect().await;
         client.ok(Request::SubscribeSession).await;
-        client.ok(Request::SetAcpV2(true)).await;
         let project_id = client.add_project(server.project_dir.path()).await;
         let Response::ThreadCreated(thread_id) = client
             .ok(Request::CreateThread {

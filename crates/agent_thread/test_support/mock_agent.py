@@ -1885,6 +1885,10 @@ for message in incoming():
         send({"jsonrpc": "2.0", "id": message["id"],
               "error": {"code": -32022, "message": "Unsupported protocol version",
                         "data": {"requested": 2, "supported": [1]}}})
+    elif (method == "initialize" and ACP_V2 == "invalid"
+          and message["params"].get("protocolVersion") == 2):
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "error": {"code": -32602, "message": "Invalid params"}})
     elif (method == "initialize" and ACP_V2 == "mislabeled"
           and message["params"].get("protocolVersion") == 2):
         send({"jsonrpc": "2.0", "id": message["id"],
@@ -1892,7 +1896,7 @@ for message in incoming():
                          "agentInfo": {"name": "mock-agent", "version": "1.2.3"},
                          "agentCapabilities": {"loadSession": True}, "authMethods": []}})
     elif method == "initialize":
-        v2 = (bool(ACP_V2) and ACP_V2 != "mislabeled"
+        v2 = (ACP_V2 not in (None, "", "mislabeled", "invalid", "reject")
               and message["params"].get("protocolVersion") == 2)
         auth_methods = [{"id": "mock-login", "name": "Log In",
                          "description": "Log in to the mock agent"}]

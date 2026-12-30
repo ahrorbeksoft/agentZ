@@ -395,7 +395,6 @@ async fn a_thread_waits_for_the_background_command_its_agent_waits_for() {
         panic!("expected a session snapshot");
     };
     client.projects = Some(session.projects);
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);

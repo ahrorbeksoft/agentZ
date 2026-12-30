@@ -188,12 +188,10 @@ Agents › Mock, or write it to
   CLI runs that aren't agents in threads (thread titles, dictation clean-up) are the exception:
   they keep using each CLI's own login, never an agentZ account (the user's word of December
   16, 2026).
-- **ACP v2 is experimental.** Most agents' v2 isn't stable yet, so it's a switch in
-  Settings › General › Experimental, off by default, for every agent and machine (the user's
-  decision of October 23, 2026, in place of asking every agent for v2 since October 22). On,
-  agentZ asks every agent for v2 and falls back to v1. The SDK speaks v1, and
-  `agent_thread/src/acp_v2.rs` rewrites the messages for an agent that answers v2 (ACP v2 in
-  `docs/architecture.md`).
+- **ACP v2 comes first.** agentZ asks every agent for v2, with no switch, and speaks v1 with
+  those that don't know it yet (the user's word of December 30, 2026, in place of the
+  Experimental switch since October 23). The SDK speaks v1, and `agent_thread/src/acp_v2.rs`
+  rewrites the messages for an agent that answers v2 (ACP v2 in `docs/architecture.md`).
 - **UI changes start on the design board.** Before changing the UI, give the user designs to
   pick from: a round on the local design board (`design/README.md`), with the current state
   screenshotted beside them. A round's `design/<round>/decisions.md` is the spec: build what
@@ -305,7 +303,8 @@ From Zed's guidelines, which this code follows:
   new sessions `session-<pid>`. With
   `MOCK_ACP_V2` it speaks ACP v2 to a client that asks for it, as Claude Agent's v2 surface
   does, reporting its state before it answers `session/new` or `session/resume` (`reject`
-  refuses v2 with `-32022`, as an agent of v1 only does, and `mislabeled` answers v2 with v1's
+  refuses v2 with `-32022`, as an agent of v1 only does, `invalid` calls the request's params
+  invalid, as an older one may, and `mislabeled` answers v2 with v1's
   answer labeled version 2, as Antigravity 1.5.2 does). With `MOCK_ANTIGRAVITY` (a version) it reports itself as
   `agy acp`, with its four modes, refusing `yolo`; its `mode` prompt names its mode,
   `interaction` asks an Antigravity question, and from 1.5.0 a prompt sent while `running`

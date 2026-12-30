@@ -12,7 +12,6 @@ use anyhow::{Context as _, Result, anyhow};
 use futures::SinkExt as _;
 use futures::channel::mpsc;
 use registry::AgentCommand;
-use serde_json::Value;
 use tokio::task::JoinSet;
 
 use crate::acp_v2::Translator;
@@ -25,10 +24,10 @@ use crate::{
 };
 
 /// Spawns the agent and wires up and initializes the ACP connection. The agent's process and
-/// transport run in `agent_tasks`, and report through `sender`. With `acp_v2`, the agent is
-/// asked for ACP v2, and one that refuses it is started again on v1, as Zed's `AcpConnection`
-/// does; otherwise it's asked for v1 only. With `prompt_suggestions`, agentZ says it takes the
-/// agent's predicted next prompts.
+/// transport run in `agent_tasks`, and report through `sender`. The agent is asked for ACP v2.
+/// One that answers v1 goes on in it, and one that answers with an error is started again on
+/// v1, as Zed's `AcpConnection` does for the error that says so. With `prompt_suggestions`,
+/// agentZ says it takes the agent's predicted next prompts.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect(
     command: AgentCommand,
@@ -37,24 +36,8 @@ pub(crate) async fn connect(
     terminal_host: Option<TerminalHost>,
     mcp_host: Option<McpHost>,
     agent_tasks: &mut JoinSet<()>,
-    acp_v2: bool,
     prompt_suggestions: bool,
 ) -> Result<Connected> {
-    if !acp_v2 {
-        return connect_with(
-            &command,
-            &cwd,
-            &sender,
-            terminal_host,
-            mcp_host,
-            agent_tasks,
-            Translator::v1(),
-            Arc::new(AtomicBool::new(true)),
-            prompt_suggestions,
-        )
-        .await?
-        .context("the agent refused ACP v1");
-    }
     let reports_exit = Arc::new(AtomicBool::new(true));
     let asked = connect_with(
         &command,
@@ -72,7 +55,7 @@ pub(crate) async fn connect(
         return Ok(connected);
     }
     log::info!(
-        "{} refused ACP v2; starting it again on v1",
+        "{} doesn't speak ACP v2; starting it again on v1",
         command.path.display()
     );
     // The first process isn't the thread's agent: its end isn't the agent's.
@@ -94,8 +77,9 @@ pub(crate) async fn connect(
     .context("the agent refused ACP v1")
 }
 
-/// [`connect`] with one process, or `None` when the agent refused v2 with `-32022` or gave a
-/// v2 reply that couldn't be read.
+/// [`connect`] with one process, or `None` when the agent was asked for v2 and answered with an
+/// error (`-32022` when it knows versions, an older one's own about the request) or with a v2
+/// reply that couldn't be read.
 #[allow(clippy::too_many_arguments)]
 async fn connect_with(
     command: &AgentCommand,
@@ -108,6 +92,7 @@ async fn connect_with(
     reports_exit: Arc<AtomicBool>,
     prompt_suggestions: bool,
 ) -> Result<Option<Connected>> {
+    let asks_for_v2 = translator.asks();
     // Stopped by `ProcessGuard` rather than on drop, so a handed-off agent can outlive this
     // process. In a group of its own, so what it starts stops with it.
     let mut process_command = tokio::process::Command::new(&command.path);
@@ -220,7 +205,10 @@ async fn connect_with(
         .block_task();
     let initialize_response = match initialize.await {
         Ok(response) => response,
-        Err(error) if refuses_v2(&error) || is_invalid_v2_initialize(&error) => return Ok(None),
+        Err(error) if asks_for_v2 => {
+            log::info!("asked for ACP v2, the agent answered: {error:?}");
+            return Ok(None);
+        }
         Err(error) => {
             return Err(anyhow!(error_message(&error))).context("initializing the agent");
         }
@@ -243,35 +231,6 @@ async fn connect_with(
         wire,
         process,
     }))
-}
-
-/// Whether the agent refused ACP v2 and takes v1 (Zed's `v1_only_mismatch`).
-fn refuses_v2(error: &agent_client_protocol::Error) -> bool {
-    if i32::from(error.code) != crate::acp_v2::UNSUPPORTED_VERSION {
-        return false;
-    }
-    let Some(data) = error.data.as_ref() else {
-        return false;
-    };
-    let Some(supported) = data.get("supported").and_then(Value::as_array) else {
-        return false;
-    };
-    data.get("requested").and_then(Value::as_u64) == Some(2)
-        && supported
-            .iter()
-            .all(|value| value.as_u64().is_some_and(|version| version > 0))
-        && supported.iter().any(|value| value.as_u64() == Some(1))
-        && !supported.iter().any(|value| value.as_u64() == Some(2))
-}
-
-/// Whether the agent's reply to a v2 `initialize` couldn't be read as v2, so it's started again
-/// on v1 ([`crate::acp_v2::INVALID_V2_INITIALIZE`]).
-fn is_invalid_v2_initialize(error: &agent_client_protocol::Error) -> bool {
-    error
-        .data
-        .as_ref()
-        .and_then(|data| data.get(crate::acp_v2::INVALID_V2_INITIALIZE))
-        .is_some()
 }
 
 /// What agentZ supports, as Zed's `client_capabilities_for_agent` says it. Prompt suggestions

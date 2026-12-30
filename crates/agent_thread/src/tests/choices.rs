@@ -491,14 +491,19 @@ async fn a_new_session_opens_on_the_threads_settings() {
     for acp_v2 in [false, true] {
         let folder = tempfile::tempdir().expect("temp dir");
         let notes = folder.path().join("options");
-        let Some(mut command) = v2_mock_agent(&[]) else {
+        let command = if acp_v2 {
+            v2_mock_agent(&[])
+        } else {
+            mock_agent(&[])
+        };
+        let Some(mut command) = command else {
             return;
         };
         command.env.insert(
             "MOCK_SESSION_OPTIONS".to_string(),
             notes.to_string_lossy().into_owned(),
         );
-        let mut thread = start_asking(command, None, acp_v2);
+        let mut thread = start(command, None);
         thread.update(|thread| {
             let mut config_options = choose("opus", "high");
             config_options.reverse();

@@ -55,10 +55,6 @@ impl Server {
                 self.set_model_preferences(preferences)?;
                 Ok(Response::Ok)
             }
-            Request::SetAcpV2(acp_v2) => {
-                self.set_acp_v2(acp_v2)?;
-                Ok(Response::Ok)
-            }
             Request::SetPromptSuggestions(prompt_suggestions) => {
                 self.set_prompt_suggestions(prompt_suggestions)?;
                 Ok(Response::Ok)

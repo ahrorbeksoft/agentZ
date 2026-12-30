@@ -328,9 +328,6 @@ pub struct SessionSnapshot {
     /// Per-agent model filter and order (`model-preferences.json`).
     #[serde(default)]
     pub model_preferences: BTreeMap<AgentId, ModelPreferences>,
-    /// Whether agents are asked for ACP v2 before v1 (`acp-v2.json`).
-    #[serde(default)]
-    pub acp_v2: bool,
     /// Whether agents send prompt suggestions (`prompt-suggestions.json`).
     #[serde(default)]
     pub prompt_suggestions: bool,
@@ -396,8 +393,6 @@ pub enum Event {
     HttpsExit(bool),
     /// [`SessionSnapshot::model_preferences`] changed.
     ModelPreferences(BTreeMap<AgentId, ModelPreferences>),
-    /// [`SessionSnapshot::acp_v2`] changed.
-    AcpV2(bool),
     /// [`SessionSnapshot::prompt_suggestions`] changed.
     PromptSuggestions(bool),
     /// [`SessionSnapshot::continue_after_restarts`] changed.

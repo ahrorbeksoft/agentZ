@@ -14,7 +14,6 @@ async fn a_login_method_runs_the_terminal_login_in_its_place() {
         tokio::runtime::Handle::current(),
         "Mock".into(),
         ready(command),
-        true,
     ));
     login.update(|login| {
         login.set_terminal_login(
@@ -57,7 +56,6 @@ async fn logs_in_and_out_of_a_login_session() {
         tokio::runtime::Handle::current(),
         "Mock".into(),
         ready(command),
-        true,
     ));
 
     login
@@ -162,7 +160,6 @@ async fn opens_logged_out_session_without_claiming_logged_in() {
         tokio::runtime::Handle::current(),
         "Mock".into(),
         ready(command),
-        true,
     ));
     login
         .wait_until(|login| login.status() == &ConnectionStatus::Ready)
@@ -493,7 +490,6 @@ async fn auth_status_update_waits_until_connected() {
         tokio::runtime::Handle::current(),
         "Mock".into(),
         gated,
-        true,
     ));
     let unauthenticated = AuthStatus {
         kind: "none".into(),

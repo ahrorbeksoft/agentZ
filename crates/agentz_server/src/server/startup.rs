@@ -36,7 +36,7 @@ use crate::repositories::RepositoryChecks;
 use crate::transcripts;
 
 use super::{
-    Input, OPEN_GRACE, Server, Terminals, ToolResults, acp_v2, always_allowed, approve_in_bypass,
+    Input, OPEN_GRACE, Server, Terminals, ToolResults, always_allowed, approve_in_bypass,
     auto_archive, instructions, local_server_scans, model_preferences, native_subagents,
     prompt_suggestions, queue_requests, restarts, storage_reads, subthread_limit, terminal_shells,
     tools, workspace_cleanup, workspace_setup,
@@ -109,7 +109,6 @@ impl Server {
             .log_err()
             .unwrap_or(Some(agentz_protocol::DEFAULT_SUBTHREAD_LIMIT));
         let always_allowed_tools = always_allowed::load(&data_dir);
-        let acp_v2 = acp_v2::load(&data_dir).log_err().unwrap_or(false);
         let chosen_shell = terminal_shells::load(&data_dir).log_err().flatten();
         let prompt_suggestions = prompt_suggestions::load(&data_dir)
             .log_err()
@@ -300,7 +299,6 @@ impl Server {
             // Everything's read by now, the network's files and `custom.json` before this too.
             unreadable_files,
             model_preferences,
-            acp_v2,
             prompt_suggestions,
             approve_in_bypass,
             native_subagents,

@@ -291,7 +291,6 @@ async fn steering_into_a_question_is_refused() {
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     let asking = client.create_thread_in(project_id).await;

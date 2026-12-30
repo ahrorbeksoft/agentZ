@@ -1043,10 +1043,6 @@ pub enum Request {
     /// user's order. The app's setting, given to each server as it connects
     /// and as it changes, for what `agentz_agent_capabilities` tells agents.
     SetModelPreferences(BTreeMap<agents::AgentId, models::ModelPreferences>),
-    /// Whether agents are asked for ACP v2 before v1 (Settings › General › Experimental). The
-    /// app's setting, given to each server as it connects and as it changes. Agents started
-    /// after it changes use it.
-    SetAcpV2(bool),
     /// Whether agents are told agentZ takes their predictions of the user's next prompt
     /// (Settings › General › Experimental), shown in the empty composer. The app's setting,
     /// given to each server as it connects and as it changes. Agents started after it changes

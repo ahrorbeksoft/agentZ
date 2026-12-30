@@ -40,13 +40,6 @@ pub(crate) const PROMPT_MESSAGE_ID_NOTIFICATION: &str = "_agentz/prompt_message_
 /// agent sends next.
 pub(crate) const RESUME_FAILED_NOTIFICATION: &str = "_agentz/resume_failed";
 
-/// The error by which an agent refuses the protocol version asked for.
-pub(crate) const UNSUPPORTED_VERSION: i32 = -32022;
-
-/// Marks the error the SDK gets in place of a v2 `initialize` reply that couldn't be read, so
-/// the agent is started again on v1 (Zed's `InvalidInitializeResponse`).
-pub(crate) const INVALID_V2_INITIALIZE: &str = "agentzInvalidV2Initialize";
-
 /// How many tool calls' content is kept, which v2's content chunks and terminal output add to.
 const TOOL_CALLS_KEPT: usize = 64;
 /// How many terminals' output is kept, and how much of each, from its end.
@@ -173,12 +166,17 @@ impl Translator {
         Self::default()
     }
 
-    /// Speaks v1 only, to an agent that refused v2.
+    /// Speaks v1 only, to an agent that doesn't know v2.
     pub(crate) fn v1() -> Self {
         Self {
             version: Version::V1,
             ..Self::default()
         }
+    }
+
+    /// Whether the agent is asked for v2 and hasn't answered yet.
+    pub(crate) fn asks(&self) -> bool {
+        self.version == Version::Asking
     }
 
     pub(crate) fn is_v2(&self) -> bool {

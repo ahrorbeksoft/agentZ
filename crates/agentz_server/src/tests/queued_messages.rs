@@ -270,7 +270,6 @@ async fn a_steered_message_shows_as_steering_until_it_goes() {
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);
@@ -330,7 +329,6 @@ async fn steer_reaches_a_v2_agent_while_its_command_runs() {
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);
@@ -388,7 +386,6 @@ async fn task_send_steers_a_running_subthread_when_its_agent_supports_steering()
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let parent = client.create_thread_in(project_id).await;
     client.wait_until_ready(parent).await;
@@ -673,7 +670,6 @@ async fn a_steered_message_comes_back_when_its_agent_stops() {
         return;
     };
     let mut client = server.connect().await;
-    client.ok(Request::SetAcpV2(true)).await;
     let project_id = client.add_project(server.project_dir.path()).await;
     let thread_id = client.create_thread_in(project_id).await;
     let connection = ConnectionId::Thread(thread_id);

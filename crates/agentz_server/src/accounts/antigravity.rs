@@ -124,7 +124,6 @@ pub(super) fn description() -> AgentDescription {
         .map(String::from)
         .to_vec(),
         variables: BTreeMap::from([(CLI_DISABLE_AUTO_UPDATE_VARIABLE.into(), "true".into())]),
-        acp_v2_variables: BTreeMap::new(),
         skills_folders: vec![
             ".gemini/config/skills".into(),
             ".gemini/antigravity-cli/skills".into(),

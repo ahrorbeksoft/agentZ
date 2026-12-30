@@ -36,31 +36,20 @@ async fn speaks_acp_v2_with_an_agent_that_does() {
     assert_eq!(thread.thread.state.finished_turns.len(), 1);
 }
 
-/// With ACP v2 off, an agent that speaks v2 is asked for v1 only, and spoken to in it.
-#[tokio::test(flavor = "multi_thread")]
-async fn asks_for_v1_only_with_acp_v2_off() {
-    let Some(command) = v2_mock_agent(&[]) else {
-        return;
-    };
-    let mut thread = start_asking(command, None, false);
-    thread
-        .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)
-        .await;
-    assert!(!thread.thread.is_v2());
-    thread.update(|thread| thread.send("hello".into()));
-    thread
-        .wait_until(|thread| !thread.is_working() && agent_text(thread) == "Echo: hello")
-        .await;
-    assert_eq!(user_messages(&thread.thread), ["hello"]);
-}
-
-/// An agent of v1 only refuses v2 (`-32022`), and a new process of it is spoken to in v1.
+/// An agent of v1 only refuses v2 (`-32022`), or doesn't know what it's asked, as one from
+/// before versions were told apart. A new process of it is spoken to in v1.
 #[tokio::test(flavor = "multi_thread")]
 async fn speaks_v1_with_an_agent_that_refuses_v2() {
+    for answer in ["reject", "invalid"] {
+        speaks_v1_with_one_that_answers(answer).await;
+    }
+}
+
+async fn speaks_v1_with_one_that_answers(answer: &str) {
     let Some(mut command) = mock_agent(&[]) else {
         return;
     };
-    command.env.insert("MOCK_ACP_V2".into(), "reject".into());
+    command.env.insert("MOCK_ACP_V2".into(), answer.into());
     let mut thread = start(command, None);
     thread
         .wait_until(|thread| thread.status() == &ConnectionStatus::Ready)

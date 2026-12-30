@@ -26,8 +26,8 @@ use crate::{
 impl AgentThread {
     /// Starts the agent and an ACP session in `cwd`. With `previous_session`, the earlier
     /// conversation is loaded (or at least resumed) when the agent supports it. Prompts sent
-    /// before the session is ready are queued. With `acp_v2`, the agent is asked for ACP v2
-    /// first; with `prompt_suggestions`, for its predicted next prompts.
+    /// before the session is ready are queued. With `prompt_suggestions`, the agent is asked for
+    /// its predicted next prompts.
     ///
     /// Pass what arrives on the returned inbox to [`Self::handle`], and drain
     /// [`Self::take_events`] after each call.
@@ -40,7 +40,6 @@ impl AgentThread {
         previous_session: Option<acp::SessionId>,
         terminal_host: Option<TerminalHost>,
         mcp_host: Option<McpHost>,
-        acp_v2: bool,
         prompt_suggestions: bool,
     ) -> (Self, ThreadInbox) {
         let (mut this, inbox) =
@@ -48,7 +47,6 @@ impl AgentThread {
         this.previous_session = previous_session;
         this.terminal_host = terminal_host;
         this.mcp_host = mcp_host;
-        this.acp_v2 = acp_v2;
         this.prompt_suggestions = prompt_suggestions;
         this.connect_agent(command);
         (this, inbox)
@@ -60,7 +58,6 @@ impl AgentThread {
         runtime: tokio::runtime::Handle,
         agent_name: SharedString,
         command: CommandFuture,
-        acp_v2: bool,
     ) -> (Self, ThreadInbox) {
         let (mut this, inbox) = Self::new(
             Some(runtime),
@@ -69,7 +66,6 @@ impl AgentThread {
             std::env::temp_dir(),
         );
         this.opens_session = false;
-        this.acp_v2 = acp_v2;
         this.connect_agent(command);
         (this, inbox)
     }
@@ -109,7 +105,6 @@ impl AgentThread {
         let sender = self.sender();
         let terminal_host = self.terminal_host.clone();
         let mcp_host = self.mcp_host.clone();
-        let acp_v2 = self.acp_v2;
         let prompt_suggestions = self.prompt_suggestions;
         self.spawn_task(async move {
             // The agent's own tasks, which stop the agent when dropped.
@@ -123,7 +118,6 @@ impl AgentThread {
                     terminal_host,
                     mcp_host,
                     &mut agent_tasks,
-                    acp_v2,
                     prompt_suggestions,
                 )
                 .await?;

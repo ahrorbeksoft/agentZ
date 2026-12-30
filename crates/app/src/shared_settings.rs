@@ -70,7 +70,6 @@ impl SharedSection {
 pub struct SharedGeneralSettings {
     pub continue_after_restarts: bool,
     pub approve_in_bypass: bool,
-    pub acp_v2: bool,
     pub prompt_suggestions: bool,
 }
 
@@ -79,7 +78,6 @@ impl Default for SharedGeneralSettings {
         Self {
             continue_after_restarts: true,
             approve_in_bypass: false,
-            acp_v2: false,
             prompt_suggestions: false,
         }
     }

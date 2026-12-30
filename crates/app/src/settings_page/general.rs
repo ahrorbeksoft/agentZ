@@ -85,7 +85,6 @@ impl SettingsPage {
         if show_server_rows {
             server_rows.push(self.render_continue_after_restarts_row(scope, general, cx));
             server_rows.push(self.render_approve_in_bypass_row(scope, general, cx));
-            experimental_rows.push(self.render_acp_v2_row(scope, general, cx));
             experimental_rows.push(self.render_prompt_suggestions_row(scope, general, cx));
         }
         sections.push(self.render_shareable_section(
@@ -179,7 +178,6 @@ impl SettingsPage {
                     client.update(cx, |client, cx| {
                         client.choose_continue_after_restarts(next.continue_after_restarts, cx);
                         client.choose_approve_in_bypass(next.approve_in_bypass, cx);
-                        client.choose_acp_v2(next.acp_v2, cx);
                         client.choose_prompt_suggestions(next.prompt_suggestions, cx);
                     });
                     if writes_shared {
@@ -471,24 +469,6 @@ impl SettingsPage {
             "In Bypass permissions Claude still asks about some things, and so does Codex in Full access. On, those are allowed too. Questions and plans still come to you, and dangerous deletes are still refused.",
             current,
             |general| &mut general.approve_in_bypass,
-            cx,
-        )
-    }
-
-    /// Asks agents for ACP v2.
-    fn render_acp_v2_row(
-        &self,
-        scope: MachineScope,
-        current: SharedGeneralSettings,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.render_general_switch(
-            scope,
-            "acp-v2",
-            "ACP v2",
-            "Tries the new version of the protocol agents speak. Most agents don't support it well yet. Applies to agents started after you change it.",
-            current,
-            |general| &mut general.acp_v2,
             cx,
         )
     }
@@ -849,11 +829,7 @@ fn server_summary(settings: SharedGeneralSettings) -> String {
 
 fn experimental_summary(settings: SharedGeneralSettings) -> String {
     let state = |on: bool| if on { "on" } else { "off" };
-    format!(
-        "ACP v2 {} · Suggest next prompt {}",
-        state(settings.acp_v2),
-        state(settings.prompt_suggestions)
-    )
+    format!("Suggest next prompt {}", state(settings.prompt_suggestions))
 }
 
 fn subthreads_summary(settings: SharedSubthreads) -> String {

@@ -219,7 +219,6 @@ impl ServerClient {
         self.set_storage(session.storage, cx);
         self.set_artifacts(session.artifacts, cx);
         self.set_model_preferences_state(session.model_preferences, cx);
-        self.set_acp_v2_state(session.acp_v2, cx);
         self.set_prompt_suggestions_state(session.prompt_suggestions, cx);
         self.set_continue_after_restarts_state(session.continue_after_restarts, cx);
         self.set_approve_in_bypass_state(session.approve_in_bypass, cx);
@@ -255,7 +254,6 @@ impl ServerClient {
                     | Event::Storage(_)
                     | Event::Artifacts(_)
                     | Event::ModelPreferences(_)
-                    | Event::AcpV2(_)
                     | Event::PromptSuggestions(_)
                     | Event::ContinueAfterRestarts(_)
                     | Event::ApproveInBypass(_)
@@ -294,7 +292,6 @@ impl ServerClient {
             Event::ModelPreferences(preferences) => {
                 self.set_model_preferences_state(preferences, cx)
             }
-            Event::AcpV2(acp_v2) => self.set_acp_v2_state(acp_v2, cx),
             Event::PromptSuggestions(enabled) => self.set_prompt_suggestions_state(enabled, cx),
             Event::ContinueAfterRestarts(enabled) => {
                 self.set_continue_after_restarts_state(enabled, cx)

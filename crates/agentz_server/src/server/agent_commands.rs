@@ -83,7 +83,6 @@ impl Server {
             description,
             home,
             env: self.account_settings(agent_id, account).env,
-            acp_v2: self.acp_v2,
             // Its Network exit's route, which its logins and usage reads run with too.
             proxy: self.account_proxy_url(agent_id, account)?,
             token_variable: self.synced_token_variable(agent_id, account),
@@ -235,7 +234,6 @@ impl Server {
             self.runtime.clone(),
             self.agent_name(&agent_id),
             command,
-            self.acp_v2,
         );
         self.set_login_methods(&mut thread, &agent_id, account);
         if matches!(
@@ -320,7 +318,6 @@ pub(super) struct AccountEnvironment {
     description: accounts::AgentDescription,
     home: std::path::PathBuf,
     env: std::collections::BTreeMap<String, String>,
-    acp_v2: bool,
     proxy: Option<String>,
     token_variable: Option<String>,
     antigravity: bool,
@@ -339,8 +336,7 @@ impl AccountEnvironment {
             .context("linking the user's folders into the account's home")
             .log_err();
         let key = accounts::stored_key(&self.home)?;
-        self.description
-            .apply(command, self.env, &self.home, key, self.acp_v2);
+        self.description.apply(command, self.env, &self.home, key);
         if let Some(proxy) = &self.proxy {
             command
                 .env
