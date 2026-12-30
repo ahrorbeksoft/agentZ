@@ -14,6 +14,9 @@
 # its app and server only. A job that fails keeps what the others built: "Re-run failed jobs"
 # runs it alone, from the build cache it saved. Run it by hand (Run workflow) with "dry run" to
 # build everything without publishing.
+#
+# Both kinds of Mac are built on Intel ones: GitHub ran out of Apple silicon ones for hours on
+# December 30, 2026, and drops a job that waits 15 minutes for one.
 name: Release
 
 on:
@@ -31,7 +34,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  # A dry run on a branch waits for no release.
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -100,8 +104,8 @@ jobs:
         include:
           - { platform: Linux x64, target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
           - { platform: Linux ARM64, target: aarch64-unknown-linux-musl, os: ubuntu-24.04 }
-          - { platform: macOS Apple silicon, target: aarch64-apple-darwin, os: macos-15 }
-          - { platform: macOS Intel, target: x86_64-apple-darwin, os: macos-15 }
+          - { platform: macOS Apple silicon, target: aarch64-apple-darwin, os: macos-15-intel }
+          - { platform: macOS Intel, target: x86_64-apple-darwin, os: macos-15-intel }
           - { platform: Windows x64, target: x86_64-pc-windows-msvc, os: windows-latest }
     runs-on: ${{ matrix.os }}
     env:
@@ -140,12 +144,12 @@ jobs:
         include:
           - name: macos-aarch64
             platform: macOS Apple silicon
-            os: macos-15
+            os: macos-15-intel
             target: aarch64-apple-darwin
             binary: agentz
           - name: macos-x86_64
             platform: macOS Intel
-            os: macos-15
+            os: macos-15-intel
             target: x86_64-apple-darwin
             binary: agentz
           # The oldest Ubuntu runner, so the app runs where glibc is older too.
@@ -199,12 +203,12 @@ jobs:
         include:
           - name: macos-aarch64
             platform: macOS Apple silicon
-            os: macos-15
+            os: macos-15-intel
             server: aarch64-apple-darwin
             app-folder: target/aarch64-apple-darwin/release
           - name: macos-x86_64
             platform: macOS Intel
-            os: macos-15
+            os: macos-15-intel
             server: x86_64-apple-darwin
             app-folder: target/x86_64-apple-darwin/release
           - name: linux-x86_64
