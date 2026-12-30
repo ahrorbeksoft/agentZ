@@ -4249,7 +4249,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   behind its `acp-beta` flag): agentZ asks every agent for v2 in `initialize`, with v1's fields
   beside v2's, and speaks v1 with the SDK, rewriting each message between the two as it passes
   the wire (`Translator`). An agent that answers v1 goes on unchanged on the same connection
-  (Antigravity 1.6.2, Grok 1.0 and Qoder 1.2 do, asked on December 30, 2026). One that answers
+  (Antigravity 1.6.2, Devin 3000.16, Grok 1.0 and Qoder 1.2 do, asked on December 30, 2026). One that answers
   with an error (`-32022` where it knows versions, Zed's `v1_only_mismatch`; any other from one
   that doesn't know what it's asked), or whose reply says v2 but doesn't read as the SDK's v2
   `InitializeResponse` (Antigravity 1.5.2 labeled v1's answer version 2; Zed's #67357), gets a
