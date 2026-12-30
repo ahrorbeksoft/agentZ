@@ -255,29 +255,6 @@ impl AgentView {
                 .into_any_element(),
             );
         }
-        if let Some(can_move) = Machines::try_global(cx)
-            .and_then(|machines| machines.read(cx).offers_move(self.key(cx), cx))
-        {
-            rows.push(
-                sheet_action(
-                    "thread-menu-move",
-                    IconName::ArrowRightLeft,
-                    "Move to Another Machine…",
-                    false,
-                    cx,
-                )
-                .map(|row| {
-                    if !can_move {
-                        return row.opacity(0.5);
-                    }
-                    row.on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                        this.close_phone_sheet(cx);
-                        cx.emit(AgentViewEvent::MoveToMachine { to: None });
-                    }))
-                })
-                .into_any_element(),
-            );
-        }
         let snoozed = store
             .read(cx)
             .is_thread_snoozed(thread_id, crate::clock::now());
@@ -308,6 +285,29 @@ impl AgentView {
                                 this.open_phone_sheet(PhoneSheet::Snooze, window, cx);
                             }
                         }
+                    }))
+                })
+                .into_any_element(),
+            );
+        }
+        if let Some(can_move) = Machines::try_global(cx)
+            .and_then(|machines| machines.read(cx).offers_move(self.key(cx), cx))
+        {
+            rows.push(
+                sheet_action(
+                    "thread-menu-move",
+                    IconName::ArrowRightLeft,
+                    "Move to Another Machine…",
+                    false,
+                    cx,
+                )
+                .map(|row| {
+                    if !can_move {
+                        return row.opacity(0.5);
+                    }
+                    row.on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                        this.close_phone_sheet(cx);
+                        cx.emit(AgentViewEvent::MoveToMachine { to: None });
                     }))
                 })
                 .into_any_element(),

@@ -560,12 +560,7 @@ impl UserAccountModal {
     ) -> impl IntoElement {
         let colors = cx.theme().colors().clone();
         let (device, device_first) = THIS_DEVICE;
-        let here = match pending.local_machines {
-            0 => "No machines".to_string(),
-            1 => "1 machine".to_string(),
-            count => format!("{count} machines"),
-        };
-        let summary = format!("{here} here, {} in your account.", pending.cloud_machines);
+        let summary = setups_differ(pending);
         let choice_card = |id: &'static str,
                            title: String,
                            is_recommended: bool,
@@ -814,6 +809,24 @@ impl Render for UserAccountModal {
             )
             .child(self.render_close(window, cx))
             .into_any_element()
+    }
+}
+
+/// What the first sync's question is about, in its dialog and in Settings: both sides' machines,
+/// or only their settings.
+pub(crate) fn setups_differ(pending: &PendingFirstSync) -> String {
+    let machines = |count: usize| match count {
+        0 => "no machines".to_string(),
+        1 => "1 machine".to_string(),
+        count => format!("{count} machines"),
+    };
+    match (pending.local_machines, pending.cloud_machines) {
+        (0, 0) => "This device and your account have different settings.".to_string(),
+        (here, there) => format!(
+            "This device has {}, and your account has {}.",
+            machines(here),
+            machines(there)
+        ),
     }
 }
 

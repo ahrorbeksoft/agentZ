@@ -35,9 +35,14 @@ pub(super) fn heading(card: &SetupCard) -> String {
 }
 
 /// The server names an account by its email, which privacy mode blurs.
-pub(super) fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+fn line(key: String, text: impl Into<SharedString>, cx: &App) -> AnyElement {
     let label = |part| Label::new(part).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)));
     blur_emails_in_text(&key, text, label, cx)
+}
+
+/// What a move says, which names no account.
+pub(super) fn plain_line(text: impl Into<SharedString>) -> Label {
+    Label::new(text).size(LabelSize::Custom(rems_from_px(CONTROL_TEXT_SIZE)))
 }
 
 fn card_error(id: u64, error: SharedString) -> AnyElement {

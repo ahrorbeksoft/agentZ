@@ -32,7 +32,7 @@ fn finished_call(id: String, title: &str, kind: acp::ToolKind) -> ToolCall {
 
 fn command(index: usize) -> Entry {
     Entry::ToolCall(ToolCall {
-        text: vec!["PASS src/total.test.ts\n".repeat(12).into()],
+        text: vec!["PASS src/total.test.ts\n".repeat(12)],
         ..finished_call(format!("run-{index}"), "`npm test`", acp::ToolKind::Execute)
     })
 }
@@ -302,7 +302,7 @@ fn what_a_frame_costs() {
         cost("a streamed chunk", 40, &shell, cx, |index, cx| {
             let text = format!("{REPLY}{}", " and more of it".repeat(index));
             thread.update(cx, |thread, cx| {
-                thread.replace_entry_for_test(last, Entry::AgentMessage(text.into()), cx)
+                thread.replace_entry_for_test(last, Entry::AgentMessage(text), cx)
             });
         });
         cost("the next frame of animations", 20, &shell, cx, |_, cx| {

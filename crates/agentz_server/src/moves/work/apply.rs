@@ -39,6 +39,9 @@ pub(crate) struct ApplyWork<'a> {
     pub bundle: &'a Path,
     /// The branch it gets when it can't have the one it had.
     pub title_branch: &'a str,
+    /// Folders an earlier try had begun when its server died. Its git may still run, and as it
+    /// fails it deletes what's at that name.
+    pub not_again: &'a [PathBuf],
     /// The thread's checkpoints, in the folder it's given.
     pub checkpoints: &'a (dyn Fn(PathBuf) -> Checkpoints + Sync),
     /// The folder it left here before, for one that comes back.
@@ -181,6 +184,13 @@ async fn reachable(repo: &Path, commits: &[String]) -> Result<Vec<String>> {
         .collect())
 }
 
+impl WorkUndo {
+    /// The folder it was making.
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        self.made.as_ref().map(|made| made.path.as_path())
+    }
+}
+
 /// Makes the folder, or nothing.
 pub(crate) async fn apply(work: ApplyWork<'_>) -> Result<Applied> {
     let mut undone = WorkUndo {
@@ -225,6 +235,7 @@ async fn make(work: &ApplyWork<'_>, undo: &mut WorkUndo) -> Result<Applied> {
         sent.branch.as_deref(),
         &sent.head,
         work.title_branch,
+        work.not_again,
     )
     .await?;
     let checkpoints = (work.checkpoints)(path.clone());

@@ -5812,7 +5812,7 @@ Designed in `design/sounds/` and `design/notifications/`.
   thread, seen or not, until its next turn starts by the user's Retry or message or
   agentZ's Continue at Reset; work of the agent's own doesn't clear it. "Login needed" ends once
   the account is logged in too, wherever that was done (`Server::account_logged_in`): its open
-  threads that wait for a login open their session again, which sends the message. A turn the user
+  threads that wait for a login start their agent again, which sends the message. A turn the user
   stopped, one refused and one at its output limit aren't failures. The sidebar's pill, the
   phone's rows (in small letters), notifications and a subthread's card,
   Lineage row and line in its parent say it; Go To shows no states.
@@ -7425,6 +7425,8 @@ and taken only from apps.
   and the copy's files beside what arrived, and a failure puts both back.
 - **An import that fails or is cut short**: each thing is noted in `undo.json` before it's made, and
   undone by it, at the next start after a crash too, before any new thread could open with its files.
+  After a server that died, the next try takes another folder name (`cut-short.json`): the dead
+  server's git may still run, and git deletes the folder of its name as it fails.
 - **Clone and Move** (`cloning.rs`, `Request::CloneProject`): for a machine without the project, a
   clone made beside its folder and renamed once it's whole, then added. git is never asked for a
   login: one it needs fails with git's words. A login in the URL stays where it is

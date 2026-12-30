@@ -331,7 +331,8 @@ async fn a_thread_goes_on_on_another_machine() {
     there.client.wait_until_ready(moved).await;
     let folder = there.folder(moved);
     assert_ne!(folder, there.server.project_dir.path());
-    assert!(folder.starts_with(there.server.data_dir.path()));
+    let data_there = there.server.data_dir.path().canonicalize().expect("a path");
+    assert!(folder.starts_with(data_there));
     assert_eq!(git(&folder, &["status", "--porcelain"]).await, status);
     assert_eq!(
         std::fs::read_to_string(folder.join("README.md")).expect("read"),

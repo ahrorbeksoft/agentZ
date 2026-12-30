@@ -159,8 +159,9 @@ impl Server {
                 })
             })
             .collect();
-        let queue = self.queues.messages(thread_id);
-        let queue = queue
+        let queue = self
+            .queues
+            .waiting(thread_id)
             .into_iter()
             .map(|mut message| {
                 for part in &mut message.prompt {

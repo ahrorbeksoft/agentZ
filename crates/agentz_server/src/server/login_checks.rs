@@ -80,7 +80,7 @@ impl Server {
     }
 
     /// The account is logged in again, in `found_by`'s thread, in Settings or outside agentZ.
-    /// Its open threads that wait for a login start their session again, which sends the message
+    /// Its open threads that wait for a login start their agent again, which sends the message
     /// that didn't go for want of it; the others stop saying that they need one.
     pub(super) fn account_logged_in(
         &mut self,
@@ -101,12 +101,16 @@ impl Server {
             let connection = ConnectionId::Thread(thread_id);
             match self.threads.get(&thread_id).map(|thread| thread.status()) {
                 Some(ConnectionStatus::AuthRequired) if found_by != Some(connection) => {
-                    self.update_thread(connection, |thread| {
-                        if thread.state.logged_in == Some(false) && !thread.is_authenticating() {
-                            thread.retry_session();
-                        }
-                    })
-                    .log_err();
+                    // Its agent still takes itself for logged out, and says so of the account
+                    // though a session opens: a new one reads the login there is now.
+                    let waits = self.threads.get(&thread_id).is_some_and(|thread| {
+                        thread.state.logged_in == Some(false)
+                            && !thread.is_authenticating()
+                            && !thread.runs_in_parent()
+                    });
+                    if waits {
+                        self.restart_agent_from_account(thread_id).log_err();
+                    }
                 }
                 Some(ConnectionStatus::Ready) | None if needed_login => {
                     self.projects.set_thread_failure(thread_id, None);

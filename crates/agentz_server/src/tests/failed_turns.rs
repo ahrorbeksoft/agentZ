@@ -190,4 +190,8 @@ async fn a_login_elsewhere_ends_login_needed() {
         })
         .await;
     assert_eq!(failure(&client, thread_id), None);
+    // What its agent said of the login before doesn't come back over the account's.
+    assert_eq!(client.thread(connection).logged_in(), Some(true));
+    let accounts = client.accounts("mock");
+    assert_eq!(accounts.logged_in(Some(AccountId(1))), Some(true));
 }

@@ -1070,17 +1070,17 @@ impl ServerClient {
         self.holds_unanswered_for_test = false;
     }
 
-    /// Answers after `time` from now on.
-    #[cfg(test)]
-    pub fn answer_after_for_test(&mut self, time: std::time::Duration, cx: &App) {
-        self.answers_after_for_test = Some((cx.background_executor().clone(), time));
-    }
-
     /// Fails every request from now on, as unconnected.
     #[cfg(test)]
     pub fn fail_requests_for_test(&mut self) {
         self.answer_for_test = None;
         self.holds_unanswered_for_test = false;
+    }
+
+    /// Answers after `time` from now on.
+    #[cfg(test)]
+    pub fn answer_after_for_test(&mut self, time: std::time::Duration, cx: &App) {
+        self.answers_after_for_test = Some((cx.background_executor().clone(), time));
     }
 
     /// Gives a test client's server a feature, as its welcome would.

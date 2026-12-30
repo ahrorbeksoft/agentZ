@@ -45,7 +45,7 @@ impl Server {
     }
 
     /// Whether the next scan would read them, for the tests.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn looks_for_local_servers(&mut self) -> bool {
         self.scanning_local_servers = false;
         self.scan_local_servers();

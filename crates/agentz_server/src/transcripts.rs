@@ -35,19 +35,7 @@ pub(crate) fn write(
     thread_id: ThreadId,
     transcript: &impl serde::Serialize,
 ) -> Result<()> {
-    let path = path(data_dir, thread_id);
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)
-            .with_context(|| format!("creating {}", directory.display()))?;
-    }
-    // Written beside it first, so a crash doesn't leave half a conversation.
-    projects::write_durably(&path, &path.with_extension("json.tmp"), |file| {
-        // Encoded into the file as it goes rather than whole in memory first, for the same
-        // reason as `TranscriptRef`.
-        let mut writer = std::io::BufWriter::new(file);
-        serde_json::to_writer(&mut writer, transcript)?;
-        writer.flush()
-    })
+    save_bytes(data_dir, thread_id, &serde_json::to_vec(transcript)?)
 }
 
 fn save_bytes(data_dir: &Path, thread_id: ThreadId, json: &[u8]) -> Result<()> {

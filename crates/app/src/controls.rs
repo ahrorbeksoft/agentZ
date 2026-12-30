@@ -246,7 +246,11 @@ impl RenderOnce for ActionButton {
             ActionSize::Wide => (px(36.).into(), px(14.), px(8.), 14.),
             ActionSize::Sheet => (px(44.).into(), px(14.), TOUCH_RADIUS, 16.),
         };
-        let focus_ring = ui::utils::focus_ring(cx);
+        let focus_ring = if self.style.is_filled() {
+            ui::utils::focus_ring_on_fill(look.background, look.text)
+        } else {
+            ui::utils::focus_ring(cx)
+        };
         h_flex()
             .id(self.id)
             .map(|this| match self.size {

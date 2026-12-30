@@ -307,7 +307,7 @@ impl Server {
                         .thread_workspace(thread.id)
                         .filter(|_| !is_used)
                         .cloned(),
-                    queue: self.queues.messages(thread.id),
+                    queue: self.queues.waiting(thread.id),
                     thread: thread.clone(),
                 }
             })
@@ -643,6 +643,7 @@ impl Server {
         self.projects.skip_thread_id(undo.thread_id);
         let incoming = incoming_folder(&self.data_dir, &id);
         import::undo_files(&self.data_dir, &incoming, &undo).log_err();
+        import::note_cut_short(&incoming, &undo).log_err();
         self.put_queue_back(undo.clone());
         // They were listed as the server started.
         self.artifacts.reload();

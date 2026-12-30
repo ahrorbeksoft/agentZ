@@ -14,7 +14,7 @@ use crate::move_thread_dialog::{CARD_KEY_CONTEXT, what_goes};
 use crate::move_thread_form::{MoveThreadForm, Picks};
 
 use super::SetupCardView;
-use super::kinds::line;
+use super::kinds::plain_line;
 
 impl SetupCardView {
     /// The form of a card that asks to move the thread, with the agent's machine picked.
@@ -56,15 +56,17 @@ impl SetupCardView {
     }
 
     pub(super) fn render_move_body(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let key = format!("setup-card-move-line-{}", self.card.id);
         let Some(form) = self.form_with_machines(cx) else {
-            let words =
-                "This app isn't connected to your other machines. Answer it in one that is.";
-            return vec![line(key, words, cx)];
+            return vec![
+                plain_line(
+                    "This app isn't connected to your other machines. Answer it in one that is.",
+                )
+                .into_any_element(),
+            ];
         };
         let is_chat = form.read(cx).is_chat(cx);
         vec![
-            line(key, what_goes(is_chat), cx),
+            plain_line(what_goes(is_chat)).into_any_element(),
             // The keys are the form's only once the user clicked or tabbed into it.
             div()
                 .key_context(CARD_KEY_CONTEXT)

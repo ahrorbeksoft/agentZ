@@ -49,7 +49,7 @@ struct Queue {
     /// doesn't start is.
     #[cfg(test)]
     #[serde(skip)]
-    is_kept_by_test: bool,
+    held_for_test: bool,
 }
 
 /// A message that couldn't be sent.
@@ -244,13 +244,6 @@ impl Queues {
         id
     }
 
-    /// The messages in the thread's queue, for a move to another machine.
-    pub(super) fn messages(&self, thread_id: ThreadId) -> Vec<QueuedMessage> {
-        self.queue(thread_id)
-            .map(|queue| queue.messages.clone())
-            .unwrap_or_default()
-    }
-
     /// Puts the queue in the thread's state, for its clients.
     pub(super) fn show_in(&self, thread_id: ThreadId, thread: &mut AgentThread) {
         let Some(queue) = self.queue(thread_id) else {
@@ -267,6 +260,22 @@ impl Queues {
         thread.set_queued_messages(queue.messages.clone(), queue.steering, refusal);
     }
 
+    /// Every message the thread's agent hasn't had, oldest first: those on their way to it,
+    /// which a server that starts finds queued, then the queued ones.
+    pub(super) fn waiting(&self, thread_id: ThreadId) -> Vec<QueuedMessage> {
+        self.queues
+            .get(&thread_id)
+            .map(|queue| {
+                queue
+                    .sending
+                    .iter()
+                    .chain(&queue.messages)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Queues a message for a thread nobody sends it to yet (tests).
     #[cfg(test)]
     pub(super) fn push_for_test(&mut self, thread_id: ThreadId, prompt: Vec<PromptPart>) {
@@ -278,7 +287,7 @@ impl Queues {
             message_id: None,
         });
         queue.queued_at.insert(id, SystemTime::now());
-        queue.is_kept_by_test = true;
+        queue.held_for_test = true;
         self.save();
     }
 
@@ -286,7 +295,7 @@ impl Queues {
     #[cfg(test)]
     pub(super) fn let_go_for_test(&mut self, thread_id: ThreadId) {
         if let Some(queue) = self.queues.get_mut(&thread_id) {
-            queue.is_kept_by_test = false;
+            queue.held_for_test = false;
         }
     }
 
@@ -599,7 +608,7 @@ impl Server {
                 continue;
             };
             #[cfg(test)]
-            if queue.is_kept_by_test {
+            if queue.held_for_test {
                 continue;
             }
             if queue.messages.is_empty() || queue.is_held() {

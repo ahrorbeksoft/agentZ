@@ -121,12 +121,14 @@ async fn branch_taken(repo: &Path, branch: &str, head: &str) -> Result<Option<Br
     Ok(nests.then_some(BranchTaken::HasOtherCommits))
 }
 
-/// A folder nothing is at yet for a workspace of `repo` on `branch`.
+/// A folder nothing is at yet for a workspace of `repo` on `branch`, and which isn't among
+/// `not_again`.
 async fn free_folder(
     repo: &Path,
     data_dir: &Path,
     kind: WorkspaceKind,
     branch: &str,
+    not_again: &[PathBuf],
 ) -> Result<PathBuf> {
     let repo_name = repo
         .file_name()
@@ -143,7 +145,7 @@ async fn free_folder(
     let name = branch.replace('/', "-");
     let mut folder = parent.join(&name);
     let mut suffix = 2;
-    while folder.symlink_metadata().is_ok() {
+    while folder.symlink_metadata().is_ok() || not_again.contains(&folder) {
         folder = parent.join(format!("{name}-{suffix}"));
         suffix += 1;
     }
@@ -158,9 +160,10 @@ pub(crate) async fn place_for_sent(
     had: Option<&str>,
     head: &str,
     title_branch: &str,
+    not_again: &[PathBuf],
 ) -> Result<(PathBuf, SentBranch)> {
     let branch = branch_in(repo, data_dir, kind, had, head, title_branch).await?;
-    let folder = free_folder(repo, data_dir, kind, &branch.name).await?;
+    let folder = free_folder(repo, data_dir, kind, &branch.name, not_again).await?;
     Ok((folder, branch))
 }
 
