@@ -144,15 +144,15 @@ async fn agents_manage_the_threads_of_their_project() {
         )
         .await;
     assert_eq!(
-        (&organized["pinned"], &organized["archived"]),
-        (&json!(false), &json!(true)),
+        (&organized["pinned"], &organized["state"]),
+        (&json!(false), &json!("archived")),
         "archiving unpins"
     );
     let archived = client
         .tool(
             orchestrator,
             "agentz_thread_list",
-            json!({"archived": true}),
+            json!({"state": "archived"}),
         )
         .await;
     assert_eq!(thread_ids(&archived), vec![worker.0]);

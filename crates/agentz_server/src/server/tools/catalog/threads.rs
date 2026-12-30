@@ -54,7 +54,7 @@ pub(super) fn action(
 }
 
 /// `threadId`'s thread, which must exist.
-fn thread(server: &Server, arguments: &Map<String, Value>) -> Result<ThreadId, Failure> {
+pub(super) fn thread(server: &Server, arguments: &Map<String, Value>) -> Result<ThreadId, Failure> {
     let thread_id = arg::thread(arguments, "threadId")?;
     if server.projects.thread(thread_id).is_none() {
         return Err(invalid(format!("There's no thread {}.", thread_id.0)));
@@ -63,7 +63,7 @@ fn thread(server: &Server, arguments: &Map<String, Value>) -> Result<ThreadId, F
 }
 
 /// A thread's name for the card and the log.
-fn thread_title(server: &Server, thread_id: ThreadId) -> String {
+pub(super) fn thread_title(server: &Server, thread_id: ThreadId) -> String {
     server
         .projects
         .thread(thread_id)

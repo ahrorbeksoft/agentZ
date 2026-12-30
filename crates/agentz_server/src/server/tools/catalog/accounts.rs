@@ -34,6 +34,7 @@ pub(super) fn action(
         "agentz_account_make_default" => Some(account_make_default(server, arguments)),
         "agentz_account_color" => Some(account_color(server, arguments)),
         "agentz_account_at_limit" => Some(account_at_limit(server, arguments)),
+        "agentz_account_pause" => Some(account_pause(server, arguments)),
         "agentz_account_copy_settings" => Some(account_copy_settings(server, arguments)),
         "agentz_account_refresh_usage" => Some(account_refresh_usage(server, arguments)),
         "agentz_account_use_limit_reset" => Some(account_use_limit_reset(server, arguments)),
@@ -251,6 +252,35 @@ fn account_at_limit(
                 change: AccountChange::SetAtLimit(at_limit),
             },
             json!({"atLimit": at_limit}),
+        ),
+    ))
+}
+
+fn account_pause(
+    server: &Server,
+    arguments: &Map<String, Value>,
+) -> Result<CatalogAction, Failure> {
+    let agent_id = agent(server, arguments)?;
+    let account = account_named(server, &agent_id, arguments)?;
+    let paused = arg::boolean(arguments, "paused");
+    let label = account_label(server, &agent_id, account);
+    Ok(bare(
+        match paused {
+            true => format!("Pause {label}"),
+            false => format!("Turn {label} on again"),
+        },
+        vec![match paused {
+            true => "New threads don't use it, and its usage isn't read.".to_string(),
+            false => "New threads can use it again.".to_string(),
+        }],
+        format!("agentz_account_pause:{agent_id}:{account}"),
+        request(
+            Request::UpdateAccount {
+                agent_id,
+                account: Some(account),
+                change: AccountChange::SetPaused(paused),
+            },
+            json!({"paused": paused}),
         ),
     ))
 }

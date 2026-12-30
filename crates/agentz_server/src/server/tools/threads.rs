@@ -13,6 +13,7 @@ use projects::{ProjectId, Thread, ThreadCreator, ThreadId};
 use serde_json::{Value, json};
 
 use super::tasks::read_only_subagent;
+use super::thread_kinds::STATES;
 use super::{
     Arguments, Caller, Continuation, DEFAULT_CHARS_PER_ITEM, DEFAULT_LIST_LIMIT,
     DEFAULT_PATCH_CHARS, DEFAULT_READ_LIMIT, DEFAULT_WAIT, END_TURN_NOTE, Failure, FollowUp,
@@ -240,23 +241,49 @@ impl Server {
         let title_contains = arguments
             .string("titleContains", 256)?
             .map(|title| title.to_lowercase());
-        let archived = arguments.bool("archived")?.unwrap_or(false);
+        // Those under a thread are listed in every state, unless the call names one.
+        let under = arguments
+            .thread_id("parentThreadId")?
+            .map(|parent| self.target(caller, Some(parent)))
+            .transpose()?;
+        let state = match arguments.string("state", 16)? {
+            Some(state) if STATES.contains(&state) => state,
+            Some(state) => {
+                return Err(invalid(format!(
+                    "Unknown state {state}. It's one of {}.",
+                    STATES.join(", ")
+                )));
+            }
+            None if under.is_some() => "any",
+            None => STATES[0],
+        };
         let cursor = arguments.number("cursor")?.unwrap_or(0) as usize;
         let limit = arguments
             .number("limit")?
             .unwrap_or(DEFAULT_LIST_LIMIT)
             .clamp(1, 100) as usize;
 
-        let mut threads: Vec<&projects::Thread> = self
-            .projects
-            .threads()
-            .iter()
-            .filter(|thread| match project_id {
-                Some(project_id) => thread.project_id == project_id,
-                None => self.projects.project(thread.project_id).is_some(),
-            })
-            .filter(|thread| thread.task.is_none())
-            .filter(|thread| thread.archived_at.is_some() == archived && !thread.has_moved())
+        let listed: Vec<&projects::Thread> = match under {
+            Some(parent) => self.threads_under(parent).collect(),
+            None => self
+                .projects
+                .threads()
+                .iter()
+                .filter(|thread| match project_id {
+                    Some(project_id) => thread.project_id == project_id,
+                    None => self.projects.project(thread.project_id).is_some(),
+                })
+                .filter(|thread| self.is_main_thread(thread) && !thread.has_moved())
+                .collect(),
+        };
+        let mut counts = json!({"active": 0, "snoozed": 0, "archived": 0});
+        for thread in &listed {
+            let count = &mut counts[self.thread_state(thread)];
+            *count = json!(count.as_u64().unwrap_or_default() + 1);
+        }
+        let mut threads: Vec<&projects::Thread> = listed
+            .into_iter()
+            .filter(|thread| state == "any" || self.thread_state(thread) == state)
             .filter(|thread| {
                 title_contains
                     .as_ref()
@@ -273,6 +300,8 @@ impl Server {
             json!({
                 "projectId": project_id.map(|project_id| project_id.0),
                 "currentThreadId": caller.thread_id.map(|thread_id| thread_id.0),
+                "state": state,
+                "counts": counts,
             }),
             "threads",
             &threads,
@@ -678,6 +707,9 @@ impl Server {
             ));
         }
         self.stop_requested(thread_id);
+        if arguments.bool("withSubthreads")?.unwrap_or(false) {
+            self.cancel_subthreads(thread_id);
+        }
         let dropped = self.keep_only_notices(thread_id);
         let working = self
             .threads
@@ -742,7 +774,7 @@ impl Server {
         Ok(Step::Done(json!({
             "threadId": thread_id.0,
             "pinned": thread.is_some_and(Thread::is_pinned),
-            "archived": thread.is_some_and(|thread| thread.archived_at.is_some()),
+            "state": thread.map(|thread| self.thread_state(thread)),
         })))
     }
 

@@ -27,7 +27,7 @@ pub use wordings::{CATALOG_WORDINGS, CatalogWording, catalog_wording};
 /// (`design/agent-control-everything`'s `Asks` tier), which the user may let change without
 /// asking ([`crate::Request::SetAlwaysAllowedTools`]). A server test keeps it equal to the
 /// catalog's.
-pub const ASKING_TOOLS: [&str; 25] = [
+pub const ASKING_TOOLS: [&str; 29] = [
     "agentz_agent_uninstall",
     "agentz_custom_agent_remove",
     "agentz_account_use_limit_reset",
@@ -53,6 +53,10 @@ pub const ASKING_TOOLS: [&str; 25] = [
     "agentz_workspace_remove",
     "agentz_thread_restore",
     "agentz_artifact_delete",
+    "agentz_queue_remove",
+    "agentz_skill_github_add",
+    "agentz_instructions_set",
+    "agentz_account_pause",
 ];
 
 /// The `AppSettings` keys a catalog call may read and write, exactly the app's whitelist
@@ -356,7 +360,10 @@ pub fn settings_place(
             _ => return None,
         },
         tool if tool.starts_with("agentz_account_") && !tool.ends_with("_list") => agent()?,
-        tool if tool.starts_with("agentz_skill_") && tool != "agentz_skill_list" => {
+        tool if tool.starts_with("agentz_skill_")
+            && !tool.ends_with("_list")
+            && tool != "agentz_skill_find" =>
+        {
             SettingsPlace::Skills
         }
         tool if tool.starts_with("agentz_mcp_server_") && tool != "agentz_mcp_server_list" => {

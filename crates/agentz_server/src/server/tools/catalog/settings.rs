@@ -487,7 +487,7 @@ fn storage_clear(arguments: &Map<String, Value>) -> Result<CatalogAction, Failur
 }
 
 /// The project `project` names, by its number — the same number the project list shows.
-fn project(
+pub(super) fn project(
     server: &Server,
     arguments: &Map<String, Value>,
 ) -> Result<projects::ProjectId, Failure> {

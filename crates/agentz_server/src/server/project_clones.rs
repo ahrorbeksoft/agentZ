@@ -4,7 +4,8 @@
 use std::path::PathBuf;
 
 use agentz_protocol::Response;
-use anyhow::anyhow;
+use anyhow::{Result, anyhow};
+use projects::ProjectId;
 
 use super::{ClientId, Server};
 use crate::cloning;
@@ -16,13 +17,25 @@ impl Server {
             let error = anyhow!("only the app clones projects");
             return self.respond(client, id, Err(error));
         }
+        self.clone_project_then(url, path, move |server, result| {
+            server.respond(client, id, result.map(Response::ProjectAdded));
+        });
+    }
+
+    /// Clones the repository and adds it, for the app or a tool, then says what came of it.
+    pub(super) fn clone_project_then(
+        &mut self,
+        url: String,
+        path: PathBuf,
+        done: impl FnOnce(&mut Server, Result<ProjectId>) + Send + 'static,
+    ) {
         let path: PathBuf = crate::directories::expand_home(&path)
             .components()
             .collect();
         // Asked by two apps, or again by one that lost its connection.
         if !self.cloning.insert(path.clone()) {
             let error = anyhow!("{} is being cloned already.", path.display());
-            return self.respond(client, id, Err(error));
+            return done(self, Err(error));
         }
         let url = agentz_protocol::thread_move::without_login(&url);
         self.spawn_then(
@@ -32,12 +45,12 @@ impl Server {
             },
             move |server, (path, cloned)| {
                 server.cloning.remove(&path);
-                let response = cloned.map(|()| {
+                let result = cloned.map(|()| {
                     let project_id = server.projects.add_project(path);
                     server.refresh_repositories();
-                    Response::ProjectAdded(project_id)
+                    project_id
                 });
-                server.respond(client, id, response);
+                done(server, result);
             },
         );
     }

@@ -169,13 +169,12 @@ async fn tool_search_finds_the_catalogs_tools() {
     assert!(tools.len() <= 10);
     assert!(serde_json::to_string(&found.value).expect("JSON").len() <= 8_000);
 
-    // The query is required, with the schema for the failure.
-    let failure = client
+    // Asked for nothing, it names every tool by area.
+    let found = client
         .call_tool(caller.clone(), "agentz_tool_search", json!({}))
         .await;
-    assert!(failure.is_error);
-    assert_eq!(failure.value["code"], json!("invalid_request"));
-    assert!(failure.value["inputSchema"].is_object());
+    assert!(!found.is_error, "{}", found.value);
+    assert_eq!(found.value["areas"][0]["area"], json!("threads"));
 }
 
 /// Reads answer any caller; a change takes the session's credential and a top-level thread —

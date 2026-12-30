@@ -5889,7 +5889,10 @@ for `t3_`.
   by `agentId` and `account`; answered from each account's last `StatusRead` and never read
   anew, as some vendors, Antigravity's, ask not to be polled),
   `agentz_thread_list`/`_read`/`_send`/`_wait`/`_interrupt`/`_update`/`_organize`/`_diff`
-  (`tools/threads.rs`; a list page stops at 30 KB as the agent reads it, compact JSON,
+  (`tools/threads.rs`; the list is of main threads, as the sidebar: the active ones unless `state`
+  asks for the snoozed, the archived or any, with `counts` of each, while the subthreads and
+  subchats under one are only counted on it and listed with `parentThreadId`; each says its `kind`
+  and `state`, `tools/thread_kinds.rs`; a list page stops at 30 KB as the agent reads it, compact JSON,
   since Claude Code saves a bigger result to a file, and its `nextCursor` is the first thread
   left out, as t3code's `b62f46778`; `tools/pages.rs`, also the catalog's agent sessions' and
   activity's lists'; `_read` and `_wait` take a thread whose agent isn't running from its
@@ -5919,15 +5922,20 @@ for `t3_`.
   than t3code's grouped tools, reached two ways. Every agent gets `agentz_tool_search`
   (scored 100 for an exact name, 3 for a token in the name, 1 in the description,
   case-insensitive as `McpToolExposure.ts`; at most 10 tools and 8,000 bytes, dropping
-  trailing schemas) and `agentz_tool_call`, which runs a catalog tool by name; Claude
+  trailing schemas; without arguments it names every tool by area, and `area` gives one
+  area's, `definitions/areas.rs`) and `agentz_tool_call`, which runs a catalog tool by name; Claude
   (`claude-acp`) also gets the catalog tools as ordinary MCP tools (a subthread's and a
   subchat's only those that read, since they can't change agentZ), and any caller may
   invoke one by name. The catalog covers agents and their sessions, accounts and their
   settings, skills and MCP servers (each with a `scope`: the machine's own or Shared's),
   machines, account sync and HTTPS exits, devices, storage and cleanup, projects,
   workspaces, threads, usage and prices, artifacts, app settings, the terminal
-  shell and title generation, plus `agentz_activity_list`
-  (`tools/catalog/{agents,accounts,skills,machines,settings,usage,threads}.rs`). Each tool has
+  shell and title generation, a thread's queued messages, terminals and the local servers threads
+  started (`catalog/work.rs`), cloning a project, its own skills, the instructions every agent gets
+  and the search of messages (`catalog/project_setup.rs`), skills in agents' folders and on GitHub
+  (`catalog/found_skills.rs`), plus `agentz_activity_list`
+  (`tools/catalog/{agents,accounts,skills,machines,settings,usage,threads}.rs`). What stays the
+  user's has no tool: answering permissions, giving secrets, deleting threads, removing projects. Each tool has
   a tier (`Tier::Read` answers at once, `Tier::Runs` needs the credential, `Tier::Asks`
   also needs the user in a card — exposure, copying, removal, spending and boot always
   ask; `Tier::Card` is a card that is its own yes: `agentz_account_login`,

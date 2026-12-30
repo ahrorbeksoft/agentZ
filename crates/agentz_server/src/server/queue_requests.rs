@@ -276,6 +276,13 @@ impl Queues {
             .unwrap_or_default()
     }
 
+    /// The messages waiting for the thread's agent to be free, the next one first.
+    pub(super) fn queued(&self, thread_id: ThreadId) -> &[QueuedMessage] {
+        self.queues
+            .get(&thread_id)
+            .map_or(&[], |queue| &queue.messages)
+    }
+
     /// Queues a message for a thread nobody sends it to yet (tests).
     #[cfg(test)]
     pub(super) fn push_for_test(&mut self, thread_id: ThreadId, prompt: Vec<PromptPart>) {

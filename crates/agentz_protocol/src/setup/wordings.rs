@@ -732,6 +732,147 @@ pub static CATALOG_WORDINGS: &[(&str, CatalogWording)] = worded![
         "Listed the activity",
         []
     ),
+    // Work under way, projects and skills from elsewhere.
+    (
+        "agentz_message_search",
+        "Search the messages for",
+        "Searching the messages for",
+        "Searched the messages for",
+        ["query"]
+    ),
+    (
+        "agentz_queue_list",
+        "List the queued messages",
+        "Listing the queued messages",
+        "Listed the queued messages",
+        []
+    ),
+    (
+        "agentz_queue_send_now",
+        "Send a queued message now",
+        "Sending a queued message now",
+        "Sent a queued message",
+        []
+    ),
+    (
+        "agentz_queue_remove",
+        "Delete a queued message",
+        "Deleting a queued message",
+        "Deleted a queued message",
+        []
+    ),
+    (
+        "agentz_workspace_setup",
+        "Make the workspace again",
+        "Making the workspace again",
+        "Made the workspace again",
+        []
+    ),
+    (
+        "agentz_terminal_restart",
+        "Restart the terminal",
+        "Restarting the terminal",
+        "Restarted the terminal",
+        []
+    ),
+    (
+        "agentz_terminal_stop",
+        "Stop the terminal",
+        "Stopping the terminal",
+        "Stopped the terminal",
+        []
+    ),
+    (
+        "agentz_local_server_list",
+        "List local servers",
+        "Listing local servers",
+        "Listed local servers",
+        []
+    ),
+    (
+        "agentz_local_server_stop",
+        "Stop the local server",
+        "Stopping the local server",
+        "Stopped the local server",
+        []
+    ),
+    (
+        "agentz_project_clone",
+        "Clone",
+        "Cloning",
+        "Cloned",
+        ["url"]
+    ),
+    (
+        "agentz_project_skill_list",
+        "List the project's skills",
+        "Listing the project's skills",
+        "Listed the project's skills",
+        []
+    ),
+    (
+        "agentz_project_skills_share",
+        "Share the project's skills",
+        "Sharing the project's skills",
+        "Changed who gets the project's skills",
+        []
+    ),
+    (
+        "agentz_project_skill_keep_off",
+        "Change the project's skill",
+        "Changing the project's skill",
+        "Changed the project's skill",
+        ["name"]
+    ),
+    (
+        "agentz_skill_find",
+        "Find skills",
+        "Finding skills",
+        "Found skills",
+        []
+    ),
+    (
+        "agentz_skill_adopt",
+        "Add the skill",
+        "Adding the skill",
+        "Added the skill",
+        ["path"]
+    ),
+    (
+        "agentz_skill_github_list",
+        "List the skills in",
+        "Listing the skills in",
+        "Listed the skills in",
+        ["repository"]
+    ),
+    (
+        "agentz_skill_github_add",
+        "Add skills from",
+        "Adding skills from",
+        "Added skills from",
+        ["repository"]
+    ),
+    (
+        "agentz_instructions_get",
+        "Read the instructions",
+        "Reading the instructions",
+        "Read the instructions",
+        []
+    ),
+    (
+        "agentz_instructions_set",
+        "Change the instructions",
+        "Changing the instructions",
+        "Changed the instructions",
+        []
+    ),
+    (
+        "agentz_account_pause",
+        "Pause or turn on the account",
+        "Changing the account",
+        "Changed the account",
+        []
+    ),
 ];
 
 /// [`CATALOG_WORDINGS`]'s entry for `name`, `None` for a tool that isn't the catalog's.

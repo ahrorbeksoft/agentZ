@@ -8,6 +8,7 @@ use projects::ConnectedAppId;
 use super::*;
 use crate::server::{AppCall, AppLevel};
 
+mod organized;
 mod reading;
 mod working;
 

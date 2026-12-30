@@ -3,6 +3,7 @@
 use agentz_protocol::artifacts::DesignDefaults;
 use serde_json::{Value, json};
 
+use super::thread_kinds::STATES;
 use super::{
     MAX_BATCH_TASKS, MAX_BATCH_THREADS, MAX_CHARS_PER_ITEM, MAX_PATCH_CHARS, MAX_PROMPT_CHARS,
     MAX_TASK_WAIT, MAX_TITLE_CHARS, MAX_WAIT, artifact_tools, background_wait, catalog, commands,
@@ -101,13 +102,14 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
         {
             "name": "agentz_thread_list",
             "title": "List agentZ threads",
-            "description": "List agentZ threads in the calling thread's project, or with project in another project on this machine (agentz_project_list), newest first. Filter by status (idle, starting, running, waiting_for_approval, waiting_for_input, queued, needs_login, failed), title, or archived state, and paginate with the returned cursor.",
+            "description": "List the main threads of the calling thread's project, or with project of another project on this machine (agentz_project_list), newest first: the active ones, unless state asks for the snoozed or archived ones. counts says how many there are of each. subthreads and subchats on a thread say how many are under it: list those with parentThreadId. Filter by status or title, and go on with cursor=nextCursor.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "statuses": {"type": "array", "items": {"type": "string", "enum": ["idle", "starting", "running", "waiting_for_approval", "waiting_for_input", "queued", "needs_login", "failed"]}, "maxItems": 10},
                     "titleContains": {"type": "string", "maxLength": 256},
-                    "archived": {"type": "boolean", "description": "true lists only archived threads; the default lists only active ones."},
+                    "state": {"type": "string", "enum": STATES, "description": "active (the default), snoozed, archived, or any."},
+                    "parentThreadId": {"type": "integer", "description": "Lists what's under this thread instead: the subthreads its agent delegated and the subchats opened beside it."},
                     "cursor": {"type": "integer", "minimum": 0},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
                 },
@@ -196,6 +198,7 @@ pub(super) fn definitions(design_defaults: &DesignDefaults, native_subagents: bo
                 "type": "object",
                 "properties": {
                     "threadId": thread_id,
+                    "withSubthreads": {"type": "boolean", "description": "true also stops the subthreads its agent delegated."},
                     "reason": {"type": "string", "maxLength": 2000},
                     "clientRequestId": client_request_id,
                 },

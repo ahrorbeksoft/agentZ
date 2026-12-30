@@ -40,6 +40,7 @@ mod setup;
 mod task_holds;
 mod tasks;
 mod terminals;
+mod thread_kinds;
 mod threads;
 mod usage;
 mod workspaces;
@@ -957,7 +958,7 @@ impl Server {
     }
 
     fn project_thread_summary(&self, caller: Caller, thread: &projects::Thread) -> Value {
-        json!({
+        let mut summary = json!({
             "threadId": thread.id.0,
             "title": thread.title,
             "status": self.thread_status(thread.id),
@@ -968,7 +969,6 @@ impl Server {
                 .map(|id| self.agent_name(&AgentId::new(id.clone())).to_string()),
             "model": thread.model,
             "pinned": thread.is_pinned(),
-            "archived": thread.archived_at.is_some(),
             "createdBy": created_by(thread.created_by),
             "createdByApp": self.creating_app(thread.created_by),
             "createdByThreadId": match thread.created_by {
@@ -979,7 +979,9 @@ impl Server {
             "isCaller": caller.thread_id == Some(thread.id),
             "lastActivityAt": thread.last_activity_at.map(timestamp),
             "completedAt": thread.completed_at.map(timestamp),
-        })
+        });
+        self.describe_kind(thread, &mut summary);
+        summary
     }
 }
 

@@ -177,6 +177,10 @@ fn allowed_title(tool: &str) -> &str {
         "agentz_workspace_remove" => "Remove a worktree or pasture",
         "agentz_thread_restore" => "Restore a checkpoint",
         "agentz_artifact_delete" => "Delete an artifact",
+        "agentz_queue_remove" => "Delete a queued message",
+        "agentz_skill_github_add" => "Add skills from GitHub",
+        "agentz_instructions_set" => "Change every agent's instructions",
+        "agentz_account_pause" => "Pause an account",
         tool => catalog_wording(tool).map_or(tool, |wording| wording.base),
     }
 }
