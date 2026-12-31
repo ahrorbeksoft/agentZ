@@ -71,6 +71,7 @@ mod thread_menu;
 mod undo;
 #[cfg(test)]
 mod view_tests;
+mod working_time;
 
 use crate::touch_pan::TouchPan;
 use card_menus::{CardMenu, RowMenu};
@@ -274,6 +275,8 @@ pub struct Sidebar {
     /// How many of the keys, from ⌘1, do something else where the cursor is.
     jump_keys_taken: usize,
     _jump_hint_timer: Option<Task<()>>,
+    /// When a card's working time says something else, and the wait to draw it then.
+    working_time_tick: std::cell::RefCell<Option<(std::time::SystemTime, Task<()>)>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -375,6 +378,7 @@ impl Sidebar {
             jump_hint_cards: Vec::new(),
             jump_keys_taken: 0,
             _jump_hint_timer: None,
+            working_time_tick: Default::default(),
             _subscriptions: subscriptions,
         }
     }

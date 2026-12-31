@@ -177,7 +177,10 @@ impl Sidebar {
             (None, None | Some(ThreadStatus::Completed)) if has_woken => {
                 render_woke_mark(thread_id, "woke-mark", store.clone())
             }
-            (None, Some(status)) => render_status_pill(status).into_any_element(),
+            (None, Some(status)) => {
+                render_status_pill(status, self.working_time(&store, thread_id.thread, cx))
+                    .into_any_element()
+            }
             (None, None) => Label::new(time.unwrap_or_default())
                 .size(LabelSize::Small)
                 .color(Color::Muted)
@@ -228,8 +231,7 @@ impl Sidebar {
         // Offline, there's no server to take what they do.
         let has_hover_buttons =
             !is_renaming && !is_dragging && !is_offline && (is_archivable || has_unsent_text);
-        // Before Archive, as t3code's clock: an alarm clock, as the plain one is Waiting's. A
-        // thread waiting for the user isn't snoozed.
+        // Before Archive, as t3code's clock. A thread waiting for the user isn't snoozed.
         let snooze_button = (can_snooze && has_hover_buttons).then(|| {
             let place = ButtonPlace::default();
             render_card_button(

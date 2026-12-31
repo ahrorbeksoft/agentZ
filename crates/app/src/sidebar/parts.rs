@@ -231,14 +231,30 @@ pub(super) fn is_listed_in_sidebar(thread: &Thread) -> bool {
     thread.parent().is_none() && thread.remote_parent().is_none()
 }
 
-/// t3code's status pill: the status's icon and its label in the status color.
-pub(crate) fn render_status_pill(status: ThreadStatus) -> impl IntoElement {
-    h_flex().gap_1().child(render_status_icon(status)).child(
-        Label::new(status.label())
+/// t3code's status pill: the status's icon and its label in the status color, then how long a
+/// working thread has worked.
+pub(crate) fn render_status_pill(
+    status: ThreadStatus,
+    working_time: Option<SharedString>,
+) -> impl IntoElement {
+    let words = |words: SharedString| {
+        Label::new(words)
             .size(LabelSize::Small)
             .weight(FontWeight::MEDIUM)
-            .color(status.color()),
-    )
+            .color(status.color())
+    };
+    h_flex()
+        .gap_1()
+        .child(render_status_icon(status))
+        .child(words(status.label().into()))
+        .children(working_time.map(|time| {
+            div()
+                .debug_selector({
+                    let time = time.clone();
+                    move || format!("working-time-{time}")
+                })
+                .child(words(time))
+        }))
 }
 
 /// A chat's icon, in a slot as wide as a project's icon so names line up.

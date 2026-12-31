@@ -32,6 +32,9 @@ pub struct ProjectsSnapshot {
     /// When each working or waiting thread started to be: its turn's start, held while the
     /// work goes on after it and through the turns that work brings.
     pub busy_since: Vec<(ThreadId, SystemTime)>,
+    /// When each working thread's turn started, for how long its card says it has worked: the
+    /// turn's own time, so without the pause before a turn that went on by itself.
+    pub working_since: Vec<(ThreadId, SystemTime)>,
     /// Terminal threads running an agent CLI, with its name. The rest are plain shells.
     pub terminal_agents: Vec<(ThreadId, String)>,
     /// Terminal threads running a program in front of their shell, with its name.
@@ -157,6 +160,7 @@ impl ProjectsSnapshot {
             secret_threads: self.secret_threads.clone(),
             waiting_threads: self.waiting_threads.clone(),
             busy_since: self.busy_since.clone(),
+            working_since: self.working_since.clone(),
             terminal_agents: self.terminal_agents.clone(),
             terminal_commands: self.terminal_commands.clone(),
             terminal_folders: self.terminal_folders.clone(),

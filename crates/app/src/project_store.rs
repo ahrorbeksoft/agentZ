@@ -221,6 +221,21 @@ impl ProjectStore {
         finished
     }
 
+    /// Since when the thread has worked, while it shows as Working: its own turn's start, or
+    /// while only subthreads of it work, that of the one at it longest.
+    pub fn working_since(&self, id: ThreadId) -> Option<SystemTime> {
+        if self.thread_status(id) != Some(ThreadStatus::Working) {
+            return None;
+        }
+        self.store.working_since(id).or_else(|| {
+            self.store
+                .thread_and_subthreads(id)
+                .into_iter()
+                .filter_map(|id| self.store.working_since(id))
+                .min()
+        })
+    }
+
     /// Whether a turn runs in the thread or a subthread of it.
     fn has_turn_running(&self, id: ThreadId) -> bool {
         self.store

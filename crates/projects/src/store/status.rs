@@ -18,6 +18,11 @@ impl ProjectStore {
             self.working_threads.remove(&id)
         };
         if changed {
+            if working {
+                self.working_since.insert(id, crate::clock::now());
+            } else {
+                self.working_since.remove(&id);
+            }
             self.update_busy_since(id);
             if !working && !self.waiting_threads.contains(&id) {
                 self.complete_thread(id);
@@ -66,6 +71,20 @@ impl ProjectStore {
     /// from the turn that started them until the one that takes the last result ends.
     pub fn busy_since(&self, id: ThreadId) -> Option<SystemTime> {
         self.busy_since.get(&id).copied()
+    }
+
+    /// When the working thread's turn started ([`crate::ProjectsSnapshot::working_since`]).
+    pub fn working_since(&self, id: ThreadId) -> Option<SystemTime> {
+        self.working_since.get(&id).copied()
+    }
+
+    /// Takes the turn's own start for a thread marked working: one that went on by itself, or
+    /// was handed to this server, started before it was marked.
+    pub fn set_working_since(&mut self, id: ThreadId, since: SystemTime) {
+        if self.working_threads.contains(&id) && self.working_since.insert(id, since) != Some(since)
+        {
+            self.runtime_changed();
+        }
     }
 
     fn update_busy_since(&mut self, id: ThreadId) {

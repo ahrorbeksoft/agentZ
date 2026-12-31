@@ -149,3 +149,46 @@ fn the_search_shows_a_focus_ring_while_focused(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("sidebar-search-ring").is_none());
 }
+
+/// A working card says how long its turn has run, and one only its subthread works for how
+/// long that has; a thread that waits on the user says neither.
+#[gpui::test]
+fn working_cards_say_for_how_long(cx: &mut TestAppContext) {
+    let (_sidebar, store, cx) = new_sidebar(cx);
+    let ago = |seconds| crate::clock::now() - Duration::from_secs(seconds);
+    let mut subthread = thread(5, false, None);
+    subthread.task = Some(
+        serde_json::from_value(serde_json::json!({ "parent": 2, "task": "Look into it" }))
+            .expect("a task"),
+    );
+    show_snapshot(
+        &store,
+        ProjectsSnapshot {
+            threads: vec![
+                thread(1, false, None),
+                thread(2, false, None),
+                thread(3, false, None),
+                subthread,
+            ],
+            working_threads: vec![ThreadId(1), ThreadId(3), ThreadId(5)],
+            blocked_threads: vec![ThreadId(3)],
+            // Busy for hours with what the turns before it left running.
+            busy_since: vec![(ThreadId(1), ago(9_000))],
+            working_since: vec![
+                (ThreadId(1), ago(330)),
+                (ThreadId(3), ago(630)),
+                (ThreadId(5), ago(4_350)),
+            ],
+            ..Default::default()
+        },
+        cx,
+    );
+    let mut time_in = |card: &'static str, time: &'static str| {
+        let card = cx.debug_bounds(card).expect("the card");
+        let time = cx.debug_bounds(time).expect("its time");
+        assert!(card.contains(&time.center()), "{time:?} in {card:?}");
+    };
+    time_in("thread-card-1", "working-time-5m");
+    time_in("thread-card-2", "working-time-1h 12m");
+    assert!(cx.debug_bounds("working-time-10m").is_none());
+}

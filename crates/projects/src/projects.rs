@@ -368,6 +368,8 @@ pub struct ProjectStore {
     waiting_threads: HashSet<ThreadId>,
     /// [`ProjectsSnapshot::busy_since`]. Not persisted either.
     busy_since: BTreeMap<ThreadId, SystemTime>,
+    /// [`ProjectsSnapshot::working_since`]. Not persisted either.
+    working_since: BTreeMap<ThreadId, SystemTime>,
     /// Terminal threads running an agent CLI, by its name. Not persisted either.
     terminal_agents: BTreeMap<ThreadId, String>,
     /// Terminal threads running a program in front of their shell. Not persisted either.

@@ -212,6 +212,13 @@ impl Server {
                 (_, AgentThreadEvent::QuotaUpdated(pools)) => quota = Some(pools),
                 (ConnectionId::Thread(thread_id), AgentThreadEvent::WorkingChanged(working)) => {
                     self.projects.set_thread_working(thread_id, working);
+                    if let Some(since) = self
+                        .threads
+                        .get(&thread_id)
+                        .and_then(|thread| thread.turn_started_at())
+                    {
+                        self.projects.set_working_since(thread_id, since);
+                    }
                     message_sent |= working;
                     if working {
                         self.turn_started(thread_id);

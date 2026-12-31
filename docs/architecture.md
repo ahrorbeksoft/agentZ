@@ -1040,7 +1040,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   whose drawing here isn't Zed's solid one), two folders a pasture and the forked arrows a
   worktree (`project_info::workspace_icon`; in a menu before the words, with a check at the end
   of the picked one), and the alarm clock a snooze, crossed out for Wake Now (`AlarmClock`,
-  `AlarmClockOff`), as the plain clock is the status Waiting. The two sheets only copy and +
+  `AlarmClockOff`). The two sheets only copy and +
   only adds: a list shows its next rows with a chevron and gray words, "Show 12 more"
   (`show_more.rs`).
 - **Buttons that are only an icon** (`design/consistency`, topic 7) are all in the muted gray,
@@ -1214,6 +1214,11 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   blue, Waiting muted, Pending approval warning, Awaiting input the theme's purple (fourth
   player color, for t3code's indigo), Completed success, only while unseen; Woke warning.
   Each has a 14 px outline icon of its own, and none moves (How a thread stands, below).
+  Working says for how long after it, on a phone's row too, "42s", "5m", "1h 12m"
+  (`sidebar/working_time.rs`, t3code's `WorkingDuration`): since its turn started
+  (`ProjectsSnapshot::working_since`, from the agent thread's `turn_started_at`), or while only
+  subthreads work, since the one at it longest did. The sidebar draws again only as a time it
+  shows changes.
   A turn that failed says what went wrong in the error color where Completed would be, until
   the user retries or sends something (Failed turns, under Attention states), and doesn't
   recede. Project icons (slim rows too) and the
@@ -1255,7 +1260,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   itself (the sidebar's cards and the shells that run something, the phone's list, thread header
   and attention banner, the project picker) it has an icon of its own (`render_status_icon`), lucide's outlines in the status's
   color (`IconName::Status…`): a dashed circle for Working, ?, !, ✓ and × in a circle for Awaiting
-  input, Pending approval, Completed and Failed, and a clock for Waiting. At the corner of an
+  input, Pending approval, Completed and Failed, and Working's dashed circle with a dot in it for
+  Waiting (t3code's `CircleDotDashedIcon`). At the corner of an
   agent's icon (tabs, the line back, the lineage, the phone's rows, a subthread's mark) there's
   a small mark (`CornerMark`): a dot while it works, a muted one while it waits on background
   work, and else the same sign, filled (`icons/marks/`). It's cut out of the color behind it,
@@ -5796,8 +5802,8 @@ Designed in `design/sounds/` and `design/notifications/`.
   `waiting_threads` (`Server::is_waiting`: the turn ended with background work it waits for,
   or within 15 seconds of that ending by itself, while the agent is due to go on with its
   result, `AgentThread::is_waiting`, on ACP v2 (Background tasks); or with subthreads whose
-  end it hasn't heard of), `busy_since` (when each working or waiting thread last became so), and each
-  thread's `completed_at`, set once it's neither working nor waiting, so a thread completes
+  end it hasn't heard of), `busy_since` (when each working or waiting thread last became so),
+  `working_since` (when each working thread's turn started), and each thread's `completed_at`, set once it's neither working nor waiting, so a thread completes
   (and its sound plays) once its work is over, not as each subthread's result reaches it.
   Each client
   decides "done" against the

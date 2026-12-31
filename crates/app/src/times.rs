@@ -1,5 +1,5 @@
 //! How agentZ writes times, in one place (design/consistency, topic 11): how long something
-//! runs or took ([`format_elapsed`], [`format_duration`]) or still has to go
+//! runs or took ([`format_elapsed`], [`format_working`], [`format_duration`]) or still has to go
 //! ([`format_span`]), when it was or will be ([`format_moment`]), and how long ago it was
 //! ([`format_ago`], and [`format_relative_time`] where there's only room for "5m").
 
@@ -26,6 +26,28 @@ pub(crate) fn format_elapsed(duration: Duration) -> String {
         MINUTE..HOUR => format!("{}m {}s", seconds / MINUTE, seconds % MINUTE),
         _ => format!("{}h {}m", seconds / HOUR, seconds % HOUR / MINUTE),
     }
+}
+
+/// How long a thread has worked, as its card says it: "42s", "5m", "1h 12m". Whole minutes
+/// after the first (t3code's `formatWorkingDurationLabel`), so a list of them stands still.
+pub(crate) fn format_working(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    match seconds {
+        0..MINUTE => format!("{seconds}s"),
+        MINUTE..HOUR => format!("{}m", seconds / MINUTE),
+        _ => format!("{}h {}m", seconds / HOUR, seconds % HOUR / MINUTE),
+    }
+}
+
+/// How long until [`format_working`] says something else.
+pub(crate) fn until_working_changes(duration: Duration) -> Duration {
+    let step = if duration.as_secs() < MINUTE {
+        1_000
+    } else {
+        u128::from(MINUTE) * 1_000
+    };
+    let left = step - duration.as_millis() % step;
+    Duration::from_millis(u64::try_from(left).unwrap_or(1_000))
 }
 
 /// How long something took that has finished, a turn, a call or a subthread:
@@ -165,6 +187,25 @@ mod tests {
         assert_eq!(took(9_999), "9.9s");
         assert_eq!(took(10_000), "10s");
         assert_eq!(took(72_900), "1m 12s");
+    }
+
+    /// A card's time stands still between the moments it's drawn again at.
+    #[test]
+    fn a_working_time_is_drawn_again_as_it_changes() {
+        let mut worked = Duration::from_millis(58_400);
+        let mut said = Vec::new();
+        for _ in 0..4 {
+            said.push(format_working(worked));
+            let wait = until_working_changes(worked);
+            let just_before = worked + wait - Duration::from_millis(1);
+            assert_eq!(format_working(just_before), format_working(worked));
+            worked += wait;
+        }
+        assert_eq!(said, ["58s", "59s", "1m", "2m"]);
+        assert_eq!(
+            format_working(Duration::from_secs(HOUR + 12 * MINUTE + 59)),
+            "1h 12m"
+        );
     }
 
     #[test]

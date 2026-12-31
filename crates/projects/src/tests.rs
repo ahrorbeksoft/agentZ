@@ -429,12 +429,14 @@ fn a_waiting_thread_completes_once_its_work_is_over() {
     store.set_thread_working(thread, true);
     let since = store.busy_since(thread);
     assert!(since.is_some());
+    assert!(store.working_since(thread).is_some());
     store.set_thread_waiting(thread, true);
     store.set_thread_working(thread, false);
     assert_eq!(completed_at(&store), None);
     let copy = ProjectStore::from_snapshot(store.snapshot());
     assert!(copy.is_thread_waiting(thread));
     assert_eq!(copy.busy_since(thread), since);
+    assert_eq!(copy.working_since(thread), None);
 
     // Work it goes on with doesn't complete it either, until it ends, and it's been busy
     // since the first turn.
@@ -443,6 +445,11 @@ fn a_waiting_thread_completes_once_its_work_is_over() {
     store.set_thread_waiting(thread, false);
     assert_eq!(completed_at(&store), None);
     assert_eq!(store.busy_since(thread), since);
+    // It has worked only since its own turn began.
+    let working_since = store.working_since(thread);
+    assert!(working_since > since);
+    let copy = ProjectStore::from_snapshot(store.snapshot());
+    assert_eq!(copy.working_since(thread), working_since);
     store.set_thread_working(thread, false);
     assert!(completed_at(&store).is_some());
     assert_eq!(store.busy_since(thread), None);

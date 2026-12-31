@@ -671,6 +671,9 @@ impl Sidebar {
             match row.status {
                 Some(status) => {
                     let label = status.label();
+                    let working_time = self
+                        .store(machine, cx)
+                        .and_then(|store| self.working_time(&store, thread.id, cx));
                     h_flex()
                         .debug_selector(move || {
                             format!("phone-row-status-{}-{label}", key.thread.0)
@@ -679,6 +682,7 @@ impl Sidebar {
                         .gap_1()
                         .child(render_status_icon(status))
                         .child(words(label.into(), status.color()))
+                        .children(working_time.map(|time| words(time, status.color())))
                         .into_any_element()
                 }
                 None if thread.unsent_text.is_some() => {

@@ -245,6 +245,7 @@ impl ProjectStore {
             self.secret_threads.remove(&id);
             self.waiting_threads.remove(&id);
             self.busy_since.remove(&id);
+            self.working_since.remove(&id);
             self.changed();
         }
     }

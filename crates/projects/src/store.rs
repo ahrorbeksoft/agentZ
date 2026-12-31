@@ -72,6 +72,7 @@ impl ProjectStore {
             secret_threads: HashSet::default(),
             waiting_threads: HashSet::default(),
             busy_since: BTreeMap::new(),
+            working_since: BTreeMap::new(),
             terminal_agents: BTreeMap::new(),
             terminal_commands: BTreeMap::new(),
             terminal_folders: BTreeMap::new(),
@@ -277,6 +278,7 @@ impl ProjectStore {
             self.secret_threads.remove(&id);
             self.waiting_threads.remove(&id);
             self.busy_since.remove(&id);
+            self.working_since.remove(&id);
             self.terminal_agents.remove(&id);
             self.terminal_commands.remove(&id);
             self.terminal_folders.remove(&id);
@@ -325,6 +327,11 @@ impl ProjectStore {
             .iter()
             .map(|(id, since)| (*id, *since))
             .collect();
+        let working_since = self
+            .working_since
+            .iter()
+            .map(|(id, since)| (*id, *since))
+            .collect();
         ProjectsSnapshot {
             projects: self.projects.clone(),
             threads,
@@ -337,6 +344,7 @@ impl ProjectStore {
             secret_threads,
             waiting_threads,
             busy_since,
+            working_since,
             terminal_agents: self
                 .terminal_agents
                 .iter()
@@ -408,6 +416,7 @@ impl ProjectStore {
         self.secret_threads = snapshot.secret_threads.into_iter().collect();
         self.waiting_threads = snapshot.waiting_threads.into_iter().collect();
         self.busy_since = snapshot.busy_since.into_iter().collect();
+        self.working_since = snapshot.working_since.into_iter().collect();
         self.terminal_agents = snapshot.terminal_agents.into_iter().collect();
         self.terminal_commands = snapshot.terminal_commands.into_iter().collect();
         self.terminal_folders = snapshot.terminal_folders.into_iter().collect();
