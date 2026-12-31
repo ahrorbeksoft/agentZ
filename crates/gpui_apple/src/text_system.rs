@@ -16,8 +16,8 @@ use core_text::{
     font::{CTFont, CTFontNameSpecifier},
     font_collection::CTFontCollectionRef,
     font_descriptor::{
-        CTFontDescriptor, kCTFontOrientationDefault, kCTFontSlantTrait, kCTFontSymbolicTrait,
-        kCTFontWeightTrait, kCTFontWidthTrait,
+        CTFontDescriptor, CTFontTraits, kCTFontOrientationDefault, kCTFontSlantTrait,
+        kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
     },
     line::CTLine,
     string_attributes::{kCTFontAttributeName, kCTParagraphStyleAttributeName},
@@ -292,6 +292,25 @@ fn font_smoothing_allowed_by_user() -> bool {
     })
 }
 
+/// Whether a font reports every trait that `FontKitFont::properties` unwraps as a number.
+fn has_numeric_traits(traits: &CTFontTraits) -> bool {
+    // SAFETY: These are immutable string constants Core Text exports.
+    let required = unsafe {
+        [
+            kCTFontSymbolicTrait,
+            kCTFontWidthTrait,
+            kCTFontWeightTrait,
+            kCTFontSlantTrait,
+        ]
+    };
+    required.into_iter().all(|key| {
+        // `CFDictionary::get` panics when the key is missing.
+        traits
+            .find(key)
+            .is_some_and(|value| value.instance_of::<CFNumber>())
+    })
+}
+
 impl AppleTextSystemState {
     /// Faces without a family or PostScript name are skipped: font-kit's
     /// `MemSource` reads both through Core Text accessors that panic when a name
@@ -380,25 +399,7 @@ impl AppleTextSystemState {
             // We've seen a number of panics in production caused by calling font.properties()
             // which unwraps a downcast to CFNumber. This is an attempt to avoid the panic,
             // and to try and identify the incalcitrant font.
-            let traits = native_font.all_traits();
-            if unsafe {
-                !(traits
-                    .get(kCTFontSymbolicTrait)
-                    .downcast::<CFNumber>()
-                    .is_some()
-                    && traits
-                        .get(kCTFontWidthTrait)
-                        .downcast::<CFNumber>()
-                        .is_some()
-                    && traits
-                        .get(kCTFontWeightTrait)
-                        .downcast::<CFNumber>()
-                        .is_some()
-                    && traits
-                        .get(kCTFontSlantTrait)
-                        .downcast::<CFNumber>()
-                        .is_some())
-            } {
+            if !has_numeric_traits(&native_font.all_traits()) {
                 log::error!(
                     "Failed to read traits for font {full_name:?} (PostScript name {postscript_name:?})"
                 );

@@ -4025,23 +4025,36 @@ extern "C" fn attributed_substring_for_proposed_range(
     actual_range: *mut NSRange,
 ) -> *mut AnyObject {
     with_input_handler(this, |input_handler| {
-        let range = range.to_range()?;
-        if range.is_empty() {
-            return None;
-        }
-        let mut adjusted: Option<Range<usize>> = None;
-
-        let selected_text = input_handler.text_for_range(range.clone(), &mut adjusted)?;
-        if let Some(adjusted) = adjusted
-            && adjusted != range
-        {
-            unsafe { actual_range.write(NSRange::from(adjusted)) };
-        }
-        let string = NSAttributedString::from_nsstring(&NSString::from_str(&selected_text));
-        Some(Retained::autorelease_ptr(string).cast())
+        attributed_substring_for_range(range, actual_range, |range, adjusted| {
+            input_handler.text_for_range(range, adjusted)
+        })
     })
     .flatten()
     .unwrap_or(ptr::null_mut::<AnyObject>())
+}
+
+fn attributed_substring_for_range(
+    range: NSRange,
+    actual_range: *mut NSRange,
+    text_for_range: impl FnOnce(Range<usize>, &mut Option<Range<usize>>) -> Option<String>,
+) -> Option<*mut AnyObject> {
+    let range = range.to_range()?;
+    if range.is_empty() {
+        return None;
+    }
+    let mut adjusted: Option<Range<usize>> = None;
+
+    let selected_text = text_for_range(range.clone(), &mut adjusted)?;
+    if let Some(adjusted) = adjusted
+        && adjusted != range
+        && !actual_range.is_null()
+    {
+        // SAFETY: AppKit passes either null or a valid, writable `NSRange` out-pointer
+        // for `actualRange`, and `actual_range` was just checked to be non-null.
+        unsafe { actual_range.write(NSRange::from(adjusted)) };
+    }
+    let string = NSAttributedString::from_nsstring(&NSString::from_str(&selected_text));
+    Some(Retained::autorelease_ptr(string).cast())
 }
 
 // We ignore which selector it asks us to do because the user may have
@@ -4606,5 +4619,86 @@ mod tests {
                 .expect("test screen description ivar")
                 .load::<*mut AnyObject>(screen)
         }
+    }
+
+    #[test]
+    fn attributed_substring_handles_null_and_non_null_actual_range() {
+        autoreleasepool(|_| {
+            let substring = attributed_substring_for_range(
+                NSRange {
+                    location: 0,
+                    length: 5,
+                },
+                ptr::null_mut(),
+                |range, adjusted| {
+                    assert_eq!(range, 0..5);
+                    *adjusted = Some(1..4);
+                    Some("ell".to_owned())
+                },
+            )
+            .expect("expected attributed substring");
+            // SAFETY: `attributed_substring_for_range` returns an autoreleased
+            // `NSAttributedString` alive for the enclosing autorelease pool.
+            let text = unsafe {
+                let string: *mut AnyObject = msg_send![substring, string];
+                string.to_str().to_owned()
+            };
+            assert_eq!(text, "ell");
+
+            let mut actual_range = NSRange {
+                location: 0,
+                length: 0,
+            };
+            let substring = attributed_substring_for_range(
+                NSRange {
+                    location: 0,
+                    length: 5,
+                },
+                &mut actual_range,
+                |range, adjusted| {
+                    assert_eq!(range, 0..5);
+                    *adjusted = Some(1..4);
+                    Some("ell".to_owned())
+                },
+            )
+            .expect("expected attributed substring");
+            // SAFETY: `attributed_substring_for_range` returns an autoreleased
+            // `NSAttributedString` alive for the enclosing autorelease pool.
+            let text = unsafe {
+                let string: *mut AnyObject = msg_send![substring, string];
+                string.to_str().to_owned()
+            };
+            assert_eq!(text, "ell");
+            assert_eq!(
+                actual_range,
+                NSRange {
+                    location: 1,
+                    length: 3,
+                }
+            );
+
+            let mut untouched_range = NSRange {
+                location: 99,
+                length: 7,
+            };
+            assert!(
+                attributed_substring_for_range(
+                    NSRange {
+                        location: usize::MAX,
+                        length: 1,
+                    },
+                    &mut untouched_range,
+                    |_, _| panic!("overflowing range must not query input handler"),
+                )
+                .is_none()
+            );
+            assert_eq!(
+                untouched_range,
+                NSRange {
+                    location: 99,
+                    length: 7,
+                }
+            );
+        });
     }
 }

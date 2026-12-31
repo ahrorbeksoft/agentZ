@@ -3046,18 +3046,25 @@ impl Interactivity {
                     .and_then(|state| state.hover_state.as_ref())
                     .cloned()
             });
+            let has_hover_style = self.hover_style.is_some();
+            // An element without an ID keeps no state between frames, so compare
+            // with the hover this frame paints.
+            let painted_hovered = hitbox.is_hovered(window);
             let current_view = window.current_view();
 
             window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !has_hover_style {
+                    return;
+                }
                 let hovered = hitbox.is_hovered(window);
                 let was_hovered = hover_state
                     .as_ref()
-                    .is_some_and(|state| state.borrow().element);
-                if phase == DispatchPhase::Capture && hovered != was_hovered {
+                    .map_or(painted_hovered, |state| state.borrow().element);
+                if hovered != was_hovered {
                     if let Some(hover_state) = &hover_state {
                         hover_state.borrow_mut().element = hovered;
-                        cx.notify(current_view);
                     }
+                    cx.notify(current_view);
                 }
             });
         }
@@ -5051,6 +5058,116 @@ mod tests {
         cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true, false]);
+    }
+
+    /// A tap's position is the window's pointer position while its click is dispatched, and
+    /// nothing may stay hovered by it after, whatever draws the window next.
+    #[gpui::test]
+    fn a_touch_leaves_nothing_hovered(cx: &mut TestAppContext) {
+        let on_target: Point<Pixels> = point(px(50.), px(10.));
+        let tap: &[_] = &[on_target];
+        let pan: &[_] = &[on_target, point(px(50.), px(60.)), on_target];
+        for touch_path in [tap, pan] {
+            let hover_transitions = Rc::new(RefCell::new(Vec::new()));
+            let window = AnyWindowHandle::from(cx.add_window({
+                let hover_transitions = hover_transitions.clone();
+                move |_, _| HoverListenerLayoutTestView {
+                    target_left: px(40.),
+                    hover_transitions,
+                }
+            }));
+            let started = touch_path.first().map(|at| (TouchPhase::Started, *at));
+            let moved = touch_path.iter().skip(1).map(|at| (TouchPhase::Moved, *at));
+            let ended = touch_path.last().map(|at| (TouchPhase::Ended, *at));
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                for (phase, position) in started.into_iter().chain(moved).chain(ended) {
+                    window.dispatch_event(
+                        TouchEvent {
+                            id: TouchId(1),
+                            phase,
+                            position,
+                            predicted_position: None,
+                            force: None,
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                }
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            key_down(cx, window, "a");
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            assert_eq!(*hover_transitions.borrow(), [] as [bool; 0]);
+
+            // The mouse still hovers it, until it leaves the window.
+            cx.update_window(window, |_, window, cx| {
+                window.simulate_mouse_move(on_target, cx);
+            })
+            .unwrap();
+            assert_eq!(*hover_transitions.borrow(), [true]);
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseExitEvent {
+                        position: on_target,
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                for _ in 0..2 {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert_eq!(*hover_transitions.borrow(), [true, false]);
+        }
+    }
+
+    struct HoverWithoutIdTestView {
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for HoverWithoutIdTestView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div()
+                .size_full()
+                .child(div().size(px(40.)).hover(|style| style.bg(crate::red())))
+        }
+    }
+
+    #[gpui::test]
+    fn hover_style_without_an_id_repaints_only_as_it_changes(cx: &mut TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let renders = renders.clone();
+            |_, _| HoverWithoutIdTestView { renders }
+        });
+        let mut paints_hover_at = |x: f32| {
+            cx.simulate_mouse_move(point(px(x), px(10.)), None, Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|window, _| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == crate::red().into())
+            })
+        };
+        // The first move also changes the input modality, which redraws the window.
+        assert!(!paints_hover_at(100.));
+        let before = renders.get();
+        assert!(paints_hover_at(10.));
+        assert_eq!(renders.get(), before + 1);
+        assert!(paints_hover_at(20.));
+        assert_eq!(renders.get(), before + 1);
+        assert!(!paints_hover_at(100.));
+        assert_eq!(renders.get(), before + 2);
     }
 
     struct HoverListenerModeLayoutTestView {

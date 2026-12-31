@@ -105,7 +105,7 @@ impl Window {
         }
         // Each area under the position asks whether the scroll is its own, and none moves.
         self.scroll_latch.probe = Some(false);
-        self.mouse_position = position;
+        self.pointer.move_to(position);
         cx.propagate_event = true;
         let probe = ScrollEvent {
             position,

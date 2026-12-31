@@ -1,11 +1,10 @@
 use std::{
-    fs::File,
     io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
 };
 
 use calloop::{LoopHandle, PostAction};
-use filedescriptor::Pipe;
+use filedescriptor::{FileDescriptor, Pipe};
 use strum::IntoEnumIterator;
 use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
@@ -256,18 +255,22 @@ impl Clipboard {
     }
 
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
+        // The receiver creates the pipe, usually in blocking mode. Writing more
+        // than it holds would then stop the event loop until the receiver reads.
+        let mut fd = FileDescriptor::new(fd);
+        if let Err(err) = fd.set_non_blocking(true) {
+            log::error!("error preparing clipboard pipe: {err:?}");
+            return;
+        }
         let mut written = 0;
         self.loop_handle
             .insert_source(
-                calloop::generic::Generic::new(
-                    File::from(fd),
-                    calloop::Interest::WRITE,
-                    calloop::Mode::Level,
-                ),
-                move |_, file, _| {
-                    let file = unsafe { file.get_mut() };
+                calloop::generic::Generic::new(fd, calloop::Interest::WRITE, calloop::Mode::Level),
+                move |_, fd, _| {
+                    // SAFETY: The descriptor is only written to, not replaced or closed.
+                    let fd = unsafe { fd.get_mut() };
                     loop {
-                        match file.write(&bytes[written..]) {
+                        match fd.write(&bytes[written..]) {
                             Ok(n) if written + n == bytes.len() => {
                                 written += n;
                                 break Ok(PostAction::Remove);
@@ -288,6 +291,8 @@ impl Clipboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use calloop::EventLoop;
+    use std::{io::Read, os::unix::net::UnixStream, sync::mpsc, thread, time::Duration};
 
     #[test]
     fn an_image_is_offered_in_its_own_format_and_text_as_text() {
@@ -320,5 +325,42 @@ mod tests {
             Clipboard::bytes_for(&mixed, "image/png"),
             Some(vec![1, 2, 3])
         );
+    }
+
+    #[test]
+    fn sending_to_a_receiver_that_is_not_reading_does_not_block_the_event_loop() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let mut event_loop = EventLoop::<()>::try_new().unwrap();
+        let clipboard = Clipboard::new(connection, event_loop.handle());
+
+        // More than a pipe holds.
+        let bytes = (0..1u32 << 18)
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let (mut read, write) = std::io::pipe().unwrap();
+        let (dispatched, wait_for_dispatch) = mpsc::channel();
+        let receiver = thread::spawn(move || {
+            // The timeout only ends a failing test, by unblocking the event loop.
+            let event_loop_returned = wait_for_dispatch
+                .recv_timeout(Duration::from_secs(10))
+                .is_ok();
+            let mut received = Vec::new();
+            read.read_to_end(&mut received).unwrap();
+            (event_loop_returned, received)
+        });
+
+        clipboard.send_bytes(write.into(), bytes.clone());
+        event_loop.dispatch(Duration::ZERO, &mut ()).unwrap();
+        dispatched.send(()).ok();
+        while !receiver.is_finished() {
+            event_loop
+                .dispatch(Duration::from_millis(10), &mut ())
+                .unwrap();
+        }
+
+        let (event_loop_returned, received) = receiver.join().unwrap();
+        assert!(event_loop_returned, "the write blocked the event loop");
+        assert!(received == bytes, "received {} bytes", received.len());
     }
 }

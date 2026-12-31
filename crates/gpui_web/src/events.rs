@@ -1197,9 +1197,11 @@ impl WebWindowInner {
 
     fn register_pointer_enter(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
-        self.listen("pointerenter", move |_event: JsValue| {
+        self.listen("pointerenter", move |event: JsValue| {
+            let event: web_sys::PointerEvent = event.unchecked_into();
             {
                 let mut state = this.state.borrow_mut();
+                state.mouse_position = pointer_position_in_element(&event);
                 state.is_hovered = true;
             }
             this.with_callback(

@@ -1,14 +1,51 @@
 //! The Apple text system's tests: fonts, layout and rasterization through Core Text.
 
-use super::MAX_SIZED_FONTS;
+use super::{MAX_SIZED_FONTS, has_numeric_traits};
 use crate::AppleTextSystem;
 use anyhow::Context as _;
-use core_foundation::base::TCFType;
+use core_foundation::{
+    base::{CFType, TCFType},
+    dictionary::CFDictionary,
+    number::CFNumber,
+    string::CFString,
+};
+use core_text::font_descriptor::{
+    kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait, kCTFontWidthTrait,
+};
 use gpui::{
     Font, FontFallbacks, FontFeatures, FontId, FontRun, FontWeight, GlyphId, PlatformTextSystem,
     RenderGlyphParams, font, px,
 };
 use std::{borrow::Cow, sync::Arc};
+
+#[test]
+fn fonts_with_missing_or_malformed_traits_are_rejected() {
+    // SAFETY: These are immutable string constants Core Text exports.
+    let keys = unsafe {
+        [
+            kCTFontSymbolicTrait,
+            kCTFontWidthTrait,
+            kCTFontWeightTrait,
+            kCTFontSlantTrait,
+        ]
+        .map(|key| CFString::wrap_under_get_rule(key))
+    };
+    let traits = keys.map(|key| (key, CFNumber::from(0).into_CFType()));
+    let accepts = |traits: &[(CFString, CFType)]| {
+        has_numeric_traits(&CFDictionary::from_CFType_pairs(traits))
+    };
+    assert!(accepts(&traits));
+
+    for index in 0..traits.len() {
+        let mut missing = traits.to_vec();
+        missing.remove(index);
+        assert!(!accepts(&missing));
+
+        let mut malformed = traits.clone();
+        malformed[index].1 = CFString::new("0").into_CFType();
+        assert!(!accepts(&malformed));
+    }
+}
 
 #[test]
 fn color_glyph_support_is_detected_from_tables() {
