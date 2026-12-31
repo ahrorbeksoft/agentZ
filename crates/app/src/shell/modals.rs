@@ -15,6 +15,7 @@ use super::{Overlay, OverlayKind, Shell, ThreadView, reveal_project};
 use crate::add_project_modal::{AddProjectModal, AddProjectModalEvent};
 use crate::agent_login::LoginDialog;
 use crate::app_settings::MachineProfile;
+use crate::clone_project::{CloneProjectDialog, ProjectCloned};
 use crate::command_palette::CommandPalette;
 use crate::confirm_dialog::{ConfirmDialog, ConfirmRequest};
 use crate::connect_app_modal::ConnectAppModal;
@@ -31,13 +32,16 @@ use crate::snooze::{CustomSnoozeModal, EditSnoozeOptions};
 use crate::updates::UpdateDialog;
 use crate::user_account::UserAccountStore;
 use crate::user_account_modal::{UserAccountModal, UserAccountModalMode};
-use crate::{AddProject, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher};
+use crate::{
+    AddProject, CloneRepository, GoTo, ShowShortcuts, ToggleCommandPalette, ToggleProjectSwitcher,
+};
 
 impl OverlayKind {
     /// A dialog, centered, rather than a picker near the window's top.
     pub(super) fn is_dialog(self) -> bool {
         match self {
-            Self::Machine
+            Self::CloneProject
+            | Self::Machine
             | Self::ImportSkills
             | Self::AddSecret
             | Self::ProjectIcon
@@ -448,6 +452,44 @@ impl Shell {
         }
     }
 
+    pub(super) fn clone_repository(
+        &mut self,
+        _: &CloneRepository,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.machines.read(cx).clients().is_empty() {
+            // A browser with no machine yet has nowhere to clone to.
+            self.open_machine_modal(None, window, cx);
+        } else {
+            self.open_clone_dialog(None, None, window, cx);
+        }
+    }
+
+    /// The dialog that clones a repository, with what was pasted in Add Project.
+    fn open_clone_dialog(
+        &mut self,
+        machine: Option<MachineId>,
+        typed: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.make_room_for(OverlayKind::CloneProject, window, cx) {
+            return;
+        }
+        let dialog = cx.new(|cx| CloneProjectDialog::new(machine, typed, cx));
+        window.focus(&dialog.focus_handle(cx), cx);
+        let cloned = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
+            let ProjectCloned(project) = event;
+            this.dismiss_modal(window, cx);
+            reveal_project(&this.machines, *project, cx);
+        });
+        let overlay =
+            self.open_overlay(OverlayKind::CloneProject, dialog.clone(), None, window, cx);
+        overlay._subscriptions.push(cloned);
+        overlay.keep_draft(dialog, CloneProjectDialog::holds_draft);
+    }
+
     fn open_add_project_modal(
         &mut self,
         machine: Option<MachineId>,
@@ -495,6 +537,10 @@ impl Shell {
             AddProjectModalEvent::ChooseLocalFolder => {
                 this.dismiss_modal(window, cx);
                 this.pick_local_folders(window, cx);
+            }
+            AddProjectModalEvent::Clone { machine, typed } => {
+                this.dismiss_modal(window, cx);
+                this.open_clone_dialog(*machine, Some(typed.clone()), window, cx);
             }
         });
         self.open_overlay(OverlayKind::AddProject, modal, None, window, cx)

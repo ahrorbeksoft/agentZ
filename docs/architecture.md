@@ -1148,7 +1148,15 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   in the form Zed's telemetry sends, with when it was logged. Nothing is sent anywhere.
 - **Projects** (`project_store.rs`, `project_switcher.rs`, `project_info.rs`,
   `add_project_modal.rs`): Add Project's path starts at `~/`, and a `/` or `~` typed or
-  pasted right after it starts an absolute or home path in its place. Several projects with an "All projects" scope, custom names and icons,
+  pasted right after it starts an absolute or home path in its place. Clone Repository… (File,
+  the switcher, Welcome, a new thread's project menu, the palette) opens a dialog
+  (`clone_project.rs`) with the repository, the machine when there are several, and the folder,
+  filled in beside the machine's newest project until the user writes one. The repository is a
+  link, a page's address, `owner/repository` on GitHub, or a whole `git clone` or
+  `gh repo clone` command (`clone_project/link.rs`), whose folder is used and whose options
+  aren't. The machine's server clones it (`Request::CloneProject`, Clone and Move), so closing
+  the dialog doesn't stop it. A link pasted in Add Project gives its own row there, which opens
+  the same dialog. Several projects with an "All projects" scope, custom names and icons,
   favicons or monograms, git branches. The switcher is Zed's recent-projects popover. While
   chats are on, Chats comes second, under All projects (`design/chats-2` topic 2 A): the chat
   icon, "Chats", how many and the most urgent chat's status, with no gear, found by search as a
@@ -4832,7 +4840,7 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   new one".
 - **Welcome** (`welcome.rs`, `Shell::render_welcome`; Zed's Welcome page, picked in
   `design/empty-states/`): before the first project and the first agent, the window shows
-  "Welcome to agentZ" and Get started: Add Project…, Install an Agent… (the registry in
+  "Welcome to agentZ" and Get started: Add Project…, Clone Repository…, Install an Agent… (the registry in
   Settings › Agents, until an agent is installed on a machine), Add Machine… and Settings, with their keys. The sidebar only says
   "No projects yet". The first project opens a draft in it.
 - **Agent registry** (`registry`, `registry_store.rs`): install, update, uninstall from the ACP

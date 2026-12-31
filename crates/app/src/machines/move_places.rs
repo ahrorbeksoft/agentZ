@@ -278,7 +278,7 @@ fn folders_there(
 }
 
 /// Where a clone goes unless the user says otherwise: beside the machine's newest project.
-fn clone_folder(projects: &[Project], name: &str) -> String {
+pub(crate) fn clone_folder(projects: &[Project], name: &str) -> String {
     let beside = projects
         .iter()
         .max_by_key(|project| project.id.0)

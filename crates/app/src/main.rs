@@ -21,6 +21,7 @@ mod browser_data;
 #[cfg(target_family = "wasm")]
 mod browser_files;
 mod clock;
+mod clone_project;
 mod command_args;
 mod command_palette;
 mod confirm_dialog;
@@ -163,6 +164,8 @@ actions!(
         Quit,
         /// Adds one or more folders as projects.
         AddProject,
+        /// Clones a repository and adds it as a project.
+        CloneRepository,
         /// Opens the project switcher in the title bar.
         ToggleProjectSwitcher,
         /// Starts a new thread in the selected project.
@@ -288,6 +291,7 @@ fn init_for_test(cx: &mut App) {
     mcp_sign_in::init(cx);
     message_secret::init(cx);
     move_thread_dialog::init(cx);
+    clone_project::init(cx);
     agent_view::init(cx);
     diff_panel::init(cx);
     file_explorer::init(cx);
@@ -385,6 +389,7 @@ fn init_actions(cx: &mut App) {
         Menu::new("File").items([
             MenuItem::action("New Thread…", NewThread),
             MenuItem::action("Add Project…", AddProject),
+            MenuItem::action("Clone Repository…", CloneRepository),
             MenuItem::action("Switch Project…", ToggleProjectSwitcher),
             MenuItem::separator(),
             MenuItem::action("Open in Editor", OpenInEditor),
@@ -474,6 +479,7 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             message_secret::init(cx);
             move_thread_dialog::init(cx);
             add_project_modal::init(cx);
+            clone_project::init(cx);
             #[cfg(not(target_family = "wasm"))]
             machine_modal::init(cx);
             #[cfg(not(target_family = "wasm"))]

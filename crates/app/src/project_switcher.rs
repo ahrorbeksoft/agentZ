@@ -21,7 +21,7 @@ use crate::dialog_layout::{list_row_icon, picker_search_row};
 use crate::project_info::render_project_icon;
 use crate::sidebar::render_chat_icon;
 use crate::status_marks::render_status_icon;
-use crate::{AddProject, responsive};
+use crate::{AddProject, CloneRepository, responsive};
 use search_folding::{MatchRank, SearchQuery};
 
 mod machine_filter;
@@ -450,30 +450,56 @@ impl Render for ProjectSwitcher {
             )
             .children(self.render_machine_filter(cx))
             .child(
-                h_flex().p_1().border_t_1().border_color(divider).child(
-                    ButtonLike::new("add-project")
-                        .full_width()
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .px_1()
-                                .gap_2()
-                                .justify_between()
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .child(list_row_icon(IconName::FolderOpen))
-                                        .child(Label::new("Add Project…")),
-                                )
-                                .child(KeyBindingHint::for_action(&AddProject, cx)),
-                        )
-                        .on_click(cx.listener(|_, _, window, cx| {
-                            window.dispatch_action(Box::new(AddProject), cx);
-                            cx.emit(DismissEvent);
-                        })),
-                ),
+                v_flex()
+                    .p_1()
+                    .border_t_1()
+                    .border_color(divider)
+                    .child(foot_row(
+                        "add-project",
+                        "Add Project…",
+                        IconName::FolderOpen,
+                        AddProject,
+                        cx,
+                    ))
+                    .child(foot_row(
+                        "clone-repository",
+                        "Clone Repository…",
+                        IconName::GitBranch,
+                        CloneRepository,
+                        cx,
+                    )),
             )
     }
+}
+
+/// A row under the projects that adds one.
+fn foot_row(
+    id: &'static str,
+    label: &'static str,
+    icon: IconName,
+    action: impl gpui::Action,
+    cx: &mut Context<ProjectSwitcher>,
+) -> impl IntoElement {
+    ButtonLike::new(id)
+        .full_width()
+        .child(
+            h_flex()
+                .w_full()
+                .px_1()
+                .gap_2()
+                .justify_between()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(list_row_icon(icon))
+                        .child(Label::new(label)),
+                )
+                .child(KeyBindingHint::for_action(&action, cx)),
+        )
+        .on_click(cx.listener(move |_, _, window, cx| {
+            window.dispatch_action(action.boxed_clone(), cx);
+            cx.emit(DismissEvent);
+        }))
 }
 
 /// How a project matches what's typed, by its name, or by a folder or another machine it's in,

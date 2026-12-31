@@ -14,6 +14,7 @@ use gpui::{
 use text_input::{TextInput, TextInputEvent};
 use ui::{ListItem, ListItemSpacing, Tooltip, WithScrollbar as _, prelude::*};
 
+use crate::clone_project::CloneLink;
 use crate::controls::{NO_MATCHES, error_line};
 use crate::dialog_layout::{
     DialogFrame, PICKER_WIDTH, dialog_surface, in_sheet, sheet_header, sheet_header_action,
@@ -105,6 +106,11 @@ pub enum AddProjectModalEvent {
     ProjectAdded(ProjectKey),
     /// This Mac was picked; its folders come from the system's picker.
     ChooseLocalFolder,
+    /// A repository's link was typed in place of a folder or a machine.
+    Clone {
+        machine: Option<MachineId>,
+        typed: String,
+    },
 }
 
 pub struct AddProjectModal {
@@ -237,9 +243,29 @@ impl AddProjectModal {
         self.error = None;
         self.completes_when_listed = false;
         if let Step::Path(machine) = self.step {
-            self.browse(machine, cx);
+            if self.clone_link(cx).is_some() {
+                self.listing = Listing::default();
+                self._browse = Task::ready(());
+            } else {
+                self.browse(machine, cx);
+            }
         }
         self.update_rows(cx);
+    }
+
+    /// The repository whose link was pasted in place of a folder's path or a machine's name.
+    fn clone_link(&self, cx: &App) -> Option<CloneLink> {
+        CloneLink::pasted(self.input.read(cx).text())
+    }
+
+    fn clone_repository(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AddProjectModalEvent::Clone {
+            machine: match self.step {
+                Step::Machine => None,
+                Step::Path(machine) => Some(machine),
+            },
+            typed: self.input.read(cx).text().to_string(),
+        });
     }
 
     fn browse(&mut self, machine: MachineId, cx: &mut Context<Self>) {
@@ -355,6 +381,9 @@ impl AddProjectModal {
     }
 
     fn confirm(&mut self, _: &menu::Confirm, _: &mut Window, cx: &mut Context<Self>) {
+        if self.clone_link(cx).is_some() {
+            return self.clone_repository(cx);
+        }
         match self.step {
             Step::Machine => {
                 if let Some(machine) = self.machine_rows.get(self.selected_index).copied() {
@@ -568,8 +597,37 @@ impl AddProjectModal {
             .into_any_element()
     }
 
+    /// The one row in place of the others while a repository's link is typed.
+    fn render_clone_row(
+        &self,
+        link: &CloneLink,
+        sheet: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .debug_selector(|| "add-project-clone".into())
+            .child(
+                ListItem::new("add-project-clone")
+                    .inset(true)
+                    .spacing(ListItemSpacing::Sparse)
+                    .toggle_state(true)
+                    .when(sheet, |item| item.height(px(44.)))
+                    .start_slot(
+                        Icon::new(IconName::GitBranch)
+                            .size(IconSize::Small)
+                            .color(Color::Muted),
+                    )
+                    .child(Label::new(format!("Clone {}…", link.name)).truncate())
+                    .on_click(cx.listener(|this, _, _, cx| this.clone_repository(cx))),
+            )
+            .into_any_element()
+    }
+
     /// What the keys do on the selected row.
-    fn foot_text(&self) -> &'static str {
+    fn foot_text(&self, cx: &App) -> &'static str {
+        if self.clone_link(cx).is_some() {
+            return "Enter chooses where to clone it";
+        }
         match self.path_rows.get(self.selected_index) {
             _ if self.adding => "Adding…",
             Some(PathRow::Folder(_)) => "Tab or Enter opens the folder",
@@ -627,7 +685,8 @@ impl AddProjectModal {
 /// folder in home.
 fn restarted_path(typed: &str) -> Option<&str> {
     let rest = typed.strip_prefix("~/")?;
-    (rest.starts_with('/') || rest.starts_with('~')).then_some(rest)
+    (rest.starts_with('/') || rest.starts_with('~') || CloneLink::pasted(rest).is_some())
+        .then_some(rest)
 }
 
 /// The typed path with its last part replaced by `folder`, ending in `/` so the folder's own
@@ -645,7 +704,9 @@ impl Render for AddProjectModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let divider = cx.theme().colors().border;
         let sheet = in_sheet(window);
+        let clone = self.clone_link(cx);
         let rows: Vec<AnyElement> = match self.step {
+            _ if let Some(link) = &clone => vec![self.render_clone_row(link, sheet, cx)],
             Step::Machine => self
                 .machine_rows
                 .clone()
@@ -662,6 +723,7 @@ impl Render for AddProjectModal {
                 .collect(),
         };
         let note: Option<SharedString> = match (&self.step, &self.listing.error) {
+            _ if clone.is_some() => None,
             (Step::Machine, _) => rows.is_empty().then(|| NO_MATCHES.into()),
             (Step::Path(_), Some(error)) => Some(error.clone()),
             (Step::Path(_), None) => (self.first_folder().is_none()
@@ -731,7 +793,7 @@ impl Render for AddProjectModal {
                                     .border_t_1()
                                     .border_color(divider)
                                     .child(
-                                        Label::new(self.foot_text())
+                                        Label::new(self.foot_text(cx))
                                             .size(LabelSize::Small)
                                             .color(Color::Muted),
                                     ),
@@ -740,7 +802,7 @@ impl Render for AddProjectModal {
                 }
                 let action = matches!(self.step, Step::Path(_)).then(|| {
                     sheet_header_action(
-                        "Add",
+                        if clone.is_some() { "Clone" } else { "Add" },
                         self.adding,
                         cx.listener(|this, _, window, cx| this.confirm(&menu::Confirm, window, cx)),
                     )
@@ -823,6 +885,8 @@ mod tests {
         assert_eq!(restarted_path("~//tmp/azt/proj"), Some("/tmp/azt/proj"));
         assert_eq!(restarted_path("~/~/code"), Some("~/code"));
         assert_eq!(restarted_path("~//"), Some("/"));
+        let link = "https://github.com/zed-industries/zed";
+        assert_eq!(restarted_path(&format!("~/{link}")), Some(link));
         assert_eq!(restarted_path("~/projects/agentZ"), None);
         assert_eq!(restarted_path("/tmp//azt"), None);
         assert_eq!(restarted_path("~/"), None);

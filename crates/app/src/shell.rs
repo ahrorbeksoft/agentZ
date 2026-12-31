@@ -33,7 +33,7 @@ use crate::user_account::UserAccountStore;
 use crate::view_part::{ViewPart, still};
 use crate::welcome::{Section, SectionButton, render_welcome};
 use crate::window_decorations::{self, RoundedTopCorners as _};
-use crate::{AddProject, NewThread, OpenSettings};
+use crate::{AddProject, CloneRepository, NewThread, OpenSettings};
 
 mod account_menu;
 pub(crate) mod artifact_pages;
@@ -234,6 +234,7 @@ impl ThreadView {
 enum OverlayKind {
     NewThread,
     AddProject,
+    CloneProject,
     /// Add or edit a machine: over SSH in the app, by pairing in a browser.
     Machine,
     /// Add Skill's Import from Agents…, from Settings › Skills.
@@ -806,13 +807,21 @@ impl Shell {
             .is_some_and(|account| account.read(cx).is_signed_in());
         let get_started = Section::new("Get started")
             .when(has_machine, |section| {
-                section.button(SectionButton::for_action(
-                    "Add Project…",
-                    IconName::FolderOpen,
-                    &AddProject,
-                    focus,
-                    cx,
-                ))
+                section
+                    .button(SectionButton::for_action(
+                        "Add Project…",
+                        IconName::FolderOpen,
+                        &AddProject,
+                        focus,
+                        cx,
+                    ))
+                    .button(SectionButton::for_action(
+                        "Clone Repository…",
+                        IconName::GitBranch,
+                        &CloneRepository,
+                        focus,
+                        cx,
+                    ))
             })
             .when(!has_agent && has_machine, |section| {
                 section.button(SectionButton::new(
@@ -925,6 +934,7 @@ impl Render for Shell {
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::under_dialogs(Self::open_folder)))
+            .on_action(cx.listener(Self::under_dialogs(Self::clone_repository)))
             .on_action(cx.listener(Self::under_dialogs(Self::new_thread)))
             .when(Machines::chats_enabled(cx), |shell| {
                 shell.on_action(cx.listener(Self::under_dialogs(Self::new_chat)))

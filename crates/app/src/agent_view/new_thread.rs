@@ -6,7 +6,7 @@ use util::ResultExt as _;
 
 use crate::machines::{MachineId, Machines, ProjectKey};
 use crate::project_info::render_project_icon;
-use crate::{AddProject, NewChat};
+use crate::{AddProject, CloneRepository, NewChat};
 
 use super::composer::ComposerStyle;
 use super::{AgentView, with_scrollbar};
@@ -304,6 +304,14 @@ impl AgentView {
                             .icon(IconName::FolderOpen)
                             .icon_color(Color::Muted)
                             .handler(|window, cx| window.dispatch_action(Box::new(AddProject), cx)),
+                    )
+                    .item(
+                        ContextMenuEntry::new("Clone Repository…")
+                            .icon(IconName::GitBranch)
+                            .icon_color(Color::Muted)
+                            .handler(|window, cx| {
+                                window.dispatch_action(Box::new(CloneRepository), cx)
+                            }),
                     )
                 }))
             })

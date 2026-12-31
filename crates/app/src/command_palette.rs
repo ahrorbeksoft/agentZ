@@ -35,6 +35,10 @@ const SEARCH_TERMS: &[(&str, &[&str])] = &[
     ),
     // What it was called before.
     ("agentz::AddProject", &["open folder"]),
+    (
+        "agentz::CloneRepository",
+        &["git clone", "github", "add project"],
+    ),
 ];
 
 pub fn init(cx: &mut App) {
