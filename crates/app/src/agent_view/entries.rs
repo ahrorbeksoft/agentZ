@@ -109,7 +109,6 @@ impl AgentView {
         self.drop_stale_edit(cx);
         if !changed.is_empty() {
             self.forget_referring_calls();
-            self.sync_live_lines(cx);
         }
         self.lay_out_rows(&changed, cx);
     }

@@ -866,7 +866,6 @@ impl AgentView {
                         || !thread.state.background_tasks.is_empty()
                         || this.subthreads_at_work(cx).is_some()
                     {
-                        this.sync_live_lines(cx);
                         cx.notify();
                     }
                 });

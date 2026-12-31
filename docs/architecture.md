@@ -3856,9 +3856,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   answer costs, so each call's words are kept until it changes (`DescribedCalls`).
   While a call runs (`agent_view/tool_call_live.rs`, topic 33) its words shine and, from its
   first second, it says how long it has run, with Stop on hover where it can be stopped by
-  itself (Ctrl-C in agentZ's terminal, or the agent's own cancel); one dim line under it has
-  the last thing it printed, read again every second and as output comes. The line comes and
-  goes by its height, and a folded run's live line has the same.
+  itself (Ctrl-C in agentZ's terminal, or the agent's own cancel), on its one line: what it
+  prints shows once it's opened (the user's word of December 31, 2026, in place of topic 33 B's
+  last line under it).
   agentZ's own tools (`ToolCallKind::Own`) are known by a title that is one of their names, or
   that names the `agentz` server with one (`tool_calls::titles::own_tool_in_title`: `agentz___…`,
   `mcp__agentz__…`, "agentz/…", "(agentz MCP Server)", `agentz_…`), and get the agentZ mark and

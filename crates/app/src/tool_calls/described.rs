@@ -22,9 +22,6 @@ pub struct Described {
     pub icon: IconName,
     /// It says nothing to the user: a smaller, dimmer line without its icon.
     pub is_quiet: bool,
-    /// What it has so far is what it's doing, not what it was asked, so its row says it while
-    /// it runs.
-    pub tells_progress: bool,
     /// What it opens to.
     pub blocks: Vec<Block>,
     /// What an MCP call asked for, behind Request at its foot.
@@ -88,7 +85,6 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
                 false => IconName::Wrench,
             },
             is_quiet: false,
-            tells_progress: true,
             blocks: if tool_call.is_running() {
                 Vec::new()
             } else {
@@ -105,7 +101,6 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
                 label: call.label(tool_call, pages.len()),
                 icon: IconName::ToolWeb,
                 is_quiet: false,
-                tells_progress: false,
                 blocks: if tool_call.is_running() {
                     // What it has so far is only what was asked of the page.
                     Vec::new()
@@ -124,7 +119,6 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
             label: call.label(tool_call, referred),
             icon: call.icon(),
             is_quiet: call.is_quiet(),
-            tells_progress: !call.is_quiet(),
             blocks: call.blocks(tool_call, referred),
             request: Vec::new(),
         },
@@ -132,7 +126,6 @@ pub fn describe(tool_call: &ToolCall, referred: &Referred) -> Option<Described> 
             label: workflow.label(tool_call),
             icon: IconName::Network,
             is_quiet: false,
-            tells_progress: false,
             // Its card shows its agents (`agent_view/workflow_card.rs`), and one that failed
             // before it had any opens to the error.
             blocks: if failed {

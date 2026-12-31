@@ -14,7 +14,6 @@ use crate::tool_calls::{self, Described, Reference, Referred, ToolCallKind, comm
 
 use super::AgentView;
 use super::diff_lines::DiffLines;
-use super::tool_call_live::LiveLines;
 
 /// The most of a call's Markdown drawn until Show All: laying a whole book out on every frame
 /// would slow the conversation's scrolling.
@@ -32,7 +31,6 @@ pub(super) struct DescribedCalls {
     pub(super) opened_requests: HashSet<acp::ToolCallId>,
     /// The calls whose long Markdown is shown to its end.
     shown_whole: HashSet<acp::ToolCallId>,
-    pub(super) live: LiveLines,
 }
 
 /// An edit's diff as it's drawn.

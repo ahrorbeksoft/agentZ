@@ -293,10 +293,10 @@ fn running(started: Duration, output: &str) -> ToolCall {
     }
 }
 
-/// While a command runs its row says for how long, and under it is the last thing it printed,
-/// changing in place; the line goes as the command ends, and nothing jumps on the way.
+/// While a command runs its row says for how long, and stays one line whatever it prints, so
+/// nothing under it moves.
 #[gpui::test]
-fn a_running_command_shows_its_time_and_last_line(cx: &mut TestAppContext) {
+fn a_running_command_shows_its_time_on_one_line(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
     let thread = view.read_with(cx, |view, _| view.thread.clone());
     let show = |call: ToolCall, cx: &mut VisualTestContext| {
@@ -318,9 +318,9 @@ fn a_running_command_shows_its_time_and_last_line(cx: &mut TestAppContext) {
     cx.run_until_parked();
     open_work(&view, cx);
     let row = bounds("tool-call-row-1", cx);
-    // One that just began says neither.
+    let reply = bounds("conversation-row-2", cx);
+    // One that just began doesn't say it.
     assert!(cx.debug_bounds("tool-call-clock-1").is_none());
-    assert!(cx.debug_bounds("tool-call-last-line-1").is_none());
 
     show(
         running(Duration::from_secs(76), "Compiling a\nCompiling b\n"),
@@ -328,29 +328,8 @@ fn a_running_command_shows_its_time_and_last_line(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("tool-call-clock-1").is_some());
     settle_motion(cx);
-    let line = bounds("tool-call-last-line-1", cx);
-    assert_eq!(line.top(), row.bottom());
-    assert_eq!(line.size.height, px(18.));
     assert_eq!(bounds("tool-call-row-1", cx), row);
-    assert_eq!(
-        view.read_with(cx, |view, cx| {
-            let Some(Entry::ToolCall(call)) = view.thread.read(cx).entries().get(1) else {
-                return false;
-            };
-            view.has_live_line(&call.id)
-        }),
-        true
-    );
-
-    // Printing more changes the line in place.
-    show(
-        running(
-            Duration::from_secs(77),
-            "Compiling a\nCompiling b\nLinking\n",
-        ),
-        cx,
-    );
-    assert_eq!(bounds("tool-call-last-line-1", cx), line);
+    assert_eq!(bounds("conversation-row-2", cx), reply);
 
     let mut done = running(Duration::from_secs(78), "Compiling a\nLinking\nDone\n");
     done.status = acp::ToolCallStatus::Completed;
@@ -358,7 +337,6 @@ fn a_running_command_shows_its_time_and_last_line(cx: &mut TestAppContext) {
     settle_motion(cx);
     cx.executor().advance_clock(Duration::from_millis(250));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("tool-call-last-line-1").is_none());
     assert!(cx.debug_bounds("tool-call-clock-1").is_none());
     assert_eq!(bounds("tool-call-row-1", cx), row);
 }

@@ -317,8 +317,6 @@ impl AgentView {
         } else {
             Vec::new()
         };
-        let last_line =
-            self.render_live_last_line("tool-call-last-line", index, &[&tool_call.id], is_live, cx);
         let colors = cx.theme().colors();
         let row = h_flex()
             .id(("tool-call-row", index))
@@ -512,7 +510,6 @@ impl AgentView {
         });
         let content = v_flex()
             .child(row)
-            .children(last_line)
             .children(answer_line)
             .child(animated_height(
                 ("tool-call-motion", index),

@@ -344,7 +344,6 @@ impl AgentView {
     /// repeat one of them.
     fn render_live_line(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
         let start = group.entries.start;
-        let thread = self.thread.read(cx);
         let running = self.running_step(group, cx);
         let running_line = running.map(|tool_call| {
             let (kind, sentence) = self.tool_call_kind(tool_call, cx);
@@ -356,26 +355,6 @@ impl AgentView {
             (tool_call, kind, line, repeats_its_row)
         });
         let repeats_a_row = matches!(running_line, Some((.., true)));
-        // The line under it follows whichever call the words name, and goes with the last.
-        let mut calls: Vec<&acp::ToolCallId> = thread.entries()[group.entries.clone()]
-            .iter()
-            .filter_map(|entry| match entry {
-                Entry::ToolCall(tool_call)
-                    if !running.is_some_and(|call| call.id == tool_call.id) =>
-                {
-                    Some(&tool_call.id)
-                }
-                _ => None,
-            })
-            .collect();
-        calls.extend(running.map(|call| &call.id));
-        let last_line = self.render_live_last_line(
-            "work-live-last-line",
-            start,
-            &calls,
-            running.is_some() && !repeats_a_row,
-            cx,
-        );
         let row_group = SharedString::from(format!("work-live-{start}"));
         let arrow = self.render_row_arrow(
             format!("work-live-arrow-{start}"),
@@ -446,7 +425,6 @@ impl AgentView {
             .hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(start, cx)))
             .child(line)
-            .children(last_line)
             .into_any_element()
     }
 
