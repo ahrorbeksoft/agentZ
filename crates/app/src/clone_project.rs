@@ -254,11 +254,15 @@ impl CloneProjectDialog {
                 .debug_selector(|| "clone-machine".into())
                 .gap_1()
                 .child(field_label("Machine"))
+                // As wide as its name, not the dialog.
                 .child(
-                    DropdownMenu::new("clone-machine", label, menu)
-                        .style(DropdownStyle::Bordered)
-                        .trigger_icon(IconName::ChevronDown)
-                        .disabled(self.cloning),
+                    h_flex().child(
+                        DropdownMenu::new("clone-machine", label, menu)
+                            .style(DropdownStyle::Bordered)
+                            .trigger_size(ButtonSize::Medium)
+                            .trigger_icon(IconName::ChevronDown)
+                            .disabled(self.cloning),
+                    ),
                 )
                 .into_any_element(),
         )
@@ -300,7 +304,7 @@ impl Render for CloneProjectDialog {
                 dialog_body(window)
                     .child(dialog_heading(
                         "Clone a repository",
-                        "It’s added as a project once it’s here.",
+                        "It’s added as a project once it’s cloned.",
                         window,
                         cx,
                     ))
