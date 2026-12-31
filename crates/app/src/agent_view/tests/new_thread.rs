@@ -410,6 +410,23 @@ fn a_first_message_waits_for_its_new_worktree(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-thread").is_none());
     assert!(cx.debug_bounds("workspace-setup").is_some());
     assert!(cx.debug_bounds("workspace-setup-retry").is_none());
+    // The second half of a double click on Send, whose place Stop took, stops nothing.
+    let stop = cx.debug_bounds("stop-generation").expect("Stop").center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: stop,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: stop,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let stops = Request::Cancel(agentz_protocol::ConnectionId::Thread(ThreadId(1)));
+    assert!(!sent(&client, cx).contains(&stops));
     click_on("stop-generation", cx);
     assert!(
         sent(&client, cx).contains(&Request::Cancel(agentz_protocol::ConnectionId::Thread(

@@ -9,7 +9,7 @@
 //! (`design/mobile-view`, topic 8), without the tooltips a touch screen can't show.
 
 use agentz_protocol::workspace::WorkspaceSetup;
-use gpui::{AnyElement, Context, Pixels};
+use gpui::{AnyElement, ClickEvent, Context, Pixels};
 use ui::{Tooltip, prelude::*};
 
 use super::AgentView;
@@ -82,10 +82,14 @@ impl AgentView {
                 // Stops the turn itself rather than dispatching Escape's Cancel from the
                 // focus: in a browser the press moves focus off the composer first, and the
                 // action then never reached it.
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     // Not also the pill's own grow-click on a phone.
                     cx.stop_propagation();
-                    this.stop_turn(cx);
+                    // Stop takes Send's place once it's clicked, so the second half of a
+                    // double click lands here (t3code's `stopPressRepeatsSend`).
+                    if event.click_count() < 2 {
+                        this.stop_turn(cx);
+                    }
                 }))
                 .child(
                     div().debug_selector(|| "ICON-Stop".into()).child(
