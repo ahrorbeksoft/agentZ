@@ -1,0 +1,21 @@
+// agentz-telemetry.1lc.uz: the page of agentZ's usage numbers, for its owner (`worker.ts`). The
+// tables are the web app's (`site/web/migrations/0008_telemetry.sql`), applied with it.
+{
+  "name": "agentz-telemetry",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "agentz-telemetry.1lc.uz", "custom_domain": true }],
+  "vars": {
+    // The Cloudflare Access application over the site, whose token the Worker checks.
+    "ACCESS_TEAM_DOMAIN": "delicate-boat-405c.cloudflareaccess.com",
+    "ACCESS_AUD": "6a77d97d8f2a1804971541ba3c4ed5b524e1ce0706c2cccb39ac4a09832f4e1d"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentz-accounts",
+      "database_id": "293a957b-811f-4c1b-9fac-15c8456f832b"
+    }
+  ]
+}

@@ -149,11 +149,10 @@ test("a build whose files are gone already neither takes over nor keeps the page
   assert.ok(!worker.stores.get(`agentz-assets-${BUILD}`).has(gone));
 });
 
-test("the pages that aren't the app's always come from the network", () => {
+test("the page that lets a connected app in always comes from the network", () => {
   const worker = load();
   assert.ok(worker.answersPage("/settings"));
   assert.ok(!worker.answersPage("/oauth/authorize?client_id=x"));
-  assert.ok(!worker.answersPage("/telemetry"));
 });
 
 function appWindow(url) {

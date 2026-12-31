@@ -1,0 +1,28 @@
+# Publishes the page of agentZ's usage numbers to agentz-telemetry.1lc.uz (site/telemetry) when it
+# changes on main, or by hand. Needs the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets.
+name: Publish telemetry page
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/telemetry/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telemetry
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to agentz-telemetry.1lc.uz
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - working-directory: site/telemetry
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.173.1 deploy

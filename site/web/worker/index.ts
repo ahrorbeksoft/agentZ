@@ -13,7 +13,7 @@ import {
   reclaimIdleTunnels,
 } from "./relay.ts";
 import { base64Url, machineTokenOf } from "./relay_access.ts";
-import { deleteOldReports, serveTelemetry, takeReport } from "./telemetry.ts";
+import { deleteOldReports, takeReport } from "./telemetry.ts";
 import { serveWasm } from "./wasm.ts";
 
 export interface D1PreparedStatement {
@@ -47,9 +47,6 @@ export interface Env {
   MAX_TUNNELS_PER_USER?: string;
   RELAY_IDLE_RECLAIM_SECS?: string;
   CF_API_BASE_URL?: string;
-  /** Cloudflare Access's team domain and /telemetry's application (`telemetry.ts`). */
-  ACCESS_TEAM_DOMAIN?: string;
-  TELEMETRY_ACCESS_AUD?: string;
   /** Ed25519 private key (PKCS #8 DER, base64) signing Cloud Relay access (relay_access.ts). */
   RELAY_SIGNING_KEY?: string;
   /** Set once connected apps are let in (apps_oauth.ts); without it their paths answer 404. */
@@ -848,13 +845,11 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const isApps = url.pathname === "/mcp" || url.pathname.startsWith("/.well-known/");
-    const isTelemetry = url.pathname === "/telemetry" || url.pathname.startsWith("/telemetry/");
-    if (isApps || isTelemetry || url.pathname.startsWith("/api/")) {
+    if (isApps || url.pathname.startsWith("/api/")) {
       // D1 drops a query now and then. Uncaught, Cloudflare answers with a page of HTML.
       try {
         if (url.pathname === "/mcp") return await handleMcp(request, env);
         if (isApps) return await wellKnown(request, env);
-        if (isTelemetry) return await serveTelemetry(request, env);
         return await handleApi(request, env);
       } catch (error) {
         console.error(`${request.method} ${url.pathname}:`, error);

@@ -106,5 +106,5 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Test the accounts Worker
-        run: node --test site/web/worker/worker.test.mjs site/web/worker/wasm.test.mjs site/web/sw.test.mjs site/web/oauth/derive.test.mjs site/web/dictation-worker.test.mjs
+      - name: Test the Workers
+        run: node --test site/web/worker/worker.test.mjs site/telemetry/telemetry.test.mjs site/web/worker/wasm.test.mjs site/web/sw.test.mjs site/web/oauth/derive.test.mjs site/web/dictation-worker.test.mjs

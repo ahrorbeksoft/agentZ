@@ -1,15 +1,15 @@
-// The page at /telemetry: how many use agentZ, for its owner alone (`telemetry.ts` lets them in
-// and answers /telemetry/data, which this draws). One file with no dependencies; names in the
+// The page: how many use agentZ, for its owner alone (`worker.ts` lets them in and answers /data,
+// which this draws). One file with no dependencies; names in the
 // data are set as text, never as HTML.
 
-export const TELEMETRY_PAGE = String.raw`<!doctype html>
+export const PAGE = String.raw`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>agentZ telemetry</title>
-<link rel="icon" href="/icon.svg">
+<link rel="icon" href="data:,">
 <style>
 :root {
   color-scheme: light;
@@ -328,7 +328,7 @@ async function load(range) {
   const mine = ++asked;
   grid.style.opacity = shown ? ".5" : "1";
   try {
-    const response = await fetch("/telemetry/data?days=" + range, { redirect: "manual" });
+    const response = await fetch("/data?days=" + range, { redirect: "manual" });
     // Access answers with its sign-in once the session is over.
     if (response.type === "opaqueredirect" || response.status === 401) return location.reload();
     if (!response.ok) throw new Error("the server answered " + response.status);

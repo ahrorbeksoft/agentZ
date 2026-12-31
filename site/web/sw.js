@@ -117,14 +117,11 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// The app's own pages: any path the Worker answers with index.html, not its API, files,
-// OAuth documents or the owner's telemetry.
+// The app's own pages: any path the Worker answers with index.html, not its API, files or
+// OAuth documents.
 function isAppPage(url) {
   const path = url.pathname;
   if (path.startsWith("/api/") || path.startsWith("/oauth/") || path.startsWith("/wasm/")) {
-    return false;
-  }
-  if (path === "/telemetry" || path.startsWith("/telemetry/")) {
     return false;
   }
   const name = path.slice(path.lastIndexOf("/") + 1);

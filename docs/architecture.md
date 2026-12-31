@@ -8066,7 +8066,7 @@ leaves out): what works, how each was tried, and what's left out and why.
     from an older build whose module is gone, reloads once; the assets answer the page in
     place of a file they don't have, which the Worker and `sw.js` take as missing.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, the Worker answering `/api/*`, `/wasm/*`, `/mcp`, `/.well-known/*` and `/telemetry`; unknown paths (`/pair`) load
+  agent.1lc.uz, the Worker answering `/api/*`, `/wasm/*`, `/mcp` and `/.well-known/*`; unknown paths (`/pair`) load
   the app. The 1lc.uz zone's
   "Security Headers" response-header rule in Cloudflare sets `Permissions-Policy:
   microphone=()` on every host, which forbids dictation's `getUserMedia` whatever the user
@@ -8095,12 +8095,14 @@ t3code").
 - **The Worker** (`site/web/worker/telemetry.ts`, `migrations/0008_telemetry.sql`): takes only
   reports whose every field has the form it should, at most 300 an hour from an address (kept in
   `rate_limits` for that hour, never with a report), and deletes them after 13 months.
-- **The page**, `https://agent.1lc.uz/telemetry` (`telemetry_page.ts`): daily, weekly (7 days) and
+- **The page**, <https://agentz-telemetry.1lc.uz> (`site/telemetry/`, a Worker of its own, `agentz-telemetry`,
+  reading the same database; `.github/workflows/telemetry.yml` publishes it when it changes. It
+  isn't at agent.1lc.uz, where the web app's service worker answers every address): daily, weekly (7 days) and
   monthly (30 days) users, stickiness, new users, messages, agents, platforms, versions and weekly
   retention, over 30 or 90 days. It's for the owner alone: a Cloudflare Access application
   ("agentZ telemetry", in Cloudflare, not in this repository) lets in only the account owner's
   Cloudflare login, and the Worker checks Access's token again (`ACCESS_TEAM_DOMAIN` and
-  `TELEMETRY_ACCESS_AUD` in `wrangler.jsonc`), answering 403 without one. An install is a user
+  `ACCESS_AUD` in its `wrangler.jsonc`), answering 403 without one. An install is a user
   here, so someone on two computers, or in the app and the browser, counts twice.
 
 ## User accounts and encrypted cloud sync

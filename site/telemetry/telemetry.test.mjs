@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import worker from "./index.ts";
-import { api, makeEnv } from "./test_support.mjs";
+import { api, makeEnv } from "../web/worker/test_support.mjs";
+import site from "./worker.ts";
 
 const TEAM = "team.cloudflareaccess.com";
 const AUDIENCE = "telemetry-aud";
@@ -17,7 +17,7 @@ function accessToken(claims = {}, key = privateKey) {
 }
 
 function telemetryEnv() {
-  return makeEnv({ ACCESS_TEAM_DOMAIN: TEAM, TELEMETRY_ACCESS_AUD: AUDIENCE });
+  return makeEnv({ ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUDIENCE });
 }
 
 /** Opens a page as a browser Access let in with `token`. */
@@ -30,7 +30,7 @@ async function open(env, path, token) {
   };
   try {
     const headers = token ? { "Cf-Access-Jwt-Assertion": token } : {};
-    return await worker.fetch(new Request(`https://agent.1lc.uz${path}`, { headers }), env);
+    return await site.fetch(new Request(`https://agentz-telemetry.1lc.uz${path}`, { headers }), env);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -62,13 +62,13 @@ test("only a sign-in through Access opens the telemetry", async () => {
     ["another team's", accessToken({ iss: "https://other.cloudflareaccess.com" })],
     ["an ended one", accessToken({ exp: Date.now() / 1000 - 1 })],
   ]) {
-    for (const path of ["/telemetry", "/telemetry/data"]) {
+    for (const path of ["/", "/data"]) {
       assert.equal((await open(env, path, token)).status, 403, `${what} at ${path}`);
     }
   }
-  assert.equal((await open(env, "/telemetry", accessToken())).status, 200);
+  assert.equal((await open(env, "/", accessToken())).status, 200);
   // Not set up, it lets nobody in.
-  assert.equal((await open(makeEnv(), "/telemetry", accessToken())).status, 403);
+  assert.equal((await open(makeEnv(), "/", accessToken())).status, 403);
 });
 
 test("users are counted by the day, week and month they were active in", async () => {
@@ -87,7 +87,7 @@ test("users are counted by the day, week and month they were active in", async (
     await env.DB.prepare(`INSERT INTO ${table} VALUES (${marks})`).bind(...values).run();
   }
 
-  const data = await (await open(env, "/telemetry/data?days=30", accessToken())).json();
+  const data = await (await open(env, "/data?days=30", accessToken())).json();
   assert.equal(data.days.length, 30);
   assert.equal(data.total, 3);
   const on = (days) => data.days.find(({ day }) => day === daysAgo(days));
@@ -124,7 +124,7 @@ test("retention counts who came back in the weeks after their first", async () =
   const monday = ((new Date().getUTCDay() + 6) % 7) + 28;
   await insert("a", monday, [monday, monday - 7, monday - 13, monday - 14]);
   await insert("b", monday, [monday, monday - 6, monday - 20]);
-  const { retention } = await (await open(env, "/telemetry/data", accessToken())).json();
+  const { retention } = await (await open(env, "/data", accessToken())).json();
   assert.equal(retention.length, 1);
   assert.equal(retention[0].week, daysAgo(monday));
   assert.equal(retention[0].size, 2);
@@ -146,6 +146,6 @@ test("a report that isn't one is refused whole", async () => {
     assert.equal((await report(env, "a", [{}, day])).status, 400, JSON.stringify(day));
   }
   assert.equal((await api(env, "POST", "/api/telemetry", { install: "me", days: [] })).status, 400);
-  const { total } = await (await open(env, "/telemetry/data", accessToken())).json();
+  const { total } = await (await open(env, "/data", accessToken())).json();
   assert.equal(total, 0);
 });
