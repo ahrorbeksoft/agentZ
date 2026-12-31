@@ -30,6 +30,7 @@ use crate::status_marks::render_failed_icon;
 use crate::tool_calls;
 
 use super::attachments::encode_base64;
+use super::generated_images::{GENERATED_IMAGE_SIZE, generates_image, saved_pictures};
 use super::work_groups::is_work;
 use super::{AgentView, ImagePlace, MarkdownKey};
 
@@ -105,10 +106,28 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let header = steps.start;
-        let images = viewed_work_images(&self.thread.read(cx).entries()[steps]);
+        let mut images = viewed_work_images(&self.thread.read(cx).entries()[steps]);
+        if images.iter().any(|image| image.is_generated) && self.reply_has_pictures(header, cx) {
+            images.retain(|image| !image.is_generated);
+        }
+        self.render_work_images(header, header, images, false, window, cx)
+    }
+
+    /// The images of the work from the entry `start` on, in the row of the entry `header`:
+    /// under the reply that has them, or under the work.
+    pub(super) fn render_work_images(
+        &self,
+        header: usize,
+        start: usize,
+        images: Vec<WorkImage>,
+        in_reply: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if images.is_empty() {
             return None;
         }
+        let kind = if in_reply { "generated" } else { "viewed" };
         let machine = self.client.read(cx).machine();
         let thread_id = self.thread_id;
         let source = |image: &WorkImage, thumbnail: bool| match &image.source {
@@ -129,7 +148,7 @@ impl AgentView {
                     machine,
                     thread_id,
                     path: path.clone(),
-                    entry: header + image.step,
+                    entry: start + image.step,
                 };
                 if thumbnail {
                     image.thumbnail()
@@ -152,7 +171,7 @@ impl AgentView {
         let mut viewer_index = 0;
         let mut thumbnails = Vec::with_capacity(images.len());
         for (index, image) in images.iter().enumerate() {
-            let name = format!("viewed-image-{header}-{index}");
+            let name = format!("{kind}-image-{header}-{index}");
             let frame = div()
                 .id(SharedString::from(name.clone()))
                 .debug_selector(move || name)
@@ -179,20 +198,31 @@ impl AgentView {
                 thumbnails.push(placeholder(frame, icon));
                 continue;
             }
-            let thumbnail = source(image, true);
+            let max_size = if image.is_generated {
+                GENERATED_IMAGE_SIZE
+            } else {
+                VIEWED_IMAGE_SIZE
+            };
+            let thumbnail = source(image, !image.is_generated);
             let shown = viewer_index;
             viewer_index += 1;
+            let place = if in_reply {
+                ImagePlace::Generated(index)
+            } else {
+                ImagePlace::Viewed(index)
+            };
             match load_image(&thumbnail, window, cx) {
                 None => {
                     self.loading_images
                         .borrow_mut()
-                        .insert((header, ImagePlace::Viewed(index)), thumbnail.clone());
+                        .insert((header, place), thumbnail.clone());
                     // Its size is only known once it's here: a slot as tall as most images take,
                     // so the conversation doesn't jump open under the image as it loads.
-                    let slot = gpui::size(
-                        VIEWED_IMAGE_SIZE.height * (16. / 9.),
-                        VIEWED_IMAGE_SIZE.height,
-                    );
+                    let slot = if image.is_generated {
+                        max_size
+                    } else {
+                        gpui::size(max_size.height * (16. / 9.), max_size.height)
+                    };
                     thumbnails.push(
                         frame
                             .bg(background)
@@ -209,7 +239,7 @@ impl AgentView {
                         frame
                             .cursor_zoom_in()
                             .child(
-                                FittedImage::new(ImageSource::Render(loaded), VIEWED_IMAGE_SIZE)
+                                FittedImage::new(ImageSource::Render(loaded), max_size)
                                     .map_image(|image| image.rounded(px(5.))),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -222,7 +252,7 @@ impl AgentView {
         }
         Some(
             h_flex()
-                .debug_selector(move || format!("viewed-images-{header}"))
+                .debug_selector(move || format!("{kind}-images-{header}"))
                 .flex_wrap()
                 .items_start()
                 .gap_2()
@@ -695,12 +725,14 @@ pub(super) struct WorkImage {
     pub(super) source: WorkImageSource,
     pub(super) name: SharedString,
     /// The last of the entries that viewed it, counted from the first of them.
-    step: usize,
+    pub(super) step: usize,
+    /// The agent made it.
+    pub(super) is_generated: bool,
     /// Only tools still running opened it, so its file may not be there yet.
     pub(super) pending: bool,
 }
 
-fn is_image_file(path: &Path) -> bool {
+pub(super) fn is_image_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
@@ -735,10 +767,11 @@ fn viewed_image_files(tool_call: &ToolCall) -> Vec<PathBuf> {
 pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
     let mut images: Vec<WorkImage> = Vec::new();
     let mut add =
-        |source: WorkImageSource, name: SharedString, step: usize, pending: bool| match images
-            .iter_mut()
-            .find(|image| image.source == source)
-        {
+        |source: WorkImageSource,
+         name: SharedString,
+         step: usize,
+         pending: bool,
+         is_generated: bool| match images.iter_mut().find(|image| image.source == source) {
             Some(image) => {
                 if !pending {
                     image.step = step;
@@ -749,6 +782,7 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
                 source,
                 name,
                 step,
+                is_generated,
                 pending,
             }),
         };
@@ -765,6 +799,7 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
         {
             continue;
         }
+        let is_generated = generates_image(tool_call);
         // A read of an image gives it back, which is then the image it viewed.
         if !tool_call.images.is_empty() {
             let name = tool_calls::file_path(tool_call)
@@ -777,17 +812,21 @@ pub(super) fn viewed_work_images(entries: &[Entry]) -> Vec<WorkImage> {
                     name.clone(),
                     step,
                     false,
+                    is_generated,
                 );
             }
             continue;
         }
-        for path in viewed_image_files(tool_call) {
+        let saved = is_generated.then(|| saved_pictures(tool_call));
+        let files = viewed_image_files(tool_call).into_iter();
+        for path in files.chain(saved.into_iter().flatten()) {
             let name = file_name(&path).unwrap_or_else(|| "Image".into());
             add(
                 WorkImageSource::File(path.to_string_lossy().into_owned()),
                 name,
                 step,
                 tool_call.is_running(),
+                is_generated,
             );
         }
     }

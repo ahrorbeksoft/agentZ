@@ -403,6 +403,7 @@ impl AgentView {
                         }
                     }
                 }
+                let generated = self.render_generated_images(index, text, window, cx);
                 v_flex()
                     .debug_selector(move || format!("agent-message-{index}"))
                     .group(group)
@@ -421,6 +422,7 @@ impl AgentView {
                                 this.text_size(self.message_text_size())
                             })
                             .children(content)
+                            .children(generated)
                             .children(self.message_long_press(index, cx)),
                     )
                     .when(has_footer, |this| {

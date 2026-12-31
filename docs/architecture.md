@@ -4400,6 +4400,13 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   otherwise. Every image is sized from its own size to fit its box whole (`text_input::FittedImage`):
   GPUI's `max_w` and `max_h` clamp each side alone, which stretched a tall image's preview and
   cut off its bottom in the viewer.
+- **Pictures an agent makes** (`agent_view/generated_images.rs`; t3code's
+  `appendGeneratedImageEmbeds`): one from Codex's "Image generation", or from a tool named for
+  it (`image_gen`, `generate_image`), shows at up to 480 px as soon as it's there, under its run
+  of work, and once the turn ends under the turn's reply, so it doesn't fold away with the work.
+  Not when the reply shows it itself, by the kept image or by the file the agent saved it to
+  (the image's `uri`, kept as one of the call's links). A turn with no reply keeps it under its
+  work. Codex offers the tool by the account's plan; agentZ neither adds nor hides it.
 - **Image markup** (`image_markup.rs` with `image_markup/editing.rs`, `image_markup/rendering.rs`
   and `image_markup/drawn_copy.rs`, `attachment_image/image_viewer.rs`, `agent_view/images.rs`; macOS Quick
   Look's Markup, picked in `design/composer-2/`, topics 4–6): the viewer opened from a

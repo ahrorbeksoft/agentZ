@@ -875,3 +875,62 @@ fn viewed_work_images_stay_cached_across_scroll_and_cap_pressure(cx: &mut TestAp
         "tight cap did not thrash active visible thumbnails"
     );
 }
+
+/// A picture the agent made shows large while its turn works, then under the reply, where it
+/// stays as the work folds away; a turn with no reply keeps it under its work.
+#[gpui::test]
+fn a_generated_picture_stays_in_view_once_its_turn_ends(cx: &mut TestAppContext) {
+    use acp::{ToolCallStatus::*, ToolKind::*};
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::Attachment { .. } => Some(Response::AttachmentData(
+                agentz_protocol::attachments::AttachmentData {
+                    mime_type: "image/png".into(),
+                    data: TALL_PNG.into(),
+                },
+            )),
+            _ => None,
+        })
+    });
+    let made = viewed_tool_call("Image generation", Other, Completed, &[], vec![image_id()]);
+    let show = |reply: Option<&str>, ended: bool, cx: &mut VisualTestContext| {
+        let mut entries = vec![Entry::UserMessage("Draw a cat".into()), made.clone()];
+        entries.extend(reply.map(|reply| Entry::AgentMessage(reply.into())));
+        let turn = agentz_protocol::thread::TurnTime {
+            entries_start: 1,
+            entries_end: entries.len(),
+            duration: Duration::from_secs(20),
+            agent: None,
+            model: None,
+            effort: None,
+            model_changes: Vec::new(),
+            outcome: agentz_protocol::thread::TurnOutcome::Completed,
+            ended_at: None,
+            failure: None,
+        };
+        thread.update(cx, |thread, cx| {
+            thread.set_entries_for_test(entries, cx);
+            thread.update_state_for_test(
+                |state| state.finished_turns = ended.then_some(turn).into_iter().collect(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    };
+
+    show(Some("Here's your cat."), true, cx);
+    assert!(cx.debug_bounds("tool-call-row-1").is_none(), "folded");
+    let picture = cx.debug_bounds("generated-image-2-0").expect("the picture");
+    assert!(picture.size.height > px(400.), "{picture:?}");
+    click_on("turn-head-1", cx);
+    settle_motion(cx);
+    assert!(cx.debug_bounds("viewed-image-1-0").is_none(), "only once");
+    assert!(cx.debug_bounds("generated-image-2-0").is_some());
+
+    show(None, true, cx);
+    let picture = cx.debug_bounds("viewed-image-1-0").expect("the picture");
+    assert!(picture.size.height > px(400.), "{picture:?}");
+}

@@ -335,6 +335,13 @@ impl AgentThread {
                             tool_content.images.push(id);
                             tool_content.image_sizes.push(size);
                         }
+                        // Where Codex saved a picture it made.
+                        if let Some(uri) = image.uri.filter(|uri| Path::new(uri).is_absolute()) {
+                            tool_content.links.push(ToolLink {
+                                name: path_name(Path::new(&uri)),
+                                uri,
+                            });
+                        }
                     }
                     // Devin's preview of a command (`tool://preview`) is the command again.
                     acp::ContentBlock::ResourceLink(link) if !link.uri.starts_with("tool://") => {

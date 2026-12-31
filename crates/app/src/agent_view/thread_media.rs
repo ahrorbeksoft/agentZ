@@ -84,7 +84,7 @@ fn media_in(entries: &[Entry], folder: Option<&Path>) -> Vec<ThreadMedia> {
 }
 
 /// Each `[…](url)` in a message, and whether it's an image's, with a `!` before it.
-fn links(text: &str) -> impl Iterator<Item = (bool, &str)> {
+pub(super) fn links(text: &str) -> impl Iterator<Item = (bool, &str)> {
     text.match_indices("](").filter_map(move |(at, opening)| {
         let rest = &text[at + opening.len()..];
         let url = match rest.strip_prefix('<') {

@@ -45,6 +45,7 @@ mod files;
 mod find;
 mod forks;
 mod format;
+mod generated_images;
 mod handoffs;
 pub(crate) mod header;
 mod images;
@@ -254,6 +255,8 @@ enum ImagePlace {
     Markdown { part: usize, offset: usize },
     /// An image the turn's work viewed, under its work group's line, by its place there.
     Viewed(usize),
+    /// A picture the turn made, under its reply, by its place there.
+    Generated(usize),
 }
 /// The [`MarkdownKey`] part holding what the agent sent of a tool call, once the user asked
 /// to see it.
