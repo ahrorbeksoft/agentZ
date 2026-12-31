@@ -18,8 +18,8 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#131417" />
     <script>
-      // Apply the user's saved theme colors, sidebar visibility and route synchronously before
-      // first paint so the app-shell skeleton matches the rendered app with zero layout shift.
+      // Apply the user's saved theme colors, panels and route synchronously before first paint,
+      // so the outline is the app's own frame and nothing moves as the app takes over.
       (function () {
         const root = document.documentElement;
         const parts = location.pathname.split("/").filter(Boolean);
@@ -32,11 +32,39 @@
           route = "thread";
           try {
             if (sessionStorage.getItem("agentz-sk-draft") === location.pathname) {
-              route = "home";
+              route = "draft";
             }
           } catch (_) {}
         }
         root.dataset.route = route;
+
+        // The phone's pages, and the sidebar out of the way, where the app has them
+        // (`responsive.rs`).
+        const isTouch = matchMedia("(pointer: coarse)").matches;
+        const isPhone =
+          window.innerWidth < 640 || (isTouch && Math.min(screen.width, screen.height) < 500);
+        root.dataset.layout = isPhone ? "phone" : "desktop";
+        if (isTouch && window.innerWidth < 1024 && window.innerWidth < window.innerHeight) {
+          root.dataset.sidebar = "hidden";
+        }
+
+        // The panels as the user left them (`panel_layouts.rs`, `app_settings.rs`).
+        try {
+          const stored = (name) =>
+            JSON.parse(localStorage.getItem(`agentZ:/agentZ/${name}`) || "null") || {};
+          const settings = stored("settings.json");
+          const widths = stored("panel-widths.json");
+          const setWidth = (name, width) => {
+            if (typeof width === "number") root.style.setProperty(name, `${width}px`);
+          };
+          setWidth("--sidebar-width", widths.sidebar);
+          const thread = settings.panel_widths === "shared"
+            ? widths.shared
+            : widths.threads?.[parts.join("/")]?.widths;
+          setWidth("--panel-width", thread?.agent);
+          if (settings.thread_panel === "card") root.dataset.panel = "card";
+          if (route === "home" && !settings.machines?.length) root.dataset.route = "welcome";
+        } catch (_) {}
 
         const set = (name, value) => {
           if (typeof value === "string" && value) root.style.setProperty(name, value);
@@ -74,8 +102,7 @@
             if (saved.sidebarHidden) {
               root.dataset.sidebar = "hidden";
             }
-            // At phone width the browser's bar is over the phone header, the panel's color.
-            const isPhone = window.innerWidth < 640;
+            // On a phone the browser's bar is over the phone header, the panel's color.
             setThemeColor((isPhone && saved.panel) || saved.titleBar || saved.bg);
             return;
           }
@@ -140,8 +167,10 @@
         --fg: #f1f3f7;
         --muted: #8b93a1;
         --accent: #6aa2ff;
-        --sk-fill: color-mix(in srgb, var(--fg) 7.5%, transparent);
-        --sk-fill-strong: color-mix(in srgb, var(--fg) 12%, transparent);
+        --sk-fill: color-mix(in srgb, var(--fg) 8%, transparent);
+        --sk-fill-strong: color-mix(in srgb, var(--fg) 14%, transparent);
+        --sidebar-width: 290px;
+        --panel-width: 280px;
         --sat: env(safe-area-inset-top, 0px);
         --sab: env(safe-area-inset-bottom, 0px);
         --sal: env(safe-area-inset-left, 0px);
@@ -149,55 +178,14 @@
         color-scheme: dark;
       }
 
-      @media (max-width: 639px) {
-        /* A phone's page: its header (52px, under the notch) over the list or the thread. */
-        #loader .sk-titlebar {
-          height: calc(52px + var(--sat));
-          padding: var(--sat) 16px 0;
-          background: var(--panel);
-        }
-        #loader .sk-tabs,
-        #loader .sk-toolbar,
-        #loader .sk-home,
-        html[data-route="settings"] #loader .sk-titlebar {
-          display: none;
-        }
-        #loader .sk-settings-backdrop {
-          background: var(--editor);
-          padding-top: var(--sat);
-        }
-        html[data-route="home"] .sk-phone-list {
-          display: flex;
-        }
-        #loader .sk-thread-composer {
-          padding: 0 14px calc(8px + var(--sab));
-        }
-        #loader .sk-thread-composer .sk-composer-card {
-          height: 40px;
-          border-radius: 20px;
-        }
-        #loader .sk-thread-composer .sk-composer-card > * {
-          display: none;
-        }
-      }
-
-      .sk-phone-list {
-        display: none;
-        flex: 1;
-        min-height: 0;
-        flex-direction: column;
-        gap: 22px;
-        padding: 20px 16px;
-        overflow: hidden;
-      }
-
       /* A first visit downloads the app, which on a phone's connection takes long enough to
          wonder: it says so, and how far it is. */
       #downloading {
         display: none;
         position: absolute;
+        z-index: 2;
         left: 50%;
-        bottom: calc(96px + var(--sab));
+        bottom: 136px;
         transform: translateX(-50%);
         padding: 10px 16px;
         border-radius: 999px;
@@ -207,6 +195,10 @@
         font-size: 15px;
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
+      }
+
+      html[data-layout="phone"] #downloading {
+        bottom: calc(96px + var(--sab));
       }
 
       #downloading.shown {
@@ -256,26 +248,80 @@
         opacity: 0;
       }
 
-      /* Top title bar: 40px (matches TITLE_BAR_HEIGHT). */
-      .sk-titlebar {
-        position: relative;
-        height: 40px;
+      /* The outline is the app's own frame, at the app's own sizes (each says whose): its icons
+         where they never change, and bars for the words. */
+      .sk {
+        display: block;
         flex: none;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0 12px 0 8px;
-        background: var(--title-bar);
-        border-bottom: 1px solid var(--border);
+        height: 8px;
+        max-width: 100%;
+        border-radius: 4px;
+        background: var(--sk-fill);
       }
 
+      .sk.strong {
+        height: 10px;
+        border-radius: 5px;
+        background: var(--sk-fill-strong);
+      }
+
+      .sk.tile {
+        height: 16px;
+        background: var(--sk-fill-strong);
+      }
+
+      .sk.tile.icon {
+        height: 14px;
+      }
+
+      .sk.dot {
+        height: 14px;
+        border-radius: 50%;
+      }
+
+      .sk-icon {
+        display: block;
+        flex: none;
+        width: 14px;
+        height: 14px;
+        color: var(--muted);
+      }
+
+      .sk-icon.small {
+        width: 12px;
+        height: 12px;
+      }
+
+      .sk-icon.accent {
+        color: var(--accent);
+      }
+
+      .sk-spacer {
+        flex: 1;
+      }
+
+      /* Whole parts breathe together, so the browser keeps a few layers rather than one a bar. */
+      .sk-pulse {
+        animation: agentz-pulse 2s ease-in-out infinite;
+      }
+
+      /* On the line under the header, which both layouts have. */
       .sk-progress {
         position: absolute;
+        z-index: 2;
+        top: 38px;
         left: 0;
         right: 0;
-        bottom: -1px;
         height: 2px;
         overflow: hidden;
+      }
+
+      html[data-layout="phone"] .sk-progress {
+        top: calc(50px + var(--sat));
+      }
+
+      html[data-layout="phone"][data-route="sheet"] .sk-progress {
+        top: calc(106px + var(--sat));
       }
 
       .sk-progress-bar {
@@ -295,21 +341,20 @@
         transition: transform 160ms linear;
       }
 
-      .sk-spacer {
-        flex: 1;
+      html[data-layout="phone"] .sk-desktop {
+        display: none;
       }
 
-      /* Shell body under the 40px title bar. */
-      .sk-body {
+      .sk-desktop {
+        position: relative;
         flex: 1;
         min-height: 0;
         display: flex;
-        position: relative;
       }
 
-      /* Sidebar: 290px (matches SIDEBAR_WIDTH). */
+      /* The sidebar gives way to a thread with its panel, down to 220px (`panel_sizes.rs`). */
       .sk-sidebar {
-        width: 290px;
+        width: clamp(220px, 100vw - 800px, var(--sidebar-width));
         flex: none;
         display: flex;
         flex-direction: column;
@@ -317,225 +362,282 @@
         border-right: 1px solid var(--border);
       }
 
+      html[data-panel="card"] .sk-sidebar,
+      html:is([data-route="settings"], [data-route="sheet"], [data-route="welcome"]) .sk-sidebar {
+        width: clamp(220px, 100vw - 320px, var(--sidebar-width));
+      }
+
       html[data-sidebar="hidden"] .sk-sidebar {
         display: none;
       }
 
-      /* Sidebar search header: 36px (matches TOOLBAR_HEIGHT). */
-      .sk-sidebar-head {
-        height: 36px;
+      /* 40px rows: the window's top left and the threads' (TITLE_BAR_HEIGHT, TOOLBAR_HEIGHT). */
+      .sk-row {
+        height: 40px;
         flex: none;
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 0 8px 0 6px;
         border-bottom: 1px solid var(--border);
       }
 
-      .sk-sidebar-list {
+      .sk-top-left {
+        flex: none;
+        display: flex;
+        align-items: center;
+        padding-left: 12px;
+      }
+
+      .sk-top-left .sk-icon:nth-child(2) {
+        margin: 0 6px 0 16px;
+      }
+
+      .sk-top-left .sk {
+        margin-right: 7px;
+      }
+
+      .sk-search {
+        padding: 0 12px;
+        gap: 5px;
+      }
+
+      /* The list fades out rather than ending: how many threads there are isn't known. */
+      .sk-list {
         flex: 1;
         min-height: 0;
-        padding: 10px 8px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
         overflow: hidden;
+        padding: 6px 4px;
+        -webkit-mask-image: linear-gradient(#000 30%, transparent 85%);
+        mask-image: linear-gradient(#000 30%, transparent 85%);
       }
 
+      /* A thread's card, one every 82px (`thread_card.rs`). */
       .sk-card {
-        padding: 9px 10px;
-        border-radius: 8px;
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
+        height: 78px;
+        margin-bottom: 4px;
+        padding: 8px 10px 0;
       }
 
-      .sk-card-line {
+      .sk-card > div {
         display: flex;
         align-items: center;
-        gap: 7px;
-        min-width: 0;
+        gap: 6px;
+        height: 19px;
       }
 
-      .sk-archived {
-        height: 36px;
-        flex: none;
-        padding: 0 14px;
-        display: flex;
-        align-items: center;
-        gap: 8px;
+      .sk-card > div:nth-child(2) {
+        height: 32px;
       }
 
-      /* Sidebar foot: 44px (matches render_sidebar_foot). */
-      .sk-sidebar-foot {
+      /* `render_sidebar_foot`. */
+      .sk-foot {
         height: 44px;
         flex: none;
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 0 8px;
+        gap: 20px;
+        padding: 0 6px 0 15px;
         border-top: 1px solid var(--border);
       }
 
-      /* Main pane beside sidebar. */
+      .sk-foot .dot {
+        height: 22px;
+      }
+
       .sk-main {
         flex: 1;
         min-width: 0;
         display: flex;
         flex-direction: column;
         background: var(--editor);
+        container: sk-main / inline-size;
       }
 
-      /* Thread toolbar: 36px (matches TOOLBAR_HEIGHT). */
-      .sk-toolbar {
-        height: 36px;
-        flex: none;
+      html:is([data-route="settings"], [data-route="sheet"], [data-route="welcome"]) .sk-main > * {
+        display: none;
+      }
+
+      /* With no machine yet there are no threads: the app opens on its Welcome. */
+      html[data-route="welcome"] :is(.sk-list, .sk-phone-search, .sk-phone-rows, .sk-new) {
+        visibility: hidden;
+      }
+
+      .sk-header {
+        gap: 6px;
+        padding: 0 12px 0 11px;
+        background: var(--title-bar);
+      }
+
+      .sk-header > .sk-top-left {
+        display: none;
+        margin: 0 24px 0 -11px;
+      }
+
+      html[data-sidebar="hidden"] .sk-header > .sk-top-left {
+        display: flex;
+      }
+
+      .sk-crumbs {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 0 8px;
-        background: var(--title-bar);
-        border-bottom: 1px solid var(--border);
+        gap: 6px;
+        min-width: 0;
       }
 
-      .sk-thread-area {
+      .sk-crumbs .strong {
+        margin: 0 2px 0 14px;
+      }
+
+      .sk-header > .sk-icon + .sk-icon {
+        margin-left: 6px;
+      }
+
+      .sk-area {
         flex: 1;
         min-height: 0;
         display: flex;
-        container-name: sk-main;
-        container-type: inline-size;
       }
 
-      .sk-thread-col {
+      .sk-column {
         flex: 1;
         min-width: 0;
         display: flex;
         flex-direction: column;
-      }
-
-      /* Conversation skeleton (shown on /<machine>/<id>). */
-      .sk-convo {
-        flex: 1;
-        min-height: 0;
-        display: none;
-        flex-direction: column;
         align-items: center;
-        padding: 24px 20px;
-        overflow: hidden;
-      }
-
-      html[data-route="thread"] .sk-convo {
-        display: flex;
-      }
-
-      .sk-convo-inner {
-        width: 100%;
-        max-width: 736px;
-        display: flex;
-        flex-direction: column;
-        gap: 24px;
-      }
-
-      .sk-msg-user {
-        align-self: flex-end;
-        width: min(360px, 68%);
-        padding: 12px 14px;
-        border-radius: 14px;
-        background: var(--sk-fill);
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-
-      .sk-msg-agent {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        padding: 0 4px;
-      }
-
-      /* Composer wrapper at bottom of a thread: 16px sides, 12px bottom, max 736px. */
-      .sk-thread-composer {
-        display: none;
-        justify-content: center;
         padding: 0 16px 12px;
-        flex: none;
       }
 
-      html[data-route="thread"] .sk-thread-composer {
-        display: flex;
-      }
-
-      /* Home / new-thread view: centered max 680px (matches NEW_THREAD_WIDTH). */
-      .sk-home {
+      /* The conversation, 20px in from the composer's sides. It fades into it. */
+      .sk-talk {
         flex: 1;
         min-height: 0;
-        display: none;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 0 16px;
-      }
-
-      html[data-route="home"] .sk-home,
-      html[data-route="settings"] .sk-home,
-      html[data-route="sheet"] .sk-home {
-        display: flex;
-      }
-
-      .sk-home-inner {
-        width: 100%;
-        max-width: 680px;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 22px;
-      }
-
-      .sk-home-head {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 10px;
-      }
-
-      .sk-composer-card {
         width: 100%;
         max-width: 736px;
-        padding: 8px;
-        border-radius: 16px;
+        padding: 20px 20px 0;
+        overflow: hidden;
+        -webkit-mask-image: linear-gradient(#000 45%, transparent 97%);
+        mask-image: linear-gradient(#000 45%, transparent 97%);
+      }
+
+      .sk-asked {
+        width: fit-content;
+        max-width: 80%;
+        margin-left: auto;
+        padding: 14px 12px;
+        border-radius: 12px;
+        background: var(--sk-fill);
+      }
+
+      .sk-worked {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 40px;
+        margin: 24px 0 24px;
+        padding-left: 4px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-said {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        margin-bottom: 32px;
+      }
+
+      /* 736px wide in a thread, 680px in a new one (MAX_CONTENT_WIDTH, NEW_THREAD_WIDTH). */
+      .sk-composer {
+        flex: none;
+        width: 100%;
+        max-width: 736px;
+        height: 106px;
+        padding: 20px 8px 8px;
         border: 1px solid var(--composer-border);
+        border-radius: 16px;
         background: var(--surface);
         display: flex;
         flex-direction: column;
-        gap: 8px;
-      }
-
-      .sk-composer-input {
-        min-height: 44px;
-        padding: 6px 8px;
-        display: flex;
-        align-items: flex-start;
-      }
-
-      .sk-composer-foot {
-        height: 30px;
-        display: flex;
-        align-items: center;
         justify-content: space-between;
-        gap: 8px;
       }
 
-      .sk-composer-left,
-      .sk-composer-right {
+      .sk-composer > .sk {
+        margin-left: 1px;
+      }
+
+      .sk-tools {
         display: flex;
         align-items: center;
         gap: 6px;
+        height: 30px;
       }
 
-      /* Docked right thread panel: 280px (matches INSPECTOR_WIDTH), inline >= 840px. */
-      .sk-inspector {
-        width: 280px;
+      .sk-round,
+      .sk-model {
+        flex: none;
+        width: 30px;
+        height: 30px;
+        border-radius: 15px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .sk-round.attach {
+        margin-left: -1px;
+        background: color-mix(in srgb, var(--fg) 4%, transparent);
+      }
+
+      .sk-round.filled {
+        background: var(--sk-fill-strong);
+      }
+
+      .sk-round.outlined,
+      .sk-model {
+        border: 1px solid var(--border);
+      }
+
+      .sk-model {
+        width: 145px;
+        height: 28px;
+        gap: 8px;
+        border-radius: 8px;
+      }
+
+      /* "What should we build in …?" over a new thread's composer. */
+      .sk-question {
+        display: none;
+        flex: none;
+        height: 87px;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 13px;
+        gap: 23px;
+      }
+
+      .sk-question .strong {
+        height: 14px;
+        border-radius: 7px;
+      }
+
+      html:is([data-route="home"], [data-route="draft"]) .sk-column {
+        justify-content: center;
+        padding-bottom: 0;
+      }
+
+      html:is([data-route="home"], [data-route="draft"]) .sk-desktop .sk-talk {
+        display: none;
+      }
+
+      html:is([data-route="home"], [data-route="draft"]) .sk-question {
+        display: flex;
+      }
+
+      html:is([data-route="home"], [data-route="draft"]) .sk-composer {
+        max-width: 680px;
+      }
+
+      /* The docked thread panel, where the conversation keeps 560px beside it (`panes.rs`). */
+      .sk-panel {
+        width: clamp(240px, 100cqw - 560px, var(--panel-width));
         flex: none;
         display: flex;
         flex-direction: column;
@@ -543,97 +645,537 @@
         border-left: 1px solid var(--border);
       }
 
-      @container sk-main (max-width: 839px) {
-        .sk-inspector {
+      html[data-panel="card"] .sk-panel {
+        display: none;
+      }
+
+      @container sk-main (max-width: 799px) {
+        .sk-panel {
           display: none;
+        }
+        .sk-header > .sk-icon.accent {
+          color: var(--muted);
         }
       }
 
-      .sk-inspector-body {
+      .sk-block {
+        padding: 6px 14px 5px;
+        border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+      }
+
+      .sk-block:last-child {
+        border-bottom: 0;
+      }
+
+      .sk-block > div {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        height: 28px;
+      }
+
+      /* A name, its bar and its value, the bars starting together. */
+      .sk-block > .metric {
+        display: grid;
+        grid-template-columns: 68px 1fr auto;
+      }
+
+      html[data-route="thread"] .in-draft,
+      html:not([data-route="thread"]) .in-thread {
+        display: none;
+      }
+
+      .sk-block.places > div {
+        height: 32px;
+        padding: 0 8px;
+      }
+
+      .sk-block.places {
+        padding-block: 4px 3px;
+      }
+
+      .sk-block .meter {
+        height: 3px;
         flex: 1;
-        padding: 14px 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-        overflow: hidden;
       }
 
-      .sk-group {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
+      .sk-panel-foot {
+        border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
       }
 
-      .sk-inspector-foot {
-        padding: 12px;
-        border-top: 1px solid var(--border);
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-
-      /* Settings route shows the modal sheet centered over the shell. */
-      .sk-settings-backdrop {
+      /* A sheet over the dimmed window: 85% of what's under its top row (`sheet_size`). */
+      .sk-sheet-place {
         display: none;
         position: absolute;
         inset: 0;
-        background: rgba(0, 0, 0, 0.32);
+        padding-top: 40px;
+        background: rgba(0, 0, 0, 0.45);
         align-items: center;
         justify-content: center;
-        padding: 24px;
       }
 
-      html[data-route="settings"] .sk-settings-backdrop,
-      html[data-route="sheet"] .sk-settings-backdrop {
+      html:is([data-route="settings"], [data-route="sheet"]) .sk-sheet-place {
         display: flex;
       }
 
-      html[data-route="sheet"] .sk-settings-nav {
-        display: none;
-      }
-
-      .sk-settings-sheet {
-        width: min(1020px, 100%);
-        height: min(740px, 100%);
-        border-radius: 12px;
+      .sk-sheet {
+        width: min(clamp(860px, 85vw, 1020px), 100vw - 48px);
+        height: min(clamp(580px, 85vh - 34px, 820px), 100vh - 88px);
         border: 1px solid var(--border);
+        border-radius: 12px;
         background: var(--editor);
         display: flex;
         overflow: hidden;
       }
 
-      .sk-settings-nav {
-        width: 220px;
+      html[data-route="sheet"] .sk-settings,
+      html[data-route="settings"] .sk-usage {
+        display: none;
+      }
+
+      .sk-nav {
+        width: 226px;
         flex: none;
         background: var(--panel);
         border-right: 1px solid var(--border);
-        padding: 16px 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
       }
 
-      .sk-settings-content {
+      .sk-sheet-header {
+        height: 48px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 13px 0 20px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-nav .sk-sheet-header {
+        gap: 8px;
+        padding: 0 17px;
+      }
+
+      .sk-nav-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 32px;
+        margin: 0 6px 4px;
+        padding: 0 11px;
+        border-radius: 8px;
+      }
+
+      .sk-nav-row.selected {
+        background: var(--sk-fill);
+      }
+
+      .sk-nav-name {
+        height: 44px;
+        padding: 22px 14px 0;
+      }
+
+      .sk-nav-row + .sk-nav-name {
+        margin-top: -5px;
+      }
+
+      .sk-sheet-body {
         flex: 1;
-        padding: 20px 24px;
+        min-width: 0;
+      }
+
+      .sk-cards {
+        max-width: 704px;
+        margin: 0 auto;
+        padding: 31px 24px 0;
+      }
+
+      .sk-setting {
+        display: flex;
+        align-items: center;
+        height: 70px;
+        margin: 16px 0 30px;
+        padding: 0 16px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel);
+      }
+
+      .sk-setting > div {
+        flex: 1;
         display: flex;
         flex-direction: column;
         gap: 14px;
       }
 
-      /* Skeleton primitives. */
-      .sk {
+      .sk-setting .switch {
+        height: 18px;
+        border-radius: 9px;
+      }
+
+      .sk-usage .sk-segments {
+        height: 28px;
         border-radius: 6px;
+      }
+
+      .sk-lane {
+        display: flex;
+        align-items: center;
+        height: 44px;
+        padding: 0 20px;
+      }
+
+      .sk-usage .sk-lane .meter {
+        position: absolute;
+        left: 240px;
+        right: 20px;
+      }
+
+      .sk-usage .sk-lane {
+        position: relative;
+      }
+
+      .sk-lane .meter {
+        flex: 1;
+        height: 14px;
+        border-radius: 5px;
+      }
+
+      /* A phone's pages: a 52px header, under the notch, over one of the app's own pages. */
+      .sk-phone {
+        flex: 1;
+        min-height: 0;
+        display: none;
+        flex-direction: column;
+        background: var(--editor);
+      }
+
+      html[data-layout="phone"]:is([data-route="home"], [data-route="welcome"]) .sk-phone.list,
+      html[data-layout="phone"][data-route="thread"] .sk-phone.thread,
+      html[data-layout="phone"][data-route="draft"] .sk-phone.draft,
+      html[data-layout="phone"][data-route="settings"] .sk-phone.settings,
+      html[data-layout="phone"][data-route="sheet"] .sk-phone.usage {
+        display: flex;
+      }
+
+      .sk-phone .sk-icon {
+        width: 18px;
+        height: 18px;
+      }
+
+      .sk-phone .sk-icon.small {
+        width: 14px;
+        height: 14px;
+      }
+
+      .sk-phone-header {
+        flex: none;
+        height: calc(52px + var(--sat));
+        padding: var(--sat) 21px 0;
+        display: flex;
+        align-items: center;
+        gap: 21px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-phone-header .strong {
+        height: 12px;
+        border-radius: 6px;
+      }
+
+      .sk-phone-header .names {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .sk-phone-header .names .strong {
+        height: 10px;
+      }
+
+      .sk-phone.list {
+        background: var(--panel);
+      }
+
+      .sk-phone.list .sk-phone-header {
+        gap: 8px;
+      }
+
+      .sk-phone.list .sk-phone-header .sk-icon:nth-last-child(-n + 2) {
+        width: 20px;
+        height: 20px;
+      }
+
+      .sk-phone.list .sk-phone-header .sk-icon:nth-last-child(2) {
+        margin-right: 20px;
+      }
+
+      .sk-phone-search {
+        flex: none;
+        height: 38px;
+        margin: 8px 16px;
+        padding: 0 13px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        border-radius: 10px;
+        background: var(--editor);
+      }
+
+      .sk-phone-rows {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        padding-top: 23px;
+        -webkit-mask-image: linear-gradient(#000 35%, transparent 90%);
+        mask-image: linear-gradient(#000 35%, transparent 90%);
+      }
+
+      .sk-phone-rows > .sk {
+        margin: 0 16px 11px;
+      }
+
+      /* `phone_home.rs`: a row every 68px, a line under each. */
+      .sk-phone-row {
+        height: 68px;
+        padding: 0 16px;
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .sk-phone-row .tile {
+        height: 27px;
+        border-radius: 7px;
+      }
+
+      .sk-phone-row .lines {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .sk-phone-row .lines.end {
+        flex: none;
+        align-items: flex-end;
+      }
+
+      .sk-phone-row .lines .strong {
+        margin-bottom: 1px;
+      }
+
+      .sk-new {
+        position: absolute;
+        right: 16px;
+        bottom: calc(16px + var(--sab));
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--accent);
+      }
+
+      .sk-phone .sk-new .sk-icon {
+        width: 22px;
+        height: 22px;
+        color: var(--panel);
+      }
+
+      .sk-phone .sk-talk {
+        align-self: center;
+        padding: 14px 14px 0;
+      }
+
+      .sk-phone .sk-asked {
+        padding-block: 15px;
+        border-radius: 16px;
+      }
+
+      .sk-phone .sk-worked {
+        margin-top: 40px;
+      }
+
+      .sk-phone-composer {
+        flex: none;
+        height: calc(61px + var(--sab));
+        padding: 8px 10px 0;
+        display: flex;
+        gap: 6px;
+        border-top: 1px solid var(--border);
+      }
+
+      .sk-phone .sk-round {
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+      }
+
+      .sk-phone-composer > * {
+        height: 44px;
+        border: 1px solid var(--composer-border);
+        border-radius: 22px;
+        background: var(--surface);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .sk-phone-composer > .add {
+        width: 44px;
+      }
+
+      .sk-phone-composer > .field {
+        flex: 1;
+        gap: 4px;
+        padding: 0 4px 0 15px;
+      }
+
+      .sk-phone.draft .sk-column {
+        padding: 0 8px;
+      }
+
+      .sk-phone.draft .sk-question {
+        height: 71px;
+        padding-top: 11px;
+        gap: 20px;
+      }
+
+      .sk-phone.draft .sk-question .strong {
+        height: 11px;
+      }
+
+      .sk-phone.draft .sk-composer {
+        height: 108px;
+        padding: 19px 13px 5px;
+        border-radius: 20px;
+      }
+
+      .sk-phone.draft .sk-tools {
+        height: 40px;
+        gap: 10px;
+      }
+
+      .sk-phone.draft .sk-model {
+        width: 157px;
+        height: 40px;
+        border-radius: 20px;
+      }
+
+      .sk-places {
+        flex: none;
+        width: 100%;
+        margin-top: 8px;
+        padding: 5px 16px;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+      }
+
+      .sk-places > div {
+        height: 40px;
+        display: flex;
+        align-items: center;
+        gap: 13px;
+      }
+
+      .sk-phone.settings .sk-phone-header {
+        justify-content: space-between;
+      }
+
+      .sk-phone.settings .sk-phone-bar {
+        flex: none;
+        padding: 9px 2px;
+        background: var(--panel);
+      }
+
+      .sk-phone.settings .sk-phone-search {
+        margin-block: 0;
+      }
+
+      .sk-phone-group {
+        flex: none;
+        margin: 0 18px 25px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--surface);
+      }
+
+      .sk-phone-group > div {
+        height: 49px;
+        padding: 0 13px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .sk-phone-group > div + div {
+        border-top: 1px solid var(--border);
+      }
+
+      .sk-phone-group .tile {
+        height: 28px;
+        border-radius: 7px;
+      }
+
+      .sk-phone-group > .account {
+        height: 79px;
+      }
+
+      .sk-phone-group .account .dot {
+        height: 44px;
+      }
+
+      .sk-phone-body {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        padding-top: 13px;
+        -webkit-mask-image: linear-gradient(#000 50%, transparent);
+        mask-image: linear-gradient(#000 50%, transparent);
+      }
+
+      .sk-phone-body > .sk {
+        margin: 0 18px 12px;
+      }
+
+      .sk-phone.usage .sk-phone-header {
+        height: calc(108px + var(--sat));
+        padding-bottom: 56px;
+        position: relative;
+      }
+
+      .sk-phone.usage .sk-segments {
+        position: absolute;
+        left: 18px;
+        right: 18px;
+        bottom: 12px;
+        height: 44px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        display: flex;
+      }
+
+      .sk-phone.usage .sk-segments::before {
+        content: "";
+        width: 50%;
+        border-radius: 7px 0 0 7px;
         background: var(--sk-fill);
-        animation: agentz-pulse 1.6s ease-in-out infinite;
       }
 
-      .sk-strong {
-        background: var(--sk-fill-strong);
+      .sk-phone.usage .sk-lane {
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 12px;
+        height: 68px;
+        padding: 0 18px;
       }
 
-      .sk-circle {
-        border-radius: 999px;
+      .sk-phone.usage .sk-lane .meter {
         flex: none;
       }
 
@@ -710,38 +1252,20 @@
       @keyframes agentz-pulse {
         0%,
         100% {
-          opacity: 0.55;
+          opacity: 1;
         }
         50% {
-          opacity: 1;
+          opacity: 0.55;
         }
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .sk,
+        .sk-pulse,
         .sk-progress-bar {
           animation: none;
         }
         #loader {
           transition: none;
-        }
-      }
-
-      /* A phone shows no sidebar, and its sheets full screen. Last, to win over the rules above. */
-      @media (max-width: 639px) {
-        .sk-sidebar {
-          display: none;
-        }
-        .sk-settings-backdrop {
-          padding: 0;
-        }
-        .sk-settings-sheet {
-          border-radius: 0;
-          border: none;
-          height: 100%;
-        }
-        .sk-settings-nav {
-          display: none;
         }
       }
 
@@ -754,239 +1278,317 @@
   <body>
     <div id="loader" role="status" aria-live="polite">
       <span id="sr-status" class="sr-only">Loading agentZ…</span>
-      <header class="sk-titlebar" aria-hidden="true">
-        <div class="sk" style="width: 24px; height: 24px"></div>
-        <div class="sk" style="width: 112px; height: 24px"></div>
-        <div class="sk-spacer"></div>
-        <div class="sk sk-circle sk-strong" style="width: 26px; height: 26px"></div>
-        <div class="sk" style="width: 24px; height: 24px"></div>
-        <div class="sk-progress"><div class="sk-progress-bar"></div></div>
-      </header>
+      <!-- The app's icons (`assets/icons/`), in the text's color. -->
+      <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+        <defs>
+          <symbol id="i-threads-sidebar-left-open" viewBox="0 0 16 16" fill="none"><rect opacity="0.8" width="5" height="12" rx="2" transform="matrix(-1 0 0 1 7 2)" fill="currentColor"/><path d="M7 2V14" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/></symbol>
+          <symbol id="i-list-tree" viewBox="0 0 16 16" fill="none"><path d="M13.5 8H9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.5 4L6.5 4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.5 12H9.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 3.5V6.33333C3 7.25 3.72 8 4.6 8H7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 6V10.5C3 11.325 3.72 12 4.6 12H7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-chevron-down" viewBox="0 0 16 16" fill="none"><path d="M4.15186 6.47321L7.99258 10.1696L11.8483 6.47321" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-magnifying-glass" viewBox="0 0 16 16" fill="none"><path opacity="0.1" d="M3 7.31034C3 4.92981 4.92981 3 7.31034 3C9.6909 3 11.6207 4.92981 11.6207 7.31034C11.6207 9.6909 9.6909 11.6207 7.31034 11.6207C4.92981 11.6207 3 9.6909 3 7.31034Z" fill="currentColor"/><path d="M13 13L10.4138 10.4138M3 7.31034C3 4.92981 4.92981 3 7.31034 3C9.6909 3 11.6207 4.92981 11.6207 7.31034C11.6207 9.6909 9.6909 11.6207 7.31034 11.6207C4.92981 11.6207 3 9.6909 3 7.31034Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-plus" viewBox="0 0 16 16" fill="none"><path d="M3.33325 8H12.6666" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 3.33333V12.6667" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-settings" viewBox="0 0 16 16" fill="none"><path d="M8.13418 2H7.86581C7.54229 2 7.23202 2.12643 7.00326 2.35148C6.7745 2.57652 6.64597 2.88174 6.64597 3.2V3.308C6.64576 3.51843 6.58929 3.72512 6.48224 3.9073C6.37518 4.08949 6.22132 4.24078 6.03605 4.346L5.77379 4.496C5.58836 4.60132 5.378 4.65677 5.16387 4.65677C4.94974 4.65677 4.73939 4.60132 4.55395 4.496L4.46246 4.44799C4.18255 4.28915 3.85 4.24606 3.53783 4.32819C3.22565 4.4103 2.95935 4.61092 2.79738 4.886L2.6632 5.11399C2.50174 5.38936 2.45793 5.7165 2.5414 6.02359C2.62488 6.33069 2.82881 6.59266 3.10844 6.75199L3.19993 6.81199C3.38429 6.9167 3.53759 7.06704 3.64459 7.24809C3.75159 7.42914 3.80857 7.63457 3.80985 7.84399V8.14999C3.8107 8.36144 3.75475 8.56937 3.64764 8.7527C3.54054 8.93602 3.38609 9.08826 3.19993 9.19399L3.10844 9.24799C2.82881 9.40732 2.62488 9.66929 2.5414 9.97638C2.45793 10.2835 2.50174 10.6106 2.6632 10.886L2.79738 11.114C2.95935 11.3891 3.22565 11.5897 3.53783 11.6718C3.85 11.7539 4.18255 11.7109 4.46246 11.552L4.55395 11.5039C4.73939 11.3986 4.94974 11.3432 5.16387 11.3432C5.378 11.3432 5.58836 11.3986 5.77379 11.5039L6.03605 11.654C6.22132 11.7592 6.37518 11.9105 6.48224 12.0927C6.58929 12.2749 6.64576 12.4815 6.64597 12.6919V12.7999C6.64597 13.1183 6.7745 13.4235 7.00326 13.6486C7.23202 13.8735 7.54229 14 7.86581 14H8.13418C8.4577 14 8.76797 13.8735 8.99674 13.6486C9.22551 13.4235 9.35402 13.1183 9.35402 12.7999V12.6919C9.35424 12.4815 9.4107 12.2749 9.51776 12.0927C9.62481 11.9105 9.77869 11.7592 9.96397 11.654L10.2262 11.5039C10.4116 11.3986 10.622 11.3432 10.8361 11.3432C11.0503 11.3432 11.2606 11.3986 11.4461 11.5039L11.5376 11.552C11.8174 11.7109 12.15 11.7539 12.4621 11.6718C12.7744 11.5897 13.0406 11.3891 13.2026 11.114L13.3368 10.88C13.4982 10.6047 13.5421 10.2775 13.4586 9.97035C13.3751 9.66329 13.1712 9.40131 12.8916 9.24199L12.8001 9.19399C12.6139 9.08826 12.4595 8.93602 12.3524 8.7527C12.2452 8.56937 12.1893 8.36144 12.1901 8.14999V7.84999C12.1893 7.63854 12.2452 7.43062 12.3524 7.24729C12.4595 7.06396 12.6139 6.91172 12.8001 6.80599L12.8916 6.75199C13.1712 6.59266 13.3751 6.33069 13.4586 6.02359C13.5421 5.7165 13.4982 5.38936 13.3368 5.11399L13.2026 4.886C13.0406 4.61092 12.7744 4.4103 12.4621 4.32819C12.15 4.24606 11.8174 4.28915 11.5376 4.44799L11.4461 4.496C11.2606 4.60132 11.0503 4.65677 10.8361 4.65677C10.622 4.65677 10.4116 4.60132 10.2262 4.496L9.96397 4.346C9.77869 4.24078 9.62481 4.08949 9.51776 3.9073C9.4107 3.72512 9.35424 3.51843 9.35402 3.308V3.2C9.35402 2.88174 9.22551 2.57652 8.99674 2.35148C8.76797 2.12643 8.4577 2 8.13418 2Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 10C9.10457 10 10 9.10457 10 8C10 6.89543 9.10457 6 8 6C6.89543 6 6 6.89543 6 8C6 9.10457 6.89543 10 8 10Z" fill="currentColor"/></symbol>
+          <symbol id="i-gauge" viewBox="0 0 24 24" fill="none"><path d="m12 14 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.34 19a10 10 0 1 1 17.32 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-threads-sidebar-left-closed" viewBox="0 0 16 16" fill="none"><rect opacity="0.1" width="5" height="12" rx="2" transform="matrix(-1 0 0 1 7 2)" fill="currentColor"/><path d="M7 2V14" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/></symbol>
+          <symbol id="i-square-menu" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/><path d="M5 5.5H11M5 8H11M5 10.5H11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+          <symbol id="i-threads-sidebar-right-closed" viewBox="0 0 16 16" fill="none"><rect opacity="0.1" width="5" height="12" rx="2" transform="matrix(-1 0 0 1 14 2)" fill="currentColor"/><path d="M9 2V14" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="2" width="12" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/></symbol>
+          <symbol id="i-chevron-right" viewBox="0 0 16 16" fill="none"><path d="M6.44653 4.16071L10.1608 8.00143L6.44653 11.8571" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-paperclip" viewBox="0 0 16 16" fill="none"><path d="M10.1645 4.45825L5.20344 9.52074C4.98225 9.74193 4.85798 10.0419 4.85798 10.3548C4.85798 10.6676 4.98225 10.9676 5.20344 11.1888C5.42464 11.41 5.72464 11.5342 6.03746 11.5342C6.35028 11.5342 6.65028 11.41 6.87148 11.1888L11.8326 6.12629C12.2749 5.68397 12.5234 5.08407 12.5234 4.45854C12.5234 3.83302 12.2749 3.23311 11.8326 2.7908C11.3902 2.34849 10.7903 2.1 10.1648 2.1C9.53928 2.1 8.93938 2.34849 8.49707 2.7908L3.55663 7.83265C3.22373 8.16017 2.95897 8.55037 2.77762 8.98072C2.59628 9.41108 2.50193 9.87308 2.50003 10.3401C2.49813 10.8071 2.58871 11.2698 2.76654 11.7017C2.94438 12.1335 3.20595 12.5258 3.53618 12.856C3.8664 13.1863 4.25873 13.4478 4.69055 13.6257C5.12237 13.8035 5.58513 13.8941 6.05213 13.8922C6.51913 13.8903 6.98114 13.7959 7.41149 13.6146C7.84185 13.4332 8.23204 13.1685 8.55957 12.8356L13.5 7.79373" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-mic" viewBox="0 0 16 16" fill="none"><path d="M8 12.2028V14.3042" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.2027 6.94928V8.11672C12.2027 9.20041 11.7599 10.2397 10.9717 11.006C10.1836 11.7723 9.11457 12.2028 7.99992 12.2028C6.88527 12.2028 5.81627 11.7723 5.02809 11.006C4.23991 10.2397 3.79712 9.20041 3.79712 8.11672V6.94928" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.1015 3.63555C10.1015 2.56426 9.16065 1.6958 8.00008 1.6958C6.83951 1.6958 5.89868 2.56426 5.89868 3.63555V8.16165C5.89868 9.23294 6.83951 10.1014 8.00008 10.1014C9.16065 10.1014 10.1015 9.23294 10.1015 8.16165V3.63555Z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-arrow-up" viewBox="0 0 16 16" fill="none"><path d="M8 3L12.5 7.5M8 3L3.5 7.5M8 3V13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-close" viewBox="0 0 16 16" fill="none"><path d="M4.70581 4.5L11.294 11.5M11.294 4.5L4.70581 11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+          <symbol id="i-chevron-left" viewBox="0 0 16 16" fill="none"><path d="M9.55361 4.15179L5.85718 7.99251L9.55361 11.8482" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+          <symbol id="i-diff" viewBox="0 0 16 16" fill="none"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.2" d="M8 3v8M4 7h8M4 13h8"/></symbol>
+          <symbol id="i-ellipsis" viewBox="0 0 16 16" fill="none"><circle cx="3" cy="8" r="1" fill="currentColor" stroke="currentColor" stroke-width="0.5"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="currentColor" stroke-width="0.5"/><circle cx="13" cy="8" r="1" fill="currentColor" stroke="currentColor" stroke-width="0.5"/></symbol>
+        </defs>
+      </svg>
+      <div class="sk-progress" aria-hidden="true"><div class="sk-progress-bar"></div></div>
       <div id="downloading" aria-hidden="true"></div>
 
-      <div class="sk-body" aria-hidden="true">
+      <div class="sk-desktop" aria-hidden="true">
         <aside class="sk-sidebar">
-          <div class="sk-sidebar-head">
-            <div class="sk" style="flex: 1; height: 26px"></div>
-            <div class="sk" style="width: 24px; height: 24px"></div>
+          <div class="sk-row sk-top-left">
+            <svg class="sk-icon"><use href="#i-threads-sidebar-left-open" /></svg><svg class="sk-icon"><use href="#i-list-tree" /></svg><i class="sk" style="width: 60px"></i><svg class="sk-icon small"><use href="#i-chevron-down" /></svg>
           </div>
-          <div class="sk-sidebar-list">
+          <div class="sk-row sk-search">
+            <svg class="sk-icon"><use href="#i-magnifying-glass" /></svg><i class="sk" style="width: 52px"></i><span class="sk-spacer"></span><svg class="sk-icon"><use href="#i-plus" /></svg>
+          </div>
+          <div class="sk-list sk-pulse">
             <div class="sk-card">
-              <div class="sk-card-line">
-                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
-                <div class="sk" style="width: 92px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk" style="width: 18px; height: 10px"></div>
-              </div>
-              <div class="sk sk-strong" style="width: 82%; height: 13px"></div>
-              <div class="sk-card-line">
-                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
-                <div class="sk" style="width: 128px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-              </div>
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 58px"></i><span class="sk-spacer"></span><i class="sk" style="width: 22px"></i></div>
+              <div><i class="sk strong" style="width: 72%"></i></div>
+              <div><i class="sk" style="width: 104px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
             </div>
             <div class="sk-card">
-              <div class="sk-card-line">
-                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
-                <div class="sk" style="width: 68px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk" style="width: 18px; height: 10px"></div>
-              </div>
-              <div class="sk sk-strong" style="width: 72%; height: 13px"></div>
-              <div class="sk-card-line">
-                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
-                <div class="sk" style="width: 128px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-              </div>
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 74px"></i><span class="sk-spacer"></span><i class="sk" style="width: 60px"></i></div>
+              <div><i class="sk strong" style="width: 54%"></i></div>
+              <div><i class="sk" style="width: 104px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
             </div>
             <div class="sk-card">
-              <div class="sk-card-line">
-                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
-                <div class="sk" style="width: 54px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk" style="width: 18px; height: 10px"></div>
-              </div>
-              <div class="sk sk-strong" style="width: 78%; height: 13px"></div>
-              <div class="sk-card-line">
-                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
-                <div class="sk" style="width: 128px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-              </div>
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 58px"></i><span class="sk-spacer"></span><i class="sk" style="width: 18px"></i></div>
+              <div><i class="sk strong" style="width: 84%"></i></div>
+              <div><i class="sk" style="width: 92px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
             </div>
             <div class="sk-card">
-              <div class="sk-card-line">
-                <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
-                <div class="sk" style="width: 68px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk" style="width: 24px; height: 10px"></div>
-              </div>
-              <div class="sk sk-strong" style="width: 90%; height: 13px"></div>
-              <div class="sk-card-line">
-                <div class="sk" style="width: 12px; height: 12px; border-radius: 3px; flex: none"></div>
-                <div class="sk" style="width: 128px; height: 10px"></div>
-                <div class="sk-spacer"></div>
-                <div class="sk sk-circle" style="width: 14px; height: 14px"></div>
-              </div>
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 44px"></i><span class="sk-spacer"></span><i class="sk" style="width: 22px"></i></div>
+              <div><i class="sk strong" style="width: 62%"></i></div>
+              <div><i class="sk" style="width: 104px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
+            </div>
+            <div class="sk-card">
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 74px"></i><span class="sk-spacer"></span><i class="sk" style="width: 18px"></i></div>
+              <div><i class="sk strong" style="width: 78%"></i></div>
+              <div><i class="sk" style="width: 92px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
+            </div>
+            <div class="sk-card">
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 58px"></i><span class="sk-spacer"></span><i class="sk" style="width: 22px"></i></div>
+              <div><i class="sk strong" style="width: 48%"></i></div>
+              <div><i class="sk" style="width: 104px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
+            </div>
+            <div class="sk-card">
+              <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 66px"></i><span class="sk-spacer"></span><i class="sk" style="width: 22px"></i></div>
+              <div><i class="sk strong" style="width: 70%"></i></div>
+              <div><i class="sk" style="width: 92px"></i><span class="sk-spacer"></span><i class="sk dot" style="width: 14px"></i></div>
             </div>
           </div>
-          <div class="sk-archived">
-            <div class="sk" style="width: 52px; height: 11px"></div>
-            <div class="sk-spacer"></div>
-            <div class="sk" style="width: 18px; height: 10px"></div>
-            <div class="sk" style="width: 10px; height: 10px; border-radius: 3px"></div>
-          </div>
-          <div class="sk-sidebar-foot">
-            <div class="sk" style="width: 86px; height: 28px; border-radius: 7px"></div>
-            <div class="sk" style="width: 74px; height: 28px; border-radius: 7px"></div>
+          <div class="sk-foot">
+            <svg class="sk-icon"><use href="#i-settings" /></svg><svg class="sk-icon"><use href="#i-gauge" /></svg><span class="sk-spacer"></span><i class="sk dot" style="width: 22px"></i>
           </div>
         </aside>
 
         <main class="sk-main">
-          <div class="sk-toolbar">
-            <div class="sk sk-strong" style="width: 14px; height: 14px; border-radius: 4px; flex: none"></div>
-            <div class="sk" style="width: 60px; height: 14px"></div>
-            <div class="sk sk-strong" style="width: 112px; height: 14px"></div>
-            <div class="sk-spacer"></div>
-            <div class="sk" style="width: 24px; height: 24px"></div>
-            <div class="sk" style="width: 24px; height: 24px"></div>
-            <div class="sk" style="width: 24px; height: 24px"></div>
+          <div class="sk-row sk-header">
+            <div class="sk-top-left">
+              <svg class="sk-icon"><use href="#i-threads-sidebar-left-closed" /></svg><svg class="sk-icon"><use href="#i-list-tree" /></svg><svg class="sk-icon small"><use href="#i-chevron-down" /></svg>
+            </div>
+            <div class="sk-crumbs sk-pulse"><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 54px"></i><i class="sk strong" style="width: 168px"></i></div>
+            <span class="sk-spacer"></span>
+            <svg class="sk-icon accent"><use href="#i-square-menu" /></svg><svg class="sk-icon"><use href="#i-threads-sidebar-right-closed" /></svg>
           </div>
-
-          <div class="sk-thread-area">
-            <div class="sk-thread-col">
-              <div class="sk-convo">
-                <div class="sk-convo-inner">
-                  <div class="sk-msg-user">
-                    <div class="sk sk-strong" style="width: 88%; height: 12px"></div>
-                    <div class="sk" style="width: 54%; height: 12px"></div>
-                  </div>
-                  <div class="sk-msg-agent">
-                    <div class="sk sk-strong" style="width: 94%; height: 12px"></div>
-                    <div class="sk" style="width: 86%; height: 12px"></div>
-                    <div class="sk" style="width: 78%; height: 12px"></div>
-                    <div class="sk" style="width: 48%; height: 12px"></div>
-                  </div>
-                  <div class="sk-msg-user" style="width: min(260px, 52%)">
-                    <div class="sk sk-strong" style="width: 82%; height: 12px"></div>
-                  </div>
-                  <div class="sk-msg-agent">
-                    <div class="sk sk-strong" style="width: 90%; height: 12px"></div>
-                    <div class="sk" style="width: 66%; height: 12px"></div>
-                  </div>
-                </div>
+          <div class="sk-area">
+            <div class="sk-column">
+              <div class="sk-question sk-pulse"><i class="sk strong" style="width: 300px"></i><i class="sk" style="width: 74px"></i></div>
+              <div class="sk-talk sk-pulse">
+                <div class="sk-asked"><i class="sk" style="width: 180px"></i></div>
+                <div class="sk-worked"><i class="sk" style="width: 104px"></i><svg class="sk-icon small"><use href="#i-chevron-right" /></svg></div>
+                <div class="sk-said"><i class="sk strong" style="width: 34%"></i><i class="sk" style="width: 96%"></i><i class="sk" style="width: 88%"></i><i class="sk" style="width: 62%"></i></div>
+                <div class="sk-said"><i class="sk" style="width: 92%"></i><i class="sk" style="width: 98%"></i><i class="sk" style="width: 84%"></i><i class="sk" style="width: 40%"></i></div>
+                <div class="sk-said"><i class="sk strong" style="width: 28%"></i><i class="sk" style="width: 90%"></i><i class="sk" style="width: 95%"></i><i class="sk" style="width: 54%"></i></div>
+                <div class="sk-said"><i class="sk" style="width: 94%"></i><i class="sk" style="width: 80%"></i><i class="sk" style="width: 91%"></i><i class="sk" style="width: 66%"></i></div>
               </div>
-
-              <div class="sk-thread-composer">
-                <div class="sk-composer-card">
-                  <div class="sk-composer-input">
-                    <div class="sk" style="width: 160px; height: 12px"></div>
-                  </div>
-                  <div class="sk-composer-foot">
-                    <div class="sk-composer-left">
-                      <div class="sk" style="width: 24px; height: 24px"></div>
-                      <div class="sk" style="width: 124px; height: 26px; border-radius: 7px"></div>
-                    </div>
-                    <div class="sk-composer-right">
-                      <div class="sk sk-circle" style="width: 24px; height: 24px"></div>
-                      <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="sk-phone-list">
-                <div class="sk" style="width: 100%; height: 36px; border-radius: 10px"></div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 70%; height: 14px"></div>
-                  <div class="sk" style="width: 46%; height: 11px"></div>
-                </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 84%; height: 14px"></div>
-                  <div class="sk" style="width: 52%; height: 11px"></div>
-                </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 58%; height: 14px"></div>
-                  <div class="sk" style="width: 40%; height: 11px"></div>
-                </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 76%; height: 14px"></div>
-                  <div class="sk" style="width: 48%; height: 11px"></div>
-                </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 64%; height: 14px"></div>
-                  <div class="sk" style="width: 44%; height: 11px"></div>
-                </div>
-              </div>
-
-              <div class="sk-home">
-                <div class="sk-home-inner">
-                  <div class="sk-home-head">
-                    <div class="sk sk-strong" style="width: 320px; height: 24px"></div>
-                    <div class="sk" style="width: 92px; height: 11px"></div>
-                  </div>
-                  <div class="sk-composer-card">
-                    <div class="sk-composer-input">
-                      <div class="sk" style="width: 170px; height: 12px"></div>
-                    </div>
-                    <div class="sk-composer-foot">
-                      <div class="sk-composer-left">
-                        <div class="sk" style="width: 24px; height: 24px"></div>
-                        <div class="sk" style="width: 124px; height: 26px; border-radius: 7px"></div>
-                      </div>
-                      <div class="sk-composer-right">
-                        <div class="sk sk-circle" style="width: 24px; height: 24px"></div>
-                        <div class="sk sk-circle sk-strong" style="width: 30px; height: 30px"></div>
-                      </div>
-                    </div>
-                  </div>
+              <div class="sk-composer">
+                <i class="sk" style="width: 118px"></i>
+                <div class="sk-tools">
+                  <span class="sk-round attach"><svg class="sk-icon"><use href="#i-paperclip" /></svg></span>
+                  <span class="sk-model"><i class="sk dot" style="width: 14px"></i><i class="sk" style="width: 70px"></i><svg class="sk-icon small"><use href="#i-chevron-down" /></svg></span>
+                  <span class="sk-spacer"></span>
+                  <span class="sk-round outlined"><svg class="sk-icon"><use href="#i-mic" /></svg></span>
+                  <span class="sk-round filled"><svg class="sk-icon"><use href="#i-arrow-up" /></svg></span>
                 </div>
               </div>
             </div>
-
-            <aside class="sk-inspector">
-              <div class="sk-inspector-body">
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 68px; height: 10px; margin-bottom: 4px"></div>
-                  <div class="sk" style="width: 82%; height: 14px"></div>
-                  <div class="sk" style="width: 60%; height: 12px"></div>
+            <aside class="sk-panel">
+              <div class="sk-pulse">
+                <div class="sk-block places">
+                  <div><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 128px"></i></div>
+                  <div class="in-draft"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 36px"></i><span class="sk-spacer"></span><svg class="sk-icon small"><use href="#i-chevron-down" /></svg></div>
                 </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 52px; height: 10px; margin-bottom: 4px"></div>
-                  <div class="sk" style="width: 74%; height: 14px"></div>
-                  <div class="sk" style="width: 50%; height: 12px"></div>
+                <div class="sk-block">
+                  <div class="metric"><i class="sk" style="width: 28px"></i><i class="sk meter" style="width: auto"></i><i class="sk" style="width: 26px"></i></div>
+                  <div class="metric"><i class="sk" style="width: 50px"></i><i class="sk meter" style="width: auto"></i><i class="sk" style="width: 26px"></i></div>
+                  <div class="metric"><i class="sk" style="width: 26px"></i><i class="sk meter" style="width: auto"></i><i class="sk" style="width: 26px"></i></div>
                 </div>
-                <div class="sk-group">
-                  <div class="sk sk-strong" style="width: 64px; height: 10px; margin-bottom: 4px"></div>
-                  <div class="sk" style="width: 88%; height: 14px"></div>
+                <div class="sk-block places">
+                  <div><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 56px"></i><span class="sk-spacer"></span><svg class="sk-icon small"><use href="#i-chevron-right" /></svg></div>
+                  <div class="in-thread"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 48px"></i><span class="sk-spacer"></span><svg class="sk-icon small"><use href="#i-chevron-right" /></svg></div>
+                  <div class="in-thread"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 92px"></i></div>
                 </div>
               </div>
-              <div class="sk-inspector-foot">
-                <div class="sk" style="width: 96px; height: 11px"></div>
-                <div class="sk" style="width: 100%; height: 6px; border-radius: 999px"></div>
+              <span class="sk-spacer"></span>
+              <div class="sk-block sk-panel-foot sk-pulse">
+                <div><i class="sk dot" style="width: 14px"></i><i class="sk" style="width: 88px"></i></div>
+                <div class="metric"><i class="sk" style="width: 38px"></i><i class="sk meter" style="width: auto"></i><i class="sk" style="width: 26px"></i></div>
+                <div class="metric in-thread"><i class="sk" style="width: 46px"></i><i class="sk meter" style="width: auto"></i><i class="sk" style="width: 52px"></i></div>
               </div>
             </aside>
           </div>
         </main>
 
-        <div class="sk-settings-backdrop">
-          <div class="sk-settings-sheet">
-            <div class="sk-settings-nav">
-              <div class="sk sk-strong" style="width: 84px; height: 14px; margin-bottom: 6px"></div>
-              <div class="sk" style="width: 100%; height: 28px"></div>
-              <div class="sk" style="width: 100%; height: 28px"></div>
-              <div class="sk" style="width: 100%; height: 28px"></div>
-              <div class="sk" style="width: 100%; height: 28px"></div>
+        <div class="sk-sheet-place">
+          <div class="sk-sheet sk-settings">
+            <div class="sk-nav">
+              <div class="sk-sheet-header"><svg class="sk-icon"><use href="#i-magnifying-glass" /></svg><i class="sk" style="width: 86px"></i></div>
+              <div class="sk-pulse">
+                <div class="sk-nav-name"><i class="sk" style="width: 36px"></i></div>
+                <div class="sk-nav-row selected"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 48px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 52px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 74px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 80px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 56px"></i></div>
+                <div class="sk-nav-name"><i class="sk" style="width: 44px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 50px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 72px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 78px"></i></div>
+                <div class="sk-nav-row"><i class="sk tile icon" style="width: 14px"></i><i class="sk" style="width: 54px"></i></div>
+              </div>
             </div>
-            <div class="sk-settings-content">
-              <div class="sk sk-strong" style="width: 140px; height: 20px"></div>
-              <div class="sk" style="width: 100%; height: 56px; border-radius: 10px"></div>
-              <div class="sk" style="width: 100%; height: 56px; border-radius: 10px"></div>
-              <div class="sk" style="width: 100%; height: 56px; border-radius: 10px"></div>
+            <div class="sk-sheet-body">
+              <div class="sk-sheet-header">
+                <i class="sk" style="width: 50px"></i><svg class="sk-icon small"><use href="#i-chevron-right" /></svg><i class="sk" style="width: 52px"></i><span class="sk-spacer"></span><svg class="sk-icon"><use href="#i-close" /></svg>
+              </div>
+              <div class="sk-cards sk-pulse">
+                <i class="sk strong" style="width: 54px"></i>
+                <div class="sk-setting"><div><i class="sk" style="width: 84px"></i><i class="sk" style="width: 62%"></i></div></div>
+                <i class="sk strong" style="width: 48px"></i>
+                <div class="sk-setting"><div><i class="sk" style="width: 92px"></i><i class="sk" style="width: 46%"></i></div><i class="sk switch" style="width: 32px"></i></div>
+                <i class="sk strong" style="width: 58px"></i>
+                <div class="sk-setting"><div><i class="sk" style="width: 210px"></i><i class="sk" style="width: 54%"></i></div><i class="sk switch" style="width: 32px"></i></div>
+                <i class="sk strong" style="width: 46px"></i>
+                <div class="sk-setting"><div><i class="sk" style="width: 168px"></i><i class="sk" style="width: 70%"></i></div><i class="sk switch" style="width: 32px"></i></div>
+              </div>
             </div>
           </div>
+          <div class="sk-sheet sk-usage">
+            <div class="sk-sheet-body">
+              <div class="sk-sheet-header">
+                <i class="sk" style="width: 40px"></i><svg class="sk-icon small"><use href="#i-chevron-right" /></svg><i class="sk" style="width: 78px"></i><span class="sk-spacer"></span>
+                <i class="sk sk-segments" style="width: 176px"></i><svg class="sk-icon"><use href="#i-close" /></svg>
+              </div>
+              <div class="sk-pulse" style="padding-top: 12px">
+                <div class="sk-lane"><i class="sk" style="width: 120px"></i><i class="sk meter" style="width: auto"></i></div>
+                <div class="sk-lane"><i class="sk" style="width: 96px"></i><i class="sk meter" style="width: auto"></i></div>
+                <div class="sk-lane"><i class="sk" style="width: 132px"></i><i class="sk meter" style="width: auto"></i></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sk-phone list" aria-hidden="true">
+        <div class="sk-phone-header">
+          <svg class="sk-icon small"><use href="#i-list-tree" /></svg><i class="sk strong" style="width: 86px"></i><svg class="sk-icon small"><use href="#i-chevron-down" /></svg><span class="sk-spacer"></span><svg class="sk-icon"><use href="#i-gauge" /></svg><svg class="sk-icon"><use href="#i-settings" /></svg>
+        </div>
+        <div class="sk-phone-search"><svg class="sk-icon small"><use href="#i-magnifying-glass" /></svg><i class="sk" style="width: 104px"></i></div>
+        <div class="sk-phone-rows sk-pulse">
+          <i class="sk" style="width: 46px"></i>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 74%"></i><i class="sk" style="width: 68px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 70px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 56%"></i><i class="sk" style="width: 84px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 58px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 88%"></i><i class="sk" style="width: 68px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 22px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 64%"></i><i class="sk" style="width: 54px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 22px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 80%"></i><i class="sk" style="width: 84px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 22px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 50%"></i><i class="sk" style="width: 68px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 22px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+          <div class="sk-phone-row">
+            <i class="sk tile" style="width: 27px"></i>
+            <div class="lines"><i class="sk strong" style="width: 70%"></i><i class="sk" style="width: 68px"></i></div>
+            <div class="lines end"><i class="sk" style="width: 22px"></i><i class="sk" style="width: 34px"></i></div>
+          </div>
+        </div>
+        <div class="sk-new"><svg class="sk-icon"><use href="#i-plus" /></svg></div>
+      </div>
+
+      <div class="sk-phone thread" aria-hidden="true">
+        <div class="sk-phone-header">
+          <svg class="sk-icon accent"><use href="#i-chevron-left" /></svg>
+          <div class="names sk-pulse"><i class="sk strong" style="width: 188px"></i><i class="sk" style="width: 92px"></i></div>
+          <svg class="sk-icon"><use href="#i-diff" /></svg><svg class="sk-icon"><use href="#i-ellipsis" /></svg>
+        </div>
+        <div class="sk-talk sk-pulse">
+          <div class="sk-asked"><i class="sk" style="width: 180px"></i></div>
+          <div class="sk-worked"><i class="sk" style="width: 104px"></i><svg class="sk-icon small"><use href="#i-chevron-right" /></svg></div>
+          <div class="sk-said"><i class="sk strong" style="width: 34%"></i><i class="sk" style="width: 96%"></i><i class="sk" style="width: 88%"></i><i class="sk" style="width: 62%"></i></div>
+          <div class="sk-said"><i class="sk" style="width: 92%"></i><i class="sk" style="width: 98%"></i><i class="sk" style="width: 84%"></i><i class="sk" style="width: 40%"></i></div>
+          <div class="sk-said"><i class="sk strong" style="width: 28%"></i><i class="sk" style="width: 90%"></i><i class="sk" style="width: 95%"></i><i class="sk" style="width: 54%"></i></div>
+          <div class="sk-said"><i class="sk" style="width: 94%"></i><i class="sk" style="width: 80%"></i><i class="sk" style="width: 91%"></i><i class="sk" style="width: 66%"></i></div>
+        </div>
+        <div class="sk-phone-composer">
+          <div class="add"><svg class="sk-icon small"><use href="#i-plus" /></svg></div>
+          <div class="field">
+            <i class="sk" style="width: 104px"></i><span class="sk-spacer"></span>
+            <span class="sk-round outlined"><svg class="sk-icon small"><use href="#i-mic" /></svg></span>
+            <span class="sk-round filled"><svg class="sk-icon small"><use href="#i-arrow-up" /></svg></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sk-phone draft" aria-hidden="true">
+        <div class="sk-phone-header">
+          <svg class="sk-icon accent"><use href="#i-chevron-left" /></svg>
+          <div class="names sk-pulse"><i class="sk strong" style="width: 82px"></i><i class="sk" style="width: 92px"></i></div>
+          <svg class="sk-icon"><use href="#i-ellipsis" /></svg>
+        </div>
+        <div class="sk-column">
+          <div class="sk-question sk-pulse"><i class="sk strong" style="width: 240px"></i><i class="sk" style="width: 74px"></i></div>
+          <div class="sk-composer">
+            <i class="sk" style="width: 118px"></i>
+            <div class="sk-tools">
+              <svg class="sk-icon small"><use href="#i-plus" /></svg>
+              <span class="sk-model"><i class="sk dot" style="width: 14px"></i><i class="sk" style="width: 80px"></i><svg class="sk-icon small"><use href="#i-chevron-down" /></svg></span>
+              <span class="sk-spacer"></span>
+              <span class="sk-round outlined"><svg class="sk-icon small"><use href="#i-mic" /></svg></span>
+              <span class="sk-round filled"><svg class="sk-icon small"><use href="#i-arrow-up" /></svg></span>
+            </div>
+          </div>
+          <div class="sk-places sk-pulse">
+            <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 150px"></i></div>
+            <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 42px"></i></div>
+            <div><i class="sk tile" style="width: 16px"></i><i class="sk" style="width: 52px"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sk-phone settings" aria-hidden="true">
+        <div class="sk-phone-header"><svg class="sk-icon accent"><use href="#i-chevron-left" /></svg><i class="sk strong" style="width: 68px"></i><span style="width: 18px"></span></div>
+        <div class="sk-phone-bar"><div class="sk-phone-search"><svg class="sk-icon small"><use href="#i-magnifying-glass" /></svg><i class="sk" style="width: 112px"></i></div></div>
+        <div class="sk-phone-body sk-pulse">
+          <div class="sk-phone-group"><div class="account"><i class="sk dot" style="width: 44px"></i><i class="sk strong" style="width: 120px"></i></div></div>
+          <i class="sk" style="width: 48px"></i>
+          <div class="sk-phone-group">
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 62px"></i></div>
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 92px"></i></div>
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 98px"></i></div>
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 70px"></i></div>
+          </div>
+          <i class="sk" style="width: 56px"></i>
+          <div class="sk-phone-group">
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 62px"></i></div>
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 88px"></i></div>
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 96px"></i></div>
+            <div><i class="sk tile" style="width: 28px"></i><i class="sk" style="width: 64px"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sk-phone usage" aria-hidden="true">
+        <div class="sk-phone-header">
+          <svg class="sk-icon accent"><use href="#i-chevron-left" /></svg><i class="sk strong" style="width: 50px"></i><span class="sk-spacer"></span><i class="sk" style="width: 90px"></i><svg class="sk-icon small"><use href="#i-chevron-down" /></svg>
+          <div class="sk-segments"></div>
+        </div>
+        <div class="sk-phone-body sk-pulse">
+          <div class="sk-lane"><i class="sk" style="width: 120px"></i><i class="sk meter" style="width: 100%"></i></div>
+          <div class="sk-lane"><i class="sk" style="width: 96px"></i><i class="sk meter" style="width: 100%"></i></div>
+          <div class="sk-lane"><i class="sk" style="width: 132px"></i><i class="sk meter" style="width: 100%"></i></div>
         </div>
       </div>
     </div>
@@ -1083,7 +1685,8 @@
       // new-thread skeleton instead of flashing fake conversation bubbles.
       window.addEventListener("pagehide", () => {
         try {
-          if (document.title === "New thread · agentZ") {
+          // What waits in other threads is counted before it: "(2) New thread · agentZ".
+          if (document.title.endsWith("New thread · agentZ")) {
             sessionStorage.setItem("agentz-sk-draft", location.pathname);
           } else {
             sessionStorage.removeItem("agentz-sk-draft");

@@ -8011,9 +8011,14 @@ leaves out): what works, how each was tried, and what's left out and why.
   `wasm-bindgen --target web` of the version in `Cargo.lock`, `wasm-opt -O` (binaryen,
   required for `release-web`; never `-Os` or `-Oz`, speed before size), and
   `site/web/index.html`, `site/web/sw.js` and `_headers` with content-hashed JS/WASM
-  filenames into `target/web`. `index.html` paints a route- and sidebar-aware app-shell
-  skeleton using the colors `app_settings.rs` persists in `localStorage` (`agentZ:web-theme`)
-  and cross-fades it out once GPUI's canvas paints.
+  filenames into `target/web`. `index.html` paints a skeleton of the page it opens at (a
+  thread, a new one, Settings, Usage, the phone's own pages, or with no machine yet the empty
+  frame around Welcome) and cross-fades it out once GPUI's canvas paints. It's the app's frame
+  at the app's sizes, so nothing moves then: change its CSS with the header, sidebar, composer,
+  thread panel or a phone page. What never changes is drawn with the app's icons, words are
+  bars. It reads the colors `app_settings.rs` persists in `localStorage` (`agentZ:web-theme`),
+  and the panels' widths and the thread panel's style from the app's own `settings.json` and
+  `panel-widths.json` there. It doesn't draw an open side panel or the thread panel as a card.
 - **Loading fast** (from an internet cafe, every request costs a round trip to Cloudflare and
   the link may be slow):
   - *Smaller module.* Merman, Mermaid's renderer, was about a quarter of the app's code and
