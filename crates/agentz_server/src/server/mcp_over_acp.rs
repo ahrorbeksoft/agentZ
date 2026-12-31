@@ -60,16 +60,16 @@ impl Server {
         let caller = ToolCaller::Session(token);
         let params = request.params.unwrap_or_default();
         let response = match request.method.as_str() {
-            "server/discover" => acp::MessageMcpResponse::success(json!({
+            "server/discover" => success(uncached(json!({
                 "supportedVersions": [MCP_VERSION],
                 "capabilities": mcp_tools::capabilities(),
                 "serverInfo": mcp_tools::server_info(),
                 "instructions": mcp_tools::instructions(self.native_subagents),
-            })),
-            "ping" => acp::MessageMcpResponse::success(json!({})),
-            "tools/list" => acp::MessageMcpResponse::success(
+            }))),
+            "ping" => success(json!({})),
+            "tools/list" => success(uncached(
                 json!({"tools": self.tool_definitions(Some(caller))}),
-            ),
+            )),
             "tools/call" => match params.get("name").and_then(Value::as_str) {
                 Some(name) => {
                     let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
@@ -133,15 +133,15 @@ impl Server {
             });
             let response =
                 match future::select(Box::pin(answer), Box::pin(cancellation.cancelled())).await {
-                    Either::Left((Some(Ok(Response::ToolResult(result))), _)) => Ok(
-                        acp::MessageMcpResponse::success(mcp_tools::call_result(result)),
-                    ),
+                    Either::Left((Some(Ok(Response::ToolResult(result))), _)) => {
+                        Ok(success(mcp_tools::call_result(result)))
+                    }
                     Either::Left((Some(Ok(response)), _)) => Ok(acp::MessageMcpResponse::error(
                         acp::McpError::new(-32603, format!("unexpected response: {response:?}")),
                     )),
-                    Either::Left((Some(Err(error)), _)) => Ok(acp::MessageMcpResponse::success(
-                        mcp_tools::call_failure(error.message),
-                    )),
+                    Either::Left((Some(Err(error)), _)) => {
+                        Ok(success(mcp_tools::call_failure(error.message)))
+                    }
                     // The server stopped.
                     Either::Left((None, _)) => Err(agent_client_protocol::Error::new(
                         ErrorCode::RESOURCE_NOT_FOUND,
@@ -160,6 +160,20 @@ impl Server {
         });
         self.call_tool(client, 0, caller, name, arguments);
     }
+}
+
+/// A whole result, which this revision has every one say it is: Codex refuses one that doesn't.
+fn success(mut result: Value) -> acp::MessageMcpResponse {
+    result["resultType"] = json!("complete");
+    acp::MessageMcpResponse::success(result)
+}
+
+/// What this revision has a client told of keeping `server/discover`'s and `tools/list`'s
+/// results: these are the thread's own, and can change with the user's settings.
+fn uncached(mut result: Value) -> Value {
+    result["ttlMs"] = json!(0);
+    result["cacheScope"] = json!("private");
+    result
 }
 
 /// Why ACP's binding turns the request down, if it does: it takes only MCP's stateless

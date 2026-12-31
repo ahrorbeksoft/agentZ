@@ -61,6 +61,7 @@ impl Translator {
                         taken: false,
                         steer,
                         echoed: false,
+                        echo_message_id: None,
                         text: text_of(params.get("prompt")),
                     });
                 }

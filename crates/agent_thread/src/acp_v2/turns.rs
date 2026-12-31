@@ -30,6 +30,11 @@ impl Translator {
         let kind = string(update.get("sessionUpdate")).unwrap_or_default();
         let updates = match kind.as_str() {
             "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" => {
+                if kind == "user_message_chunk"
+                    && let Some(lines) = self.take_echo(&session, &update)
+                {
+                    return lines;
+                }
                 if update.get("content").is_some_and(is_v1_content_block) {
                     vec![Value::Object(update)]
                 } else {
@@ -37,21 +42,7 @@ impl Translator {
                 }
             }
             "user_message" => {
-                let replaying = self.replaying.contains(&session);
-                // The thread shows its own prompts already.
-                if !replaying && let Some(index) = self.echoed_prompt(&session, &update) {
-                    self.prompts[index].echoed = true;
-                    let mut lines = self.take_prompt(index);
-                    if let Some(message_id) = string(update.get("messageId")) {
-                        lines.push(
-                            json!({
-                                "jsonrpc": "2.0",
-                                "method": PROMPT_MESSAGE_ID_NOTIFICATION,
-                                "params": {"sessionId": session, "messageId": message_id},
-                            })
-                            .to_string(),
-                        );
-                    }
+                if let Some(lines) = self.take_echo(&session, &update) {
                     return lines;
                 }
                 message_chunks(&update, "user_message_chunk")
@@ -107,15 +98,56 @@ impl Translator {
             .collect()
     }
 
-    /// The prompt a `user_message` is of: the oldest with its text not echoed yet, since an
-    /// agent can take one in before another sent earlier, or the oldest where it words it anew.
+    /// What the agent's echo of a prompt comes to, as the thread shows its own prompts already:
+    /// a whole `user_message`, or a `user_message_chunk` for each part of it, as Codex sends
+    /// one. `None` for a user's message that isn't an echo.
+    fn take_echo(&mut self, session: &str, update: &Map<String, Value>) -> Option<Vec<String>> {
+        if self.replaying.iter().any(|replaying| replaying == session) {
+            return None;
+        }
+        let message_id = string(update.get("messageId"));
+        let is_rest = message_id.is_some()
+            && self
+                .prompts
+                .iter()
+                .any(|prompt| prompt.session == session && prompt.echo_message_id == message_id);
+        if is_rest {
+            return Some(Vec::new());
+        }
+        let index = self.echoed_prompt(session, update)?;
+        self.prompts[index].echoed = true;
+        self.prompts[index].echo_message_id = message_id.clone();
+        let mut lines = self.take_prompt(index);
+        if let Some(message_id) = message_id {
+            lines.push(
+                json!({
+                    "jsonrpc": "2.0",
+                    "method": PROMPT_MESSAGE_ID_NOTIFICATION,
+                    "params": {"sessionId": session, "messageId": message_id},
+                })
+                .to_string(),
+            );
+        }
+        Some(lines)
+    }
+
+    /// The prompt an echo is of: the oldest with its text not echoed yet, since an agent can
+    /// take one in before another sent earlier, or the oldest where it words it anew. A chunk
+    /// has only the text's start.
     fn echoed_prompt(&self, session: &str, update: &Map<String, Value>) -> Option<usize> {
-        let text = text_of(update.get("content"));
+        let text = match update.get("content") {
+            Some(Value::Object(block)) => string(block.get("text")).unwrap_or_default(),
+            content => text_of(content),
+        };
         let waits = |prompt: &Prompt| prompt.session == session && !prompt.echoed;
-        self.prompts
-            .iter()
-            .position(|prompt| waits(prompt) && prompt.text == text)
-            .or_else(|| self.prompts.iter().position(waits))
+        let position = |matches: &dyn Fn(&Prompt) -> bool| {
+            self.prompts
+                .iter()
+                .position(|prompt| waits(prompt) && matches(prompt))
+        };
+        position(&|prompt| prompt.text == text)
+            .or_else(|| position(&|prompt| !text.is_empty() && prompt.text.starts_with(&text)))
+            .or_else(|| position(&|_| true))
     }
 
     /// Notes that the agent took in a prompt, by its `user_message` or its answer, whichever

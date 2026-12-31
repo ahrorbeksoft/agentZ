@@ -122,9 +122,12 @@ struct Prompt {
     /// The thread's number for one sent into a running turn.
     #[serde(default)]
     steer: Option<u64>,
-    /// Its `user_message` came, which the thread doesn't show again.
+    /// The agent echoed it, which the thread doesn't show again.
     #[serde(default)]
     echoed: bool,
+    /// The id its echo came under, which the rest of one sent in chunks has too.
+    #[serde(default)]
+    echo_message_id: Option<String>,
     /// Its text as sent, by which its `user_message` is told from another prompt's.
     #[serde(default)]
     text: String,

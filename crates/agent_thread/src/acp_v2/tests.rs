@@ -278,6 +278,41 @@ fn takes_a_prompt_in_by_its_answer_before_its_echo() {
     assert_eq!(echoed[0]["params"]["messageId"], "u2");
 }
 
+/// Codex echoes a prompt as a chunk for each of its parts, once its MCP servers started.
+#[test]
+fn a_prompt_echoed_in_chunks_isnt_shown_again() {
+    let mut translator = on_v2();
+    let text = |text: &str| json!({"type": "text", "text": text});
+    for (id, prompt) in [(5, "first"), (6, "second")] {
+        translator.outgoing(line(json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": "s", "prompt": [text("<rules>"), text(prompt)],
+                       "_meta": {STEERED_PROMPT_META: id}}})));
+    }
+    let mut chunk = |message_id: &str, content: Value| {
+        parse(&translator.incoming(update(
+            "s",
+            json!({"sessionUpdate": "user_message_chunk", "messageId": message_id,
+                   "content": content}),
+        )))
+    };
+    for (message_id, prompt, prompt_text) in [("u1", 5, "first"), ("u2", 6, "second")] {
+        let echoed = chunk(message_id, text("<rules>"));
+        assert_eq!(echoed.len(), 2, "{echoed:?}");
+        assert_eq!(echoed[0]["method"], PROMPT_TAKEN_NOTIFICATION);
+        assert_eq!(echoed[0]["params"]["prompt"], prompt);
+        assert_eq!(echoed[1]["method"], PROMPT_MESSAGE_ID_NOTIFICATION);
+        assert_eq!(echoed[1]["params"]["messageId"], message_id);
+        assert_eq!(chunk(message_id, text(prompt_text)), Vec::<Value>::new());
+    }
+    // One that's none of the thread's prompts shows.
+    let shown = chunk("u3", text("from elsewhere"));
+    assert_eq!(
+        shown[0]["params"]["update"]["content"]["text"],
+        "from elsewhere"
+    );
+}
+
 #[test]
 fn passes_a_prompt_ended_before_it_was_taken_in() {
     let mut translator = on_v2();

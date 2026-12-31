@@ -22,8 +22,7 @@ use util::ResultExt as _;
 
 use crate::app_settings::AppSettingsStore;
 use crate::server_client::ServerClient;
-use crate::user_account::AccountApi;
-use crate::user_account::api::DEFAULT_ACCOUNT_BASE_URL;
+use crate::user_account::api::{AccountApi, DEFAULT_ACCOUNT_BASE_URL};
 
 /// Once the app has settled, as the first check for updates waits.
 const STARTUP_DELAY: Duration = Duration::from_secs(15);

@@ -1716,6 +1716,12 @@ def mcp_message(server, method, params, cancel=False):
     while True:
         reply = json.loads(sys.stdin.readline())
         if reply.get("id") == request_id and "method" not in reply:
+            result = reply.get("result", {}).get("result")
+            if result is not None:
+                # What MCP 2026-07-28 requires of a result, which Codex refuses one without.
+                assert result["resultType"] == "complete", result
+                if method in ("server/discover", "tools/list"):
+                    assert result["ttlMs"] >= 0 and result["cacheScope"] == "private", result
             return reply
         if v2 and reply.get("method") == "session/prompt":
             # Sent into the turn, it's taken in once that ends.
