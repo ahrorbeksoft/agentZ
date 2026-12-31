@@ -11,6 +11,7 @@ use projects::{TaskEnd, ThreadId, WorkflowAgent};
 use util::ResultExt as _;
 
 use super::Server;
+#[cfg(unix)]
 use crate::handoff::HandedOffWorkflow;
 use crate::workflow_files::{RunReader, Step, run_folder};
 
@@ -50,6 +51,7 @@ impl Server {
     /// Goes on following the workflows of a thread whose agent the server before handed over.
     /// What it read of agents still at work is read again. `handed` are those it followed, one
     /// with no agent yet too, which no subthread names.
+    #[cfg(unix)]
     pub(super) fn follow_workflows_again(
         &mut self,
         thread_id: ThreadId,
@@ -74,6 +76,7 @@ impl Server {
     }
 
     /// The thread's workflows followed now, for the server that takes its agent over.
+    #[cfg(unix)]
     pub(super) fn followed_workflows(&self, thread_id: ThreadId) -> Vec<HandedOffWorkflow> {
         self.workflow_runs
             .iter()

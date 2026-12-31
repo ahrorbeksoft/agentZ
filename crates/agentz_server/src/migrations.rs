@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+#[cfg(unix)]
 pub(crate) use rename_tools::in_entries as rename_tools_in;
 
 struct Step {
