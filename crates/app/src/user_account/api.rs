@@ -221,6 +221,13 @@ impl AccountApi {
         .await
     }
 
+    /// What an app that shares its usage reports (`telemetry`), with nothing of an account.
+    pub(crate) async fn report_usage(&self, report: &impl Serialize) -> Result<()> {
+        self.json_request(Method::POST, "/api/telemetry", None, Some(report))
+            .await
+            .map(|_: IgnoredAny| ())
+    }
+
     async fn json_request<B: Serialize, R: DeserializeOwned>(
         &self,
         method: Method,

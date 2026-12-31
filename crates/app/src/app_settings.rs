@@ -350,6 +350,9 @@ pub struct AppSettings {
     /// masks them in tooltips. Kept local to this device so screen sharing on one machine doesn't
     /// blur others.
     pub privacy_mode: bool,
+    /// The app says when it's used, and how much with which agent (`telemetry`). Kept local to
+    /// this device: an older app's sync would lose that it was turned off.
+    pub share_usage: bool,
     /// The editor Open in Editor last opened something in (an id of
     /// [`agentz_protocol::editors::EDITORS`]), which its button opens next.
     pub last_editor: Option<String>,
@@ -420,6 +423,7 @@ impl Default for AppSettings {
             notify_only_when_needed: false,
             reduce_motion: ReduceMotion::default(),
             privacy_mode: false,
+            share_usage: true,
             last_editor: None,
             opened_over_ssh: false,
             shared: SharedMachineSettings::default(),

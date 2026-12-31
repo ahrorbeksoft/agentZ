@@ -154,7 +154,7 @@ impl AgentThread {
     }
 
     fn send_pending(&mut self, prompt: Vec<PromptPart>, queued: bool, cx: &mut Context<Self>) {
-        let Some(ConnectionId::Thread(_)) = self.connection else {
+        let Some(ConnectionId::Thread(thread_id)) = self.connection else {
             // A login session's message goes as it is.
             let message_id = None;
             return self.request(
@@ -166,6 +166,13 @@ impl AgentThread {
                 cx,
             );
         };
+        let projects = self.client.read(cx).projects().read(cx);
+        if let Some(agent) = projects
+            .thread(thread_id)
+            .and_then(|thread| thread.agent_id.clone())
+        {
+            crate::telemetry::message_sent(&AgentId::new(agent), &self.client, cx);
+        }
         let text = self.markdown_of(&prompt, cx);
         self.strip_local();
         self.local.messages.push(PendingMessage {

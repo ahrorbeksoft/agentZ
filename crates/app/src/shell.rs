@@ -580,6 +580,7 @@ impl Shell {
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     crate::dictation::window_activated(cx);
+                    crate::telemetry::window_activated(cx);
                     #[cfg(target_os = "macos")]
                     crate::dictation::fn_key::window_activated(cx);
                 }
