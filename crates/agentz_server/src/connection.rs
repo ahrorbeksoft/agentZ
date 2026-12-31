@@ -124,6 +124,10 @@ pub(crate) async fn serve(
             () = &mut until => Ok(()),
         };
     }
+    welcome.clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok());
     write_message(&mut writer, &welcome).await?;
     log::info!(
         "client {client} connected: {:?} {}{}",

@@ -50,6 +50,9 @@ impl ServerClient {
             self.label,
             connection.welcome().pid
         );
+        let clock = connection.clock();
+        self.projects
+            .update(cx, |projects, _| projects.set_clock(clock));
         self.connection = Some(connection);
         self.peers_sent = None;
         self.shared_general_applied = None;

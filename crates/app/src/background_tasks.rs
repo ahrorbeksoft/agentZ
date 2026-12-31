@@ -8,7 +8,7 @@ use gpui::{AnyElement, App, Entity, relative};
 use ui::{Tooltip, prelude::*};
 
 use crate::controls::stop_button;
-use crate::project_store::ThreadStatus;
+use crate::project_store::{ProjectStore, ThreadStatus};
 use crate::status_marks::render_status_icon;
 use crate::thread_entity::AgentThread;
 use crate::times::format_elapsed;
@@ -41,6 +41,7 @@ pub(crate) fn background_tasks_label(tasks: &[BackgroundTask]) -> &'static str {
 pub(crate) fn render_background_task_rows(
     thread: &Entity<AgentThread>,
     tasks: &[BackgroundTask],
+    store: &ProjectStore,
     cx: &App,
 ) -> Vec<AnyElement> {
     let count = tasks.len();
@@ -48,7 +49,7 @@ pub(crate) fn render_background_task_rows(
         .iter()
         .enumerate()
         .map(|(index, task)| {
-            let ran = format_elapsed(crate::clock::elapsed(task.started_at));
+            let ran = format_elapsed(store.running_for(task.started_at));
             let waits = task.holds_turn();
             let details = if waits {
                 format!("{} · Waiting · {ran}", background_task_kind(task.kind))

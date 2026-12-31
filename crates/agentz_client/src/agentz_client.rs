@@ -35,7 +35,7 @@ pub mod web_address;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agentz_protocol::{
     ClientKind, ClientMessage, ErrorResponse, Event, PROTOCOL_VERSION, Request, Response,
@@ -409,10 +409,50 @@ fn admitted(
     }
 }
 
+/// How far a machine's clock is from this one's (t3code's `toServerClock`). What runs there is
+/// timed by its own clock, so counting by this one's says it has run for minutes too many or
+/// not at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClockDifference {
+    /// How many milliseconds ahead the machine's clock is, or behind.
+    ahead: i64,
+}
+
+impl ClockDifference {
+    /// Clocks closer than this are taken for the same: the machine's was read as its answer
+    /// left, and the way here takes a moment too.
+    const SAME: i64 = 2_000;
+
+    /// `theirs` is in milliseconds since the Unix epoch, as [`ServerWelcome::clock`] has it.
+    pub fn between(theirs: Option<u64>, ours: SystemTime) -> Self {
+        let ahead = theirs
+            .zip(ours.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .and_then(|(theirs, ours)| {
+                let theirs = i64::try_from(theirs).ok()?;
+                theirs.checked_sub(i64::try_from(ours.as_millis()).ok()?)
+            })
+            .filter(|ahead| ahead.unsigned_abs() >= Self::SAME.unsigned_abs())
+            .unwrap_or_default();
+        Self { ahead }
+    }
+
+    /// What the machine's clock says when this one's says `ours`.
+    pub fn there(self, ours: SystemTime) -> SystemTime {
+        let by = Duration::from_millis(self.ahead.unsigned_abs());
+        let theirs = if self.ahead < 0 {
+            ours.checked_sub(by)
+        } else {
+            ours.checked_add(by)
+        };
+        theirs.unwrap_or(ours)
+    }
+}
+
 /// Cloning shares the connection.
 #[derive(Clone)]
 pub struct Connection {
     welcome: Arc<ServerWelcome>,
+    clock: ClockDifference,
     outgoing: mpsc::UnboundedSender<ClientMessage>,
     /// `None` once the connection has closed.
     pending: PendingResponses,
@@ -451,6 +491,7 @@ impl Connection {
             reading: reading.clone(),
         };
         let connection = Self {
+            clock: ClockDifference::between(parts.welcome.clock, projects::clock::now()),
             welcome: Arc::new(parts.welcome),
             outgoing: parts.outgoing,
             pending,
@@ -469,6 +510,11 @@ impl Connection {
 
     pub fn welcome(&self) -> &ServerWelcome {
         &self.welcome
+    }
+
+    /// How far the machine's clock was from this one's as it connected.
+    pub fn clock(&self) -> ClockDifference {
+        self.clock
     }
 
     /// Drops the connection now, as when it went quiet: the events end, waiting requests fail
@@ -954,5 +1000,27 @@ mod tests {
         apply(&mut view, thread, std::mem::take(&mut received));
         follow(&mut events, &mut view, thread, |view| !view.is_working()).await;
         assert_eq!(agent_text(&view), "One two three four five");
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    /// What a machine whose clock is five minutes behind started a minute ago has run for a
+    /// minute; a clock a moment off, as any is by the time its answer took, is this one's.
+    #[test]
+    fn a_machines_times_are_read_by_its_clock() {
+        let ours = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        for ahead in [-300, 300] {
+            let theirs = u64::try_from(1_000_000 + ahead).expect("a time") * 1_000;
+            let clock = ClockDifference::between(Some(theirs), ours);
+            let started = SystemTime::UNIX_EPOCH + Duration::from_millis(theirs - 60_000);
+            let ran = clock.there(ours).duration_since(started);
+            assert_eq!(ran.expect("it started before"), Duration::from_secs(60));
+        }
+        let moment = ClockDifference::between(Some(1_000_000_000 - 900), ours);
+        assert_eq!(moment, ClockDifference::default());
+        assert_eq!(ClockDifference::between(None, ours).there(ours), ours);
     }
 }

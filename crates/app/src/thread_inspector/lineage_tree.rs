@@ -328,9 +328,10 @@ impl ThreadInspector {
             && placed[index + 1..=index + descendants]
                 .iter()
                 .any(|below| below.state.needs_user());
-        let thread = self.store.read(cx).thread(id)?;
+        let store = self.store.read(cx);
+        let thread = store.thread(id)?;
         let task = thread.task.as_ref()?;
-        let time = state_time(state, thread);
+        let time = state_time(state, thread, store);
         let card = (self.card_row == Some(id)).then(|| SubthreadCard {
             title: thread.title.clone().into(),
             icon: thread.agent_id.as_ref().and_then(|agent| {

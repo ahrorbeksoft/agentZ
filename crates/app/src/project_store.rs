@@ -6,6 +6,7 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use agentz_client::ClockDifference;
 use agentz_protocol::accounts::{AccountChoice, AccountId};
 use agentz_protocol::agents::{AgentId, AgentSession, AgentSessions};
 use agentz_protocol::skills::ProjectSkills;
@@ -117,6 +118,7 @@ pub struct ProjectStore {
     last_read: repositories::LastRead,
     /// Moves this app makes that the thread's server doesn't know of ([`LocalMove`]).
     local_moves: HashMap<ThreadId, LocalMove>,
+    clock: ClockDifference,
 }
 
 /// A move of a thread to another machine as this app has it, before the thread's own server
@@ -157,11 +159,26 @@ impl ProjectStore {
             _wake_timer: None,
             last_read: Default::default(),
             local_moves: HashMap::default(),
+            clock: ClockDifference::default(),
         }
     }
 
     pub fn machine(&self) -> MachineId {
         self.machine
+    }
+
+    pub(crate) fn set_clock(&mut self, clock: ClockDifference) {
+        self.clock = clock;
+    }
+
+    /// What the machine's clock says now, which timed what runs there.
+    pub(crate) fn now_there(&self) -> SystemTime {
+        self.clock.there(crate::clock::now())
+    }
+
+    /// How long something on the machine has run that started at `since` by its clock.
+    pub(crate) fn running_for(&self, since: SystemTime) -> std::time::Duration {
+        self.now_there().duration_since(since).unwrap_or_default()
     }
 
     pub fn revision(&self) -> u64 {

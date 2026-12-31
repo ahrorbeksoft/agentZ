@@ -156,7 +156,9 @@ script or agent CLI ─► agentz-server call <tool> [json] ─unix socket─►
   `agentz_client/src/bare.rs`; t3code's outdated-host path, `design/updates/` topic 9 A):
   `PROTOCOL_VERSION` is raised by hand whenever frames change in a way the other side would
   refuse. `ClientHello` and `ServerWelcome` never change but by new fields with defaults, so
-  any client can say hello to any server. A server whose protocol differs from the client's
+  any client can say hello to any server. The welcome has the machine's clock, and what runs
+  there is counted by it (`ClockDifference`, `ProjectStore::running_for`), so a machine whose
+  clock is off doesn't show a turn as running for minutes too many. A server whose protocol differs from the client's
   answers with `welcome.error` and keeps the connection for the bare protocol only: a small
   enum of its own (`BareRequest`: `UpdateTo`, `UploadServer`, `HandOff`, with
   `BareServerMessage`'s progress and answers), which never changes either, so a newer client

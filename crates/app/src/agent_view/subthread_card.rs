@@ -317,7 +317,7 @@ impl AgentView {
             title: thread.title.clone().into(),
             logo: thread_agent_icon(thread, cx),
             is_agents_own,
-            word: state.row_word(state.words(thread), state_time(state, thread)),
+            word: state.row_word(state.words(thread), state_time(state, thread, store)),
             // The agent's own subagents change files in its thread, which counts them.
             changes: self
                 .subthread_changes

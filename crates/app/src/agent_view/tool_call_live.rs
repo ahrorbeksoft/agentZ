@@ -29,8 +29,10 @@ enum Stop {
 }
 
 impl AgentView {
-    pub(super) fn ran_for(&self, tool_call: &ToolCall) -> Option<Duration> {
-        crate::clock::now()
+    pub(super) fn ran_for(&self, tool_call: &ToolCall, cx: &App) -> Option<Duration> {
+        self.store
+            .read(cx)
+            .now_there()
             .duration_since(tool_call.started_at?)
             .ok()
     }
@@ -68,7 +70,7 @@ impl AgentView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut marks = Vec::new();
-        if let Some(ran) = self.ran_for(tool_call).filter(|ran| *ran >= SHORT) {
+        if let Some(ran) = self.ran_for(tool_call, cx).filter(|ran| *ran >= SHORT) {
             marks.push(
                 div()
                     .flex_none()

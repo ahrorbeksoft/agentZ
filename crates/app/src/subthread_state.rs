@@ -158,7 +158,11 @@ fn works_again(store: &ProjectStore, thread: &projects::Thread) -> bool {
 
 /// How long a subthread has worked, "1h 12m", or worked in all, "8.4s". None for an ended one
 /// that works again, whose time is its first task's.
-pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Option<String> {
+pub(crate) fn state_time(
+    state: SubthreadState,
+    thread: &projects::Thread,
+    store: &ProjectStore,
+) -> Option<String> {
     let ended = thread
         .task
         .as_ref()
@@ -166,7 +170,7 @@ pub(crate) fn state_time(state: SubthreadState, thread: &projects::Thread) -> Op
     if ended && !state.has_ended() {
         return None;
     }
-    let ran = subthread_ran(thread, crate::clock::now())?;
+    let ran = subthread_ran(thread, store.now_there())?;
     Some(if state.has_ended() {
         format_duration(ran)
     } else {

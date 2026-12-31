@@ -91,6 +91,10 @@ pub struct ServerWelcome {
     /// again if it stops.
     #[serde(default)]
     pub service: bool,
+    /// The machine's clock as the server wrote this, in milliseconds since the Unix epoch, so a
+    /// client whose own is off counts how long things have run there by it.
+    #[serde(default)]
+    pub clock: Option<u64>,
     /// Set when the server refuses the client, e.g. for another protocol version, after which
     /// the connection carries only [`crate::bare`] frames.
     #[serde(default)]

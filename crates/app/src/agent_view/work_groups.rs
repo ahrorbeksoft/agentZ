@@ -98,10 +98,10 @@ impl AgentView {
             let started_at = thread
                 .turn_started_at()
                 .or(sent_at)
-                .unwrap_or_else(crate::clock::now);
+                .unwrap_or_else(|| self.store.read(cx).now_there());
             format!(
                 "Working for {}",
-                format_elapsed(crate::clock::elapsed(started_at))
+                format_elapsed(self.store.read(cx).running_for(started_at))
             )
             .into()
         } else {

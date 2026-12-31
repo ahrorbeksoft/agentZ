@@ -19,7 +19,8 @@ impl Sidebar {
         thread: ThreadId,
         cx: &mut Context<Self>,
     ) -> Option<SharedString> {
-        let worked = crate::clock::elapsed(store.read(cx).working_since(thread)?);
+        let store = store.read(cx);
+        let worked = store.running_for(store.working_since(thread)?);
         self.draw_again_in(until_working_changes(worked), cx);
         Some(format_working(worked).into())
     }

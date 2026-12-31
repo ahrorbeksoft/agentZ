@@ -27,6 +27,7 @@ fn welcome() -> ServerWelcome {
         binary_modified: None,
         executable: None,
         service: false,
+        clock: None,
         error: None,
     }
 }

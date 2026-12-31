@@ -135,7 +135,9 @@ impl AgentView {
         };
         let colors = cx.theme().colors();
         let elapsed = match tasks.as_slice() {
-            [only] => Some(format_elapsed(crate::clock::elapsed(only.started_at))),
+            [only] => Some(format_elapsed(
+                self.store.read(cx).running_for(only.started_at),
+            )),
             _ => None,
         };
         let stoppable: Vec<_> = tasks
@@ -270,7 +272,12 @@ impl AgentView {
                             .color(Color::Placeholder),
                     ),
                 )
-                .children(render_background_task_rows(&self.thread, &tasks, cx))
+                .children(render_background_task_rows(
+                    &self.thread,
+                    &tasks,
+                    self.store.read(cx),
+                    cx,
+                ))
         });
         Some(
             v_flex()

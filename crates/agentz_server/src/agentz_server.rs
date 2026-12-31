@@ -260,6 +260,7 @@ pub fn start(runtime: tokio::runtime::Handle, config: ServerConfig) -> Result<Se
             .ok()
             .map(|executable| dunce::canonicalize(&executable).unwrap_or(executable)),
         service: false,
+        clock: None,
         error: None,
     };
     let update = Arc::new(self_update::UpdateContext {
