@@ -221,3 +221,44 @@ fn a_replys_footer_follows_the_work_after_it(cx: &mut TestAppContext) {
     assert!(reply.bottom() <= call.top(), "{reply:?} {call:?}");
     assert!(call.bottom() <= footer.top(), "{call:?} {footer:?}");
 }
+
+/// A reply's time is when its turn ended, not its message's time and the time it worked: an
+/// agent that waited hours on a command it left running went on in the same turn. A turn that
+/// went on with no message of the user's has its time too.
+#[gpui::test]
+fn a_replys_time_is_when_its_turn_ended(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let thread = view.read_with(cx, |view, _| view.thread.clone());
+    let sent = crate::clock::now() - Duration::from_secs(5 * 3_600);
+    let ended = sent + Duration::from_secs(3 * 3_600);
+    thread.update(cx, |thread, cx| {
+        thread.set_entries_for_test(
+            vec![
+                Entry::UserMessage("Run the long build".into()),
+                Entry::AgentMessage("It's built.".into()),
+                Entry::AgentMessage("And its tests passed.".into()),
+            ],
+            cx,
+        );
+        thread.update_state_for_test(
+            |state| {
+                state.sent_times = vec![(0, sent)];
+                state.finished_turns = vec![
+                    TurnTime {
+                        ended_at: Some(ended),
+                        ..ended_turn(1..2, TurnOutcome::Completed)
+                    },
+                    TurnTime {
+                        ended_at: Some(ended + Duration::from_secs(3_600)),
+                        ..ended_turn(2..3, TurnOutcome::Completed)
+                    },
+                ];
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let ended_at = |index| view.read_with(cx, |view, cx| view.reply_ended_at(index, cx));
+    assert_eq!(ended_at(1), Some(ended));
+    assert_eq!(ended_at(2), Some(ended + Duration::from_secs(3_600)));
+}

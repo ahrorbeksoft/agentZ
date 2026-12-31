@@ -1,7 +1,7 @@
 //! A finished reply's footer, as t3code has it: its time, copy, reply and read aloud
 //! (`read_aloud.rs` speaks it).
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use agentz_protocol::thread::Entry;
 use gpui::{AnyElement, App, Context, Focusable, Window};
@@ -67,15 +67,22 @@ impl AgentView {
             .any(|entry| matches!(entry, Entry::AgentMessage(_)))
     }
 
-    /// Under each finished reply: how long its turn took, who answered it (on hover), and
+    /// When the turn of the reply at `index` ended, which its footer says. One from before that
+    /// was recorded has its message's time and how long it worked, without any pause in it.
+    pub(super) fn reply_ended_at(&self, index: usize, cx: &App) -> Option<SystemTime> {
+        let thread = self.thread.read(cx);
+        let turn = thread.turn_record(index)?;
+        turn.ended_at.or_else(|| {
+            let message = turn.entries_start.checked_sub(1)?;
+            Some(thread.sent_time(message)? + turn.duration)
+        })
+    }
+
+    /// Under each finished reply: when its turn ended, who answered it (on hover), and
     /// Copy, which shows on hover except under the latest reply.
     pub(super) fn render_reply_footer(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let thread = self.thread.read(cx);
-        // When the turn ended: its message's time and how long it took.
-        let ended_at = thread.turn_record(index).and_then(|turn| {
-            let message = turn.entries_start.checked_sub(1)?;
-            Some(thread.sent_time(message)? + turn.duration)
-        });
+        let ended_at = self.reply_ended_at(index, cx);
         let turn_model_tooltip = thread
             .turn_models(index)
             .and_then(|(started, ended)| turn_model_tooltip(&started, &ended));
@@ -205,7 +212,7 @@ impl AgentView {
     fn render_reply_footer_touch(
         &self,
         index: usize,
-        ended_at: Option<std::time::SystemTime>,
+        ended_at: Option<SystemTime>,
         copy_text: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
