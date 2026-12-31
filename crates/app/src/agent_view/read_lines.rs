@@ -19,6 +19,7 @@ use gpui::{
 use ui::{CopyButton, WithScrollbar as _, prelude::*};
 use util::ResultExt as _;
 
+use crate::controls::SCROLLBAR_SPACE;
 use crate::file_viewer::file_text;
 use crate::quick_loading::loading_line;
 use crate::tool_calls::reads::{self, FileLines};
@@ -274,7 +275,7 @@ impl AgentView {
                 div()
                     .absolute()
                     .top(px(4.))
-                    .right(px(10.))
+                    .right(SCROLLBAR_SPACE)
                     .visible_on_hover(group)
                     .child(
                         CopyButton::new(("read-lines-copy", index), copied)

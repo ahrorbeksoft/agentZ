@@ -7,12 +7,10 @@ use gpui::{AnyElement, Context, ScrollHandle, Window};
 use ui::{Checkbox, ToggleState, WithScrollbar as _, prelude::*};
 
 use super::super::account_tag;
+use crate::controls::SCROLLBAR_SPACE;
 
 /// Past this the skills scroll.
 const LIST_MAX_HEIGHT: Pixels = px(330.);
-/// Kept free at the rows' right, where the scrollbar draws over the list.
-const SCROLLBAR_SPACE: Pixels = px(14.);
-
 /// A skill the dialog offers.
 pub(super) struct ChecklistItem {
     pub name: String,

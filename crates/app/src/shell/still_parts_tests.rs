@@ -557,6 +557,7 @@ fn what_a_part_is_told_as_it_draws_shows(cx: &mut TestAppContext) {
 #[gpui::test]
 fn focus_moved_as_the_window_is_drawn_shows(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     cx.simulate_resize(gpui::size(px(2000.), px(900.)));
     list(5, &[(1, None)], cx);
     set_panel(&shell, PanelState::Open, cx);

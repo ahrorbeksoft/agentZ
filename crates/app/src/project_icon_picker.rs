@@ -22,7 +22,7 @@ use ui::{
 use unicode_properties::UnicodeEmoji as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::controls::{field_label, key_hint, nothing_listed, wide_choice_switch};
+use crate::controls::{SCROLLBAR_SPACE, field_label, key_hint, nothing_listed, wide_choice_switch};
 use crate::dialog_layout::{
     DialogFrame, FooterRole, dialog_body, dialog_footer, dialog_heading, dialog_input,
     dialog_surface, footer_button, in_sheet, picker_search_row,
@@ -473,6 +473,8 @@ impl ProjectIconPicker {
         };
         div()
             .id(SharedString::from(format!("{id}-scroll")))
+            // Its scrollbar is in the dialog's padding, clear of the last tiles.
+            .mr(-SCROLLBAR_SPACE)
             .child(
                 div()
                     .id(id)
@@ -485,6 +487,7 @@ impl ProjectIconPicker {
                             .grid_cols(columns)
                             .gap_1()
                             .p_0p5()
+                            .mr(SCROLLBAR_SPACE)
                             .children(tiles),
                     ),
             )

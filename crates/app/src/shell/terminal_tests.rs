@@ -118,6 +118,7 @@ const SECOND: &str = "panel-tab-terminal-5-2";
 #[gpui::test]
 fn each_terminal_is_a_tab(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     // Wide enough for the thread's panel beside the side panel.
     resize(2000., cx);
     list(5, &[(1, None), (2, Some("npm run dev"))], cx);
@@ -273,6 +274,7 @@ fn a_terminal_that_cannot_start_says_why(cx: &mut TestAppContext) {
 #[gpui::test]
 fn only_terminals_on_screen_stream(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     resize(2000., cx);
     list(5, &[(1, None), (2, None)], cx);
     set_panel(&shell, PanelState::Open, cx);
@@ -313,6 +315,7 @@ fn only_terminals_on_screen_stream(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_terminal_takes_the_threads_place(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     list(5, &[(1, None), (2, Some("cargo"))], cx);
     let panel = bounds("thread-inspector", cx);
     let sidebar = bounds("sidebar", cx);
@@ -382,6 +385,7 @@ fn a_terminal_takes_the_threads_place(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_new_terminal_takes_the_threads_place(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     list(5, &[(1, None)], cx);
     click("panel-terminal-new", cx);
     assert_eq!(shown(&shell, cx), [terminal(5, 2)]);
@@ -412,6 +416,7 @@ fn a_new_terminal_takes_the_threads_place(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_threads_keys_rest_under_a_terminal(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     list(5, &[(1, None)], cx);
     let in_thread = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
@@ -434,6 +439,7 @@ fn the_threads_keys_rest_under_a_terminal(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_icon_moves_a_terminal_beside(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     list(5, &[(1, None)], cx);
     click("panel-terminal-1", cx);
     let place = bounds("thread-terminal", cx);
@@ -591,6 +597,7 @@ fn a_subthreads_terminal_is_a_tab_beside_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_details_float_over_a_terminal(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
+    crate::agent_view::show_every_block(cx);
     list(5, &[(1, None)], cx);
     resize(1000., cx);
     press(ToggleTerminal, cx);

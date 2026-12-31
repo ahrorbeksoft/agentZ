@@ -12,7 +12,7 @@ use projects::{ForkPoint, ThreadId};
 use ui::{ScrollAxes, Tooltip, prelude::*};
 
 use crate::agent_icons::agent_logo_or;
-use crate::controls::account_fill_color;
+use crate::controls::{SCROLLBAR_SPACE, account_fill_color};
 use crate::settings_page::account_entry;
 
 use super::divider_line::{divider_icon, divider_label, divider_line, divider_words};
@@ -188,6 +188,7 @@ impl AgentView {
                     .max_h(px(200.))
                     .overflow_y_scroll()
                     .p_2()
+                    .pr(SCROLLBAR_SPACE)
                     .rounded_md()
                     .border_1()
                     .border_color(colors.border)

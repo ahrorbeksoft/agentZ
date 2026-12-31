@@ -905,6 +905,10 @@ pub(crate) fn stop_icon_button(id: impl Into<ElementId>, is_stopping: bool) -> I
         .disabled(is_stopping)
 }
 
+/// Room a scrolling list keeps at the right of its rows: the scrollbar is drawn over the 4 to
+/// 10 px from the edge, where it covered what a row ended in, a button too.
+pub(crate) const SCROLLBAR_SPACE: Pixels = px(14.);
+
 /// What every list says when nothing in it matches what's typed.
 pub(crate) const NO_MATCHES: &str = "No matches";
 

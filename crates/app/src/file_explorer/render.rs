@@ -12,7 +12,7 @@ use ui::utils::{TOUCH_HEIGHT, has_touch_sizes};
 use ui::{HighlightedLabel, Tooltip, WithScrollbar as _, prelude::*};
 
 use crate::agent_view::TOOLBAR_HEIGHT;
-use crate::controls::nothing_listed;
+use crate::controls::{SCROLLBAR_SPACE, nothing_listed};
 use crate::quick_loading::{loading_line, shown_once_slow};
 
 use super::{FileExplorer, FileExplorerEvent, KEY_CONTEXT, Row};
@@ -163,7 +163,7 @@ impl FileExplorer {
             .w_full()
             .relative()
             .gap_1p5()
-            .pr_2()
+            .pr(SCROLLBAR_SPACE)
             .cursor_pointer()
             .map(|row| {
                 if is_open {

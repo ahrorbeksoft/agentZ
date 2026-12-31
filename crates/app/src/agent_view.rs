@@ -123,6 +123,8 @@ pub(crate) use panes::render_resize_edge;
 pub(crate) use rendered_markdown::chat_style as chat_markdown_style;
 pub(crate) use terminal_place::TerminalPlace;
 pub(crate) use thread_media::{MediaPlace, ThreadMedia};
+#[cfg(test)]
+pub(crate) use thread_panel::blocks::show_every_block;
 pub(crate) use thread_panel::{ChangeStat, load_change_stat, render_changes_button};
 use timeline::Row;
 use turn_rail::TurnRailHover;

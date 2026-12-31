@@ -32,7 +32,7 @@ pub(crate) struct BlocksMenu {
     focus_handle: FocusHandle,
     /// The row being dragged, and where it would land.
     drop: Option<ListDrop>,
-    /// Redraws as the settings change, from here or from a drag in the panel.
+    /// Redraws as the settings change.
     _settings: Subscription,
 }
 

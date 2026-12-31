@@ -1,6 +1,5 @@
 //! Tests of the panel's blocks (t3code's thread details blocks): their rows, a thread that has
-//! done nothing yet, the menu that arranges them (`design/thread-panel-3`), and dragging a
-//! block to another place or part.
+//! done nothing yet, and the menu that arranges them (`design/thread-panel-3`).
 
 use super::*;
 use crate::app_settings::{AppSettingsStore, ThreadPanelPart};
@@ -203,7 +202,8 @@ fn blocks_hide_and_show_from_the_menu(cx: &mut TestAppContext) {
 
 /// The menu opens beside the panel's left edge, so the panel stays in view, lists the blocks
 /// as the panel has them (Top, then Lineage and Chats, then Bottom's meters), and closes on a
-/// click outside it.
+/// click outside it. The panel has the default layout: Open in editor, Terminals and Files are
+/// hidden, and the machine's load is under its name.
 #[gpui::test]
 fn the_menu_is_laid_out_as_the_panel_beside_it(cx: &mut TestAppContext) {
     let (view, cx) = open_on_main(cx);
@@ -219,16 +219,24 @@ fn the_menu_is_laid_out_as_the_panel_beside_it(cx: &mut TestAppContext) {
     );
     let tops: Vec<Pixels> = [
         "panel-menu-row-machine",
+        "panel-menu-row-machine_load",
         "panel-menu-row-servers",
         "panel-menu-row-lineage",
         "panel-menu-row-chats",
         "panel-menu-row-usage",
-        "panel-menu-row-machine_load",
+        "panel-menu-row-context",
     ]
     .into_iter()
     .map(|row| bounds(row, cx).top())
     .collect();
     assert!(tops.is_sorted(), "{tops:?}");
+    for hidden in [
+        "panel-block-open_in",
+        "panel-block-terminals",
+        "panel-block-files",
+    ] {
+        assert!(cx.debug_bounds(hidden).is_none(), "{hidden}");
+    }
     assert!(cx.debug_bounds("panel-menu-slot-Bottom").is_none());
     assert!(cx.debug_bounds("panel-menu-slot-Top").is_none());
 
@@ -299,138 +307,6 @@ fn an_empty_part_takes_a_row_in_its_slot(cx: &mut TestAppContext) {
     assert!(panel_parts(cx).is_empty());
     assert!(!is_in_foot("inspector-commit", cx));
     assert!(is_menu_open(&view, cx));
-}
-
-/// In the panel, a block dropped among Bottom's joins Bottom, and one dropped above them joins
-/// Top again: the same setting the menu changes.
-#[gpui::test]
-fn a_block_dragged_in_the_panel_changes_its_part(cx: &mut TestAppContext) {
-    let (view, cx) = open_on_main(cx);
-    has_worked(&view, cx);
-    set_parts(&[("commit", ThreadPanelPart::Bottom)], cx);
-    assert!(is_in_foot("inspector-commit", cx));
-    let hovered = bounds("panel-block-branch", cx).center();
-    cx.simulate_mouse_move(hovered, None, Default::default());
-    cx.run_until_parked();
-    let grip = bounds("panel-block-grip-branch", cx).center();
-    let commit = bounds("panel-block-commit", cx);
-    drag(
-        grip,
-        gpui::point(commit.center().x, commit.bottom() - px(4.)),
-        cx,
-    );
-    assert_eq!(
-        panel_parts(cx),
-        [
-            ("branch".to_string(), ThreadPanelPart::Bottom),
-            ("commit".to_string(), ThreadPanelPart::Bottom),
-        ]
-        .into()
-    );
-    assert!(is_in_foot("inspector-branch", cx));
-    assert!(bounds("inspector-branch", cx).top() > bounds("inspector-commit", cx).top());
-
-    let hovered = bounds("panel-block-commit", cx).center();
-    cx.simulate_mouse_move(hovered, None, Default::default());
-    cx.run_until_parked();
-    let grip = bounds("panel-block-grip-commit", cx).center();
-    let changes = bounds("panel-block-changes", cx);
-    drag(
-        grip,
-        gpui::point(changes.center().x, changes.top() + px(4.)),
-        cx,
-    );
-    assert_eq!(
-        panel_parts(cx),
-        [("branch".to_string(), ThreadPanelPart::Bottom)].into()
-    );
-    assert!(!is_in_foot("inspector-commit", cx));
-    assert!(bounds("inspector-commit", cx).bottom() <= bounds("inspector-changes", cx).top());
-}
-
-/// Drags `block` by its `handle` onto the Machine and folder block, which it lands above:
-/// an accent line marks where while it moves, and the order is kept in the settings.
-fn drag_onto_machine(
-    block: &'static str,
-    handle: &'static str,
-    cx: &mut VisualTestContext,
-) -> gpui::Bounds<Pixels> {
-    let frame = bounds(block, cx);
-    cx.simulate_mouse_move(frame.center(), None, Default::default());
-    cx.run_until_parked();
-    let handle = bounds(handle, cx);
-    let start = handle.center();
-    cx.simulate_mouse_down(start, gpui::MouseButton::Left, Default::default());
-    let machine = bounds("panel-block-machine", cx);
-    for step in 1..=4 {
-        let y = start.y + (machine.center().y - start.y) * (step as f32 / 4.);
-        cx.simulate_mouse_move(
-            gpui::point(machine.center().x, y),
-            gpui::MouseButton::Left,
-            Default::default(),
-        );
-        cx.run_until_parked();
-    }
-    let line = bounds("panel-block-drop-line", cx);
-    assert!(
-        (line.top() - machine.top()).abs() < px(2.),
-        "{line:?} {machine:?}"
-    );
-    cx.simulate_mouse_up(
-        machine.center(),
-        gpui::MouseButton::Left,
-        Default::default(),
-    );
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("panel-block-drop-line").is_none());
-    handle
-}
-
-/// A block's grip, shown on hover in its section's gutter, clear of its rows, drags it to
-/// another place.
-#[gpui::test]
-fn a_block_drags_to_another_place(cx: &mut TestAppContext) {
-    let (view, cx) = open_on_main(cx);
-    has_worked(&view, cx);
-    let row = bounds("inspector-changes", cx);
-    let grip = drag_onto_machine("panel-block-changes", "panel-block-grip-changes", cx);
-    assert!(grip.right() <= row.left(), "{grip:?} {row:?}");
-    let (order, _) = panel_settings(cx);
-    assert_eq!(order.first().map(String::as_str), Some("changes"));
-    assert!(bounds("inspector-changes", cx).bottom() <= bounds("inspector-machine", cx).top());
-}
-
-/// The icon a block's first row leads with drags it as its grip does, and clicks the row as the
-/// rest of it does, but not where a drag is let go.
-#[gpui::test]
-fn a_block_drags_by_its_icon(cx: &mut TestAppContext) {
-    let (view, cx) = open_on_main(cx);
-    has_worked(&view, cx);
-    let icon = bounds("panel-block-icon-handle-branch", cx).center();
-    let left = gpui::MouseButton::Left;
-    cx.simulate_mouse_down(icon, left, Default::default());
-    for by in [12., 6., 0.] {
-        cx.simulate_mouse_move(
-            gpui::point(icon.x + px(by), icon.y),
-            left,
-            Default::default(),
-        );
-        cx.run_until_parked();
-    }
-    cx.simulate_mouse_up(icon, left, Default::default());
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
-    assert_eq!(panel_settings(cx).0, Vec::<String>::new());
-    click_on("panel-block-icon-handle-branch", cx);
-    assert!(cx.debug_bounds("inspector-branch-menu").is_some());
-    click_on("panel-block-icon-handle-branch", cx);
-    assert!(cx.debug_bounds("inspector-branch-menu").is_none());
-    let row = bounds("inspector-branch", cx);
-    let handle = drag_onto_machine("panel-block-branch", "panel-block-icon-handle-branch", cx);
-    assert!(row.contains(&handle.center()), "{handle:?} {row:?}");
-    let (order, _) = panel_settings(cx);
-    assert_eq!(order.first().map(String::as_str), Some("branch"));
-    assert!(bounds("inspector-branch", cx).bottom() <= bounds("inspector-machine", cx).top());
 }
 
 /// Escape while the panel floats over a narrow thread closes the panel, and only that: the
@@ -545,7 +421,7 @@ fn a_push_can_be_stopped(cx: &mut TestAppContext) {
 fn a_short_panel_scrolls_its_blocks(cx: &mut TestAppContext) {
     let (view, cx) = open_on_main(cx);
     has_worked(&view, cx);
-    let files = "panel-block-files";
+    let files = "panel-block-changes";
     let foot = |cx: &mut VisualTestContext| bounds("thread-panel-foot", cx).top();
     assert!(bounds(files, cx).bottom() <= foot(cx));
 

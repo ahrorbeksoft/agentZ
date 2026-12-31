@@ -1,6 +1,6 @@
 //! The panel's blocks, as t3code's thread details has them (`threadDetailsItems.ts`,
-//! `THREAD_DETAILS_BLOCKS`): each section is a block the user can drag to another place and
-//! hide or show from the panel's menu, in one of its three parts (`design/thread-panel-3`,
+//! `THREAD_DETAILS_BLOCKS`): each section is a block the user can move to another place and
+//! hide or show in the panel's menu, in one of its three parts (`design/thread-panel-3`,
 //! topics 3 A and 4 B): Top, the blocks that fill the rest, and Bottom, pinned to the foot.
 //! The order, the choices and the parts are kept in the app's settings
 //! (`AppSettings::thread_panel_order`, `thread_panel_items` and `thread_panel_parts`).
@@ -43,7 +43,7 @@ pub(crate) type RenderBlock =
 pub(crate) struct PanelBlock {
     /// Kept in the settings, so never renamed.
     pub id: &'static str,
-    /// Its name in the panel's menu and while it's dragged.
+    /// Its name in the panel's menu.
     pub label: &'static str,
     /// Its icon in the panel's menu.
     pub icon: IconName,
@@ -51,14 +51,15 @@ pub(crate) struct PanelBlock {
     /// Takes the room the panel has left, and scrolls (the agents and chats, which grow): the
     /// middle part, where only these go.
     pub fills: bool,
-    /// A meter, whose rows are 28 px; it starts in Bottom, pinned to the panel's foot.
-    pub is_meter: bool,
-    /// Its first row leads with an icon, which drags the block as its grip does.
-    pub leads_with_icon: bool,
+    /// It starts in Bottom, pinned to the panel's foot, rather than in Top.
+    pub starts_in_bottom: bool,
+    /// Hidden until the user shows it.
+    pub starts_hidden: bool,
     pub render: RenderBlock,
 }
 
-/// The panel's blocks in their default order.
+/// The panel's blocks in their default order (the user's own layout, their word of December 31,
+/// 2026).
 pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
     PanelBlock {
         id: "machine",
@@ -66,9 +67,19 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Laptop,
         group: Some(BlockGroup::Workspace),
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_machine_block,
+    },
+    PanelBlock {
+        id: "machine_load",
+        label: "Machine load",
+        icon: IconName::Server,
+        group: None,
+        fills: false,
+        starts_in_bottom: false,
+        starts_hidden: false,
+        render: AgentView::render_machine_load_block,
     },
     PanelBlock {
         id: "open_in",
@@ -76,8 +87,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::ArrowUpRight,
         group: Some(BlockGroup::Workspace),
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: true,
         render: AgentView::render_open_in_block,
     },
     PanelBlock {
@@ -86,8 +97,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::GitBranch,
         group: Some(BlockGroup::VersionControl),
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_branch_block,
     },
     PanelBlock {
@@ -96,8 +107,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::GitCommit,
         group: Some(BlockGroup::VersionControl),
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_commit_block,
     },
     PanelBlock {
@@ -106,8 +117,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Diff,
         group: Some(BlockGroup::VersionControl),
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_changes_block,
     },
     PanelBlock {
@@ -116,8 +127,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::ToolWeb,
         group: None,
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_servers_block,
     },
     PanelBlock {
@@ -126,8 +137,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Terminal,
         group: None,
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: true,
         render: AgentView::render_terminals_block,
     },
     PanelBlock {
@@ -136,8 +147,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Folder,
         group: None,
         fills: false,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: true,
         render: AgentView::render_files_block,
     },
     PanelBlock {
@@ -146,8 +157,8 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Bot,
         group: None,
         fills: true,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_lineage_block,
     },
     PanelBlock {
@@ -156,19 +167,9 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Chat,
         group: None,
         fills: true,
-        is_meter: false,
-        leads_with_icon: true,
+        starts_in_bottom: false,
+        starts_hidden: false,
         render: AgentView::render_chats_block,
-    },
-    PanelBlock {
-        id: "context",
-        label: "Context window",
-        icon: IconName::Compact,
-        group: Some(BlockGroup::Meters),
-        fills: false,
-        is_meter: true,
-        leads_with_icon: false,
-        render: AgentView::render_context_block,
     },
     PanelBlock {
         id: "usage",
@@ -176,19 +177,19 @@ pub(crate) const PANEL_BLOCKS: &[PanelBlock] = &[
         icon: IconName::Gauge,
         group: Some(BlockGroup::Meters),
         fills: false,
-        is_meter: true,
-        leads_with_icon: false,
+        starts_in_bottom: true,
+        starts_hidden: false,
         render: AgentView::render_usage_block,
     },
     PanelBlock {
-        id: "machine_load",
-        label: "Machine load",
-        icon: IconName::Server,
-        group: None,
+        id: "context",
+        label: "Context window",
+        icon: IconName::Compact,
+        group: Some(BlockGroup::Meters),
         fills: false,
-        is_meter: true,
-        leads_with_icon: false,
-        render: AgentView::render_machine_load_block,
+        starts_in_bottom: true,
+        starts_hidden: false,
+        render: AgentView::render_context_block,
     },
 ];
 
@@ -247,7 +248,7 @@ impl Part {
 }
 
 fn default_part(block: &PanelBlock) -> ThreadPanelPart {
-    if block.is_meter {
+    if block.starts_in_bottom {
         ThreadPanelPart::Bottom
     } else {
         ThreadPanelPart::Top
@@ -378,21 +379,25 @@ fn is_default_order(ids: &[&str]) -> bool {
         .eq(PANEL_BLOCKS.iter().map(|block| block.id))
 }
 
-/// Whether the block shows, which each does until the user hides it.
+/// Whether the block shows: the user's choice, or its default.
 pub(crate) fn is_shown(block: &PanelBlock, choices: &BTreeMap<String, bool>) -> bool {
-    choices.get(block.id).copied().unwrap_or(true)
+    choices
+        .get(block.id)
+        .copied()
+        .unwrap_or(!block.starts_hidden)
 }
 
-/// Keeps only the blocks the user hid (t3code's `setThreadDetailsItem`).
+/// Keeps only the choices unlike the block's default (t3code's `setThreadDetailsItem`).
 pub(crate) fn set_shown(choices: &mut BTreeMap<String, bool>, block: &PanelBlock, shown: bool) {
-    if shown {
+    if shown == !block.starts_hidden {
         choices.remove(block.id);
     } else {
-        choices.insert(block.id.to_string(), false);
+        choices.insert(block.id.to_string(), shown);
     }
 }
 
-/// Whether "Reset to Default" has nothing to reset: the default order, parts and blocks shown.
+/// Whether "Reset to Default" has nothing to reset: the order, the parts and the blocks shown
+/// are the default ones.
 pub(crate) fn is_default(settings: &AppSettings) -> bool {
     is_default_order(
         &resolve_order(&settings.thread_panel_order)
@@ -400,16 +405,34 @@ pub(crate) fn is_default(settings: &AppSettings) -> bool {
             .map(|block| block.id)
             .collect::<Vec<_>>(),
     ) && PANEL_BLOCKS.iter().all(|block| {
-        is_shown(block, &settings.thread_panel_items)
+        is_shown(block, &settings.thread_panel_items) != block.starts_hidden
             && part_of(block, &settings.thread_panel_parts) == part_of(block, &BTreeMap::new())
     })
 }
 
-/// Brings back the default order, parts and every block.
+/// Brings back the default order, parts and blocks.
 pub(crate) fn reset(settings: &mut AppSettings) {
     settings.thread_panel_order.clear();
     settings.thread_panel_items.clear();
     settings.thread_panel_parts.clear();
+}
+
+/// Shows the blocks that start hidden too, for tests of what they do.
+#[cfg(test)]
+pub(crate) fn show_every_block(cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, cx| {
+        crate::app_settings::AppSettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    for block in PANEL_BLOCKS {
+                        set_shown(&mut settings.thread_panel_items, block, true);
+                    }
+                },
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
 }
 
 #[cfg(test)]
@@ -446,10 +469,10 @@ mod tests {
             ids(&resolve_order(&saved)),
             vec![
                 "usage",
-                "machine_load",
                 "lineage",
                 "chats",
                 "machine",
+                "machine_load",
                 "open_in",
                 "branch",
                 "commit",
@@ -467,17 +490,17 @@ mod tests {
         let order = resolve_order(&[]);
         let moved = move_block(&order, "machine", "branch", Place::Below);
         assert_eq!(
-            &moved[..4],
-            &["open_in", "branch", "machine", "commit"].map(str::to_string)
+            &moved[..5],
+            &["machine_load", "open_in", "branch", "machine", "commit"].map(str::to_string)
         );
         let moved = move_block(&order, "usage", "servers", Place::Above);
         assert_eq!(
-            &moved[4..8],
+            &moved[5..9],
             &["changes", "usage", "servers", "terminals"].map(str::to_string)
         );
         // Back where it was saves as the default.
         let order = resolve_order(&moved);
-        assert!(move_block(&order, "usage", "context", Place::Below).is_empty());
+        assert!(move_block(&order, "usage", "context", Place::Above).is_empty());
     }
 
     /// Within a part a block lands as dnd-kit's `arrayMove` puts it; from another part, on
@@ -502,7 +525,7 @@ mod tests {
     fn a_dropped_block_joins_its_targets_part() {
         let mut settings = AppSettings::default();
         let branch = block("branch").expect("branch");
-        drop_block(&mut settings, "branch", "machine_load", Place::Below);
+        drop_block(&mut settings, "branch", "context", Place::Below);
         assert_eq!(part_of(branch, &settings.thread_panel_parts), Part::Bottom);
         assert_eq!(
             settings.thread_panel_order.last().map(String::as_str),
@@ -549,8 +572,20 @@ mod tests {
         set_shown(&mut settings.thread_panel_items, servers, true);
         assert!(settings.thread_panel_items.is_empty());
         assert!(is_default(&settings));
-        // A saved order that resolves to the default is the default.
-        settings.thread_panel_order = vec!["usage".to_string()];
+        // One that starts hidden is kept once it's shown.
+        let terminals = block("terminals").expect("terminals");
+        assert!(!is_shown(terminals, &settings.thread_panel_items));
+        set_shown(&mut settings.thread_panel_items, terminals, true);
+        assert_eq!(settings.thread_panel_items.get("terminals"), Some(&true));
+        assert!(!is_default(&settings));
+        set_shown(&mut settings.thread_panel_items, terminals, false);
+        assert!(settings.thread_panel_items.is_empty());
+        // The layout this default was made from, as it was saved before, is the default.
+        settings.thread_panel_order = default_ids().into_iter().map(str::to_string).collect();
+        settings.thread_panel_items = ["files", "open_in", "terminals"]
+            .map(|id| (id.to_string(), false))
+            .into();
+        settings.thread_panel_parts = [("machine_load".to_string(), ThreadPanelPart::Top)].into();
         assert!(is_default(&settings));
         settings.thread_panel_order = vec!["usage".to_string(), "machine".to_string()];
         assert!(!is_default(&settings));

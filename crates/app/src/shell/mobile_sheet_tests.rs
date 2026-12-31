@@ -127,6 +127,7 @@ fn back_closes_an_open_menu_first(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_menu_opened_from_the_details_takes_its_taps(cx: &mut TestAppContext) {
     let (_shell, cx) = phone_with_thread(cx);
+    crate::agent_view::show_every_block(cx);
     tap(cx, "mobile-thread-menu");
     tap(cx, "thread-menu-details");
     tap(cx, "panel-open-menu");

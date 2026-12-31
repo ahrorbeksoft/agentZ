@@ -19,6 +19,7 @@ fn a_drafts_agent_is_in_the_card_and_where_it_works_in_the_panel(cx: &mut TestAp
         },
     )];
     let (_, cx) = open_in(snapshot, 1, false, cx);
+    crate::agent_view::show_every_block(cx);
     cx.simulate_resize(gpui::size(px(1000.), px(700.)));
     cx.run_until_parked();
     let bounds = |selector: &'static str, cx: &mut VisualTestContext| {

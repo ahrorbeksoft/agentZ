@@ -15,6 +15,7 @@ use ui::{Tooltip, WithScrollbar as _, prelude::*};
 
 use super::DiffPanel;
 use super::rows::line_stat;
+use crate::controls::SCROLLBAR_SPACE;
 use crate::file_explorer::{LEFT_PADDING, ROW_HEIGHT, render_icon};
 
 /// The small dim words over a list in the column beside what has the thread's place.
@@ -104,7 +105,8 @@ impl DiffPanel {
                 .h(ROW_HEIGHT)
                 .when(has_touch_sizes(cx), |row| row.h(TOUCH_HEIGHT))
                 .w_full()
-                .px(LEFT_PADDING)
+                .pl(LEFT_PADDING)
+                .pr(SCROLLBAR_SPACE)
                 .gap_1p5()
                 .cursor_pointer()
                 .when(is_current, |row| row.bg(selected))

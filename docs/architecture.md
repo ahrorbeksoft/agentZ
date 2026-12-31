@@ -3179,44 +3179,38 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   with 16 px corners and stays open, and the conversation's column moves left only as far as
   it must to keep 32 px clear of it (`panes::card_clearance`). `ThreadInspector` holds the details' state and
   draws its sections; the view lays them out as blocks (t3code's `ThreadDetailsBlocks.tsx` and
-  `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them, Machine
-  and folder, Open in editor, Branch, Commit, Changes, Servers, Terminals, Files, Lineage,
-  Chats, Context window, Usage limits and Machine load, each with its
-  id (kept in the settings, never renamed), its name and icon (in the menu), its group, whether it
-  takes the room left, whether it's a meter (28 px rows, starting in Bottom), whether its first
-  row leads with an icon, and the `AgentView` method that draws it (a
-  new block is one line there). The panel has three parts, drawn top to bottom
+  `threadDetailsItems.ts`, PRs #24865 and #25251): `blocks::PANEL_BLOCKS` lists them in
+  their default order (the user's own layout, their word of December 31, 2026): Machine and
+  folder, Machine load, Open in editor, Branch, Commit, Changes, Servers, Terminals, Files,
+  Lineage, Chats, Usage limits and Context window, each with its id (kept in the settings,
+  never renamed), its name and icon (in the menu), its group, whether it takes the room left,
+  whether it starts in Bottom (the usage and the context), whether it starts hidden (Open in
+  editor, Terminals and Files, until the user shows them), and the `AgentView` method that
+  draws it (a new block is one line there). The panel has three parts, drawn top to bottom
   (`design/thread-panel-3`, topics 3 A and 4 B): Top; Lineage and Chats, which always take the
   room left between Top and Bottom and scroll there with a scrollbar (`thread-panel-lineage`), and
   only they go there; and Bottom, pinned to the panel's foot under a line (`thread-panel-foot`).
   Where Top itself has no room, as in half of the side panel's height, all above the foot scrolls.
   Any other block goes in Top or Bottom (`AppSettings::thread_panel_parts`, `ThreadPanelPart`,
-  keeping only a part unlike the block's default: the meters start in Bottom, the rest in Top, and
-  a meter in Top is an ordinary section). Within its part a block follows the user's order
+  keeping only a part unlike the block's default, and a meter in Top is an ordinary section).
+  Within its part a block follows the user's order
   (`AppSettings::thread_panel_order`, t3code's `threadDetailsOrder`; empty is the default, and a
   block the saved order doesn't name keeps its default neighbor); neighbors of one group
   (Workspace, Version control, Meters: Usage limits) share a section, and Machine load is a
   section of its own, with a faint line (the border at 65%) between sections; Servers and
-  Terminals scroll past 190 px. Each section has a 10 px gutter at its left (t3code's `px-2`),
-  where each block has a grip clear of its rows, clear until the block is hovered (t3code's
-  `opacity-0`), that drags it, as does the icon its first row leads with (the user's ask of
-  December 9, 2026: it leaves the row its hover and its click, and a drag let go where it started doesn't click it)
-  (`DraggedBlock`, drawn under the pointer as a raised row with its name); an accent line
-  marks where it lands, and the drop saves it
-  (`blocks::drop_place`, `blocks::drop_block`). Within a part it lands below a block when it moves
-  down and above when it moves up (dnd-kit's `arrayMove`); dropped on a block of the other part,
-  it joins that part, above or below by the half of the block the pointer is over; Lineage and
-  Chats move only among themselves (topic 5 A). A right-click in the panel opens the menu that
+  Terminals scroll past 190 px. Each section has a 10 px gutter at its sides,
+  the right one with its lists' scrollbars. Nothing in the panel drags (the user's word of
+  December 31, 2026). A right-click in the panel opens the menu that
   arranges the blocks (`arrange/menu.rs`, `BlocksMenu`; topics 1 A, 2 C and 6), at the pointer's
   height beside the panel's left edge, so the panel stays in view and redraws as each change
   saves: laid out as the panel is, headers Top, "Fills the rest" and Bottom (Zed's
   `ListSubHeader`) over their blocks' rows, each with an always-shown grip, the block's icon, its
   name and an eye at its right, crossed out while it's hidden, when the row stays in place,
   dimmed; a click on a row hides or shows its block (`AppSettings::thread_panel_items`, only
-  choices unlike a block's default kept), and dragging a row moves the block as a drag in the
-  panel does; an empty part keeps its header and a dashed "Drag a block here" slot that takes a
+  choices unlike a block's default kept), and dragging a row moves the block;
+  an empty part keeps its header and a dashed "Drag a block here" slot that takes a
   dragged row. Reset to Default ends it, dimmed while nothing differs, and brings back the default
-  order, parts and every block. It stays open while arranging and closes on Escape (its own key
+  order, parts and blocks. It stays open while arranging and closes on Escape (its own key
   context, with "menu" so the shell leaves Escape to it) or a click outside, as Zed's menus do.
   With every block hidden, the panel's only row is "Choose what to show", which opens the menu.
   The rows are t3code's (`threadDetailsPanelStyles.ts`, `thread_inspector/rows.rs`): 32 px, 13 px

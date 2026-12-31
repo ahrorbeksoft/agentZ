@@ -25,6 +25,7 @@ use crate::{ToggleDiff, open_in_editor};
 use super::composer::ChipStyle;
 use super::format::diff_stat;
 use super::panes::open_with;
+use super::thread_panel::arrange::GUTTER;
 use super::{AgentView, KEY_CONTEXT, TOOLBAR_HEIGHT, with_scrollbar};
 use arrange::ArrangedBlocks;
 pub(super) use arrange::MENU_KEY_CONTEXT as BLOCKS_MENU_KEY_CONTEXT;
@@ -333,8 +334,15 @@ impl AgentView {
                     .flex_auto()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .pr(GUTTER)
                     .child(rows),
-                v_flex().flex_auto().min_h_0(),
+                // Its scrollbar is in the panel's gutter, clear of the buttons the rows end in,
+                // which stay in line with the rows around the list.
+                v_flex()
+                    .debug_selector(move || format!("{id}-list"))
+                    .flex_auto()
+                    .min_h_0()
+                    .mr(-GUTTER),
                 format!("{id}-{}", self.thread_id.0),
                 ScrollAxes::Vertical,
                 window,

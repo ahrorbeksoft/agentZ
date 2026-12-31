@@ -12,6 +12,7 @@ use ui::{Disclosure, ScrollAxes, Tooltip, prelude::*};
 
 use crate::animated_height::{Motion, animated_height};
 use crate::attachment_image::ImagePreviewTooltip;
+use crate::controls::SCROLLBAR_SPACE;
 use crate::markdown_text::first_line;
 use crate::status_marks::{StepState, render_step_icon};
 use crate::theme_colors::words_on;
@@ -242,6 +243,7 @@ impl AgentView {
                     .debug_selector(move || format!("steering-message-{row}"))
                     .w_full()
                     .p_1p5()
+                    .pr(SCROLLBAR_SPACE)
                     .gap_1()
                     .bg(colors.editor_background)
                     .when(row + 1 < count, |this| {
@@ -303,6 +305,7 @@ impl AgentView {
                     .group("queue-entry")
                     .w_full()
                     .p_1p5()
+                    .pr(SCROLLBAR_SPACE)
                     .gap_1()
                     .bg(colors.editor_background)
                     .when(row + 1 < count, |this| {
@@ -730,7 +733,8 @@ fn render_plan_entries(
                 .id(("plan-entry", index))
                 .debug_selector(move || format!("plan-entry-{index}"))
                 .py_1()
-                .px_2()
+                .pl_2()
+                .pr(SCROLLBAR_SPACE)
                 .gap_2()
                 .bg(entry_bg)
                 .when(index + 1 < count, |this| {

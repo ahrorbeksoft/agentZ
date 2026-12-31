@@ -23,6 +23,7 @@ fn the_header_keeps_the_title_and_the_panel_has_the_rest(cx: &mut TestAppContext
     )];
     snapshot.drawer_terminals = vec![(ThreadId(2), 1, Some("cargo test".into()))];
     let (view, cx) = open_in(snapshot, 2, false, cx);
+    crate::agent_view::show_every_block(cx);
     view.update(cx, |view, cx| {
         view.title = "Fix the login redirect loop after OAuth sign-in".into();
         cx.notify();
@@ -216,6 +217,7 @@ fn answer_editors(
 #[gpui::test]
 fn the_panel_opens_the_folder_in_the_last_used_editor(cx: &mut TestAppContext) {
     let (view, cx) = open(2, false, cx);
+    crate::agent_view::show_every_block(cx);
     cx.simulate_resize(gpui::size(px(1000.), px(700.)));
     cx.run_until_parked();
     let client = view.read_with(cx, |view, _| view.client.clone());
@@ -392,6 +394,7 @@ fn a_narrow_thread_opens_in_an_editor_from_its_floating_panel(cx: &mut TestAppCo
     crate::responsive::stand_in_for_a_desktop_pane();
 
     let (view, cx) = open(2, false, cx);
+    crate::agent_view::show_every_block(cx);
     let client = view.read_with(cx, |view, _| view.client.clone());
     let requests = answer_editors(&client, &["vscode", "zed"], cx);
     cx.simulate_resize(gpui::size(px(440.), px(700.)));
@@ -413,6 +416,7 @@ fn a_thread_on_another_machine_opens_over_ssh(cx: &mut TestAppContext) {
         client.set_transport_for_test(crate::server_client::Transport::Ssh("devbox1".into()))
     });
     let (_view, cx) = open_on(&devbox, 2, cx);
+    crate::agent_view::show_every_block(cx);
     let requests = answer_editors(&mac, &["webstorm", "vscode", "zed"], cx);
     cx.simulate_resize(gpui::size(px(1000.), px(700.)));
     cx.run_until_parked();
@@ -458,6 +462,7 @@ fn a_thread_on_a_paired_machine_opens_in_no_editor(cx: &mut TestAppContext) {
         client.set_transport_for_test(crate::server_client::Transport::Network)
     });
     let (view, cx) = open_on(&devbox, 2, cx);
+    crate::agent_view::show_every_block(cx);
     let requests = answer_editors(&mac, &["vscode", "zed"], cx);
     cx.simulate_resize(gpui::size(px(1000.), px(700.)));
     cx.run_until_parked();
@@ -668,14 +673,14 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
         first_usage.left(),
         "{context:?} and {first_usage:?}"
     );
-    assert!(context.bottom() <= first_usage.top());
+    assert!(first_usage.bottom() <= context.top());
     let fill = cx
         .debug_bounds("inspector-context-fill")
         .expect("the context's fill");
     assert!(fill.size.width < context.size.width * 0.3, "229k of 1M");
 
-    // The machine's load, under the usage once its server sent a sample, its bars starting
-    // with theirs.
+    // The machine's load, under the machine's name once its server sent a sample, its bars
+    // starting with theirs.
     assert!(cx.debug_bounds("panel-machine-load").is_none());
     sample_machine_load(&view, cx);
     let cpu = cx
@@ -684,11 +689,10 @@ fn the_panels_meters_line_up(cx: &mut TestAppContext) {
     let disk = cx
         .debug_bounds("panel-machine-load-disk-track")
         .expect("the disk's track");
-    // The foot sits at the panel's bottom, so the rows under the usage moved it up.
     let usage = cx
         .debug_bounds("panel-usage-0-track")
         .expect("the usage's track");
-    assert!(usage.bottom() <= cpu.top(), "{usage:?} and {cpu:?}");
+    assert!(disk.bottom() <= usage.top(), "{disk:?} and {usage:?}");
     assert_eq!(cpu.left(), usage.left(), "{cpu:?} and {usage:?}");
     assert!(cpu.top() < disk.top());
     assert_eq!(usage.right(), cpu.right(), "{usage:?} and {cpu:?}");
@@ -1129,10 +1133,12 @@ fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
         .debug_bounds("inspector-server-0")
         .expect("the server's row");
     assert!(panel.contains(&row.center()));
-    // The servers sit right under the thread's place, in a section of their own, above its
+    // The servers sit right under where the thread works, in a section of their own, above its
     // agents and chats.
     let servers = cx.debug_bounds("inspector-servers").expect("the servers");
-    let place = cx.debug_bounds("panel-open").expect("the thread's place");
+    let place = cx
+        .debug_bounds("panel-block-machine")
+        .expect("the thread's place");
     assert!(servers.top() >= place.bottom());
     assert!(
         servers.top() - place.bottom() < px(12.),
@@ -1144,6 +1150,15 @@ fn the_panel_lists_the_servers_the_thread_started(cx: &mut TestAppContext) {
     let stop = cx
         .debug_bounds("inspector-server-stop-0")
         .expect("the server's Stop");
+    // The scrollbar, which reaches 10 px in from the list's edge, is clear of it.
+    let list = cx
+        .debug_bounds("thread-panel-servers-list")
+        .expect("the servers' list");
+    assert!(
+        stop.right() <= list.right() - px(10.),
+        "{stop:?} in {list:?}"
+    );
+    assert!(list.right() <= panel.right(), "{list:?} in {panel:?}");
     cx.simulate_click(stop.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(

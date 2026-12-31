@@ -15,6 +15,7 @@ fn open_wide(
     cx: &mut TestAppContext,
 ) -> (Entity<AgentView>, &mut VisualTestContext) {
     let (view, cx) = open_in(snapshot, thread_id, false, cx);
+    crate::agent_view::show_every_block(cx);
     cx.simulate_resize(gpui::size(px(1000.), px(900.)));
     cx.run_until_parked();
     let client = view.read_with(cx, |view, _| view.client.clone());

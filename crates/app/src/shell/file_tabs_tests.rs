@@ -130,6 +130,7 @@ fn the_floating_files_start_empty_and_close(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_from_the_explorer_opens_as_a_tab_and_sends_lines(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx);
+    crate::agent_view::show_every_block(cx);
     answer_files(&shell, cx);
     open_beside(&shell, 5, cx);
     click("inspector-files", cx);
@@ -304,7 +305,6 @@ fn a_picture_opens_fitted_over_the_strip(cx: &mut TestAppContext) {
     assert!(check(cx) > laptop);
 }
 
-/// A thread can have hundreds of pictures: the strip reads those in view, and the others as
 /// ⌘C (Ctrl+C elsewhere) copies the picture shown as an image, and it says so for a moment.
 #[gpui::test]
 fn a_picture_is_copied_from_its_tab(cx: &mut TestAppContext) {
@@ -329,6 +329,7 @@ fn a_picture_is_copied_from_its_tab(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("file-viewer-copy-note").is_none());
 }
 
+/// A thread can have hundreds of pictures: the strip reads those in view, and the others as
 /// it's scrolled to them.
 #[gpui::test]
 fn the_strip_reads_only_the_pictures_in_view(cx: &mut TestAppContext) {
