@@ -307,6 +307,51 @@ fn at_mentions_files_and_threads(cx: &mut TestAppContext) {
     );
 }
 
+/// @ goes on past a space while a name goes on that way, and lets the rest of a sentence be.
+#[gpui::test]
+fn at_finds_names_with_spaces(cx: &mut TestAppContext) {
+    let (view, cx) = open(2, false, cx);
+    let client = view.read_with(cx, |view, _| view.client.clone());
+    client.update(cx, |client, _| {
+        client.answer_for_test(|request| match request {
+            Request::ListFiles(_) => Some(Response::Files(agentz_protocol::FileListing {
+                root: "/tmp/demo".into(),
+                entries: ["docs/Meeting notes.md", "meeting.rs"]
+                    .into_iter()
+                    .map(|path| agentz_protocol::FileEntry {
+                        path: path.into(),
+                        is_dir: false,
+                    })
+                    .collect(),
+            })),
+            _ => None,
+        })
+    });
+    let focus = view.read_with(cx, |view, cx| view.composer.focus_handle(cx));
+    cx.update(|window, cx| window.focus(&focus, cx));
+    let found = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            let is_open = view.mention_query.is_some();
+            let names = view.mention_matches.iter();
+            let names: Vec<_> = names.map(|found| found.label.to_string()).collect();
+            is_open.then_some(names)
+        })
+    };
+    cx.simulate_input("see @meeting not");
+    assert_eq!(found(cx), Some(vec!["Meeting notes.md".to_string()]));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let prompt = view.read_with(cx, |view, cx| view.composer_prompt(cx));
+    assert!(prompt.contains(&PromptPart::Path("/tmp/demo/docs/Meeting notes.md".into())));
+
+    // Past the chip, and after a name left as a word, it's a sentence.
+    cx.simulate_input("and more");
+    assert_eq!(found(cx), None);
+    cx.simulate_input(" @meeting.rs is short");
+    assert_eq!(found(cx), None);
+}
+
 /// `design/artifacts-2` topic 20: @ lists artifacts first, this thread's, then the
 /// project's, then any other's, and a mention is a short reference the agent reads it by.
 #[gpui::test]

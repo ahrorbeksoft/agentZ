@@ -535,6 +535,8 @@ pub struct AgentView {
     mention_menu_scroll: crate::mention_menu::MenuScroll,
     /// The `@` whose menu the user closed.
     mention_dismissed_at: Option<usize>,
+    /// What's typed after an `@` that's no name but the rest of a sentence, as last searched.
+    mention_prose: Option<MentionQuery>,
     /// The thread folder's files, for @, once asked for.
     files: Option<agentz_protocol::FileListing>,
     /// When `files` came: a new @ asks again once they're no longer fresh.
@@ -984,6 +986,7 @@ impl AgentView {
             mention_index: 0,
             mention_menu_scroll: Default::default(),
             mention_dismissed_at: None,
+            mention_prose: None,
             files: None,
             files_listed_at: None,
             named_files: Default::default(),

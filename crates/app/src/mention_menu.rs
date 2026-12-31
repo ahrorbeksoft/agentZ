@@ -87,6 +87,8 @@ pub(crate) fn render_composer_menu_frame(
     .into_any_element()
 }
 
+/// The longest `@query` searched for, in bytes: longer than files' names are.
+const MAX_QUERY: usize = 256;
 /// The most of each group the menu lists.
 const MAX_FILES: usize = 8;
 const MAX_THREADS: usize = 5;
@@ -202,12 +204,24 @@ pub(crate) struct MentionQuery {
     pub query: String,
 }
 
-/// An `@` at the start or after whitespace, then no whitespace up to the cursor.
+impl MentionQuery {
+    /// Past a space it's a name with spaces in it, or prose after an `@word`: what it finds
+    /// tells ([`MentionMatch::is_named`]).
+    pub(crate) fn may_be_prose(&self) -> bool {
+        self.query.contains(char::is_whitespace)
+    }
+}
+
+/// An `@` at the start or after whitespace, then what's typed after it on its line. A space
+/// right after the `@` is prose, as in "meet @ 5pm".
 pub(crate) fn mention_query(text: &str, cursor: usize) -> Option<MentionQuery> {
     let before = text.get(..cursor)?;
     let at = before.rfind('@')?;
     let query = &before[at + 1..];
-    if query.contains(char::is_whitespace) {
+    if query.starts_with(char::is_whitespace)
+        || query.contains(['\n', '\r', '\t'])
+        || query.len() > MAX_QUERY
+    {
         return None;
     }
     let starts_word = before[..at]
@@ -314,6 +328,16 @@ pub(crate) struct MentionMatch {
     pub target: MentionTarget,
     pub label: SharedString,
     pub detail: SharedString,
+}
+
+impl MentionMatch {
+    /// Whether its name, or a file's path, has all that's typed, spaces too. The search takes
+    /// letters scattered through a name as well, which nearly any sentence finds somewhere.
+    pub(crate) fn is_named(&self, typed: &str) -> bool {
+        let typed = SearchQuery::new(typed);
+        typed.is_in(&self.label)
+            || matches!(&self.target, MentionTarget::Path { path, .. } if typed.is_in(path))
+    }
 }
 
 /// What the menu says when there's nothing of its kind to mention.
@@ -532,7 +556,32 @@ mod tests {
         );
         assert_eq!(mention_query("@", 1).map(|found| found.at), Some(0));
         assert_eq!(mention_query("mail me@home", 12), None);
-        assert_eq!(mention_query("@tot al", 7), None);
+        // A name can have spaces, on one line, but not start with one.
+        let spaced = mention_query("@tot al", 7).expect("a query");
+        assert_eq!((spaced.at, spaced.query.as_str()), (0, "tot al"));
+        assert!(spaced.may_be_prose());
+        assert_eq!(mention_query("meet @ 5pm", 10), None);
+        assert_eq!(mention_query("@tot\nal", 7), None);
+    }
+
+    /// Past a space only what's named so is meant: the rest of a sentence isn't.
+    #[test]
+    fn a_name_with_spaces_is_found_whole() {
+        let file = |path: &str| MentionMatch {
+            target: MentionTarget::Path {
+                path: path.into(),
+                is_dir: false,
+            },
+            label: path.rsplit('/').next().unwrap_or(path).to_string().into(),
+            detail: "".into(),
+        };
+        let notes = file("docs/Meeting notes 2.md");
+        for typed in ["meeting ", "meeting notes", "docs/meeting n"] {
+            assert!(notes.is_named(typed), "{typed:?}");
+        }
+        for prose in ["meeting is at", "notes  2", "meeting md"] {
+            assert!(!notes.is_named(prose), "{prose:?}");
+        }
     }
 
     #[test]

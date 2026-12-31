@@ -3623,7 +3623,9 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   with t3code's menu, picked in `design/composer/`): @ lists matches at once, under Files and
   Threads: the thread folder's files and folders (`Request::ListFiles`, gitignored ones left
   out, fuzzy-matched in the app, listed again at a new @ once the last listing is 10 seconds
-  old) and the project's other threads. This menu and the slash
+  old) and the project's other threads. Past a space the search goes on while a name or path
+  has all that's typed (`MentionMatch::is_named`), so "@meeting notes" finds "Meeting notes.md";
+  otherwise it's the rest of a sentence, and the menu closes. This menu and the slash
   menu are drawn over everything around the composer (deferred, taking the mouse), no wider
   than the composer and at most about Zed's dozen rows tall, scrolling to the selected row
   (`MenuScroll`). A pick becomes a chip, an

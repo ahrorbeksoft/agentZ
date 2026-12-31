@@ -20,7 +20,7 @@ use crate::controls::nothing_listed;
 use crate::image_markup::{marked_image, notes, notes_text};
 use crate::machines::{MachineId, Machines, ThreadKey};
 use crate::mention_menu::{
-    Mention, MentionKind, MentionTarget, MentionableArtifact, MentionableProject,
+    Mention, MentionKind, MentionQuery, MentionTarget, MentionableArtifact, MentionableProject,
     MentionableThread, artifact_reference, find_mentions, mention_query, nothing_to_mention,
     render_composer_menu_frame, render_mention_menu, target_icon,
 };
@@ -127,8 +127,18 @@ impl AgentView {
     /// Follows the `@query` at the composer's cursor, finding what it mentions.
     pub(super) fn sync_mention_query(&mut self, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
-        let query = mention_query(composer.text(), composer.cursor_offset())
-            .filter(|query| Some(query.at) != self.mention_dismissed_at);
+        let cursor = composer.cursor_offset();
+        let query = mention_query(composer.text(), cursor)
+            .filter(|query| Some(query.at) != self.mention_dismissed_at)
+            // An `@` in a chip's name, or before one, isn't being typed.
+            .filter(|query| {
+                let typed = query.at..cursor;
+                !composer
+                    .chips()
+                    .iter()
+                    .any(|chip| chip.range.start < typed.end && typed.start < chip.range.end)
+            })
+            .filter(|query| self.files_changed || self.mention_prose.as_ref() != Some(query));
         if query.is_none() {
             if self.mention_query.take().is_some() {
                 self.mention_kind = MentionKind::Any;
@@ -158,7 +168,12 @@ impl AgentView {
         // The agent writes files meanwhile, so a new @ lists the folder again, over the last
         // listing until the new one is here. Only a new one: a listing that failed isn't asked
         // for again with every key.
-        if is_new_query && !self.files_loading && (is_chat || !self.has_fresh_files()) {
+        let may_be_prose = query.as_ref().is_some_and(MentionQuery::may_be_prose);
+        if is_new_query
+            && !may_be_prose
+            && !self.files_loading
+            && (is_chat || !self.has_fresh_files())
+        {
             self.load_files(cx);
         }
         self.mention_query = query;
@@ -183,6 +198,16 @@ impl AgentView {
             projects.as_deref(),
             &artifacts,
         );
+        if may_be_prose {
+            self.mention_matches.retain(|found| found.is_named(&query));
+            if self.mention_matches.is_empty() {
+                // Kept, so the rest of the sentence isn't searched for with every frame.
+                self.mention_prose = self.mention_query.take();
+                self.mention_kind = MentionKind::Any;
+                return;
+            }
+        }
+        self.mention_prose = None;
         self.mention_index = selected
             .and_then(|selected| {
                 self.mention_matches
