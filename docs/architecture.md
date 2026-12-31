@@ -4372,7 +4372,10 @@ that's gone is left out as the file loads (`TabGroup`'s `SavedTabGroup`), the re
   caption), and dragging to move the zoomed image; Esc, × or a click beside the image closes
   it. ⌘C (Ctrl+C on Linux and Windows; not while a label is typed) copies the image shown to
   the clipboard as an image: its decoded pixels as a PNG, whatever it was loaded from
-  (`attachment_image/copy_image.rs`). Every image is sized from its own size to fit its box whole (`text_input::FittedImage`):
+  (`attachment_image/copy_image.rs`), and the caption says "Copied" for two seconds; the file
+  viewer's picture is copied the same way, with a note over its foot. The view hands over the
+  picture it drew: a source can only be asked for one while the window draws, and panics
+  otherwise. Every image is sized from its own size to fit its box whole (`text_input::FittedImage`):
   GPUI's `max_w` and `max_h` clamp each side alone, which stretched a tall image's preview and
   cut off its bottom in the viewer.
 - **Image markup** (`image_markup.rs` with `image_markup/editing.rs`, `image_markup/rendering.rs`

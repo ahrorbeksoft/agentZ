@@ -2,17 +2,20 @@
 //! preview: zoomed and moved with the mouse, the keys and the trackpad, stepping through the
 //! images beside it, and marked up.
 
+use std::sync::Arc;
+
 use gpui::{
     App, Bounds, CursorStyle, DismissEvent, EventEmitter, FocusHandle, Focusable, ImageSource,
     KeyContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Point,
-    ScrollEvent, Size, Stateful, Window, img, point, size,
+    RenderImage, ScrollEvent, Size, Stateful, Window, img, point, size,
 };
 use text_input::{FittedImage, image_size};
 use ui::{Tooltip, prelude::*};
 
+use super::copy_image::CopyNote;
 use super::{
     NextImage, PanDown, PanUp, PreviousImage, RedoMark, TYPING_KEY_CONTEXT, ToggleZoom, UndoMark,
-    VIEWER_KEY_CONTEXT, ZoomIn, ZoomOut, ZoomToFit,
+    VIEWER_KEY_CONTEXT, ZoomIn, ZoomOut, ZoomToFit, load_image,
 };
 use crate::image_markup::{Mark, Markup, MarkupColor, MarkupEvent, MarkupTool};
 use crate::quick_loading::loading_ring;
@@ -52,6 +55,9 @@ pub(crate) struct ImageViewer {
     press: Option<Press>,
     /// The marks of an image opened from the composer, which can mark it up.
     markup: Option<Markup>,
+    /// The image shown, as it was last drawn, which ⌘C copies.
+    pub(super) shown_image: Option<Arc<RenderImage>>,
+    pub(super) copy_note: Option<CopyNote>,
 }
 
 /// A press on the image: a click zooms, and a drag moves a zoomed image.
@@ -168,6 +174,8 @@ impl ImageViewer {
             viewport: window.viewport_size(),
             press: None,
             markup: None,
+            shown_image: None,
+            copy_note: None,
         }
     }
 
@@ -315,6 +323,8 @@ impl ImageViewer {
         self.scroll = Point::default();
         self.image_size = None;
         self.press = None;
+        self.shown_image = None;
+        self.copy_note = None;
         cx.notify();
     }
 
@@ -517,14 +527,7 @@ impl ImageViewer {
         );
     }
 
-    /// The source of the image shown.
-    pub(super) fn shown_source(&self) -> Option<ImageSource> {
-        self.images
-            .get(self.index)
-            .map(|image| image.source.clone())
-    }
-
-    /// The image's name, where it is among the others, and its zoom.
+    /// The image's name, where it is among the others, its zoom, and that it was just copied.
     pub(crate) fn caption(&self) -> String {
         let Some(image) = self.images.get(self.index) else {
             return String::new();
@@ -535,6 +538,9 @@ impl ImageViewer {
         }
         if self.zoom > 1. {
             caption.push_str(&format!(" · {}% zoom", (self.zoom * 100.).round()));
+        }
+        if let Some(note) = &self.copy_note {
+            caption.push_str(&format!(" · {}", note.words));
         }
         caption
     }
@@ -786,6 +792,9 @@ impl Render for ImageViewer {
         self.image_size = source
             .as_ref()
             .and_then(|source| image_size(source, window, cx));
+        self.shown_image = source
+            .as_ref()
+            .and_then(|source| load_image(source, window, cx)?.ok());
         let content = source.map(|source| match self.layout(viewport) {
             Some(layout) => {
                 self.scroll = layout.clamp_scroll(self.scroll);

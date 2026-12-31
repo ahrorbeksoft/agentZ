@@ -5,6 +5,7 @@
 mod copy_image;
 mod image_viewer;
 
+pub(crate) use copy_image::{CopyNote, copy_image};
 pub(crate) use image_viewer::{
     CLICK_ZOOM, DRAG_DISTANCE, ImageViewer, MAX_ZOOM, Press, ViewedImage, ViewerLayout,
     wheel_growth,

@@ -305,6 +305,30 @@ fn a_picture_opens_fitted_over_the_strip(cx: &mut TestAppContext) {
 }
 
 /// A thread can have hundreds of pictures: the strip reads those in view, and the others as
+/// ⌘C (Ctrl+C elsewhere) copies the picture shown as an image, and it says so for a moment.
+#[gpui::test]
+fn a_picture_is_copied_from_its_tab(cx: &mut TestAppContext) {
+    let (_, cx) = open_picture(gpui::size(px(1440.), px(900.)), px(480.), cx);
+    let stage = shown_bounds("file-viewer-stage", cx);
+    let beside = stage.origin + gpui::point(px(2.), px(2.));
+    cx.simulate_click(beside, gpui::Modifiers::none());
+    cx.simulate_keystrokes(crate::platform_keys("cmd-c", "ctrl-c"));
+    cx.run_until_parked();
+    let copied = cx.update(|_, cx| cx.read_from_clipboard());
+    assert!(
+        copied.is_some_and(|copied| matches!(
+            copied.entries().first(),
+            Some(gpui::ClipboardEntry::Image(_))
+        )),
+        "the picture was copied"
+    );
+    shown_bounds("file-viewer-copy-note", cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("file-viewer-copy-note").is_none());
+}
+
 /// it's scrolled to them.
 #[gpui::test]
 fn the_strip_reads_only_the_pictures_in_view(cx: &mut TestAppContext) {

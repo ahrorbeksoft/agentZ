@@ -96,6 +96,8 @@ pub(super) struct Media {
     press: Option<Press>,
     /// Where the picture has room in the window, as last drawn.
     room: Bounds<Pixels>,
+    /// The picture last drawn, and the item it's of.
+    drawn: Option<(usize, Arc<RenderImage>)>,
     strip: ScrollHandle,
 }
 
@@ -144,6 +146,12 @@ impl Item {
 }
 
 impl Media {
+    /// The picture shown, once it's drawn, for ⌘C to copy.
+    pub(super) fn drawn_picture(&self) -> Option<Arc<RenderImage>> {
+        let (index, image) = self.drawn.as_ref()?;
+        (*index == self.shown).then(|| image.clone())
+    }
+
     pub(super) fn of(path: &Path, view: Option<WeakEntity<AgentView>>) -> Option<Self> {
         (is_picture(path) || is_video(path)).then(|| Self {
             view,
@@ -155,6 +163,7 @@ impl Media {
             scroll: Point::default(),
             press: None,
             room: Bounds::default(),
+            drawn: None,
             strip: ScrollHandle::new(),
         })
     }
@@ -517,6 +526,9 @@ impl FileViewer {
         let Some(media) = &mut self.media else {
             return gpui::Empty.into_any_element();
         };
+        if let ImageSource::Render(picture) = &source {
+            media.drawn = Some((media.shown, picture.clone()));
+        }
         let margin = STAGE_MARGIN.min(size.width * 0.05);
         let room = Bounds::new(
             point(margin, margin),
@@ -591,6 +603,22 @@ impl FileViewer {
                             .rounded_lg(),
                     ),
             )
+            .children(self.copy_note.as_ref().map(|note| {
+                h_flex()
+                    .debug_selector(|| "file-viewer-copy-note".into())
+                    .absolute()
+                    .bottom_2()
+                    .left_0()
+                    .w_full()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .elevation_2(cx)
+                            .child(Label::new(note.words).size(LabelSize::Small)),
+                    )
+            }))
             .into_any_element()
     }
 

@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     Bounds, DismissEvent, Entity, Modifiers, MouseButton, RenderImage, ScrollDelta, ScrollEvent,
@@ -252,25 +253,37 @@ fn scrolling_zooms_and_dragging_moves_the_image(cx: &mut TestAppContext) {
 }
 
 /// ⌘C (Ctrl+C elsewhere) copies the image shown to the clipboard as an image: a PNG of its
-/// pixels, whatever it was loaded from.
+/// pixels, whatever it was loaded from, and the caption says so for a moment.
 #[gpui::test]
 fn the_secondary_c_key_copies_the_image(cx: &mut TestAppContext) {
     cx.update(crate::init_for_test);
     // GPUI keeps decoded frames in BGRA: this pixel is red.
     let mut pixels = image::RgbaImage::new(3, 2);
     pixels.put_pixel(1, 0, image::Rgba([0, 0, 255, 255]));
-    let source = ImageSource::Render(Arc::new(RenderImage::new([image::Frame::new(pixels)])));
+    let image = Arc::new(RenderImage::new([image::Frame::new(pixels)]));
+    // As one from a thread or a file is loaded, which asks for the view being drawn and panics
+    // while none is: ⌘C asking its source for the image ended the app.
+    let source = ImageSource::Custom(Arc::new(move |window, _| {
+        window.current_view();
+        Some(Ok(image.clone()))
+    }));
     let images = vec![ViewedImage {
         source,
         name: "red.png".into(),
     }];
-    let (_, cx) = cx.add_window_view(|window, cx| ImageViewer::new(images, 0, window, cx));
+    let (viewer, cx) = cx.add_window_view(|window, cx| ImageViewer::new(images, 0, window, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-c"
     } else {
         "ctrl-c"
     });
+
+    cx.run_until_parked();
+    assert_eq!(caption(&viewer, cx), "red.png · Copied");
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+    assert_eq!(caption(&viewer, cx), "red.png");
 
     let copied = cx
         .update(|_, cx| cx.read_from_clipboard())

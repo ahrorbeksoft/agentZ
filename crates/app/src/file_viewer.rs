@@ -49,6 +49,7 @@ use ui::prelude::*;
 use util::ResultExt as _;
 
 use crate::agent_view::AgentView;
+use crate::attachment_image::{CopyNote, copy_image};
 use crate::server_client::ServerClient;
 use colors::Colors;
 use find::FindBar;
@@ -166,6 +167,8 @@ pub struct FileViewer {
     reveal: Option<(usize, usize)>,
     /// A picture or video, and the thread's others.
     media: Option<Media>,
+    /// Says that ⌘C copied the picture shown.
+    copy_note: Option<CopyNote>,
     markdown: Option<Entity<Markdown>>,
     is_preview: bool,
     selection: Option<LineSelection>,
@@ -252,6 +255,7 @@ impl FileViewer {
             thread_id,
             is_preview: is_markdown(&path) || is_picture(&path),
             media: Media::of(&path, view),
+            copy_note: None,
             path,
             focus_handle: cx.focus_handle(),
             content: Content::Loading,
@@ -572,7 +576,12 @@ impl FileViewer {
         });
     }
 
+    /// The lines selected, or the picture shown, as an image.
     fn copy_lines(&mut self, _: &CopyLines, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(image) = self.media.as_ref().and_then(Media::drawn_picture) {
+            copy_image(image, |viewer| &mut viewer.copy_note, cx);
+            return;
+        }
         if let Some((_, text)) = self.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
