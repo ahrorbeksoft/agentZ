@@ -96,8 +96,7 @@ pub(super) fn update_status(updates: &Updates, now: SystemTime) -> (SharedString
         AppUpdate::Installing { version } => format!("Installing agentZ {version}…"),
         AppUpdate::Ready { version } => {
             return (
-                format!("agentZ {version} is ready: Update in the title bar restarts into it")
-                    .into(),
+                format!("agentZ {version} is ready: Update in the sidebar restarts into it").into(),
                 Color::Accent,
             );
         }

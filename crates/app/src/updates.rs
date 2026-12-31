@@ -2,7 +2,7 @@
 //! steps 3 and 4 of its plan). The app reads GitHub's latest release 15 seconds after it
 //! starts, every hour and 15 seconds after the Mac wakes (topic 1 A, t3code's timing); a newer
 //! one is downloaded, checked and installed in place of the app in the background (topic 4
-//! A), and only then shows, as Update in the title bar (topic 2 C), which also covers every
+//! A), and only then shows, as Update in the sidebar's foot (topic 2 C), which also covers every
 //! outdated server. Update lists what it reaches in a dialog first (topic 3 A); servers move
 //! to the app's new version, then the app restarts. A development build, or a copy where
 //! `install.sh` doesn't put it, only checks and shows. Settings › General › Updates and the
@@ -10,7 +10,7 @@
 //! version says so (topic 6 C).
 //!
 //! `install.rs` downloads and swaps the app, `plan.rs` lists what an Update reaches, `run.rs`
-//! runs it, `button.rs` is the title bar's Update and its list, `dialog.rs` the dialog, and
+//! runs it, `button.rs` is the sidebar foot's Update and its list, `dialog.rs` the dialog, and
 //! `notice.rs` the notice after restarting.
 
 use std::path::PathBuf;
@@ -117,7 +117,7 @@ pub(crate) struct Updates {
     installed_app: Result<PathBuf, String>,
     /// A check is reading the release.
     checking: bool,
-    /// The check now, or the last one, was asked for, so its steps show in the title bar, as
+    /// The check now, or the last one, was asked for, so its steps show on the button, as
     /// Zed shows them only for a manual check.
     manual: bool,
     checked_at: Option<SystemTime>,

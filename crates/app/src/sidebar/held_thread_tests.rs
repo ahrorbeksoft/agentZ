@@ -58,7 +58,8 @@ fn three_cards(
 }
 
 fn outside(cx: &mut VisualTestContext) -> Point<Pixels> {
-    point(bounds(cx, "sidebar-foot").right() + px(60.), px(300.))
+    let right = cx.update(|window, _| window.viewport_size().width);
+    point(right + px(60.), px(300.))
 }
 
 /// Out of the sidebar the card becomes the label over a moment, never both gone, and coming

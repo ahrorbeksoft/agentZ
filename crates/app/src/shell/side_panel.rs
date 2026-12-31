@@ -1,17 +1,17 @@
 //! The side panel's one state (`design/december-26`, topics 1 to 4 and 6): closed, open beside
-//! the thread or full screen over its place, for the whole app. Its icon at the title bar's
-//! right end and the button at the end of its tabs are all that change it. Closed, what's
-//! opened takes the thread's place (`full_place.rs`), and the icon moves it beside the thread;
+//! the thread or full screen over its place, for the whole app. Its icon, last in the thread's
+//! header, and the button at the end of its tabs are all that change it. Closed, what's opened
+//! takes the thread's place (`full_place.rs`), and the icon moves it beside the thread;
 //! open, it's a tab (`tabbed_panel.rs`), and full screen the thread itself is one too.
 
-use gpui::{App, Context, MouseButton, Window};
-use ui::{Tooltip, prelude::*};
+use gpui::{App, Context, Window};
 
 use super::Shell;
 use crate::ToggleSidePanel;
 use crate::machines::ThreadKey;
 use crate::panel_layouts::PanelLayouts;
 use crate::tabbed_panel::{PanelState, PanelTab, PanelTabs};
+use crate::top_row::PanelIcon;
 
 impl Shell {
     /// A phone has no panel: what's opened there covers the thread.
@@ -249,31 +249,11 @@ impl Shell {
         }
     }
 
-    /// The panel's icon, at the title bar's right end as the sidebar's is at its left, lit
-    /// while the panel shows.
-    pub(super) fn render_panel_icon(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_shown = self.side_panel(cx).is_some();
-        div()
-            .debug_selector(|| "toggle-side-panel".into())
-            .flex_none()
-            // Keeps a press on it from starting a window drag.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                IconButton::new(
-                    "toggle-side-panel",
-                    if is_shown {
-                        IconName::ThreadsSidebarRightOpen
-                    } else {
-                        IconName::ThreadsSidebarRightClosed
-                    },
-                )
-                .icon_size(IconSize::Small)
-                .toggle_state(is_shown)
-                .disabled(!is_shown && !self.can_show_panel(cx))
-                .tooltip(|_, cx| Tooltip::for_action("Toggle Side Panel", &ToggleSidePanel, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.toggle_side_panel(&ToggleSidePanel, window, cx)
-                })),
-            )
+    /// What the panel's icon says, which the header of what has the thread's place draws.
+    pub(super) fn panel_icon(&self, cx: &App) -> PanelIcon {
+        PanelIcon {
+            is_shown: self.side_panel(cx).is_some(),
+            is_enabled: self.can_show_panel(cx),
+        }
     }
 }

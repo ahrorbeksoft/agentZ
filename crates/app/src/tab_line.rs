@@ -24,9 +24,10 @@ use crate::project_store::ThreadStatus;
 use crate::slide_drag::raised_shadow_opacity;
 use crate::status_marks::CornerMark;
 use crate::subthread_state::{SubthreadMark, SubthreadState};
+use crate::top_row::holds_press;
 
 /// As tall as the thread's header beside it.
-pub(crate) const TAB_LINE_HEIGHT: Pixels = px(36.);
+pub(crate) const TAB_LINE_HEIGHT: Pixels = px(40.);
 /// A tab's right border.
 const BORDER: Pixels = px(1.);
 /// The button that lists the tabs, and what's between two buttons.
@@ -414,6 +415,8 @@ impl RenderOnce for LineTab {
                 }
             })
             .cursor_pointer()
+            // A tab is dragged itself, not the window by it.
+            .map(holds_press)
             .when_some(on_close, |this, on_close| {
                 this.on_aux_click(move |event, window, cx| {
                     if event.is_middle_click() {
@@ -679,7 +682,6 @@ impl RenderOnce for TabLine {
             .flex_none()
             .w_full()
             .h(TAB_LINE_HEIGHT)
-            .bg(colors.tab_bar_background)
             // Under the tabs, so the selected one opens onto what it shows.
             .child(
                 div()

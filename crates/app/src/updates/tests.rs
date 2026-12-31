@@ -132,7 +132,7 @@ fn one_update_lists_what_it_reaches(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(button.center(), None, gpui::Modifiers::none());
     cx.run_until_parked();
     let list = cx.debug_bounds("update-list").expect("hovering lists it");
-    assert!(list.top() >= button.bottom(), "under the button");
+    assert!(list.bottom() <= button.top(), "over the button");
     // Into the list, across the gap, it stays.
     cx.simulate_mouse_move(list.center(), None, gpui::Modifiers::none());
     cx.executor().advance_clock(Duration::from_millis(300));

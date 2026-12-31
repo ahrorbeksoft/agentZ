@@ -40,6 +40,22 @@ pub fn frame(window: &Window) -> Decorations {
     }
 }
 
+/// How round the window's top corners are, left and right: what's drawn into one is rounded
+/// with it, as GPUI can't clip it.
+pub fn top_corners(window: &Window) -> (Pixels, Pixels) {
+    let Decorations::Client { tiling } = frame(window) else {
+        return (px(0.), px(0.));
+    };
+    let corner = |is_tiled: bool| {
+        if tiling.top || is_tiled {
+            px(0.)
+        } else {
+            theme::CLIENT_SIDE_DECORATION_ROUNDING
+        }
+    };
+    (corner(tiling.left), corner(tiling.right))
+}
+
 /// How wide the window's content is: what agentZ's own frame leaves of the window, whose size
 /// counts its shadow and border.
 pub fn content_width(window: &Window) -> Pixels {

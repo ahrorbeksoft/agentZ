@@ -26,6 +26,7 @@ use crate::tab_line::{LineTab, TabLine};
 use crate::tabbed_panel::layout::{Direction, NavDirection, Node};
 use crate::tabbed_panel::{PanelTab, PanelTabs, TabDrop};
 use crate::thread_terminals::{render_pane, thread_terminal};
+use crate::top_row::{TopRow, moves_window, render_panel_icon};
 use crate::view_part::still;
 
 /// The space between two groups, which drags to share it out.
@@ -71,6 +72,27 @@ pub(in crate::shell) struct PanelPlacement {
     pub(in crate::shell) is_touch: bool,
 }
 
+/// The group at the panel's top left, or at its top right.
+fn corner_group(node: &Node, tabs: &PanelTabs, at_end: bool) -> Option<u64> {
+    match node {
+        Node::Pane(id) => Some(id.0),
+        Node::Split {
+            direction,
+            first,
+            second,
+            ..
+        } => {
+            let (near, far) = match direction {
+                Direction::Horizontal if at_end => (second, first),
+                _ => (first, second),
+            };
+            // One that isn't drawn leaves its room to the other.
+            let near = if tabs.draws_node(near) { near } else { far };
+            corner_group(near, tabs, at_end)
+        }
+    }
+}
+
 fn path_label(path: &[bool]) -> String {
     path.iter()
         .map(|side| if *side { '1' } else { '0' })
@@ -99,6 +121,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors().clone();
+        let row = TopRow::get(cx);
         let body = match tabs.zoomed() {
             Some(id) => self.render_panel_group(id, tabs, &placement, window, cx),
             None => self.render_panel_node(tabs.root(), Vec::new(), tabs, &placement, window, cx),
@@ -128,6 +151,10 @@ impl Shell {
                 this.border_l_1().border_color(colors.border)
             })
             .bg(colors.editor_background)
+            .when(placement.is_full_screen, |this| {
+                this.rounded_tl(row.left_corner)
+            })
+            .rounded_tr(row.right_corner)
             .child(body)
             // The left edge drags to resize, as Zed's docks do (hidden on touch).
             .when(!placement.is_full_screen && !placement.is_touch, |this| {
@@ -413,9 +440,29 @@ impl Shell {
             .as_ref()
             .and_then(|drag| drag.target)
             .is_some_and(|(group, drop)| group == id && matches!(drop, TabDrop::Bar(_)));
-        div()
+        let row = TopRow::get(cx);
+        let shown = tabs.zoomed();
+        let corner = |at_end| shown.or_else(|| corner_group(tabs.root(), tabs, at_end));
+        // In the thread's place it's under what the shell draws at the window's left.
+        let left = (placement.is_full_screen && corner(false) == Some(id)).then_some(row.left);
+        let right = (corner(true) == Some(id)).then_some(row.right);
+        let colors = cx.theme().colors();
+        moves_window(div().id(ElementId::Name(format!("panel-bar-{id}").into())))
             .relative()
             .flex_none()
+            .pl(left.unwrap_or_default())
+            .pr(right.unwrap_or_default())
+            .bg(colors.tab_bar_background)
+            .when(left.is_some(), |bar| bar.rounded_tl(row.left_corner))
+            .when(right.is_some(), |bar| bar.rounded_tr(row.right_corner))
+            // The line under the room left at its ends.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .border_b_1()
+                    .border_color(colors.border),
+            )
             .child(
                 TabLine::new(
                     ElementId::Name(format!("panel-tabs-{id}").into()),
@@ -637,6 +684,16 @@ impl Shell {
                                 })),
                         ),
                 )
+            })
+            // No thread's header has it while the panel is in the thread's place. The next
+            // button stays last, where a second click on it goes back.
+            .when(placement.is_full_screen, |buttons| {
+                let last = tabs
+                    .zoomed()
+                    .or_else(|| corner_group(tabs.root(), tabs, true));
+                buttons.when(last == Some(id), |buttons| {
+                    buttons.children(render_panel_icon(cx))
+                })
             })
             .children(large.map(|(icon, title)| {
                 div()

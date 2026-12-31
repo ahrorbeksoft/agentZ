@@ -11,7 +11,7 @@ use super::super::panel_sizes::MIN_CONVERSATION_BESIDE_PANEL;
 use super::super::{Shell, ThreadView};
 use super::{KEY_CONTEXT, Shown};
 use crate::agent_view::header::{
-    MAX_THREAD_CRUMB_WIDTH, MIN_HEADER_TITLE_WIDTH, MIN_THREAD_CRUMB_WIDTH, fits_project_name,
+    MAX_THREAD_CRUMB_WIDTH, MIN_THREAD_CRUMB_WIDTH, fits_project_name, min_title_width,
     render_crumb_slash, render_home_crumb, render_thread_crumb,
 };
 use crate::agent_view::{TOOLBAR_HEIGHT, render_resize_edge};
@@ -20,6 +20,7 @@ use crate::machines::{ProjectKey, ThreadKey};
 use crate::panel_layouts::{MIN_AGENT_PANEL_WIDTH, PanelLayouts, ThreadPanel};
 use crate::tabbed_panel::PanelTab;
 use crate::thread_inspector::{INSPECTOR_GAP, inspector_width};
+use crate::top_row::{TopRow, render_panel_icon, thread_header};
 use crate::view_part::still;
 
 /// The column's left edge, being dragged to resize it.
@@ -68,7 +69,7 @@ impl Shell {
         };
         let area = match area {
             Some(area) => area,
-            None => self.render_no_thread(cx).into_any_element(),
+            None => self.render_empty_area(cx),
         };
         let Some((under, opacity)) = under else {
             return area;
@@ -88,6 +89,7 @@ impl Shell {
                     // What's going takes no more clicks.
                     .occlude()
                     .bg(background)
+                    .map(|this| TopRow::get(cx).round_thread(this))
                     .opacity(opacity)
                     .child(area),
             )
@@ -144,6 +146,7 @@ impl Shell {
             .debug_selector(|| "full-place".into())
             .size_full()
             .bg(colors.editor_background)
+            .map(|this| TopRow::get(cx).round_thread(this))
             .when(is_open, |this| {
                 this.key_context(KEY_CONTEXT)
                     .track_focus(&self.panel_focus)
@@ -294,6 +297,7 @@ impl Shell {
         has_column: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let width = width - TopRow::get(cx).left;
         let colors = cx.theme().colors().clone();
         let title_of = |key: ThreadKey, cx: &App| {
             let store = self.machines.read(cx).projects(key.machine, cx)?;
@@ -346,11 +350,10 @@ impl Shell {
         };
         let is_floating = self.full_place.is_column_floating;
         let focus = self.panel_focus.clone();
-        h_flex()
+        thread_header(h_flex(), "full-place-header", cx)
             .debug_selector(|| "full-place-header".into())
             .h(TOOLBAR_HEIGHT)
             .flex_none()
-            .px_2()
             .gap_1()
             .border_b_1()
             .border_color(colors.border)
@@ -373,7 +376,7 @@ impl Shell {
                 h_flex()
                     .debug_selector(|| "full-place-name".into())
                     .flex_1()
-                    .min_w(MIN_HEADER_TITLE_WIDTH)
+                    .min_w(min_title_width(width))
                     .px_1()
                     .gap_1p5()
                     .child(icon)
@@ -409,6 +412,7 @@ impl Shell {
                     ),
                 )
             })
+            .children(render_panel_icon(cx))
     }
 
     fn name_of(&self, host: ThreadKey, tab: &PanelTab, cx: &App) -> Name {

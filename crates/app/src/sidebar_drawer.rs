@@ -9,6 +9,7 @@ use crate::sidebar::SIDEBAR_WIDTH;
 /// The sidebar over the content, with a dimmed backdrop whose press dismisses it.
 pub(crate) fn render_sidebar_drawer(
     name: &'static str,
+    top: Pixels,
     sidebar: AnyElement,
     on_dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -17,6 +18,8 @@ pub(crate) fn render_sidebar_drawer(
         .debug_selector(move || format!("{name}-backdrop"))
         .absolute()
         .inset_0()
+        // What's at the window's top left stays over it, its toggle too.
+        .top(top)
         .bg(gpui::black().opacity(0.32))
         .occlude()
         .on_mouse_down(MouseButton::Left, on_dismiss)

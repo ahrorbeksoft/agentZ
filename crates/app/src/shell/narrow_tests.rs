@@ -49,61 +49,54 @@ pub(super) fn scope_long_project(cx: &mut TestAppContext) {
     });
 }
 
-fn assert_title_bar_fits(cx: &mut VisualTestContext, width: Pixels) {
-    let title_bar = cx.debug_bounds("title-bar").expect("the desktop title bar");
-    assert_eq!(title_bar.size.width, width);
-    assert_eq!(title_bar.top(), px(0.));
-    assert!(cx.debug_bounds("toggle-sidebar").is_some());
+/// The window's top row has its own things at the left, and what's in the thread's place leaves
+/// them their room.
+fn assert_top_row_fits(cx: &mut VisualTestContext, width: Pixels) {
+    let top_left = cx.debug_bounds("title-bar").expect("the window's top left");
+    assert_eq!(top_left.origin, gpui::point(px(0.), px(0.)));
     assert!(cx.debug_bounds("mobile-home-header").is_none());
     assert!(cx.debug_bounds("mobile-home").is_none());
-    // The side panel's icon ends the title bar, whatever else is in it.
+    for inside in ["toggle-sidebar", "project-switcher"] {
+        let inside = cx.debug_bounds(inside).expect("in the top left");
+        assert!(inside.right() <= top_left.right(), "{inside:?} {width:?}");
+    }
+    let Some(title) = cx.debug_bounds("thread-header-title") else {
+        return;
+    };
+    assert!(top_left.right() <= title.left(), "{top_left:?} {title:?}");
     let icon = cx
         .debug_bounds("toggle-side-panel")
         .expect("the side panel's icon");
-    assert!(
-        icon.right() <= width,
-        "icon right {} past width {width:?}",
-        icon.right()
-    );
-    if let Some(account) = cx.debug_bounds("title-bar-account-signin") {
-        assert!(
-            account.right() <= icon.left(),
-            "account right {} past the icon's {}",
-            account.right(),
-            icon.left()
-        );
-    }
-    if let Some(switcher) = cx.debug_bounds("project-switcher") {
-        assert!(
-            switcher.right() <= icon.left(),
-            "the project switcher overlaps the icon: {switcher:?} {icon:?}"
-        );
-    }
+    assert!(title.right() <= icon.left(), "{title:?} {icon:?}");
+    assert!(icon.right() <= width, "{icon:?} past {width:?}");
+    assert!((icon.center().y - top_left.center().y).abs() <= px(1.));
 }
 
 #[gpui::test]
-fn desktop_window_keeps_its_title_bar_at_480(cx: &mut TestAppContext) {
+fn desktop_window_keeps_its_top_row_at_480(cx: &mut TestAppContext) {
     let _desktop = crate::responsive::desktop_chrome_for_test();
     let key = init_shell_with_thread(cx);
     let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
     cx.simulate_window_resize(cx.window_handle(), size(px(480.), px(800.)));
     cx.run_until_parked();
 
-    assert_title_bar_fits(cx, px(480.));
+    assert_top_row_fits(cx, px(480.));
     shell.update_in(cx, |shell, window, cx| {
         shell.open_thread(key, window, cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds("mobile-thread-header").is_none());
-    assert_title_bar_fits(cx, px(480.));
+    assert!(cx.debug_bounds("thread-header-title").is_some());
+    assert_top_row_fits(cx, px(480.));
 }
 
 #[gpui::test]
-fn the_title_bar_fits_the_minimum_and_tablet_widths(cx: &mut TestAppContext) {
+fn the_top_row_fits_the_minimum_and_tablet_widths(cx: &mut TestAppContext) {
     let _desktop = crate::responsive::desktop_chrome_for_test();
-    let _key = init_shell_with_thread(cx);
+    let key = init_shell_with_thread(cx);
     scope_long_project(cx);
-    let (_shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    let (shell, cx) = cx.add_window_view(|window, cx| Shell::new(window, cx));
+    shell.update_in(cx, |shell, window, cx| shell.open_thread(key, window, cx));
     for (width, height) in [
         (px(360.), px(240.)),
         (px(640.), px(800.)),
@@ -111,7 +104,7 @@ fn the_title_bar_fits_the_minimum_and_tablet_widths(cx: &mut TestAppContext) {
     ] {
         cx.simulate_window_resize(cx.window_handle(), size(width, height));
         cx.run_until_parked();
-        assert_title_bar_fits(cx, width);
+        assert_top_row_fits(cx, width);
     }
 }
 

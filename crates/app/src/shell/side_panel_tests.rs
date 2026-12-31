@@ -94,16 +94,19 @@ fn next_frames(cx: &mut VisualTestContext) {
     }
 }
 
-/// A new install's panel is closed. The icon, at the title bar's right end in every state, and
-/// its key open it at the thread's changes and leave the thread alone again.
+/// A new install's panel is closed. The icon, last in the thread's header after the agent
+/// details' (the user's word of December 31, 2026), and its key open it at the thread's changes and leave the thread alone again.
 #[gpui::test]
 fn the_icon_opens_and_closes_the_panel(cx: &mut TestAppContext) {
     let (shell, cx) = open_five(cx);
     assert_eq!(state(&shell, cx), PanelState::Closed);
-    let icon = bounds("toggle-side-panel", cx);
-    let title_bar = bounds("title-bar", cx);
-    assert!(title_bar.right() - icon.right() <= px(12.), "{icon:?}");
-    assert!(icon.left() > bounds("toggle-sidebar", cx).right());
+    let assert_last_before = |end: Pixels, cx: &mut VisualTestContext| {
+        let icon = bounds("toggle-side-panel", cx);
+        assert!(icon.right() <= end && end - icon.right() <= px(12.));
+        assert!(icon.left() >= bounds("thread-header-details", cx).right());
+    };
+    let width = cx.update(|window, _| window.viewport_size().width);
+    assert_last_before(width, cx);
     shell.update_in(cx, |shell, window, cx| shell.focus_main(window, cx));
 
     click("toggle-side-panel", cx);
@@ -111,7 +114,7 @@ fn the_icon_opens_and_closes_the_panel(cx: &mut TestAppContext) {
     assert_eq!(drawn_tabs(&shell, cx), [[PanelTab::Changes]]);
     assert!(is_shown("agent-conversation", cx));
     assert!(!is_shown("panel-close-1", cx), "the icon closes it");
-    assert_eq!(bounds("toggle-side-panel", cx), icon);
+    assert_last_before(bounds("tabbed-panel", cx).left(), cx);
     click("toggle-side-panel", cx);
     assert_eq!(state(&shell, cx), PanelState::Closed);
     assert!(!is_shown("tabbed-panel", cx));

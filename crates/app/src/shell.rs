@@ -29,6 +29,7 @@ use crate::settings_page::{AccountDialog, SettingsPage};
 use crate::sidebar::{Sidebar, SidebarEvent, UndoThreadAction};
 use crate::terminal_thread_view::TerminalThreadView;
 use crate::text_size;
+use crate::top_row::TopRow;
 use crate::user_account::UserAccountStore;
 use crate::view_part::{ViewPart, still};
 use crate::welcome::{Section, SectionButton, render_welcome};
@@ -253,7 +254,7 @@ enum OverlayKind {
     /// Custom… in a snooze menu, which asks for how long.
     CustomSnooze,
     MoveThread,
-    /// The title bar's Update, listing what it reaches.
+    /// The sidebar foot's Update, listing what it reaches.
     UpdateDialog,
     /// Sign In / Create Account / Change Password / first-sync Merge modal.
     UserAccount,
@@ -364,9 +365,12 @@ pub struct Shell {
     checks_focus: bool,
     /// The tabbed panel's, which holds focus while anything in it has it.
     panel_focus: FocusHandle,
-    should_move_window: bool,
-    /// The title bar, which stays as it was drawn; `should_move_window` is what it's drawn
-    /// with that changes with no word to it.
+    /// How wide what's at the window's top left is, over a header while the sidebar is closed,
+    /// and the window's buttons at its top right, as last drawn ([`TopRow`]).
+    top_left_width: Rc<Cell<Pixels>>,
+    window_buttons_width: Rc<Cell<Pixels>>,
+    /// The window's top left over the sidebar, which stays as it was drawn; its input is
+    /// whether the window fills the screen.
     title_bar: Entity<ViewPart<Self, bool>>,
     /// Phone layout (`< 640px`): whether the active thread is pushed over the home list.
     mobile_showing_thread: bool,
@@ -717,9 +721,10 @@ impl Shell {
             refocus_after_panel_close: false,
             checks_focus: false,
             panel_focus: cx.focus_handle(),
-            should_move_window: false,
+            top_left_width: Rc::default(),
+            window_buttons_width: Rc::default(),
             title_bar: ViewPart::new(
-                |shell, _, window, cx| shell.render_title_bar(window, cx),
+                |shell, _, window, cx| shell.render_title_bar(true, window, cx),
                 cx,
             ),
             mobile_showing_thread: false,
@@ -787,6 +792,23 @@ impl Shell {
             return self.render_welcome(cx).into_any_element();
         }
         render_no_thread_selected().into_any_element()
+    }
+
+    /// The thread's area with no thread in it, whose top still moves the window.
+    fn render_empty_area(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .relative()
+            .size_full()
+            .child(self.render_no_thread(cx))
+            .child(
+                crate::top_row::moves_window(div().id("empty-top-row"))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(title_bar::TITLE_BAR_HEIGHT),
+            )
+            .into_any_element()
     }
 
     /// Whether an agent is installed on any machine.
@@ -918,6 +940,7 @@ impl Render for Shell {
         // Beside the thread, or filling its area when full screen or when there's no room.
         let is_panel_full = panel.is_some() && self.is_panel_full(cx);
         let is_phone_shell = crate::responsive::has_phone_chrome(window);
+        self.set_top_row(show_inline_sidebar, is_phone_shell, window, cx);
         let is_agent_panel_undocked =
             widths.undocks_agent_panel() || self.side_room_undocks_agent_panel(window, cx);
         if let Some(ThreadView::Agent(view)) = &active_view {
@@ -1048,15 +1071,6 @@ impl Render for Shell {
             .text_color(text_color)
             .font_ui(cx)
             .text_ui(cx)
-            .when(!is_phone_shell, |shell| {
-                shell.child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(title_bar::TITLE_BAR_HEIGHT)
-                        .child(ViewPart::draw(&self.title_bar, self.should_move_window, cx)),
-                )
-            })
             .map(|shell| {
                 let is_touch = crate::responsive::is_touch_layout(window);
 
@@ -1091,6 +1105,7 @@ impl Render for Shell {
                                     })
                                     .h_full()
                                     .bg(main_background)
+                                    .map(|area| TopRow::get(cx).round_thread(area))
                                     .child(self.render_thread_area(content_width, window, cx)),
                             )
                         })
@@ -1112,7 +1127,12 @@ impl Render for Shell {
                         })
                         .when(show_sidebar_drawer, |row| {
                             row.child(self.render_sidebar_drawer(cx))
-                        }),
+                        })
+                        // Over the header that starts there, or the drawer's dim.
+                        .when(!show_inline_sidebar, |row| {
+                            row.child(self.render_top_left(window, cx))
+                        })
+                        .children(self.render_top_right(window, cx)),
                 )
             })
             .children(self.render_dictation_pill(cx))
@@ -1125,7 +1145,7 @@ impl Render for Shell {
             .children(self.render_modal_layer(window, cx))
             // After restarting into an update, for a while (`design/updates/` topic 6 C).
             .children(crate::updates::render_updated_notice(cx))
-            // Over everything, just under the title bar, for a moment after a change.
+            // Over everything, just under the top row, for a moment after a change.
             .children(text_size::render_pill(
                 title_bar::TITLE_BAR_HEIGHT + px(14.),
                 cx,

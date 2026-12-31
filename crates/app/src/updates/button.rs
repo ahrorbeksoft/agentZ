@@ -1,4 +1,5 @@
-//! The title bar's one Update (topic 2 C): Zed's UpdateButton, an accent label with its icon,
+//! The one Update, in the sidebar's foot (topic 2 C; there since December 31, 2026, as t3code's
+//! is): Zed's UpdateButton, an accent label with its icon,
 //! for the app and every outdated server, with t3code's list of what it reaches on hover.
 //! Clicking opens the dialog (topic 3 A). A check asked for shows its steps on it, as Zed's
 //! does ("Checking for agentZ Updates…", "Downloading agentZ 0.5.1… 42%", then "Up to Date"
@@ -9,10 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{
-    Anchor, Bounds, Context, EventEmitter, MouseButton, MouseDownEvent, Task, Window, canvas,
-    deferred,
-};
+use gpui::{Anchor, Bounds, Context, EventEmitter, MouseDownEvent, Task, Window, canvas, deferred};
 use ui::{CommonAnimationExt as _, prelude::*};
 
 use super::plan::{AppPlan, UpdatePlan};
@@ -355,8 +353,7 @@ impl Render for UpdateButton {
         div()
             .debug_selector(|| "update-button".into())
             .relative()
-            // Keeps a press on the button from starting a window drag.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .min_w_0()
             .child({
                 let button_bounds = self.button_bounds.clone();
                 canvas(
@@ -392,8 +389,16 @@ impl Render for UpdateButton {
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         this.set_hovered(false, *hovered, cx)
                     }))
-                    .child(icon)
-                    .child(Label::new(label).size(LabelSize::Small).color(color)),
+                    .min_w_0()
+                    .child(div().flex_none().child(icon))
+                    .child(
+                        div().min_w_0().child(
+                            Label::new(label)
+                                .size(LabelSize::Small)
+                                .color(color)
+                                .truncate(),
+                        ),
+                    ),
             )
             .children(list)
             .into_any_element()
@@ -466,12 +471,12 @@ impl UpdateButton {
         div()
             .absolute()
             .right_0()
-            .top_full()
+            .bottom_full()
             .child(
                 deferred(
                     gpui::anchored()
-                        .anchor(Anchor::TopRight)
-                        .offset(gpui::point(px(0.), px(6.)))
+                        .anchor(Anchor::BottomRight)
+                        .offset(gpui::point(px(0.), px(-6.)))
                         .snap_to_window_with_margin(px(8.))
                         .child(list),
                 )

@@ -233,7 +233,7 @@ pub struct PickFavorite(pub usize);
 const MAX_CONTENT_WIDTH: Pixels = px(736.);
 /// Every header along the top of a view: the thread, terminal and diff toolbars, and the
 /// sidebars' search and settings rows, so their bottom borders line up.
-pub(crate) const TOOLBAR_HEIGHT: Pixels = px(36.);
+pub(crate) const TOOLBAR_HEIGHT: Pixels = px(40.);
 
 /// Identifies one rendered piece of markdown: an entry, and which part of it.
 type MarkdownKey = (usize, usize);

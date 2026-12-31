@@ -458,7 +458,8 @@ fn a_card_dragged_from_the_working_shelf_is_pinned_where_it_is_let_go(cx: &mut T
 /// Past the sidebar's right edge by `by`, at `y`. The sidebar fills the test's window, so
 /// that's past the window's too.
 fn past_edge(by: f32, y: Pixels, cx: &mut VisualTestContext) -> Point<Pixels> {
-    point(bounds(cx, "sidebar-foot").right() + px(by), y)
+    let right = cx.update(|window, _| window.viewport_size().width);
+    point(right + px(by), y)
 }
 
 fn is_held(sidebar: &Entity<Sidebar>, cx: &mut VisualTestContext) -> bool {

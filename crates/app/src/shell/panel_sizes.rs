@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Context, DragMoveEvent, Pixels, Window, px};
 use ui::prelude::*;
 
 use super::tabbed_panel::{DraggedPanelEdge, MIN_THREAD_WIDTH};
+use super::title_bar::TITLE_BAR_HEIGHT;
 use super::{Shell, ThreadView};
 use crate::agent_view::render_resize_edge;
 use crate::app_settings::is_sidebar_hidden;
@@ -18,7 +19,7 @@ use crate::panel_layouts::MIN_TABBED_PANEL_WIDTH as MIN_DIFF_PANEL_WIDTH;
 use crate::panel_layouts::{
     DEFAULT_SIDEBAR_WIDTH, MIN_AGENT_PANEL_WIDTH, MIN_SIDEBAR_WIDTH, PanelLayouts,
 };
-use crate::view_part::still;
+use crate::view_part::{ViewPart, still};
 use crate::window_decorations;
 
 /// The narrowest a conversation gets beside the docked thread panel, as the thread's view
@@ -245,7 +246,30 @@ impl Shell {
             .flex_none()
             .h_full()
             .w(width)
-            .child(self.draw_sidebar(cx))
+            .child(
+                v_flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .h(TITLE_BAR_HEIGHT)
+                            .border_b_1()
+                            .border_r_1()
+                            .border_color(cx.theme().colors().border)
+                            .bg(cx.theme().colors().title_bar_background)
+                            .rounded_tl(window_decorations::top_corners(window).0)
+                            .child(ViewPart::draw(&self.title_bar, window.is_fullscreen(), cx)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .child(self.draw_sidebar(cx)),
+                    )
+                    .child(self.render_sidebar_foot(cx)),
+            )
             .when(!is_touch, |sidebar| {
                 sidebar.child(self.render_sidebar_edge(cx))
             })
@@ -267,7 +291,18 @@ impl Shell {
     pub(super) fn render_sidebar_drawer(&self, cx: &mut Context<Self>) -> AnyElement {
         crate::sidebar_drawer::render_sidebar_drawer(
             "sidebar-drawer",
-            self.draw_sidebar(cx),
+            TITLE_BAR_HEIGHT,
+            v_flex()
+                .size_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(self.draw_sidebar(cx)),
+                )
+                .child(self.render_sidebar_foot(cx))
+                .into_any_element(),
             cx.listener(|this, _, _, cx| {
                 this.tablet_drawer_open = false;
                 cx.notify();

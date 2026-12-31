@@ -24,6 +24,9 @@ use crate::thread_menu_entries::{
 };
 
 use super::checkout_pickers::render_folder_crumb;
+use crate::top_row::{TopRow, holds_press, render_panel_icon, thread_header};
+
+use super::layout::COMPACT_HEADER_WIDTH;
 use super::{AgentView, AgentViewEvent, RENAME_KEY_CONTEXT, TOOLBAR_HEIGHT};
 
 /// This narrow or narrower, the header's project shows only its icon. Wide enough that its
@@ -32,6 +35,10 @@ const PROJECT_ICON_WIDTH: Pixels = px(400.);
 /// The least the header leaves the title. The project's name never shrinks, so this is what
 /// holds while a long title truncates.
 pub(crate) const MIN_HEADER_TITLE_WIDTH: Pixels = px(120.);
+/// The least in the narrowest window, where the window's own things take half of the header.
+const MIN_CROWDED_TITLE_WIDTH: Pixels = px(48.);
+/// Less room than this, and the title gives way to the header's buttons.
+const CROWDED_TITLE_WIDTH: Pixels = px(280.);
 /// How wide a header's crumb of another thread is ([`render_thread_crumb`]).
 pub(crate) const MIN_THREAD_CRUMB_WIDTH: Pixels = px(48.);
 pub(crate) const MAX_THREAD_CRUMB_WIDTH: Pixels = px(240.);
@@ -41,7 +48,8 @@ impl AgentView {
     /// which opens the thread's menu (a double-click renames it in place). The branch and the
     /// thread's buttons follow.
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let home = self.render_home(fits_project_name(self.view_width), cx);
+        let room = self.view_width - TopRow::get(cx).left;
+        let home = self.render_home(fits_project_name(room), cx);
         let terminal = self.terminal_in_place();
         // A subthread or subchat shows where it is, as t3code's breadcrumb: its parent, which
         // a click goes back to, then its own title. A terminal in the thread's place does too.
@@ -53,15 +61,14 @@ impl AgentView {
             self.render_title(cx)
         };
         // Narrow, the branch, the artifacts, the changes and Terminal are in ⋯.
-        let is_compact = self.is_header_compact();
-        h_flex()
+        let is_compact = room > px(0.) && room < COMPACT_HEADER_WIDTH;
+        thread_header(h_flex(), "thread-header", cx)
             .h(TOOLBAR_HEIGHT)
             .flex_none()
-            .px_2()
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().colors().border)
-            // The top bar's color, as the sidebar and the panel beside it are, so the frame
+            // The top row's color, as the sidebar and the panel beside it are, so the frame
             // around the conversation is one color (the user's ask of December 10, 2026).
             .bg(cx.theme().colors().title_bar_background)
             .children(home)
@@ -71,7 +78,7 @@ impl AgentView {
                 h_flex()
                     .debug_selector(|| "thread-header-title-slot".into())
                     .flex_auto()
-                    .min_w(MIN_HEADER_TITLE_WIDTH)
+                    .min_w(min_title_width(room))
                     .child(title),
             )
             .map(|toolbar| match terminal {
@@ -85,6 +92,7 @@ impl AgentView {
                     })
                     .child(self.render_toolbar_buttons(is_compact, cx)),
             })
+            .children(render_panel_icon(cx))
     }
 
     /// Where the thread is, before its title: a click on its project starts a thread there.
@@ -432,6 +440,8 @@ pub(crate) fn render_rename_field(
 ) -> AnyElement {
     div()
         .debug_selector(|| "header-rename".into())
+        // Selecting in it doesn't move the window.
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex_1()
         .min_w_0()
         .max_w(px(480.))
@@ -638,6 +648,15 @@ pub(crate) fn fits_project_name(width: Pixels) -> bool {
     width <= px(0.) || width > PROJECT_ICON_WIDTH
 }
 
+/// The least a header with this much room, zero until it's known, leaves its title.
+pub(crate) fn min_title_width(room: Pixels) -> Pixels {
+    if room > px(0.) && room < CROWDED_TITLE_WIDTH {
+        MIN_CROWDED_TITLE_WIDTH
+    } else {
+        MIN_HEADER_TITLE_WIDTH
+    }
+}
+
 /// The project a thread's header starts with. A terminal's is where its shell is now, as the
 /// sidebar has it.
 pub(crate) fn home_project<'a>(store: &'a ProjectStore, thread: &Thread) -> Option<&'a Project> {
@@ -725,6 +744,7 @@ fn render_crumb(
         .py_0p5()
         .rounded_sm()
         .cursor_pointer()
+        .map(holds_press)
         .hover(move |style| style.bg(hover))
         .child(div().flex_none().child(icon))
         .children(name.map(|name| {
@@ -765,6 +785,7 @@ pub(crate) fn render_thread_crumb(
         .py_0p5()
         .rounded_sm()
         .cursor_pointer()
+        .map(holds_press)
         .hover(move |style| style.bg(hover))
         .children(lead)
         .child(

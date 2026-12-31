@@ -549,7 +549,7 @@ for the server's designated requirement, so it survives updates as the app's doe
   `.agentZ.app.new`, the installed one aside as `.agentZ.app.previous` (removed by the next
   launch), the new one to its name (copied over when it's on another volume; put back when
   the last rename fails). The running app goes on from its renamed copy; only then does
-  anything show: Update in the title bar. Restart relaunches (`open -n` on a Mac, a process
+  anything show: Update in the sidebar's foot. Restart relaunches (`open -n` on a Mac, a process
   group of its own on Linux, without an agent session's `CLAUDE*`, `FACTORY_*`, `AI_AGENT`
   and `AGENTZ_*` variables but `AGENTZ_DATA_DIR`) and quits. Only a published build (built
   with `AGENTZ_RELEASE_TAG`) where `install.sh` puts it (`/Applications/agentZ.app`,
@@ -560,7 +560,7 @@ for the server's designated requirement, so it survives updates as the app's doe
   so it doesn't update itself."). A check that fails only logs, unless it was asked for. Settings › General ›
   Updates shows "agentZ 0.5.0" with how it stands ("Up to date · checked 2m ago",
   "Downloading agentZ 0.5.1… 42%") and Check Now; the agentZ menu has Check for Updates…,
-  which answers in the title bar as Zed's does ("Checking for agentZ Updates…", the download's
+  which answers there as Zed's title bar does ("Checking for agentZ Updates…", the download's
   progress, or "Up to Date" for 4 seconds). On Windows the download is the setup, run as
   `install.ps1` runs it with `/DIR` the installed folder and its log in `updates/setup.log`
   (kept when it fails); it sets the running app and server aside itself, so the app goes on
@@ -602,7 +602,7 @@ for the server's designated requirement, so it survives updates as the app's doe
 - **One Update for the app, its servers, and its agents** (`updates/plan.rs`, `run.rs`,
   `button.rs`, `dialog.rs`, `web_check.rs`; topics 2 C, 3 A and 10 D, t3code's
   UpdateEverythingDialog, capsule, and `192328533`):
-  one Update in the title bar covers outdated installed registry agents on every connected
+  one Update in the sidebar's foot, its list opening over it, covers outdated installed registry agents on every connected
   machine, the app's installed update, and every outdated or
   too-old server, which lose their own machine marks (offline and attention marks stay).
   Updates run in order: agents first (every machine's at once, showing
@@ -777,11 +777,12 @@ drawn with Vulkan through `gpui_wgpu`). What differs:
 - **Window frame** (`window_decorations.rs`, `Shell::render_title_bar`; Zed's
   `client_side_decorations` and `platform_title_bar`): the window asks for client-side
   decorations and the desktop entry's app id (`dev.agentz.agentZ`). Where the desktop leaves the
-  frame to the app (GNOME on Wayland), it draws a border and shadow to resize by, and the title
-  bar has minimize, maximize and close where the desktop lays them out, double-click to
-  maximize and right-click for the window menu; it dims while the window is inactive. Only the
+  frame to the app (GNOME on Wayland), it draws a border and shadow to resize by, and the
+  window's top row has minimize, maximize and close where the desktop lays them out,
+  double-click to maximize and right-click for the window menu; it dims while the window is inactive. Only the
   top corners are rounded: the sidebar and the thread reach the bottom with square backgrounds,
-  which GPUI can't clip. No traffic-light room, and no app menu (its items all have keys, the
+  which GPUI can't clip, so whatever reaches a top corner is rounded with it
+  (`TopRow::round_thread`). No traffic-light room, and no app menu (its items all have keys, the
   command palette and buttons). On X11 without a compositor (no owner of `_NET_WM_CM_S0`, as
   with KWin's compositing off over VNC), where Zed leaves the frame to the window manager,
   agentZ still draws its own (the user's word, December 13: no desktop title bar), opaque:
@@ -899,17 +900,25 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 
 ### Window, sidebar and settings
 
-- **Window** (`main_window.rs`, `responsive.rs`, `sidebar_drawer.rs`, `shell.rs`, `shell/title_bar.rs`, `shell/modals.rs`): title bar (past the traffic lights, or at the left edge in full
-  screen as in Zed) with the sidebar toggle (Cmd-B), project switcher (its footer is Add
-  Project…),
-  connection status, the account, and at its right end the side panel's icon (Cmd-Alt-B, Panels);
+- **Window** (`main_window.rs`, `responsive.rs`, `sidebar_drawer.rs`, `shell.rs`, `top_row.rs`,
+  `shell/title_bar.rs`, `shell/modals.rs`): there is no title bar over the window (the user's
+  word of December 31, 2026): what's at its top has the window's own things in its 40 px
+  header, whose empty parts move the window and zoom it on a double click
+  (`top_row::moves_window`; what's pressed there says so with `holds_press`). Over the sidebar,
+  past the traffic lights (or at the left edge in full screen, as in Zed), are the sidebar
+  toggle (Cmd-B), the project switcher (its footer is Add Project…) and Artifacts, an icon and
+  a count. With the sidebar closed they're over the header that starts there, the switcher by
+  its icon, and the header leaves them their room (`TopRow::left`, measured as they're drawn).
+  A thread's header ends with the side panel's icon (Cmd-Alt-B, Panels), after the agent
+  details', and on Linux and Windows the window's buttons are over the row's right end
+  (`TopRow::right`). The sidebar's foot has the connection status, Update and the account. Then
   the sidebar; the open thread; the
   side panel; Settings as a sheet over them; modals, which close on a press outside them. The native app
-  keeps its title bar and window controls at every width (`responsive::keeps_desktop_chrome`);
+  keeps its top row and window controls at every width (`responsive::keeps_desktop_chrome`);
   the phone chrome is the web app's, and tests stand in for the web unless they take
-  `desktop_chrome_for_test`. Under 800 px the title bar's words give way to icons. Under 640 px, and on a touch tablet held upright, the sidebar
-  is a drawer over the thread opened by the title bar's toggle
-  (`sidebar_drawer.rs`). Sheets fill the space under the title bar there,
+  `desktop_chrome_for_test`. In the narrowest window the thread's title gives way first (`min_title_width`). Under 640 px, and on a touch tablet held upright, the sidebar
+  is a drawer over the thread opened by the top row's toggle
+  (`sidebar_drawer.rs`). Sheets fill the space under the top row there,
   and the side panel fills the thread's place, the thread being one of its tabs, whenever fewer
   than 680 px are left for both after any inline sidebar. The window's minimum size is Zed's 360 × 240
   (`main_window.rs`). The connection status
@@ -1168,7 +1177,7 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   and a tick for each machine with its icon, This Mac marked This machine; ticks keep the
   picker open. Only the ticked machines' threads are listed, in the cards, drafts, shelves,
   Archived, search and ⌘1–⌘9 (`Machines::is_thread_visible` and `archived`); the picker
-  still lists every project. The title bar's button then adds the filter's name, "All
+  still lists every project. The project switcher then adds the filter's name, "All
   projects · 2 machines" (the one shown, "2 machines" or "No machines", the Usage sheet's
   `Filter::label`). When the list is empty with the filter on, it says "No threads on the
   selected machines" with Show All Machines (`ThreadListRow::MachinesHidden`). The filter
@@ -1600,12 +1609,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
 - **Settings sheet** (`shell/sheets.rs`, `Shell::{open_settings, close_settings}` in
   `shell/navigation.rs`; `design/planned-ui` topic 1 A, Zed's settings window laid out as a
   sheet; `design/composer-subthreads` topic 12 A, which the user took over 12 B's almost
-  the whole window): Settings opens as a sheet centered over the window below the title bar,
+  the whole window): Settings opens as a sheet centered over the window below its top row,
   growing with it (`sheet_size`: 85% of it, between `SHEET_MIN` and `SHEET_MAX`, at least
-  `SHEET_INSET` from its edges), dimming the window and the title bar at 45%; the dim
-  intercepts nothing, so the title bar still drags the window and its controls work. The
+  `SHEET_INSET` from its edges), dimming the window, its top row too, at 45%; the dim
+  intercepts nothing, so the top row still drags the window and its controls work. The
   sidebar, the thread and its Changes panel stay drawn behind it. In a narrow desktop window
-  it fills the whole space under the title bar instead. Everything that opened Settings
+  it fills the whole space under the top row instead. Everything that opened Settings
   before opens the sheet, at its
   section (Cmd-,, the menus, the connection status, Manage Accounts…, Manage Models…, a
   project's Project Settings, Install an Agent…). × at the right of the page's header
@@ -1620,10 +1629,13 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   closes (`sheet_previous_focus`), or to the main area if that's gone meanwhile (the
   thread was deleted). Modals Settings opens (accounts, machines, confirmations, icons) show
   over it.
-- **The sidebar's foot** (`sidebar/parts.rs` `render_sidebar_foot`; `design/usage-panel` topic
-  8 A, t3code's `SidebarUtilityItem` with labels): the sidebar ends in a
-  44 px row with two 32 px buttons, each with its icon and name, Settings (`OpenSettings`) and
-  Usage (the gauge, `OpenUsage`), with their keys in the tooltip. Stats has no button: it's the
+- **The sidebar's foot** (`shell/title_bar.rs` `render_sidebar_foot`, `sidebar/parts.rs`
+  `render_foot_buttons`; as t3code's, the user's word of December 31, 2026): under the sidebar
+  and the drawer, a 44 px row with Settings (`OpenSettings`) and Usage (the gauge, `OpenUsage`)
+  as 32 px icons, their names and keys in the tooltips, then the machines that can't be reached,
+  Update, whose words give way in a narrow sidebar, and at the end the account's picture, or a
+  person to sign in with, its menu opening over it. With the sidebar closed none of it shows.
+  Stats has no button: it's the
   Usage sheet's "Activity & cost" (topic 9, "one sheet already").
   The snooze notice stays over the row.
 - **Usage and Stats sheets** (`shell/sheets.rs` `UsageSheet`, `Shell::{open_usage,
@@ -2392,12 +2404,12 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   topic 17 A, Zed's Increase, Decrease and Reset UI Font Size): Cmd-+ (and Cmd-=) and Cmd--
   step every text in the app by a pixel, from 10 to 24 (14 at first), and Cmd-0 puts it back;
   Ctrl on Linux. They're bound in the shell's key context, so they work everywhere, in a
-  terminal too. A pill under the title bar says "Text size 15 px" for 1.5 s after the last
+  terminal too. A pill under the top row says "Text size 15 px" for 1.5 s after the last
   change (`text_size::render_pill`), and Settings › Appearance › Text has a stepper with
   Reset to Default. The app's text is sized in rems, so the shell sets the window's rem from
   it as it renders (`text_size::apply`: 16 px at 14, GPUI's default), and the theme's UI and
   code font sizes, which menus, markdown and code read in pixels, follow (`AppThemeSettings`,
-  code 0.5 px under the text). Lengths given in pixels (the sidebar's width, the title bar)
+  code 0.5 px under the text). Lengths given in pixels (the sidebar's width, the window's top row)
   stay, but the thread panel grows past its 280 px when larger text needs it. Terminals follow in step, 2 px under the text (`text_size::terminal_font_size`, 12
   at 14, t3code's size): they have no size of their own.
 - **Permissions** (`settings_page/permissions.rs`, `agentz_server/src/mac_permissions.rs`,
@@ -2621,8 +2633,10 @@ whole app (`tabbed_panel::PanelState`, kept on this device; a new install's is c
 only its icon and its Full Screen button change it: not opening something, going to another
 thread, or closing its last tab (`shell/side_panel.rs`).
 
-- **The icon** is at the title bar's right end, as the sidebar's is at its left, lit while the
-  panel shows (`Shell::render_panel_icon`; `agentz::ToggleSidePanel`, ⌘⌥B or Ctrl+Alt+B, as Zed's
+- **The icon** is last in the thread's header, right of the agent details' (the user's word of
+  December 31, 2026), and in full screen, with no such header, before the button that leaves it
+  in the last group's tabs, so a second click there goes back. It's lit while the
+  panel shows (`top_row::render_panel_icon`; `agentz::ToggleSidePanel`, ⌘⌥B or Ctrl+Alt+B, as Zed's
   right dock and t3code's right panel; View › Side Panel). It shows the panel with the thread's
   tabs as they were left, or its changes if it has none, and closes it from either state,
   keeping the tabs. A chat has no changes: with nothing opened it's shown alone, in every state,
@@ -7065,7 +7079,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   as Zed downloads its remote server, checked against the release's `SHA256SUMS` and kept
   unpacked in `remote-servers/<tag>/` in the data directory, older releases' removed.
 - **Updates**: an older server keeps running beside the new binary (over SSH told by the
-  installed SHA-256, on this Mac by the binary's modification time); the title bar's Update
+  installed SHA-256, on this Mac by the binary's modification time); the sidebar's Update
   covers it (Releases and installing) and Settings › Machines offers Update Server, which
   restarts a server without the `hand_off` capability (Updating by restarting, below). When
   handing off fails, the old server keeps running its terminals
@@ -7107,7 +7121,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
 - **A server too old to connect to** (`server_client/bare_update.rs`, the gate under
   Protocol): its row in Settings › Machines says "Needs an update to connect · runs 0.5.0"
   with Update Server (and Update All counts it), its threads stay closed with "Update proton
-  to open" over the composer, the title bar marks it, and breadcrumbs say "Update required".
+  to open" over the composer, the sidebar's foot marks it, and breadcrumbs say "Update required".
   Update Server asks it for the hand-off over a bare connection of its own (the binary
   connecting installed over SSH, or this Mac's bundle's), then reconnects at once; a failed
   hand-off asks as above. Once it has handed over,
@@ -7226,7 +7240,7 @@ herdr's connection model, Zed's remote server mechanics, t3code's UI.
   ("Couldn't update the server on win"). Update All hands off the servers that can at once and
   asks about the rest together ("Restart 2 servers to update?", what stops on each), then
   restarts them one machine at a time, each back on its new server before the next. The
-  title bar's Update marks them in its dialog ("restarts, stopping 2 running turns"; its
+  sidebar's Update marks them in its dialog ("restarts, stopping 2 running turns"; its
   footer: "Running turns and terminals carry over, except on servers that restart: their turns
   continue after."), which is the question, so its run restarts them without asking again.
   Tests: `tests/restart_update.rs` (the real binary: one server runs the new binary and the
@@ -8282,7 +8296,7 @@ Settled in [`design/user-account/decisions.md`](../design/user-account/decisions
   answer, or a page that isn't the server's, reads "Can't reach agent.1lc.uz"); then, with a
   setup on both sides, how to combine them: Merge, the account's, or this device's, which makes
   the account a copy of it; Welcome screen Sign In row, an avatar menu
-  with sync status and quick actions in the title bar (the account's picture is
+  with sync status and quick actions in the sidebar's foot (the account's picture is
   `controls::avatar` everywhere, with a dot for the sync there; a phone's header has it too, and
   it opens Settings), and Settings › Account with profile, per-category sync
   switches, Connected apps (the address, each app with Remove, and Connect an App…, also in the

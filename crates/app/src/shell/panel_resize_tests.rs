@@ -156,9 +156,8 @@ fn the_windows_own_frame_is_no_room_for_panels(cx: &mut TestAppContext) {
     assert_eq!(width("thread-inspector", cx), Some(px(280.)));
     assert_eq!(width("tabbed-panel", cx), Some(px(510.)));
     assert!(panel.right() <= bounds("tabbed-panel", cx).left() + px(1.));
-    let title_bar = bounds("title-bar", cx);
-    assert_eq!(bounds("tabbed-panel", cx).right(), title_bar.right());
-    assert_eq!(title_bar.size.width, px(1640.));
+    assert_eq!(bounds("title-bar", cx).left(), px(11.));
+    assert_eq!(bounds("tabbed-panel", cx).right(), px(1662. - 11.));
 
     // Any less, and the thread panel makes way for the other.
     resize(1652., cx);

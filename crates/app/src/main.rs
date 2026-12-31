@@ -122,6 +122,7 @@ mod thread_place;
 mod thread_terminals;
 mod times;
 mod tool_calls;
+mod top_row;
 mod touch_controls;
 mod touch_pan;
 mod ui_prompt;

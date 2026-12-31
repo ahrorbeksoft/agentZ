@@ -15,7 +15,7 @@ use util::ResultExt as _;
 
 use crate::ToggleDiff;
 use crate::agent_view::header::{
-    MIN_HEADER_TITLE_WIDTH, TitleButton, fits_project_name, home_project, once_menu_has_closed,
+    TitleButton, fits_project_name, home_project, min_title_width, once_menu_has_closed,
     render_home_crumb, render_rename_field,
 };
 use crate::agent_view::{ChangeStat, TOOLBAR_HEIGHT, load_change_stat, render_changes_button};
@@ -28,6 +28,7 @@ use crate::terminal_element::TerminalMode;
 use crate::terminal_entity::Terminal;
 use crate::terminal_view::TerminalView;
 use crate::thread_terminals::{ask_to_close, ask_to_restart, render_pane};
+use crate::top_row::{TopRow, render_panel_icon, thread_header};
 
 pub const KEY_CONTEXT: &str = "TerminalThread";
 
@@ -571,10 +572,15 @@ impl TerminalThreadView {
     fn render_toolbar(&self, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
         let store = self.client.read(cx).projects().clone();
+        let room = if self.is_panel_tab {
+            width
+        } else {
+            width - TopRow::get(cx).left
+        };
         let home = render_home_crumb(
             &store,
             self.thread_id,
-            fits_project_name(width),
+            fits_project_name(room),
             move |project, _, cx| {
                 view.update(cx, |_, cx| {
                     cx.emit(TerminalThreadEvent::NewThreadInProject(project))
@@ -583,10 +589,14 @@ impl TerminalThreadView {
             },
             cx,
         );
+        let is_header = !self.is_panel_tab;
         h_flex()
+            .map(|header| match is_header {
+                true => thread_header(header, "terminal-thread-header", cx),
+                false => header.px_2().id("terminal-thread-header"),
+            })
             .debug_selector(|| "terminal-thread-header".into())
             .size_full()
-            .px_2()
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().colors().border)
@@ -596,10 +606,11 @@ impl TerminalThreadView {
             .child(
                 h_flex()
                     .flex_auto()
-                    .min_w(MIN_HEADER_TITLE_WIDTH)
+                    .min_w(min_title_width(room))
                     .child(self.render_title(cx)),
             )
             .children(self.render_tools(cx))
+            .when(is_header, |header| header.children(render_panel_icon(cx)))
     }
 }
 

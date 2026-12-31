@@ -83,7 +83,7 @@ use drag_rows::{LetGo, ShelvesSlide};
 pub(crate) use held_thread::DraggedThread;
 use held_thread::FadingLabel;
 pub(crate) use parts::{
-    regenerate_title, render_chat_icon, render_sidebar_foot, thread_agent_icon,
+    regenerate_title, render_chat_icon, render_foot_buttons, thread_agent_icon,
     with_regenerate_title,
 };
 use phone_gestures::{PhonePull, PhoneRowSwipe, PhoneThreadMenu};
@@ -463,7 +463,6 @@ impl Render for Sidebar {
             .children(self.render_card_menu(window, cx))
             .children(self.render_refusal_notice(cx))
             .children(self.render_undo_notice(cx, false))
-            .child(render_sidebar_foot(cx))
             .into_any_element()
     }
 }

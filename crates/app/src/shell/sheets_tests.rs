@@ -53,8 +53,8 @@ fn shown_sheet(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'st
     })
 }
 
-/// The sidebar ends in a 44 px foot with two labelled 32 px buttons, Settings and Usage
-/// (`design/usage-panel` topic 8 A); Stats has no button of its own, being the Usage sheet's
+/// The sidebar ends in a 44 px foot with two 32 px icons, Settings and Usage, as t3code's
+/// does (the user's word of December 31, 2026); Stats has no button of its own, being the Usage sheet's
 /// "Activity & Cost". Usage opens its own sheet the size of Settings',
 /// whose switch goes to Stats and back, Escape closes it, and a click on the dimmed app closes
 /// Stats.
@@ -67,9 +67,7 @@ fn the_sidebar_foot_opens_usage_and_stats_as_sheets(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-foot-stats").is_none());
     assert_eq!(foot.size.height, px(44.));
     for button in [settings, usage] {
-        assert_eq!(button.size.height, px(32.));
-        // Wide enough for its icon and its name.
-        assert!(button.size.width > px(56.), "{button:?}");
+        assert_eq!(button.size, gpui::size(px(32.), px(32.)));
         // Centered under the foot's 1 px top border.
         assert!(
             (button.center().y - foot.center().y).abs() <= px(1.),

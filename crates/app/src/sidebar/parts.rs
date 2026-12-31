@@ -20,12 +20,10 @@ use crate::subthread_state::SubthreadState;
 pub(crate) use crate::times::format_relative_time;
 use crate::{OpenSettings, OpenUsage};
 
-/// The sidebar's foot (`design/usage-panel` topic 8 A, t3code's `SidebarUtilityItem`s with
-/// labels): a 44 px row with Settings and Usage as 32 px buttons, each with its icon and name.
-/// Usage opens the sheet whose "Limits | Activity & Cost" switch has Stats.
-pub fn render_sidebar_foot(cx: &App) -> AnyElement {
-    let colors = cx.theme().colors();
-    let hover = colors.ghost_element_hover;
+/// Settings and Usage under the sidebar's list, icons with their names on hover (t3code's
+/// `SidebarUtilityItem`).
+pub(crate) fn render_foot_buttons(cx: &App) -> [AnyElement; 2] {
+    let hover = cx.theme().colors().ghost_element_hover;
     let button =
         |name: &'static str, title: &'static str, icon: IconName, action: Box<dyn Action>| {
             let element_id = format!("sidebar-foot-{name}");
@@ -34,41 +32,28 @@ pub fn render_sidebar_foot(cx: &App) -> AnyElement {
             h_flex()
                 .id(SharedString::from(element_id))
                 .debug_selector(move || selector)
-                .h(px(32.))
-                .px(px(10.))
-                .gap_2()
+                .size(px(32.))
                 .flex_none()
+                .justify_center()
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(move |button| button.bg(hover))
                 .child(Icon::new(icon).size(IconSize::Small).color(Color::Muted))
-                .child(Label::new(title).color(Color::Muted).single_line())
                 .tooltip(move |_, cx| Tooltip::for_action(title, tooltip_action.as_ref(), cx))
                 // A press leaves the keys where they are, for when what it opens closes.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
+                .into_any_element()
         };
-    h_flex()
-        .debug_selector(|| "sidebar-foot".into())
-        .flex_none()
-        .h(px(44.))
-        .px(px(6.))
-        .gap_1()
-        .border_t_1()
-        .border_color(colors.border)
-        .child(button(
+    [
+        button(
             "settings",
             "Settings",
             IconName::Settings,
             Box::new(OpenSettings),
-        ))
-        .child(button(
-            "usage",
-            "Usage",
-            IconName::Gauge,
-            Box::new(OpenUsage),
-        ))
-        .into_any_element()
+        ),
+        button("usage", "Usage", IconName::Gauge, Box::new(OpenUsage)),
+    ]
 }
 
 /// t3code's Regenerate title, after Rename in a thread's menus, while the thread's machine

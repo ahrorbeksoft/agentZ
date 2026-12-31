@@ -11,6 +11,7 @@ use ui::{WithScrollbar as _, prelude::*};
 
 use crate::quick_loading::{loading_line, shown_once_slow};
 use crate::thread_inspector::INSPECTOR_GAP;
+use crate::top_row::TopRow;
 use crate::view_part::ViewPart;
 
 use super::thread_panel::PanelPlacement;
@@ -22,7 +23,7 @@ use super::{
 
 /// Narrower than this, the thread's header moves its artifacts into a ⋯ menu
 /// (`design/thread-narrow`, topic 2C).
-const COMPACT_HEADER_WIDTH: Pixels = px(480.);
+pub(super) const COMPACT_HEADER_WIDTH: Pixels = px(480.);
 
 /// Narrower than this even the shortened chip can't leave the buttons room, so they take
 /// their own line as before.
@@ -33,7 +34,7 @@ const COMPACT_NEW_THREAD_WIDTH: Pixels = px(480.);
 const COMPACT_NEW_THREAD_HEIGHT: Pixels = px(420.);
 
 impl AgentView {
-    fn surroundings(&self) -> Surroundings {
+    fn surroundings(&self, cx: &App) -> Surroundings {
         Surroundings {
             size: gpui::size(self.view_width, self.view_height),
             in_mobile_shell: self.in_mobile_shell,
@@ -41,6 +42,7 @@ impl AgentView {
             is_panel_undocked: self.is_panel_undocked,
             is_panel_card: self.is_panel_card,
             terminal: self.terminal_in_place().map(|place| place.number),
+            top_row: TopRow::get(cx),
         }
     }
 
@@ -77,7 +79,7 @@ impl AgentView {
                 if placement != PanelPlacement::Docked {
                     return self.render_thread_panel(is_new_thread, placement, window, cx);
                 }
-                let input = (self.surroundings(), is_new_thread);
+                let input = (self.surroundings(cx), is_new_thread);
                 let width = self.docked_width(cx);
                 let panel = div().flex_none().h_full().w(width).child(ViewPart::draw(
                     &self.parts.docked_panel,
@@ -113,7 +115,7 @@ impl AgentView {
         let terminal = self.render_terminal_place(terminal_clearance, window, cx);
         let shows_thread = !is_drawer_full_screen && !self.is_covered_by_terminal();
         self.conversation_height = self.list_state.viewport_bounds().size.height;
-        let surroundings = self.surroundings();
+        let surroundings = self.surroundings(cx);
         let conversation = ConversationInput {
             layout,
             surroundings: surroundings.clone(),
@@ -490,6 +492,7 @@ pub(super) struct Surroundings {
     is_panel_card: bool,
     /// The terminal in the thread's place.
     terminal: Option<u32>,
+    top_row: TopRow,
 }
 
 #[derive(Clone, PartialEq)]
@@ -777,6 +780,7 @@ impl Render for AgentView {
             })
             .size_full()
             .bg(thread_background)
+            .map(|this| TopRow::get(cx).round_thread(this))
             .when(!self.is_panel_tab, |this| {
                 this.on_action(cx.listener(Self::open_in_editor))
             })

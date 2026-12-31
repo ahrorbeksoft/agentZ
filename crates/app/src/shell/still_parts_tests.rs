@@ -424,9 +424,9 @@ fn the_tab_picked_is_drawn(cx: &mut TestAppContext) {
 }
 
 /// A sheet over the window is a part too: the apps connected to the account are listed as its
-/// server names them, and the title bar has who signed in.
+/// server names them, and the sidebar's foot has who signed in.
 #[gpui::test]
-fn a_sheet_and_the_title_bar_show_the_account(cx: &mut TestAppContext) {
+fn a_sheet_and_the_foot_show_the_account(cx: &mut TestAppContext) {
     let (drawn, cx) = Drawn::open(cx);
     let (server, account) = cx.update(|_, cx| {
         apps_server::start(
@@ -447,13 +447,16 @@ fn a_sheet_and_the_title_bar_show_the_account(cx: &mut TestAppContext) {
             page.show_section(Section::Account, window, cx)
         });
     });
-    let signed_in = drawn.after("signing in", cx, |cx| {
+    drawn.after("signing in", cx, |cx| {
         account.update(cx, |account, cx| {
             account.sign_in_for_test("alex", cx);
             account.refresh_sessions(cx);
         })
     });
-    assert!(signed_in.contains(&"title bar"));
+    let picture = bounds("title-bar-account-menu", cx);
+    let foot = bounds("sidebar-foot", cx);
+    assert!(foot.contains(&picture.center()));
+    assert!(foot.right() - picture.right() <= px(12.), "at its end");
     assert!(cx.debug_bounds("connected-apps-empty").is_some());
     server.lock().expect("the server").apps = vec![app("a", "Claude Code", "localhost")];
     drawn.after("an app connecting", cx, |cx| {
