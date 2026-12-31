@@ -10,7 +10,8 @@ use ui::{ContextMenu, DropdownMenu, IconPosition, Switch, prelude::*};
 
 use super::defaults::{app_setting_switch, reset_app_setting};
 use super::rows::{
-    ResetToDefault, StepperButton, render_row_with_reset, render_section, render_stepper,
+    ResetToDefault, StepperButton, render_row, render_row_with_reset, render_section,
+    render_stepper,
 };
 use super::sharing::MachineScope;
 use super::{MAX_SUBTHREAD_LIMIT, MIN_SUBTHREAD_LIMIT, SettingsPage};
@@ -31,7 +32,14 @@ impl SettingsPage {
     ) -> Vec<AnyElement> {
         let mut sections = vec![
             self.render_updates(cx),
-            render_section("Privacy", vec![self.render_privacy_mode_row(cx)], cx),
+            render_section(
+                "Privacy",
+                vec![
+                    self.render_privacy_mode_row(cx),
+                    self.render_share_usage_row(cx),
+                ],
+                cx,
+            ),
             render_section("Projects", self.render_grouping_rows(window, cx), cx),
         ];
         // Windows only: Macs and Linux follow the login shell.
@@ -139,6 +147,28 @@ impl SettingsPage {
                         cx.refresh_windows();
                     })
                 }),
+            cx,
+        )
+    }
+
+    fn render_share_usage_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.app_settings.read(cx).settings().share_usage;
+        let app_settings = self.app_settings.clone();
+        render_row(
+            "Share usage statistics",
+            "Counts how many people use agentZ, its versions and its agents. Never sends what you \
+             write, your files or any names.",
+            div()
+                .debug_selector(|| "share-usage".to_string())
+                .child(
+                    Switch::new("share-usage", enabled.into()).on_click(move |state, _, cx| {
+                        let enabled = *state == ToggleState::Selected;
+                        app_settings.update(cx, |store, cx| {
+                            store.update(|settings| settings.share_usage = enabled, cx)
+                        })
+                    }),
+                )
+                .into_any_element(),
             cx,
         )
     }

@@ -105,6 +105,7 @@ mod subthread_rows;
 mod subthread_state;
 mod tab_line;
 mod tabbed_panel;
+mod telemetry;
 mod terminal_drawer;
 mod terminal_element;
 mod terminal_entity;
@@ -515,7 +516,8 @@ fn run(application: gpui::Application, http_client: Arc<dyn http_client::HttpCli
             machines::init(cx);
             user_account::init(http_client.clone(), cx);
             user_account::init_cloud_relays(cx);
-            updates::init(http_client, cx);
+            updates::init(http_client.clone(), cx);
+            telemetry::init(http_client, cx);
             init_actions(cx);
 
             let window = cx.open_window(main_window::main_window_options(cx), |window, cx| {

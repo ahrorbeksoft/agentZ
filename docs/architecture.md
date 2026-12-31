@@ -711,6 +711,7 @@ In `~/Library/Application Support/agentZ/` (`~/.agentz/` on Linux):
 | `unsent-messages/<machine>-<thread id>.json` | app | A thread's messages that didn't get through yet (in a browser, in the page's storage), deleted as the user removes the machine |
 | `<name>.unreadable` | both | A file that couldn't be read, as it was before it was written over |
 | `machine-tokens.json` | app | Device tokens machines issued this app (over SSH, by pairing or as the same Tailscale user), with their certificates' fingerprints, by machine id |
+| `telemetry.json` | app | Usage telemetry: this install's random id, and the last week's days it was used, with the messages sent to each agent and whether they're reported |
 | `account-session.json` | app | Who's signed in to an agentZ account, with the session's token and the vault's key |
 | `machines/<machine>-copy.json`, `machines/viewed-<machine>.json` | app | A saved machine's local copy and the completions displayed of its threads, deleted with the machine |
 | `logs/input-latency.txt`, `logs/hangs.jsonl` | app | The last input-latency report, and the hangs the hang monitor saw (Developer diagnostics) |
@@ -1780,7 +1781,8 @@ The app and the server run natively on Windows (`design/windows/`, its decisions
   `SETTINGS_PICKER_TRIGGER_CLASSNAME` boxes its scope pickers like its selects. agentZ: General
   (Updates, Privacy mode — `privacy.rs`, `AppSettings::privacy_mode`, local to this device,
   obscuring email addresses behind a click-to-toggle blur of made-up letters, never the email's
-  own, and masking tooltips as `a•••••b@domain` — combining repositories, Keep running,
+  own, and masking tooltips as `a•••••b@domain`; Share usage statistics, see Usage telemetry —
+  combining repositories, Keep running,
   Experimental), Appearance (Zed's theme modes, the
   text size, and Zed's Reduce motion: System, On or Off,
   see Reduce motion), Notifications (sounds and
@@ -8057,7 +8059,7 @@ leaves out): what works, how each was tried, and what's left out and why.
     from an older build whose module is gone, reloads once; the assets answer the page in
     place of a file they don't have, which the Worker and `sw.js` take as missing.
   `site/web/wrangler.jsonc` publishes that folder as a Cloudflare Worker's static assets on
-  agent.1lc.uz, the Worker answering `/api/*`, `/wasm/*`, `/mcp` and `/.well-known/*`; unknown paths (`/pair`) load
+  agent.1lc.uz, the Worker answering `/api/*`, `/wasm/*`, `/mcp`, `/.well-known/*` and `/telemetry`; unknown paths (`/pair`) load
   the app. The 1lc.uz zone's
   "Security Headers" response-header rule in Cloudflare sets `Permissions-Policy:
   microphone=()` on every host, which forbids dictation's `getUserMedia` whatever the user
@@ -8066,6 +8068,33 @@ leaves out): what works, how each was tried, and what's left out and why.
   publishes it after each GitHub release (the release workflow calls it) or when run by hand,
   with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, so the page changes
   along with the servers it talks to.
+
+## Usage telemetry
+
+How many people use agentZ, after t3code's telemetry but much less of it (the user's word of
+December 31, 2026: daily, weekly and monthly users and some useful numbers, "not that wide as
+t3code").
+
+- **The app** (`crates/app/src/telemetry.rs`, `telemetry.json`): a day counts once the app's
+  window was in front. It reports the day, the version, the platform (`macos-aarch64`, `web`)
+  and how many messages the user sent each agent, a custom agent's as `custom`, under a random
+  install id, to `POST /api/telemetry`: as the day's first use is seen, then hourly while there's
+  more. Each report has the day's totals so far, which replace the last, so one sent again counts
+  once; a day that couldn't be reported waits up to a week. Nothing else is sent: no text, file,
+  project, machine or account. On by default, as t3code's Minimal is; Settings › General ›
+  Privacy › Share usage statistics turns it off, which also forgets the id. The switch is local
+  to the device. `DO_NOT_TRACK` turns it off too, as do settings that couldn't be read. Only a
+  published app reports (`AGENTZ_RELEASE_TAG`), and the web app at agent.1lc.uz itself.
+- **The Worker** (`site/web/worker/telemetry.ts`, `migrations/0008_telemetry.sql`): takes only
+  reports whose every field has the form it should, at most 300 an hour from an address (kept in
+  `rate_limits` for that hour, never with a report), and deletes them after 13 months.
+- **The page**, `https://agent.1lc.uz/telemetry` (`telemetry_page.ts`): daily, weekly (7 days) and
+  monthly (30 days) users, stickiness, new users, messages, agents, platforms, versions and weekly
+  retention, over 30 or 90 days. It's for the owner alone: a Cloudflare Access application
+  ("agentZ telemetry", in Cloudflare, not in this repository) lets in only the account owner's
+  Cloudflare login, and the Worker checks Access's token again (`ACCESS_TEAM_DOMAIN` and
+  `TELEMETRY_ACCESS_AUD` in `wrangler.jsonc`), answering 403 without one. An install is a user
+  here, so someone on two computers, or in the app and the browser, counts twice.
 
 ## User accounts and encrypted cloud sync
 

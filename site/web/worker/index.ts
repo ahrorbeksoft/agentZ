@@ -13,6 +13,7 @@ import {
   reclaimIdleTunnels,
 } from "./relay.ts";
 import { base64Url, machineTokenOf } from "./relay_access.ts";
+import { deleteOldReports, serveTelemetry, takeReport } from "./telemetry.ts";
 import { serveWasm } from "./wasm.ts";
 
 export interface D1PreparedStatement {
@@ -46,6 +47,9 @@ export interface Env {
   MAX_TUNNELS_PER_USER?: string;
   RELAY_IDLE_RECLAIM_SECS?: string;
   CF_API_BASE_URL?: string;
+  /** Cloudflare Access's team domain and /telemetry's application (`telemetry.ts`). */
+  ACCESS_TEAM_DOMAIN?: string;
+  TELEMETRY_ACCESS_AUD?: string;
   /** Ed25519 private key (PKCS #8 DER, base64) signing Cloud Relay access (relay_access.ts). */
   RELAY_SIGNING_KEY?: string;
   /** Set once connected apps are let in (apps_oauth.ts); without it their paths answer 404. */
@@ -71,6 +75,8 @@ const RATE_LIMITS = {
   prelogin: { limit: 60, windowSecs: 900 },
   login: { limit: 25, windowSecs: 900 },
   register: { limit: 10, windowSecs: 3600 },
+  // An app reports hourly at most, and an office's apps share an address.
+  telemetry: { limit: 300, windowSecs: 3600 },
 };
 const USERNAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,31}$/;
 
@@ -801,6 +807,13 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     return handleRelayApi(request, env, auth.session);
   }
 
+  if (path === "/api/telemetry" && method === "POST") {
+    if (!(await withinRateLimit(env, "telemetry", request))) {
+      return errorResponse(429, "Too many reports. Try again later.");
+    }
+    return takeReport(request, env);
+  }
+
   if (path === "/api/apps" || path.startsWith("/api/apps/")) {
     return handleAppsApi(request, env, {
       withinLoginLimit: () => withinRateLimit(env, "login", request),
@@ -835,11 +848,13 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const isApps = url.pathname === "/mcp" || url.pathname.startsWith("/.well-known/");
-    if (isApps || url.pathname.startsWith("/api/")) {
+    const isTelemetry = url.pathname === "/telemetry" || url.pathname.startsWith("/telemetry/");
+    if (isApps || isTelemetry || url.pathname.startsWith("/api/")) {
       // D1 drops a query now and then. Uncaught, Cloudflare answers with a page of HTML.
       try {
         if (url.pathname === "/mcp") return await handleMcp(request, env);
         if (isApps) return await wellKnown(request, env);
+        if (isTelemetry) return await serveTelemetry(request, env);
         return await handleApi(request, env);
       } catch (error) {
         console.error(`${request.method} ${url.pathname}:`, error);
@@ -855,6 +870,7 @@ export default {
     try {
       await deleteExpired(env);
       await deleteExpiredApps(env);
+      await deleteOldReports(env);
     } finally {
       await reclaimIdleTunnels(env);
     }

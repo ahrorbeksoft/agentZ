@@ -202,6 +202,14 @@ rm -rf ~/.agentz/server
 Your threads and settings stay in `~/Library/Application Support/agentZ/` on a Mac and
 `~/.agentz/` on Linux; delete that folder too to remove everything.
 
+## Usage statistics
+
+agentZ counts how many people use it. On a day you use it, the app sends its version, your kind of
+system and how many messages went to each agent, under a random id. It never sends what you write,
+your files, or the names of projects, machines, accounts or custom agents. Turn it off in
+Settings › General › Privacy › Share usage statistics, or with `DO_NOT_TRACK=1`. Builds from source
+send nothing.
+
 ## Build from source
 
 Needs Rust (the version in `rust-toolchain.toml` installs itself through rustup). On Linux, also a
